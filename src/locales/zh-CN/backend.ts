@@ -86,9 +86,7 @@ export default {
     bulkLiveOther: "termic 将结束 {{count}} 个智能体会话。",
     bulkScheduled: "同时会删除{{phrase}}。",
     closedToast: "已关闭「{{label}}」。",
-    closedSleptToast: "已关闭「{{label}}」。重新打开此任务时会自动恢复。",
-    closedResumeToast: "已关闭「{{label}}」。可从 + 菜单中恢复。",
-    resume: "恢复",
+    undo: "撤销",
   },
 
   sendComments: {
