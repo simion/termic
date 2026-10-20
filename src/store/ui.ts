@@ -530,7 +530,13 @@ export interface ToastOpts {
   actions?: ToastAction[];
   ttlMs?: number;
   sticky?: boolean;
+  /** Draw it outside the bottom-right stack (see ToastCorner). */
+  corner?: ToastCorner;
 }
+/** "undo" is the bottom-left line whose whole body is its one action (the
+ *  tab-close undo, lib/closeTab.ts). It stays out of the stack so the undo
+ *  of a close never hides behind, or under, an unrelated notice. */
+export type ToastCorner = "undo";
 export interface Toast {
   id: string;
   msg: string;
@@ -551,6 +557,7 @@ export interface Toast {
    *  anyone reads it if it lands while they're looking at a different
    *  task, which a merge notice usually does. */
   sticky?: boolean;
+  corner?: ToastCorner;
 }
 
 /** Apply `patch` to one project's filter, dropping the entry once both parts
@@ -837,7 +844,7 @@ export const useUI = create<UIState>((set, get) => ({
     const id = crypto.randomUUID();
     const actions = [...(opts?.action ? [opts.action] : []), ...(opts?.actions ?? [])];
     set(s => ({ toasts: [...s.toasts, {
-      id, msg, kind, title: opts?.title, icon: opts?.icon, tone: opts?.tone, notice: opts?.notice, actions, createdAt: Date.now(), ttlMs: opts?.ttlMs, sticky: opts?.sticky,
+      id, msg, kind, title: opts?.title, icon: opts?.icon, tone: opts?.tone, notice: opts?.notice, actions, createdAt: Date.now(), ttlMs: opts?.ttlMs, sticky: opts?.sticky, corner: opts?.corner,
     }] }));
     return id;
   },

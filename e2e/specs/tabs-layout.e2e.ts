@@ -166,6 +166,182 @@ describe("tab management", () => {
   });
 });
 
+// Every single close from the strip leaves a bottom-left "Closed "X". Undo"
+// for five seconds, and the whole toast is the button. Driven through a real
+// middle click on the pill, the same requestCloseTab path as the X and Cmd+W.
+describe("undo a tab close", () => {
+  let taskId!: string;
+  let confirmWas = true;
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    // The agent-close confirm would sit in front of the toast; its opt-out is
+    // a pref, and the toast is exactly what replaces the dialog then.
+    confirmWas = await browser.execute(() => {
+      const p = window.__termic!.usePrefs.getState();
+      const was = p.confirmBeforeCloseAgentTab;
+      p.setConfirmBeforeCloseAgentTab(false);
+      return was;
+    });
+    taskId = await openTask("e2e-undo-close");
+    await ensureActiveTask(taskId);
+    await browser.waitUntil(
+      () => browser.execute((id) => (window.__termic!.useApp.getState().tabs[id] ?? []).length === 1, taskId),
+      { timeout: 20_000, timeoutMsg: "the task's agent tab never appeared" },
+    );
+  });
+  after(async () => {
+    await browser.execute((v) => window.__termic!.usePrefs.getState().setConfirmBeforeCloseAgentTab(v), confirmWas);
+    if (taskId) await archiveTask(taskId);
+  });
+
+  const strip = () => browser.execute(
+    (id) => (window.__termic!.useApp.getState().tabs[id] ?? []).filter((t: any) => !t.paneId).map((t: any) => t.id),
+    taskId,
+  ) as Promise<string[]>;
+  // Locked titles: the fake agent paints its own OSC title as soon as it
+  // spawns, and the toast names an unlocked tab by that live title, so an
+  // unlocked "First Agent" would race the agent's first repaint.
+  const add = (cli: string, title: string) => browser.execute((id, c, ti) => {
+    const tabId = crypto.randomUUID();
+    window.__termic!.useApp.getState().addTab(id, { id: tabId, type: "terminal", title: ti, cli: c, customTitle: true } as never);
+    return tabId as string;
+  }, taskId, cli, title) as Promise<string>;
+  const middleClick = (tabId: string) => browser.execute((id) => {
+    const el = document.querySelector(`[data-tab-id="${id}"]`) as HTMLElement;
+    if (!el) throw new Error(`no tab pill ${id}`);
+    el.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  }, tabId);
+  /** The rendered undo toasts: their text and where they sit. */
+  const toasts = () => browser.execute(() =>
+    [...document.querySelectorAll('[data-testid="undo-toast"]')].map((e) => {
+      const r = e.getBoundingClientRect();
+      return { text: (e as HTMLElement).innerText.replace(/\s+/g, " ").trim(), left: r.left, bottom: window.innerHeight - r.bottom };
+    }));
+  const waitToast = async (text: string) => {
+    await browser.waitUntil(async () => (await toasts()).some((t) => t.text === text),
+      { timeout: 5_000, timeoutMsg: `no undo toast reading "${text}"` });
+    return (await toasts()).find((t) => t.text === text)!;
+  };
+  const clickToast = (text: string) => browser.execute((tx) => {
+    const el = [...document.querySelectorAll('[data-testid="undo-toast"]')]
+      .find((e) => (e as HTMLElement).innerText.replace(/\s+/g, " ").trim() === tx) as HTMLElement | undefined;
+    if (!el) throw new Error(`no undo toast "${tx}"`);
+    el.click();
+  }, text);
+  const clearToasts = () => browser.execute(() => window.__termic!.useUI.setState({ toasts: [] }));
+
+  it("puts a closed agent back in its place, with its session", async () => {
+    const a = await add("shell", "left");
+    const agent = await add("fakeagent", "Kiwi Agent");
+    await browser.execute((id, t) => window.__termic!.useApp.getState().setTabSessionId(id, t, "11111111-2222-4333-8444-555555555555"), taskId, agent);
+    const b = await add("shell", "right");
+    const before = await strip();
+    expect(before.slice(-3)).toEqual([a, agent, b]);
+
+    await clearToasts();
+    await middleClick(agent);
+    await browser.waitUntil(async () => !(await strip()).includes(agent), { timeout: 5_000, timeoutMsg: "the middle click did not close the agent" });
+    const toast = await waitToast('Closed "Kiwi Agent". Undo');
+    // Bottom LEFT of the main column, not the bottom-right stack every other
+    // toast uses, and clear of the sidebar (its footer and update card).
+    const mainLeft = await browser.execute(() =>
+      document.querySelector('[data-testid="main-column"]')!.getBoundingClientRect().left);
+    expect(mainLeft).toBeGreaterThan(0);
+    expect(toast.left).toBeGreaterThanOrEqual(mainLeft);
+    expect(toast.left).toBeLessThan(mainLeft + 40);
+    expect(toast.bottom).toBeLessThan(40);
+    // Reported once: the bottom-right stack says nothing about this close.
+    expect(await browser.execute(() => document.querySelectorAll('[data-testid="toast"]').length)).toBe(0);
+    await snap("undo-close-toast.png");
+
+    await clickToast('Closed "Kiwi Agent". Undo');
+    await browser.waitUntil(async () => (await strip()).includes(agent), { timeout: 5_000, timeoutMsg: "Undo did not bring the agent back" });
+    expect(await strip()).toEqual(before);
+    const st = await browser.execute((id, t) => {
+      const s = window.__termic!.useApp.getState();
+      const tab = (s.tabs[id] ?? []).find((x: any) => x.id === t) as { sessionId?: string } | undefined;
+      return { session: tab?.sessionId, active: s.activeTab[id], entries: (s.closedTabs[id] ?? []).filter((e: any) => e.tabId === t).length };
+    }, taskId, agent);
+    expect(st).toEqual({ session: "11111111-2222-4333-8444-555555555555", active: agent, entries: 0 });
+    // The click is the action AND the dismissal.
+    expect(await toasts()).toEqual([]);
+  });
+
+  it("opens a fresh shell where a closed shell was", async () => {
+    const before = await strip();
+    const shell = before[before.length - 1];
+    const title = await browser.execute((id, t) => (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.id === t)!.title, taskId, shell);
+    await middleClick(shell);
+    await waitToast(`Closed "${title}". Undo`);
+    await clickToast(`Closed "${title}". Undo`);
+    await browser.waitUntil(async () => (await strip()).length === before.length, { timeout: 5_000, timeoutMsg: "Undo opened no shell" });
+    const after = await strip();
+    expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
+    // A shell has no session to resume, so it is a new one in the same slot.
+    expect(after[after.length - 1]).not.toBe(shell);
+  });
+
+  it("is gone after five seconds, and the close stays", async () => {
+    await clearToasts();
+    const t = await add("shell", "Short Lived");
+    await middleClick(t);
+    await waitToast('Closed "Short Lived". Undo');
+    const shown = Date.now();
+    await browser.waitUntil(async () => (await toasts()).length === 0,
+      { timeout: 8_000, interval: 200, timeoutMsg: "the undo toast never went away" });
+    const lived = Date.now() - shown;
+    expect(lived).toBeGreaterThan(3_500);
+    expect(lived).toBeLessThan(7_000);
+    expect(await strip()).not.toContain(t);
+  });
+
+  it("each close keeps its own undo", async () => {
+    await clearToasts();
+    const first = await add("fakeagent", "First Agent");
+    const second = await add("fakeagent", "Second Agent");
+    await middleClick(first);
+    await waitToast('Closed "First Agent". Undo');
+    await middleClick(second);
+    await waitToast('Closed "Second Agent". Undo');
+    // The OLDER toast must reopen its own tab, not the latest closed one.
+    await clickToast('Closed "First Agent". Undo');
+    await browser.waitUntil(async () => (await strip()).includes(first), { timeout: 5_000, timeoutMsg: "the first toast did not reopen its tab" });
+    expect(await strip()).not.toContain(second);
+    await clickToast('Closed "Second Agent". Undo');
+    await browser.waitUntil(async () => (await strip()).includes(second), { timeout: 5_000, timeoutMsg: "the second toast did not reopen its tab" });
+  });
+
+  it("wakes a task whose last tab was closed", async () => {
+    await clearToasts();
+    // Leave only the task's own agent, then close it: the task goes to sleep.
+    const main = await browser.execute((id) => {
+      const s = window.__termic!.useApp.getState();
+      const tabs = s.tabs[id] ?? [];
+      for (const t of tabs) if (!(t as { is_default?: boolean }).is_default) s.closeTab(id, t.id);
+      return (s.tabs[id] ?? tabs).find((t: any) => t.is_default)!.id;
+    }, taskId) as string;
+    await browser.waitUntil(async () => (await strip()).length === 1, { timeout: 5_000, timeoutMsg: "the extra tabs never closed" });
+    await middleClick(main);
+    await browser.waitUntil(
+      () => browser.execute((id) => window.__termic!.useApp.getState().activeTaskId !== id, taskId),
+      { timeout: 5_000, timeoutMsg: "closing the last tab did not put the task to sleep" });
+    // The only toast on screen is this close's. Its title is the sidebar's,
+    // so claude's brand glyph the fake agent paints is stripped.
+    await browser.waitUntil(async () => (await toasts()).length === 1,
+      { timeout: 5_000, timeoutMsg: "closing the last tab left no undo toast" });
+    const [only] = await toasts();
+    expect(only.text).toMatch(/^Closed ".+"\. Undo$/);
+    expect(only.text).not.toContain("✳");
+    await clickToast(only.text);
+    await browser.waitUntil(
+      () => browser.execute((id) => window.__termic!.useApp.getState().activeTaskId === id, taskId),
+      { timeout: 5_000, timeoutMsg: "Undo did not reopen the task" });
+    await browser.waitUntil(async () => (await strip()).includes(main),
+      { timeout: 10_000, timeoutMsg: "Undo did not bring the task's agent back" });
+  });
+});
+
 // GH #197: the "+" menu is ALSO the sidebar task row's "New" submenu, because
 // that row (right-click or kebab) is where people look for "add another agent
 // to this task" and the tab strip's "+" was undiscoverable. Both render from
