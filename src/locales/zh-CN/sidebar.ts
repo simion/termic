@@ -166,6 +166,8 @@ export default {
   stopTask: "停止任务",
   archiveTask: "归档任务",
   closeTab: "关闭标签页",
+  multiMarkUnread: "标记为未读（{{count}}）",
+  multiStopTasks: "停止任务（{{count}}）",
   tabMenuNewAbove: "在上方新建",
   tabMenuNewBelow: "在下方新建",
   tabMenuMarkUnread: "标记为未读",

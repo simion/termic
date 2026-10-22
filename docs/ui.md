@@ -698,6 +698,21 @@ twin of the project-folder drag: it hit-tests only top-level items (loose
 rows and other blocks), moves the members through the store as one run,
 and writes the display order through `task_reorder` on drop.
 
+**Selecting several tasks.** ⌘-click toggles a row into a multi-selection
+(`src/store/taskSelection.ts`, a store of its own so a click re-renders
+only the rows whose answer changed), starting with the task you are on;
+⇧-click takes the range from the anchor in display order. Neither opens a
+task. A plain click, Esc, or a right-click on an unselected row ends it.
+One project at a time, since a task never leaves its project; a server
+task's row does not join. Right-click on a selected row opens the
+selection's menu: Mark as unread (each task's active terminal tab, through
+`markTaskUnread`, counting only tasks with a tab left to mark) and Stop
+tasks (the running ones). Grabbing a selected row drags the whole
+selection as one run, which joins or leaves a group together: the rows
+move at once and the joins land one after the other behind them. The
+selected tint has no colour transition: WKWebView left rows parked part
+way through the fade, so a selected row looked unselected.
+
 ## What a folded header shows
 
 Four containers fold task rows away: a task group in the tree and in the
