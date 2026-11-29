@@ -51,6 +51,13 @@ RUN git config --global credential."https://github.com".helper '!gh auth git-cre
 # re-fetches the unpinned agents below without re-running the base pull and
 # apt install above, which are the slow half and rarely what changed.
 ARG TERMIC_AGENT_REFRESH=0
+
+# Every RUN from here on installs world-writable (umask 000) and drops npm's
+# download cache. termic runs the container as YOUR uid, which has to write
+# under /root; a `chmod -R` afterwards would instead store a second copy of
+# every agent binary in its own layer (2.7GB, enough to fill a smaller
+# Docker disk: simion/termic#476).
+SHELL ["/bin/bash", "-c", "umask 000 && eval \"$0\" && rm -rf /root/.npm"]
 RUN echo "agent refresh: $TERMIC_AGENT_REFRESH" > /dev/null
 
 # ── Agents: one per line, each after its install docs ──────────────────
@@ -134,7 +141,11 @@ RUN curl -fsSL https://cli.devin.ai/install.sh | bash \
 # --dangerously-skip-permissions as root). That uid has no /etc/passwd entry,
 # so /root - where HOME points and every agent keeps its config - is made
 # world-writable. Safe in a --rm, --cap-drop ALL, no-new-privileges cage.
-RUN chmod -R a+rwX /root
+# Only what an installer locked down is touched: every directory writable,
+# every file readable, data files writable. An executable stays as it is (a
+# writable directory is enough to replace it), so no binary is copied again.
+RUN find /root ! -type l \( \( -type d ! -perm -0777 \) -o ! -perm -0444 \
+      -o \( -type f ! -perm /0111 ! -perm -0666 \) \) -exec chmod a+rwX {} +
 
 WORKDIR /workspace
 CMD ["bash"]
