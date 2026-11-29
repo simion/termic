@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.4.6] - 2026-11-29
+
+The Docker sandbox image is 4GB smaller and builds on smaller disks.
+
+### Bug fixes
+- Building the Docker sandbox image no longer stores a second copy of every agent, which could run Docker out of disk space while unpacking it (the image is about 6.6GB instead of 10.8GB). An unedited Dockerfile picks this up by itself.
+
 ## [2.4.5] - 2026-11-28
 
 Answer all of Claude's questions from the phone at once.

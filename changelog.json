@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.4.6",
+      "date": "2026-11-29",
+      "summary": "The Docker sandbox image is 4GB smaller and builds on smaller disks."
+    },
+    {
       "version": "2.4.5",
       "date": "2026-11-28",
       "summary": "Answer all of Claude's questions from the phone at once."
