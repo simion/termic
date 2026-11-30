@@ -747,6 +747,12 @@ pub(crate) trait CliHost: Send + Sync {
     fn stop_tab_ptys(&self, task_id: &str, tab_id: &str) -> u32;
     /// The user's home directory (session transcripts live under it).
     fn home_dir(&self) -> Option<PathBuf>;
+    /// The built-in an agent id runs (a clone's base, else the id itself)
+    /// and the config dir its Settings env relocates it to
+    /// (`CLAUDE_CONFIG_DIR=...`), None when it keeps the default.
+    fn agent_base_and_dir(&self, agent_id: &str) -> (String, Option<PathBuf>) {
+        (agent_id.to_string(), None)
+    }
     /// This app's LAN pairing node (docs/peers.md): the `peer` verbs and
     /// `--peer` forwarding go through it. None in test hosts that do not
     /// exercise pairing, and in an app with no data dir.
@@ -2727,7 +2733,8 @@ pub(crate) fn claude_transcript_file(host: &dyn CliHost, t: &Task) -> Result<(Pa
     // Transcript layout is agent-specific; claude's JSONL is the one
     // reader shipped (docs/plans/cli.md: the RESULT.md file drop stays
     // the agent-agnostic floor).
-    if t.cli != "claude" {
+    let (base, config_dir) = host.agent_base_and_dir(&t.cli);
+    if base != "claude" {
         return Err(err(
             ErrorCode::Unsupported,
             format!(
@@ -2741,18 +2748,27 @@ pub(crate) fn claude_transcript_file(host: &dyn CliHost, t: &Task) -> Result<(Pa
     let Some(home) = home else {
         return Err(err(ErrorCode::Internal, "no home directory".into()));
     };
-    let dir = home.join(".claude").join("projects").join(claude_project_dir_name(&t.path));
+    // The agent's own config dir first (a clone, or `CLAUDE_CONFIG_DIR` in
+    // its Settings env, which is where it writes), then the default one,
+    // for sessions started before the variable was set. Server tasks keep
+    // the box's default: its agents' env is not known here.
+    let default_dir = home.join(".claude");
+    let dirs: Vec<PathBuf> = config_dir
+        .filter(|d| !fs.is_server() && *d != default_dir)
+        .into_iter()
+        .chain([default_dir])
+        .map(|d| d.join("projects").join(claude_project_dir_name(&t.path)))
+        .collect();
     // A stored per-tab session id pins the transcript (repo-root tasks);
     // otherwise the newest .jsonl of the task's cwd is the session
     // `--continue` would resume (worktree tasks).
-    let pinned = t
+    let sid = t
         .persisted_tabs
         .iter()
-        .filter(|p| p.cli == "claude")
+        .filter(|p| p.cli == t.cli)
         .max_by_key(|p| p.is_default)
-        .and_then(|p| p.session_id.clone())
-        .map(|s| dir.join(format!("{s}.jsonl")))
-        .filter(|f| fs.is_file(f));
+        .and_then(|p| p.session_id.clone());
+    let pinned = sid.and_then(|s| dirs.iter().map(|d| d.join(format!("{s}.jsonl"))).find(|f| fs.is_file(f)));
     // Main-checkout tasks SHARE their cwd with the user's own claude
     // sessions and any sibling main-checkout task; newest-in-dir would
     // happily serve someone else's conversation as this task's result.
@@ -2763,7 +2779,7 @@ pub(crate) fn claude_transcript_file(host: &dyn CliHost, t: &Task) -> Result<(Pa
             "this task shares the project checkout, so its transcript cannot be identified. Use the file convention instead: prompt the agent to write RESULT.md, then read it from the task path.".into(),
         ));
     }
-    let file = pinned.or_else(|| fs.newest_with_ext(&dir, "jsonl")).ok_or_else(|| {
+    let file = pinned.or_else(|| dirs.iter().find_map(|d| fs.newest_with_ext(d, "jsonl"))).ok_or_else(|| {
         err(ErrorCode::NotFound, "no claude session transcript found for this task (has the agent replied yet?)".into())
     })?;
     Ok((file, fs))
@@ -5076,6 +5092,12 @@ impl CliHost for TauriHost {
     fn home_dir(&self) -> Option<PathBuf> {
         dirs::home_dir()
     }
+    fn agent_base_and_dir(&self, agent_id: &str) -> (String, Option<PathBuf>) {
+        let agents = crate::load_settings_inner().agents;
+        let base = crate::docker::base_agent_id(&agents, agent_id).to_string();
+        let dir = dirs::home_dir().and_then(|h| crate::agent_dirs::instance_config_dir(&agents, agent_id, &h));
+        (base, dir)
+    }
     fn peers(&self) -> Option<Arc<crate::peers::Node>> {
         crate::peers::node()
     }
@@ -6928,6 +6950,8 @@ pub(crate) mod test_support {
         pub(crate) resizes: Mutex<Vec<(String, u16, u16)>>,
         /// Fake home dir for the transcript reader.
         pub(crate) home: Option<PathBuf>,
+        /// agent id -> (base, relocated config dir), for `agent_base_and_dir`.
+        pub(crate) agent_dirs: HashMap<String, (String, Option<PathBuf>)>,
     }
 
     impl Default for StubHost {
@@ -6976,6 +7000,7 @@ pub(crate) mod test_support {
                 taps: Mutex::new(HashMap::new()),
                 resizes: Mutex::new(Vec::new()),
                 home: None,
+                agent_dirs: HashMap::new(),
             }
         }
     }
@@ -7209,6 +7234,9 @@ pub(crate) mod test_support {
         }
         fn home_dir(&self) -> Option<PathBuf> {
             self.home.clone()
+        }
+        fn agent_base_and_dir(&self, agent_id: &str) -> (String, Option<PathBuf>) {
+            self.agent_dirs.get(agent_id).cloned().unwrap_or_else(|| (agent_id.to_string(), None))
         }
     }
 
@@ -13023,6 +13051,31 @@ mod tests {
         let host = StubHost { home: Some(home.path().to_path_buf()), ..Default::default() };
         let err = handle(&req(cmd(), Some("tok")), &host).error.expect("error");
         assert_eq!(err.code, ErrorCode::NotFound);
+    }
+
+    /// An agent whose Settings env sets `CLAUDE_CONFIG_DIR` (here a clone)
+    /// writes its transcripts there, not under `~/.claude`. Reading only the
+    /// default dir showed a phone an empty chat for every such task.
+    #[test]
+    fn a_relocated_claude_config_dir_is_where_the_chat_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        let cfg = home.path().join("alt-claude");
+        let mut host = StubHost { home: Some(home.path().to_path_buf()), ..Default::default() };
+        host.tasks[2].cli = "claude-work".into();
+        host.agent_dirs.insert("claude-work".into(), ("claude".into(), Some(cfg.clone())));
+        let line = |text: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let relocated = cfg.join("projects").join(claude_project_dir_name("/tasks/web/solo"));
+        std::fs::create_dir_all(&relocated).unwrap();
+        std::fs::write(relocated.join("s1.jsonl"), line("from the relocated dir")).unwrap();
+        let (_, turns) = transcript_turns(&host, "solo").unwrap();
+        assert_eq!(turns.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["from the relocated dir"]);
+        // Nothing there yet: an older session under the default dir still shows.
+        std::fs::remove_file(relocated.join("s1.jsonl")).unwrap();
+        let fallback = home.path().join(".claude/projects").join(claude_project_dir_name("/tasks/web/solo"));
+        std::fs::create_dir_all(&fallback).unwrap();
+        std::fs::write(fallback.join("s0.jsonl"), line("from the default dir")).unwrap();
+        let (_, turns) = transcript_turns(&host, "solo").unwrap();
+        assert_eq!(turns.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["from the default dir"]);
     }
 
     /// A remote client's chat for a Codex task: the rollout named by the

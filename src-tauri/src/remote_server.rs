@@ -773,6 +773,9 @@ fn state_loop(s: &Session) {
         let folds = sidebar_folds();
         // Once per tick, not per row: servers.json is a file read.
         let server_names: HashMap<String, String> = crate::remote_client::load_servers().into_iter().map(|r| (r.id, r.name)).collect();
+        // A claude clone's chat is claude's; the other readers still match
+        // the agent id exactly.
+        let agents = crate::load_settings_inner().agents;
         // Every connected server's own rows, by task id: what a server
         // project's task looks like comes from the box.
         let box_rows: HashMap<String, TaskRow> = crate::remote_client::machines()
@@ -892,7 +895,7 @@ fn state_loop(s: &Session) {
                     name: t.name.clone(),
                     project,
                     agent: t.cli.clone(),
-                    chat: Some(crate::cli_server::chat_supported(&t.cli, on_server)),
+                    chat: Some(crate::cli_server::chat_supported(Some("claude").filter(|b| crate::docker::base_agent_id(&agents, &t.cli) == *b).unwrap_or(&t.cli), on_server)),
                     branch: (!t.branch.is_empty()).then(|| t.branch.clone()),
                     since_ms: since,
                     activity,

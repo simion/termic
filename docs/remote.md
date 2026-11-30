@@ -176,7 +176,7 @@ read, so it is fetched whole (`cat` over `exec`) and read on the
 desktop; only by the conversation id its hooks reported, since scanning
 the box's conversations would mean fetching all of them:
 
-- Claude: its JSONL under `~/.claude/projects/<cwd as a dir name>/`.
+- Claude (and its clones): its JSONL under `<config dir>/projects/<cwd as a dir name>/`, where the config dir is the agent's `CLAUDE_CONFIG_DIR` from Settings, falling back to `~/.claude` (server tasks: the box's `~/.claude` only).
 - Codex: its rollout under `~/.codex/sessions/YYYY/MM/DD/`. What Codex
   adds to a prompt (`<environment_context>`, the AGENTS.md preamble) is
   dropped; after 0.150 it no longer writes `user_message` events, so the
