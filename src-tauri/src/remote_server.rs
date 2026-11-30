@@ -794,7 +794,7 @@ fn state_loop(s: &Session) {
         let mut profile_agents: HashMap<crate::profiles::ProfileId, Vec<crate::Agent>> = HashMap::new();
         let claude_clones: HashSet<&str> = live
             .iter()
-            .filter(|t| !crate::docker::base_agent_id_is_known(&t.cli))
+            .filter(|t| !crate::docker::BASE_BUILTINS.contains(&t.cli.as_str()))
             .filter(|t| !projects.iter().any(|p| p.id == t.project_id && p.server.is_some()))
             .filter(|t| {
                 let agents = profile_agents.entry(t.profile.clone()).or_insert_with(|| crate::load_settings_in(&t.profile).agents);
