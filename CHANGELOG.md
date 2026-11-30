@@ -4,6 +4,23 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.0] - 2026-11-30
+
+Noise encryption for remote connections, agents that can notify you, and a contrast theme.
+
+### Features
+- Remote connections use the [Noise protocol](https://noiseprotocol.org), so a pairing key stolen later cannot open recorded traffic. Phones and paired computers move to it by themselves, with no new pairing, and never go back: a computer put back on an older Termic has to be updated or paired again. Needs Termic Remote 1.2.2 (73) or later; older apps still connect as before ([#478](https://github.com/simion/termic/issues/478)).
+- Agents can notify you, on the desktop and on paired phones, with `termic notify` and the `notify_user` MCP tool: when you ask to be told about something, or for news you would want now. They see what Termic already tells you and what you turned off, and cannot get past it.
+- Claude Contrast, a built-in theme with a readable sidebar, and three new theme keys (`fg-idle`, `mark-idle`, `mark-working`). Thanks to [MoritzGrellner](https://github.com/MoritzGrellner) ([#474](https://github.com/simion/termic/issues/474)).
+- Switch servers and paired computers on and off with `termic peer connect`, the `peer_connect` MCP tool, or from your phone.
+- The phone shows how long a Claude turn has run as Claude itself counts it, also when you come back to it.
+
+### Bug fixes
+- A task no longer reads done or idle while its agent works, when the agent had left a shell running earlier, or when a Claude goal makes it carry on.
+- A needs-you bell from pi or omp clears when the prompt is answered outside the terminal ([#477](https://github.com/simion/termic/issues/477)).
+- A phone that was reinstalled is no longer cut off from the relay by the next notification sent to it.
+- A question from Claude notifies as needing your input, not as asking permission.
+
 ## [2.4.6] - 2026-11-29
 
 The Docker sandbox image is 4GB smaller and builds on smaller disks.
