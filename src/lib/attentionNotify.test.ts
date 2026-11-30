@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isNewsworthyUnread, shouldNotifyUnread, UNREAD_PHRASE } from "@/lib/attentionNotify";
+import { reachesPhones, isNewsworthyUnread, shouldNotifyUnread, UNREAD_PHRASE } from "@/lib/attentionNotify";
 import { ATTENTION_ECHO_MS } from "@/lib/agents";
 
 // GH #276: "notifications for what seems like every action in a terminal
@@ -34,6 +34,14 @@ describe("isNewsworthyUnread", () => {
     // turn; going loud is what the producer's per-turn latch bounds.
     expect(isNewsworthyUnread(tab({ reason: "done", repeat: undefined }))).toBe(true);
     expect(isNewsworthyUnread({ unread: { reason: "done" } as U })).toBe(true);
+  });
+});
+
+describe("reachesPhones", () => {
+  it("lets through what an agent reported and never a guess", () => {
+    expect(reachesPhones({})).toBe(true);
+    expect(reachesPhones({ guess: true })).toBe(false);
+    expect(reachesPhones(null)).toBe(false);
   });
 });
 

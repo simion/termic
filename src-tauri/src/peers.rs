@@ -3905,7 +3905,7 @@ mod tests {
         let (a, b) = (machine("Mac"), machine("Laptop"));
         pair(&a, &b, Grant::Drive, Grant::Drive);
         let (phone, key) = paired_phone(&b, "c9");
-        let mut ask = |c: &mut Connected| {
+        let ask = |c: &mut Connected| {
             let req = Request { id: "1".into(), token: None, profile: None, peer: None, from_task: None, cmd: Command::PeerConnect { target: None, off: false } };
             c.writer.send(&ClientMsg::Call { id: "1".into(), req: serde_json::to_value(req).unwrap(), proto: Some(proto::PROTOCOL_VERSION) }).unwrap();
             let ServerMsg::Reply { reply, .. } = next_non_tasks(c) else { panic!() };
@@ -4026,6 +4026,24 @@ mod tests {
             }
         };
         assert!(matches!(end, Ok(None) | Err(_)));
+    }
+
+    /// A server task's row names the box's one agent tab ("agent"), which is
+    /// no tab id here: the terminal never opened on a phone.
+    #[test]
+    fn a_phone_opens_a_server_tasks_terminal_by_the_boxs_tab_name() {
+        let mut host = StubHost::default();
+        for p in host.projects.iter_mut() {
+            p.server = Some("box".into());
+        }
+        host.role_ptys.lock().unwrap().insert(("w3".into(), "agent".into()), "pty-1".into());
+        host.pty_rings.lock().unwrap().insert("pty-1".into(), (b"hello".to_vec(), false));
+        let m = machine_with("host", Arc::new(host));
+        let (id, key) = paired_phone(&m, "c4");
+        let mut c = stream_as(&m, &id, &key, ClientKind::Phone, &[]).unwrap();
+        c.writer.send(&ClientMsg::TermOpen { task: "solo".into(), tab: Some("agent".into()) }).unwrap();
+        let got = next_non_tasks(&mut c);
+        assert!(matches!(got, ServerMsg::TermReset { .. }), "{got:?}");
     }
 
     #[test]

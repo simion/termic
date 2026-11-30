@@ -638,6 +638,12 @@ pub(crate) fn note_server_path(dir: &std::path::Path, server: &str) {
     }
 }
 
+/// End a task's agent on its server; how many it ended.
+pub(crate) fn stop_task(server: &str, task: &str) -> Result<u32, String> {
+    let d = data(crate::remote_client::call(server, json!({"cmd": "stop", "task": task}), Some(std::time::Duration::from_secs(30)))?, "stop")?;
+    Ok(d.get("stopped_agents").and_then(Value::as_u64).unwrap_or(0) as u32)
+}
+
 /// Record a task the desktop made on its server (termic-server `task_put`).
 pub(crate) fn put_task(server: &str, t: &Task) -> Result<(), String> {
     let at = note_pushed(&t.id, org_of(t), now_ms());

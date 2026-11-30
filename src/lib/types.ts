@@ -1674,6 +1674,9 @@ export interface BaseTab {
      *  where the turn began: `TerminalPane` resets its latch on a real submit.
      *  Missing = news, so nothing that predates this flag goes quiet. */
     repeat?: boolean;
+    /** Termic's own guess (a quiet screen, a clock), not the agent's report:
+     *  marked here, never pushed to a phone. */
+    guess?: boolean;
   } | null;
   /** Only meaningful for `edit` tabs: true when the editor buffer has
    *  unsaved changes. Drives the dirty-dot on the tab and the

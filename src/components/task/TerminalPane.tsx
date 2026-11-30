@@ -490,6 +490,9 @@ export function TerminalPane({ task, tab, active }: Props) {
   // late OSC 9 "waiting for input" arriving tens of seconds after the
   // user already saw the answer.
   const doneFiredSinceSubmitRef = useRef(false);
+  // The turn (its lastInputAt) a guess called over, so its reported done can
+  // still push to phones.
+  const guessedForInputAtRef = useRef<number | null>(null);
   // When that token was spent. A busy signal arriving more than STICKY_DONE_MS
   // later means the done was premature, so goWorking hands the token back —
   // without that the turn's REAL completion is dropped as "already fired this
@@ -626,7 +629,17 @@ const captureArmedRef = useRef(false);
     useApp.getState().setWorkState(task.id, tab.id, "idle", `interrupt: ${reason}`);
   }, [task.id, tab.id]);
 
-  const fireDone = useCallback((reason: string, attn: "done" | "attention" = "done", seen = false, force = false, fromHook = false): boolean => {
+  const fireDone = useCallback((reason: string, attn: "done" | "attention" = "done", seen = false, force = false, fromHook = false, guess = false): boolean => {
+    // `guess`: no one reported this end, a clock or a quiet screen decided it.
+    // It marks the row, and it NEVER reaches a phone. A reported done for the
+    // same turn still does, once: the guess must not use up its push.
+    const turnNow = () => (useApp.getState().tabs[task.id]
+      ?.find(t => t.id === tab.id) as TerminalTab | undefined)?.lastInputAt ?? 0;
+    const pushAfterGuess = () => {
+      if (guess || guessedForInputAtRef.current === null || guessedForInputAtRef.current !== turnNow()) return;
+      guessedForInputAtRef.current = null;
+      pushPhonesForTask(task.id, false);
+    };
     // Trust the hook. The one-done-per-submit token exists for HEURISTIC dones
     // (a settle timer, byte-quiet, a late OSC 9) where a repeat is noise and
     // the user has already been told. A hook done is the agent stating that
@@ -655,6 +668,7 @@ const captureArmedRef = useRef(false);
       } else {
         debugLogRef.current?.("done-suppressed", `already fired this turn (${reason})`);
       }
+      pushAfterGuess();
       return true;
     }
     // The agent's UI still says it has work outstanding (backgrounded
@@ -724,7 +738,11 @@ const captureArmedRef = useRef(false);
       app.setWorkState(task.id, tab.id, "idle", `done-while-watching: ${reason}`);
       // Seen here means no badge, not that you are at the computer: a phone
       // that is away still hears it (Rust's idle delay decides; lib/phonePush).
-      pushPhonesForTask(task.id, false);
+      if (guess) guessedForInputAtRef.current = turnNow();
+      else {
+        guessedForInputAtRef.current = null;
+        pushPhonesForTask(task.id, false);
+      }
       return true;
     }
     debugLogRef.current?.("state→done", reason);
@@ -742,7 +760,10 @@ const captureArmedRef = useRef(false);
     } else if (attn === "done") {
       announcedForInputAtRef.current = turnKey;
     }
-    app.markAttention(task.id, tab.id, attn, undefined, repeat);
+    app.markAttention(task.id, tab.id, attn, undefined, repeat, guess);
+    if (guess) guessedForInputAtRef.current = turnKey;
+    else if (repeat) pushAfterGuess();
+    else guessedForInputAtRef.current = null;
     // End of a turn: the title standing right now is the idle candidate for a
     // signal capture. No-op unless one is recording for this agent.
     noteDone(tab.cli, lastTitleRef.current);
@@ -3899,7 +3920,7 @@ const captureArmedRef = useRef(false);
         // saying so is honest. `force` for the same reason the carried-over
         // path needs it: "N shells still running" is on the screen.
         fireDone(`detached work grace (${detachedGraceMs}ms)`,
-          "done", false, true);
+          "done", false, true, false, true);
         return;
       }
       // The absolute ceiling runs for HOOK-OWNING agents too, and is the only
@@ -3969,7 +3990,7 @@ const captureArmedRef = useRef(false);
         // this deserves. `done` asserts the turn ended; `idle` says only that
         // nothing is spinning, which is all a backstop ever established.
         fireDone(`absolute ceiling (${absoluteCeilingMs}ms, hooksOwn=${hooksOwn})`,
-          fallbackReason, true, true);
+          fallbackReason, true, true, false, true);
         return;
       }
       if (hooksOwn) return;
@@ -3988,7 +4009,7 @@ const captureArmedRef = useRef(false);
           && cur && cur.type === "terminal" && cur.workState === "working"
           && lastDataAtRef.current > 0
           && Date.now() - lastDataAtRef.current >= QUIET_MS) {
-        if (fireDone(`byte-quiet (quietMs=${Date.now() - lastDataAtRef.current})`, fallbackReason)) return;
+        if (fireDone(`byte-quiet (quietMs=${Date.now() - lastDataAtRef.current})`, fallbackReason, false, false, false, true)) return;
       }
       // Scrollback-stability check — only meaningful for NORMAL
       // buffer mode (Claude Code, plain shells). Alt-screen TUIs
@@ -4010,7 +4031,7 @@ const captureArmedRef = useRef(false);
             // screen a pending-work hold leaves behind.
             let held = false;
             if (cur && cur.type === "terminal" && cur.workState === "working") {
-              held = !fireDone(`scrollback-stable (len=${len})`, fallbackReason);
+              held = !fireDone(`scrollback-stable (len=${len})`, fallbackReason, false, false, false, true);
             }
             if (!held) sb.marked = true;
           }
@@ -4032,7 +4053,7 @@ const captureArmedRef = useRef(false);
           && Date.now() - workingStartedAtRef.current >= WORKING_HARD_CEILING_MS) {
         // Same rule as byte-quiet: a held done falls through to the absolute
         // ceiling, which is the one that outranks the hold.
-        if (fireDone(`90s hard ceiling`, fallbackReason)) return;
+        if (fireDone(`90s hard ceiling`, fallbackReason, false, false, false, true)) return;
       }
       // The ABSOLUTE ceiling used to sit here. It now runs ABOVE the hooksOwn
       // gate, because down here it was unreachable for exactly the agents that
@@ -4059,7 +4080,7 @@ const captureArmedRef = useRef(false);
             // Held done → don't latch (same reasoning as scrollback-stable).
             let held = false;
             if (cur && cur.type === "terminal" && cur.lastInputAt && cur.workState === "working" && contentChanged) {
-              held = !fireDone(`hash-stable (0x${h.toString(16)})`, fallbackReason);
+              held = !fireDone(`hash-stable (0x${h.toString(16)})`, fallbackReason, false, false, false, true);
             }
             if (!held) s.marked = true;
           }

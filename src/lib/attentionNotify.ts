@@ -28,6 +28,11 @@
 import type { Tab } from "@/lib/types";
 import { i18n } from "@/lib/i18n";
 
+/** Whether a mark may reach a phone: only what an agent reported. */
+export function reachesPhones(u: { guess?: boolean } | null | undefined): boolean {
+  return !!u && u.guess !== true;
+}
+
 type UnreadLike = { unread?: { repeat?: boolean } | null } | undefined;
 
 /** Does this tab currently hold an unread mark that is NEWS (not a repeat)? */

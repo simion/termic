@@ -513,7 +513,10 @@ use termic_proto::interrupt_key;
 fn resolve_pty(s: &Session, task: &str, tab: Option<&str>) -> Result<(String, String), String> {
     let (projects, tasks) = s.host.projects_tasks();
     let t = crate::cli_server::resolve_by_name(&projects, &tasks, task, None).map_err(|e| e.message)?;
-    let pty = match tab {
+    // The box's own name for its one agent tab, from a row it spoke for: here
+    // that is the default agent tab, under an id of this desktop's.
+    let on_server = projects.iter().any(|p| p.id == t.project_id && p.server.is_some());
+    let pty = match tab.filter(|tab| !(on_server && *tab == "agent")) {
         Some(tab) => s.host.find_tab_pty(&t.id, tab)?,
         None => s.host.find_role_pty(&t.id, "agent")?,
     };
@@ -875,9 +878,11 @@ fn state_loop(s: &Session) {
                         }
                     }
                 }
-                // A server task: the box knows its state, screen and tabs
-                // (server_projects.rs); this machine has no PTY for it.
-                let (state, activity, question, tabs, since) = match box_rows.get(&t.id) {
+                // A server task this desktop has open is this desktop's to
+                // report: it has the agent's hooks and its tab ids. The box
+                // reads output only, and speaks for tasks not open here.
+                let open_here = state != "inactive" && state != "unknown" && s.host.find_role_pty(&t.id, "agent").is_ok();
+                let (state, activity, question, tabs, since) = match box_rows.get(&t.id).filter(|_| !open_here) {
                     Some(b) => (b.state.clone(), b.activity.clone(), b.question.clone(), b.tabs.clone(), b.since_ms.or(Some(entry.1))),
                     None => (state, activity, question, tabs, Some(entry.1)),
                 };

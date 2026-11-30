@@ -14,7 +14,7 @@ import { notify, onNotifyClick, pushPhones } from "@/lib/ipc";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { TerminalTab } from "@/lib/types";
 import { taskLabel } from "@/lib/taskLabel";
-import { shouldNotifyUnread, UNREAD_PHRASE, unreadPhrase } from "@/lib/attentionNotify";
+import { reachesPhones, shouldNotifyUnread, UNREAD_PHRASE, unreadPhrase } from "@/lib/attentionNotify";
 import { i18n } from "@/lib/i18n";
 import { isRunInFlight } from "@/lib/schedules/runner";
 
@@ -90,7 +90,7 @@ export function useAttentionNotifier() {
           if (desktopNotifications && !watching) {
             notify(title, body, { taskId, tabId: t.id }, { sound: t.unread!.reason === "done", attention }).catch(() => {});
           }
-          pushPhones(title, body, taskId, attention);
+          if (reachesPhones(t.unread)) pushPhones(title, body, taskId, attention);
         }
       }
     });

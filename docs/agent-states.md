@@ -175,6 +175,14 @@ The 5-minute grace (`DELEGATED_DETACHED_GRACE_MS`) times an agent that stopped
 with only a shell running. A working hook clears its stamp: it used to survive
 a resume, fire mid-turn, then fire again about a second after every tool call.
 
+### A guess never reaches a phone
+
+A done (or needs-you) that no agent reported, from a quiet screen, a ceiling or
+the detached grace, marks the row with `unread.guess` and is not pushed. The
+agent's own done for that turn still pushes, once, even though the row was
+already marked. A done seen on a server or another computer is not pushed
+either: its row does not say whether it was reported or guessed.
+
 ### Agent messages while delegated
 
 In the delegated and partially-done states the agent's own loop has

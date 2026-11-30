@@ -3921,8 +3921,17 @@ fn handle_stop(id: &str, host: &dyn CliHost, task: &str, project: Option<&str>) 
         Err(e) => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
     };
     let project_name = projects.iter().find(|p| p.id == t.project_id).map(|p| p.name.clone()).unwrap_or_else(|| t.project_id.clone());
+    // A server's agent is the server's to end: a desktop that has not opened
+    // the task holds no terminal for it, and answered "stopped" to nothing.
+    let mut on_server = 0;
+    if let Some(server) = projects.iter().find(|p| p.id == t.project_id).and_then(|p| p.server.as_deref()) {
+        match crate::server_projects::stop_task(server, &t.id) {
+            Ok(n) => on_server = n,
+            Err(e) => return Reply::err(id, ErrorCode::Internal, e),
+        }
+    }
     host.notify_detach(&t.id, "stopped");
-    let stopped = host.kill_task_ptys(&t.id);
+    let stopped = host.kill_task_ptys(&t.id).max(on_server);
     // Then the webview's own Stop (unmount, clear the tabs), so a task open
     // here does not sit on an exited banner and read as running. After the
     // kill, which counts what it stopped (the unmount kills PTYs too).
@@ -8577,6 +8586,19 @@ mod tests {
             let Some(ReplyData::Wait(w)) = reply.data else { panic!("expected wait, got {reply:?}") };
             assert_eq!(w.result.outcome, WaitOutcome::Done);
         });
+    }
+
+    /// A desktop that has not opened a server's task holds no terminal for it:
+    /// Stop goes to the server, and one out of reach is an error, not "stopped".
+    #[test]
+    fn stop_of_a_server_task_is_the_servers_and_fails_when_it_is_away() {
+        let mut host = StubHost::default();
+        for p in host.projects.iter_mut() {
+            p.server = Some("away".into());
+        }
+        let reply = handle(&req(Command::Stop { task: "solo".into(), project: None }, Some("tok")), &host);
+        assert_eq!(reply.error.expect("error").code, ErrorCode::Internal);
+        assert!(host.ops.lock().unwrap().is_empty(), "nothing was stopped here either");
     }
 
     #[test]

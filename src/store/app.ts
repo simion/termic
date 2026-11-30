@@ -488,7 +488,7 @@ export interface AppState {
    *  about this turn: the dot still updates, the OS banner does not. Only the
    *  caller knows where the turn began, so only the caller can set it. See
    *  `Tab.unread.repeat` and lib/attentionNotify.ts (GH #276). */
-  markAttention: (taskId: string, tabId: string, reason: "bell" | "idle" | "exit" | "done" | "attention", message?: string, repeat?: boolean) => void;
+  markAttention: (taskId: string, tabId: string, reason: "bell" | "idle" | "exit" | "done" | "attention", message?: string, repeat?: boolean, guess?: boolean) => void;
   clearAttention: (taskId: string, tabId: string) => void;
   /** A phone looked at the task (its chat or terminal): what its agents
    *  finished is read, as a desktop visit reads it, without moving this
@@ -3087,7 +3087,7 @@ export const useApp = create<AppState>((set, get) => ({
     return { tabs: { ...s.tabs, [taskId]: next } };
   }),
 
-  markAttention: (taskId, tabId, reason, message, repeat) => set(s => {
+  markAttention: (taskId, tabId, reason, message, repeat, guess) => set(s => {
     // Always mark — iTerm2 shows the bullet/bell even on the focused
     // tab so users have a clear "yes, this turn really finished"
     // confirmation. OS notification suppression for the focused
@@ -3105,6 +3105,7 @@ export const useApp = create<AppState>((set, get) => ({
             reason,
             ...(message ? { message } : null),
             ...(repeat ? { repeat: true } : null),
+            ...(guess ? { guess: true } : null),
           },
         } as Tab
       : t);

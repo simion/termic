@@ -321,7 +321,9 @@ function ring(alerts: RemoteAlert[]) {
       const title = `${a.machineName} · ${a.project} · ${a.taskName}`;
       const body = a.kind === "waiting" ? (a.question || i18n.t("remote:alert.waiting")) : i18n.t("remote:alert.done");
       if (desktopNotifications && !watching) notify(title, body, undefined, { sound: a.kind === "done", attention: a.kind === "waiting" }).catch(() => {});
-      pushPhones(title, body, null, a.kind === "waiting");
+      // Not a done: a row carries no word on whether its machine was told or
+      // guessed, and a guess never reaches a phone.
+      if (a.kind === "waiting") pushPhones(title, body, null, true);
     }
   });
 }
