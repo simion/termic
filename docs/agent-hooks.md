@@ -811,6 +811,21 @@ live: a hook reported `133;C` then `133;D` 1ms apart, the title re-armed
 one-done-per-submit token the first had spent. The tab claimed to be working
 for 44 seconds with the agent idle at its prompt.
 
+**Except when it outlasts a hook done** (`lib/titleRevive.ts`). claude runs its
+Stop hooks together, so when another one blocks the stop (`/goal` is one) ours
+has already said done, and nothing says working again until the next
+`PreToolUse`. Measured with a goal and no tools: 66 seconds idle while it wrote
+four essays. A title that spins for 3s after a hook done, with no idle title
+between, puts the tab back to working; an idle title then ends only a turn the
+title opened.
+
+**pi's and omp's working IS the answer** (#477). Their extensions hold the
+heartbeat while a prompt is open, so a working report after a needs-you clears
+the bell outright (`workingClearsBell`, lib/agents.ts). The other agents need
+the prompt gone from the screen too, and one with no prompt pattern keeps its
+bell until a key or a done. A pi extension may ask in a window of its own, so
+no key ever reaches the terminal: that bell stayed on for the whole turn.
+
 **A hook done outranks that token.** The token stops one turn NOTIFYING twice
 (a settle, a late OSC 9); it was never meant to stop a turn ENDING. Safe by
 measurement: claude fires `Stop` several times per turn and the script drops

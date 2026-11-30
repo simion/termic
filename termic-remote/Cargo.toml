@@ -11,6 +11,8 @@ workspace = "../src-tauri"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ring = "0.17"
+# The stream's handshake and transport (noise.rs): the Noise protocol.
+snow = "0.10"
 base64 = "0.22"
 # Replays a PTY ring into a screen (screen.rs): a pure-Rust VT emulator.
 vt100 = "0.15"

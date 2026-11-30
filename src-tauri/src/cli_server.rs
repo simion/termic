@@ -901,6 +901,10 @@ pub(crate) fn dispatch_authenticated(
                 Err(e) => Reply::err(&req.id, ErrorCode::Internal, e),
             }
         }
+        Command::PeerConnect { target, off } => match crate::remote_client::connect_verb(target.as_deref(), *off) {
+            Ok(d) => Reply::ok(&req.id, ReplyData::Machines(d)),
+            Err(e) => Reply::err(&req.id, ErrorCode::NotFound, e),
+        },
         Command::PeerList | Command::PeerPair { .. } | Command::PeerUnpair { .. } | Command::PeerRename { .. } => {
             match host.peers() {
                 Some(node) => crate::peers::handle_verb(&node, req, sink),
@@ -1006,6 +1010,9 @@ pub(crate) fn dispatch_authenticated(
             value.as_deref(),
             cwd.as_deref(),
         ),
+        Command::Notify { message, asked, task, project, cwd } => {
+            handle_notify(&req.id, host, message.as_deref(), *asked, task.as_deref(), project.as_deref(), cwd.as_deref())
+        }
         Command::Mark { task, project, tab, state, cwd } => handle_mark(
             &req.id,
             host,
@@ -3641,6 +3648,91 @@ fn handle_tab_rename(
 
 /// `mark` (GH #473): put a tab's sidebar status by hand. The webview owns
 /// the badges, so this only resolves the tab and hands it over.
+/// How much a task may notify: at least this far apart, and this many an hour.
+const NOTIFY_GAP: Duration = Duration::from_secs(10);
+const NOTIFY_PER_HOUR: usize = 20;
+const NOTIFY_MAX_CHARS: usize = 500;
+
+/// Why `task` may not notify now, or None (and it is counted).
+fn notify_limit(sent: &mut std::collections::VecDeque<Instant>, now: Instant) -> Option<String> {
+    while sent.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(3600)) {
+        sent.pop_front();
+    }
+    if sent.back().is_some_and(|t| now.duration_since(*t) < NOTIFY_GAP) {
+        return Some(format!("this task notified the user less than {} seconds ago; put it all in one message", NOTIFY_GAP.as_secs()));
+    }
+    if sent.len() >= NOTIFY_PER_HOUR {
+        return Some(format!("this task has notified the user {NOTIFY_PER_HOUR} times in the last hour; write the rest to a scratchpad"));
+    }
+    sent.push_back(now);
+    None
+}
+
+/// The one sentence an agent reads about what the user already hears.
+fn notify_note(needs: i32, done: i32) -> String {
+    let when = |s: i32| match s {
+        s if s < 0 => "never".to_string(),
+        0 => "at once".to_string(),
+        s => format!("once this computer has gone {s}s unused"),
+    };
+    format!(
+        "Termic already tells the user by itself: phones hear that an agent needs them (a question, a permission) {}, and that a turn ended {}. Do not notify for those.",
+        when(needs), when(done)
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_notify(id: &str, host: &dyn CliHost, message: Option<&str>, asked: bool, task: Option<&str>, project: Option<&str>, cwd: Option<&str>) -> Reply {
+    static SENT: std::sync::LazyLock<Mutex<HashMap<String, std::collections::VecDeque<Instant>>>> = std::sync::LazyLock::new(Default::default);
+    // One line of plain text: it is drawn by the OS, on a lock screen.
+    let text = message.map(|m| m.split(|c: char| c.is_control()).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" "));
+    if let Some(t) = &text {
+        if t.is_empty() {
+            return Reply::err(id, ErrorCode::BadRequest, "the message is empty");
+        }
+        if t.chars().count() > NOTIFY_MAX_CHARS {
+            return Reply::err(id, ErrorCode::BadRequest, &format!("the message is over {NOTIFY_MAX_CHARS} characters; say it shorter, and put the rest in a scratchpad"));
+        }
+    }
+    let (projects, tasks) = host.projects_tasks();
+    let t = match resolve_task_arg(&projects, &tasks, task, project, cwd) {
+        Ok(t) => Some(t.clone()),
+        // Named and not found is a mistake; not named is a caller outside any task.
+        Err(e) if task.is_some() => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
+        Err(_) => None,
+    };
+    let task_id = t.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+    if text.is_some() {
+        if let Some(why) = notify_limit(SENT.lock().unwrap().entry(task_id.clone()).or_default(), Instant::now()) {
+            return Reply::err(id, ErrorCode::BadRequest, &why);
+        }
+    }
+    let v = match host.rpc("notify_user", serde_json::json!({ "taskId": t.as_ref().map(|t| &t.id), "message": text }), OPEN_TIMEOUT) {
+        Ok(v) => v,
+        Err(e) => return Reply::err(id, ErrorCode::Internal, &e),
+    };
+    let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let idle = crate::push::idle_ms(v.get("appIdleMs").and_then(|x| x.as_u64()));
+    let title = get("title");
+    let node = crate::peers::node();
+    let (needs, done) = node.as_ref().map(|n| n.notify_prefs()).unwrap_or(crate::peers::NOTIFY_DEFAULTS);
+    let phones = node
+        .map(|n| crate::push::agent_notify(&n, text.as_deref().map(|b| (title.as_str(), b)), &task_id, asked, idle))
+        .unwrap_or_default();
+    Reply::ok(
+        id,
+        ReplyData::Notify(proto::NotifyData {
+            notified: text.is_some(),
+            desktop: get("desktop"),
+            phones,
+            idle_s: idle.map(|ms| ms / 1000),
+            needs_you_after_s: needs,
+            done_after_s: done,
+            note: notify_note(needs, done),
+        }),
+    )
+}
+
 fn handle_mark(
     id: &str,
     host: &dyn CliHost,
@@ -10274,6 +10366,69 @@ mod tests {
         let e = handle(&move_req("w3", None, Some("top")), &host).error.unwrap();
         assert_eq!(e.code, ErrorCode::BadRequest);
         assert_eq!(e.message, "this task is in a group and moves among its members");
+    }
+
+    // ── notify ──────────────────────────────────────────────────────
+
+    fn notify_req(message: Option<&str>, task: Option<&str>) -> Request {
+        req(Command::Notify { message: message.map(String::from), asked: false, task: task.map(String::from), project: None, cwd: None }, Some("tok"))
+    }
+
+    fn notify_host(desktop: &str) -> StubHost {
+        let host = StubHost::default();
+        host.script_rpc("notify_user", Ok(serde_json::json!({ "title": "web · w3", "desktop": desktop, "appIdleMs": 5000 })));
+        host
+    }
+
+    #[test]
+    fn notify_shows_one_clean_line_and_says_what_the_user_already_hears() {
+        let host = notify_host("shown");
+        let r = handle(&notify_req(Some(" the build\n is\u{1b}]0;x\u{7} green "), Some("w3")), &host);
+        assert!(r.ok, "{:?}", r.error);
+        let p = rpc_params(&host, "notify_user");
+        assert_eq!(p["taskId"], "w3");
+        assert_eq!(p["message"], "the build is ]0;x green", "no control bytes, one line");
+        let Some(ReplyData::Notify(d)) = r.data else { panic!() };
+        assert!(d.notified && d.desktop == "shown");
+        assert!(d.note.contains("already tells the user"), "{}", d.note);
+    }
+
+    #[test]
+    fn notify_without_a_message_only_reports() {
+        let host = notify_host("on");
+        let r = handle(&notify_req(None, None), &host);
+        let Some(ReplyData::Notify(d)) = r.data else { panic!() };
+        assert!(!d.notified && d.phones.iter().all(|p| p.result.is_none()));
+        assert!(rpc_params(&host, "notify_user")["message"].is_null());
+    }
+
+    #[test]
+    fn notify_refuses_an_empty_or_long_message_and_an_unknown_task() {
+        for m in ["", " \n ", &"x".repeat(NOTIFY_MAX_CHARS + 1)] {
+            let e = handle(&notify_req(Some(m), Some("w3")), &notify_host("shown")).error.unwrap();
+            assert_eq!(e.code, ErrorCode::BadRequest);
+        }
+        assert!(!handle(&notify_req(Some("hi"), Some("nope")), &notify_host("shown")).ok);
+    }
+
+    #[test]
+    fn a_task_cannot_spam_the_user() {
+        let mut sent = std::collections::VecDeque::new();
+        let t = Instant::now();
+        assert!(notify_limit(&mut sent, t).is_none());
+        assert!(notify_limit(&mut sent, t + Duration::from_secs(3)).unwrap().contains("one message"));
+        for i in 1..NOTIFY_PER_HOUR {
+            assert!(notify_limit(&mut sent, t + Duration::from_secs(11 * i as u64)).is_none(), "{i}");
+        }
+        assert!(notify_limit(&mut sent, t + Duration::from_secs(600)).unwrap().contains("last hour"));
+        assert!(notify_limit(&mut sent, t + Duration::from_secs(4200)).is_none(), "an hour on");
+    }
+
+    #[test]
+    fn the_note_words_every_delay() {
+        assert!(notify_note(30, -1).contains("30s unused"));
+        assert!(notify_note(30, -1).contains("ended never"));
+        assert!(notify_note(0, 120).contains("at once"));
     }
 
     // ── mark (GH #473) ───────────────────────────────────────────────

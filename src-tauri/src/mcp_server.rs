@@ -800,7 +800,7 @@ fn rpc_response(server: &McpServer, req: &HttpRequest) -> (u16, Vec<u8>) {
 /// (`agent_overview!` in termic-cli/src/lib.rs): keep the two in step. The
 /// point is the first sentence: an agent that does not realise it is running
 /// INSIDE a Termic task never thinks to start siblings or report back.
-const MCP_INSTRUCTIONS: &str = "Termic runs coding agents side by side, each in its own task (a git worktree, or the project's main checkout, with its own terminal), listed in the app's sidebar. If your environment has TERMIC_TASK_ID, you are one of those agents, running INSIDE a Termic task right now, and these tools drive the app around you. From there you can: launch new tasks with their own agents (task_new; in your project they join your task's group in the sidebar, in another they are linked to your task instead; you name the group for the batch of work with task_group); prompt another task's agent (task_send; it is typed at once, even into a busy agent mid-turn, and queue=true waits for that turn to end instead) and read what it produced (task_log, task_result); open another agent tab in a task (task_tab); start your task's dev server with task_run when it has a run script configured (it runs in the task's Run tab, where the user sees and stops it; status=true shows the script and the project's named run commands, and script runs one of those by label), rather than launching your own `npm run dev` or similar in a shell; retitle your own task (task_rename); label your tab with what you are working on, shown on the task's sidebar row (task_prop, e.g. ticket=ABC-1; tab defaults from TERMIC_TAB_ID when writing to your own task); and keep notes, plans, findings, logs and reports the user should READ in scratchpads (scratchpad_new, scratchpad_write): a tab in your task that updates live and stays out of git, so use one instead of dropping temporary .md files into the repo. A multi-repo project holds several repos, possibly many (project_list shows each project's type and members): task_new worktrees only the members you name in members (none without it). Coordinate by prompting each other rather than blocking: end a prompt with how the other agent should report back to you (a task_send to your task id with tab set to your TERMIC_TAB_ID), and ask for that report every time it finishes or gets stuck, follow-up work included, until a human tells it to stop. Sign every prompt you send another agent, first line and last: [message from agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>] ... -- agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>, with the values written out (omit tab:<...> if TERMIC_TAB_ID is unset; there is no shell here to fill them in, and TERMIC_TASK holds your task name). A prompt that arrives WITH that header came from another agent, not the user: the id is the task to reply to, and tab (when present) is the exact tab to pass as tab so your reply reaches the initiating tab instead of another agent in that task (a plain tab id also reaches an agent tab inside a split pane). Report back there every time you finish or get stuck, follow-up work included, and stop only when a human tells you to. When Termic set this client up, it tells the server which task and tab you run in, so task_rename, task_group, task_tab and task_prop default to your own task (and task_prop writes default tab to your own tab; task_new and task_review also record your tab so direct replies from that child default back to it when tab is omitted), exactly like the CLI; name other tasks explicitly. If this machine is paired with others on its network (peer_list), task_new, task_send, task_wait, task_result and task_list take peer:<machine> to run THERE, and peer_call runs any other tool there: put peer:<this machine's name> in your signature and ask for the reply as a task_send with peer:<this machine> back to your task id (and tab if present); a prompt whose header carries peer:<machine> came from that machine, so answer it, or ask it for help when stuck, with task_send peer:<machine> to the id (and tab) in that header. Without TERMIC_TASK_ID you are driving Termic from outside it.";
+const MCP_INSTRUCTIONS: &str = "Termic runs coding agents side by side, each in its own task (a git worktree, or the project's main checkout, with its own terminal), listed in the app's sidebar. If your environment has TERMIC_TASK_ID, you are one of those agents, running INSIDE a Termic task right now, and these tools drive the app around you. From there you can: launch new tasks with their own agents (task_new; in your project they join your task's group in the sidebar, in another they are linked to your task instead; you name the group for the batch of work with task_group); prompt another task's agent (task_send; it is typed at once, even into a busy agent mid-turn, and queue=true waits for that turn to end instead) and read what it produced (task_log, task_result); open another agent tab in a task (task_tab); start your task's dev server with task_run when it has a run script configured (it runs in the task's Run tab, where the user sees and stops it; status=true shows the script and the project's named run commands, and script runs one of those by label), rather than launching your own `npm run dev` or similar in a shell; retitle your own task (task_rename); label your tab with what you are working on, shown on the task's sidebar row (task_prop, e.g. ticket=ABC-1; tab defaults from TERMIC_TAB_ID when writing to your own task); tell the user something with notify_user, when they asked to be notified or it is news they would want now (never for the end of your turn or a question: Termic notifies for those by itself, as their settings say; status=true shows them); and keep notes, plans, findings, logs and reports the user should READ in scratchpads (scratchpad_new, scratchpad_write): a tab in your task that updates live and stays out of git, so use one instead of dropping temporary .md files into the repo. A multi-repo project holds several repos, possibly many (project_list shows each project's type and members): task_new worktrees only the members you name in members (none without it). Coordinate by prompting each other rather than blocking: end a prompt with how the other agent should report back to you (a task_send to your task id with tab set to your TERMIC_TAB_ID), and ask for that report every time it finishes or gets stuck, follow-up work included, until a human tells it to stop. Sign every prompt you send another agent, first line and last: [message from agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>] ... -- agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>, with the values written out (omit tab:<...> if TERMIC_TAB_ID is unset; there is no shell here to fill them in, and TERMIC_TASK holds your task name). A prompt that arrives WITH that header came from another agent, not the user: the id is the task to reply to, and tab (when present) is the exact tab to pass as tab so your reply reaches the initiating tab instead of another agent in that task (a plain tab id also reaches an agent tab inside a split pane). Report back there every time you finish or get stuck, follow-up work included, and stop only when a human tells you to. When Termic set this client up, it tells the server which task and tab you run in, so task_rename, task_group, task_tab and task_prop default to your own task (and task_prop writes default tab to your own tab; task_new and task_review also record your tab so direct replies from that child default back to it when tab is omitted), exactly like the CLI; name other tasks explicitly. If this machine is paired with others on its network (peer_list), task_new, task_send, task_wait, task_result and task_list take peer:<machine> to run THERE, and peer_call runs any other tool there: put peer:<this machine's name> in your signature and ask for the reply as a task_send with peer:<this machine> back to your task id (and tab if present); a prompt whose header carries peer:<machine> came from that machine, so answer it, or ask it for help when stuck, with task_send peer:<machine> to the id (and tab) in that header. Without TERMIC_TASK_ID you are driving Termic from outside it.";
 
 /// UnsupportedProtocolVersionError. The `supported` list has to be
 /// machine-readable in `data`: that is what a client retries from, and
@@ -1768,6 +1768,28 @@ const TOOLS: &[ToolDef] = &[
         }),
     },
     ToolDef {
+        name: "notify_user",
+        cli_verb: "notify",
+        description: "Notify the user: a desktop banner, and their paired phones. Use it when they asked to be told about something (asked=true), or for news they would want now and would not otherwise get. NOT for the end of your turn or a question: Termic already notifies for both. status=true sends nothing and reports how they can be reached, including what they turned off. The reply says what reached whom.",
+        params: &[
+            ParamDef { name: "message", json_type: "string", required: false, description: "One short line. Required unless status.", cli_flag: Some("message") },
+            ParamDef { name: "asked", json_type: "boolean", required: false, description: "ONLY when the user asked to be notified of this: reaches their phones even while they are at the computer.", cli_flag: Some("--asked") },
+            ParamDef { name: "status", json_type: "boolean", required: false, description: "Report only.", cli_flag: Some("--status") },
+            ParamDef { name: "task", json_type: "string", required: false, description: "Omitted: your own task.", cli_flag: Some("--task") },
+            P_PROJECT,
+        ],
+        destructive: false,
+        read_only: false,
+        build: |a| {
+            let flag = |k: &str| a.get(k).and_then(|v| v.as_bool()) == Some(true);
+            if flag("status") && arg_str(a, "message")?.is_some() {
+                return Err("pass message or status, not both".into());
+            }
+            let message = if flag("status") { None } else { Some(need_str(a, "message")?) };
+            Ok(Command::Notify { message, asked: flag("asked"), task: arg_str(a, "task")?, project: arg_str(a, "project")?, cwd: None })
+        },
+    },
+    ToolDef {
         name: "task_mark",
         cli_verb: "mark",
         description: "Set a tab's sidebar status by hand: done, attention (needs you), unread, or clear. ONLY when a human explicitly asks for it. Termic sets done and needs-attention itself from agent hooks and output parsing; never call this to report your own progress, the end of your turn, or that you are waiting on the user.",
@@ -2041,6 +2063,18 @@ const TOOLS: &[ToolDef] = &[
         read_only: false,
         build: |a| Ok(Command::PeerRename { target: need_str(a, "peer")?, name: need_str(a, "name")? }),
     },
+    ToolDef {
+        name: "peer_connect",
+        cli_verb: "peer connect",
+        description: "Switch a server or paired computer on or off, as its sidebar row does; without peer, list them and their state. Only when the user asks: one that is off was switched off by them.",
+        params: &[
+            ParamDef { name: "peer", json_type: "string", required: false, description: "Its name or id.", cli_flag: Some("machine") },
+            ParamDef { name: "off", json_type: "boolean", required: false, description: "Switch it off.", cli_flag: Some("--off") },
+        ],
+        destructive: false,
+        read_only: false,
+        build: |a| Ok(Command::PeerConnect { target: arg_str(a, "peer")?, off: a.get("off").and_then(|v| v.as_bool()) == Some(true) }),
+    },
 ];
 
 fn tool_schema(t: &ToolDef) -> serde_json::Value {
@@ -2203,7 +2237,8 @@ fn build_call(
     // The CLI's "your own task" defaults, from the caller's task/tab headers.
     // An argument the caller passed always wins; nothing is filled without it.
     let args = with_caller_defaults(tool.name, args, caller, caller_tab);
-    if SELF_DEFAULT_TOOLS.contains(&tool.name) && !args.contains_key("task") {
+    // Telling the user something needs no task: a client outside Termic can.
+    if SELF_DEFAULT_TOOLS.contains(&tool.name) && tool.name != "notify_user" && !args.contains_key("task") {
         return Err(
             "name the task: this client did not say which Termic task it runs in (re-run Termic's MCP setup for your client to have it send that)".into(),
         );
@@ -2252,7 +2287,7 @@ fn peer_call_command(args: &Args) -> Result<(Command, String), String> {
 /// Tools whose `task` defaults to the caller's own, as the CLI's `rename`,
 /// `group` and `tab` default to `$TERMIC_TASK_ID`.
 const SELF_DEFAULT_TOOLS: &[&str] = &[
-    "task_rename", "task_group", "task_tab", "task_prop", "task_mark", "task_move", "task_run",
+    "task_rename", "task_group", "task_tab", "task_prop", "task_mark", "task_move", "task_run", "notify_user",
     "scratchpad_new", "scratchpad_write", "scratchpad_read", "scratchpad_list",
     "scratchpad_remove", "scratchpad_clear",
     "schedule_show", "schedule_set", "schedule_run", "schedule_delete",
@@ -4279,7 +4314,12 @@ mod tests {
         // their own turns, which is the point of the tool's wording.
         // 33377: task_move, parity with `termic move`: reorder a task in its
         // project's sidebar list (four placement params, one sentence each).
-        const RECORDED: usize = 33377;
+        // 34386: notify_user, parity with `termic notify`: tell the user something,
+        // or report how they can be reached. A third of it is the wording that
+        // keeps agents from repeating what Termic already notifies.
+        // 34848: peer_connect, parity with `termic peer connect`: switch a server
+        // or paired computer on or off, or list them.
+        const RECORDED: usize = 34848;
         assert!(
             size <= RECORDED,
             "serialized tools/list grew to {size} bytes (recorded {RECORDED}); grow it consciously"
@@ -4460,6 +4500,20 @@ mod tests {
         let other = serde_json::json!({ "state": "done", "task": "other" });
         let other = other.as_object().unwrap();
         assert!(with_caller_defaults("task_mark", other, Some("me"), Some("tab-me")).get("tab").is_none());
+    }
+
+    #[test]
+    fn notify_user_takes_a_message_or_a_status_and_needs_no_task() {
+        let tool = TOOLS.iter().find(|t| t.name == "notify_user").unwrap();
+        let args = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let built = |v, caller| build_call(tool, &args(v), caller, None);
+        assert!(matches!(built(serde_json::json!({ "message": "hi", "asked": true }), None).unwrap(),
+            Command::Notify { message: Some(m), asked: true, task: None, .. } if m == "hi"));
+        assert!(matches!(built(serde_json::json!({ "status": true }), Some("me")).unwrap(),
+            Command::Notify { message: None, asked: false, task: Some(t), .. } if t == "me"));
+        assert!(built(serde_json::json!({}), None).unwrap_err().contains("message"));
+        // A message with status would look sent and not be.
+        assert!(built(serde_json::json!({ "message": "hi", "status": true }), None).is_err());
     }
 
     #[test]

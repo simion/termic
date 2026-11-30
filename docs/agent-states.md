@@ -169,6 +169,12 @@ It used to clear on sight like the rest. A question you had glanced at and
 left read as a finished turn: off the bell, and under Settled on the board and
 in the sidebar's status section, while the agent sat waiting.
 
+### The detached-work grace stops when the agent works
+
+The 5-minute grace (`DELEGATED_DETACHED_GRACE_MS`) times an agent that stopped
+with only a shell running. A working hook clears its stamp: it used to survive
+a resume, fire mid-turn, then fire again about a second after every tool call.
+
 ### Agent messages while delegated
 
 In the delegated and partially-done states the agent's own loop has

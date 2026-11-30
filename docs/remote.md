@@ -51,7 +51,32 @@ One long-lived connection, client to host.
 - **Transport.** A WebSocket at `ws://<host>:<peer port>/termic-peer/v1/stream`
   (React Native speaks it natively), or length-prefixed frames over the
   stdio of `ssh -T <box> termic-server bridge`.
-- **Handshake** (WebSocket only; over ssh the channel is ssh's):
+- **Handshake: Noise** (WebSocket only; over ssh the channel is ssh's),
+  `Noise_NNpsk0_25519_ChaChaPoly_SHA256` by `snow` (`termic-remote/src/noise.rs`;
+  the phone's side is `termic-mobile/app/src/noise.ts`, checked against snow):
+
+  ```text
+  host   -> client  host salt (16 B, clear)
+  client -> host    'N' || client id (16 B) || [psk, e]   48 B
+  host   -> client  [e, ee]                               48 B
+  prologue          "termic-noise-v1|" host id "|" client id "|" host salt
+  psk               the pair key
+  frames            Noise transport messages: 1 flag byte (1 = last chunk) ||
+                    up to 65518 B of the message, Noise's own nonces
+  ```
+
+  Every connection mixes in an ephemeral exchange, so the pair key alone opens
+  no recording (forward secrecy). A wrong key, another host or a first message
+  from another connection is refused; a dropped, repeated, reordered or changed
+  frame ends the connection.
+- **Moving to it.** A host that speaks Noise says so in its welcome (`noise1`),
+  and in the pairing link (`n=1`). A client that learns it remembers it, starts
+  that connection over with Noise, and from then on accepts nothing less:
+  falling back when refused is what a downgrade attack would ask for. Pairing
+  again is what resets it, so a computer put back on a Termic without Noise
+  has to be updated or paired again. A host still answers clients without it.
+- **Before Noise** (a client or host that has none yet; `seal.rs`, to be
+  removed: docs/tech-debt.md 6):
 
   ```text
   host   -> client  host salt (16 B, clear)
@@ -719,6 +744,33 @@ Google carry ciphertext they cannot read.
     (only if it still holds that handle). Anything else is logged under
     `[push]` and never retried: the phone sees the change when it opens.
   - A phone without a valid `push` entitlement gets nothing.
+
+## Switching machines on and off
+
+`termic peer connect [machine] [--off]` / MCP `peer_connect`, and Settings >
+Machines in Termic Remote: the sidebar row's switch (`remote-off.json`),
+remembered. A phone may; a paired computer may not (`drive_denied`).
+
+## Agents notifying the user
+
+`termic notify "<message>"` / MCP `notify_user` (cli_server.rs `handle_notify`,
+push.rs `agent_notify`). For when the user asked to be told (`--asked`), or for
+news they would want now; never for a turn's end or a question, which Termic
+already notifies. The reply carries what reached whom, and one sentence saying
+what the automatic notifications will do (`--status` sends nothing and returns
+only that).
+
+- **Desktop:** the banner, if desktop notifications are on; a toast over a task
+  being looked at.
+- **Phones:** one with the app open that said so (`notice` in its hello) gets
+  `{"t":"notice","title","body","task"}`; the others a push. Not `asked` and the
+  user at the computer: held, by the "needs you" delay. That delay set to never,
+  or anything the phone turned off, is never overridden.
+- **What a phone allows** it says itself, in `push_reg` `state`: `on`, `off`
+  (the app's switch), `denied` (the phone's settings), `no_pro`, `unavailable`.
+  Kept per phone (`notify_state`). An older app sends none, and is judged
+  by whether it has a handle and Pro.
+- **Limits:** one line, 500 characters, 10 s apart, 20 an hour per task.
 
 ## Relay
 

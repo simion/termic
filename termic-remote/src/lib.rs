@@ -8,7 +8,10 @@
 //!   side ignores a message type or field it does not know, and the hello
 //!   carries a version and a capability list so an older peer is degraded,
 //!   never refused.
-//! - [`seal`]: the session crypto. Fresh keys per connection from the pair
+//! - [`noise`]: the session crypto, the Noise protocol: the pair key as the
+//!   pre-shared key, and an ephemeral exchange for forward secrecy.
+//! - [`seal`]: what came before it, still spoken with a side that has no
+//!   Noise yet. Fresh keys per connection from the pair
 //!   key and a salt from each side (so a recorded session can never be
 //!   replayed), one key per direction (so a frame can never be reflected),
 //!   bound to both ids, ChaCha20-Poly1305 with a counter nonce (so frames
@@ -24,6 +27,7 @@ pub mod compat;
 pub mod conn;
 pub mod pty;
 pub mod framed;
+pub mod noise;
 pub mod outbox;
 mod pb;
 pub mod screen;

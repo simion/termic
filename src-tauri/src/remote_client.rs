@@ -204,6 +204,42 @@ pub(crate) fn set_connected(id: &str, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Which machine `target` names: an exact id, else the one with that name.
+fn pick<'a>(list: &'a [MachineView], target: &str) -> Result<&'a MachineView, String> {
+    if let Some(m) = list.iter().find(|m| m.id == target) {
+        return Ok(m);
+    }
+    let named: Vec<_> = list.iter().filter(|m| m.name.eq_ignore_ascii_case(target.trim())).collect();
+    match named.as_slice() {
+        [m] => Ok(m),
+        [] => Err(format!("no server or paired computer is called {target:?}; see `termic peer connect`")),
+        _ => Err(format!("more than one machine is called {target:?}; use its id")),
+    }
+}
+
+/// `termic peer connect`: switch one on or off, then every machine's state.
+pub(crate) fn connect_verb(target: Option<&str>, off: bool) -> Result<termic_proto::MachinesData, String> {
+    if let Some(t) = target {
+        let list = machines();
+        // Only a machine there is: an unknown id would be remembered for good.
+        set_connected(&pick(&list, t)?.id, !off)?;
+    } else if off {
+        return Err("name the machine to switch off".into());
+    }
+    Ok(termic_proto::MachinesData {
+        machines: machines()
+            .into_iter()
+            .map(|m| termic_proto::MachineInfo {
+                kind: match m.kind { MachineKind::Server => "server", _ => "computer" }.into(),
+                id: m.id,
+                name: m.name,
+                state: m.state,
+                error: m.error,
+            })
+            .collect(),
+    })
+}
+
 /// A server's name for display, by its id (the id itself if unknown).
 pub(crate) fn server_name(id: &str) -> String {
     load_servers().into_iter().find(|r| r.id == id).map(|r| r.name).unwrap_or_else(|| id.to_string())
@@ -642,7 +678,7 @@ pub(crate) fn connect_peer(node: &crate::peers::Node, peer_id: &str, wants_tasks
         order.insert(0, first);
     }
     for addr in order.iter() {
-        match connect_addr(*addr, &ep, wants_tasks) {
+        match connect_addr(node, *addr, &ep, wants_tasks) {
             Ok(c) => return Ok(c),
             Err(e) => last = e,
         }
@@ -650,7 +686,7 @@ pub(crate) fn connect_peer(node: &crate::peers::Node, peer_id: &str, wants_tasks
     // A machine that moved (a new DHCP lease) is not gone: ask the network.
     if let Some(addr) = node.rediscover_addr(peer_id) {
         if !ep.addrs.contains(&addr) {
-            return connect_addr(addr, &ep, wants_tasks);
+            return connect_addr(node, addr, &ep, wants_tasks);
         }
     }
     Err(last)
@@ -674,7 +710,20 @@ fn first_reachable(addrs: &[SocketAddr]) -> Option<SocketAddr> {
     rx.recv_timeout(CONNECT_TIMEOUT + Duration::from_millis(500)).ok()
 }
 
-fn connect_addr(addr: SocketAddr, ep: &crate::peers::PeerEndpoint, wants_tasks: bool) -> Result<(Connection, TcpStream), String> {
+/// The stream to `addr`. One that answers (sealed, so proven) that it speaks
+/// Noise is remembered as such and dialled again with it: from then on this
+/// machine accepts nothing less from it. REMOVE WITH seal (docs/tech-debt.md 6).
+fn connect_addr(node: &crate::peers::Node, addr: SocketAddr, ep: &crate::peers::PeerEndpoint, wants_tasks: bool) -> Result<(Connection, TcpStream), String> {
+    let c = connect_addr_with(addr, ep, wants_tasks, ep.noise)?;
+    if !ep.noise && matches!(&c.0 .0, ServerMsg::Welcome { caps, .. } if caps.iter().any(|x| x == wire::caps::NOISE)) {
+        let _ = c.1.shutdown(std::net::Shutdown::Both);
+        node.note_noise(&ep.peer_id);
+        return connect_addr_with(addr, ep, wants_tasks, true);
+    }
+    Ok(c)
+}
+
+fn connect_addr_with(addr: SocketAddr, ep: &crate::peers::PeerEndpoint, wants_tasks: bool, noise: bool) -> Result<(Connection, TcpStream), String> {
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| format!("Could not reach {} ({e}). Check that it is awake and has sharing on.", ep.name))?;
     let _ = s.set_nodelay(true);
     let _ = s.set_read_timeout(Some(Duration::from_secs(90)));
@@ -698,9 +747,9 @@ fn connect_addr(addr: SocketAddr, ep: &crate::peers::PeerEndpoint, wants_tasks: 
         grant: Some(ep.grant.clone()),
         port: ep.port,
     };
-    let c = conn::client_handshake(Box::new(r), Box::new(w), &ep.peer_id, &ep.self_id, &ep.key, &hello).map_err(|e| {
+    let c = conn::client_handshake(Box::new(r), Box::new(w), &ep.peer_id, &ep.self_id, &ep.key, &hello, noise).map_err(|e| {
         if e.kind() == io::ErrorKind::PermissionDenied {
-            format!("{} no longer accepts this computer. It may have unpaired it: unpair here and pair again.", ep.name)
+            format!("{} no longer accepts this computer. It may have unpaired it, or gone back to an older Termic: update it, or unpair here and pair again.", ep.name)
         } else {
             format!("Could not reach {} ({e}).", ep.name)
         }
@@ -1813,6 +1862,22 @@ mod tests {
         assert_eq!(String::from_utf8(out.stdout).unwrap(), script);
     }
     use super::*;
+
+    #[test]
+    fn a_machine_is_named_by_id_or_by_a_name_only_it_has() {
+        let m = |id: &str, name: &str| MachineView {
+            id: id.into(), kind: MachineKind::Server, name: name.into(), state: "disconnected".into(), error: None, version: None, grant: None,
+            caps: vec![], tasks: vec![], ssh: None, profile: "main".into(), update: None, update_required: false,
+        };
+        let list = [m("1a", "box"), m("2b", "Laptop"), m("3c", "box")];
+        assert_eq!(pick(&list, "2b").unwrap().id, "2b");
+        assert_eq!(pick(&list, " laptop ").unwrap().id, "2b");
+        assert_eq!(pick(&list, "3c").unwrap().id, "3c");
+        assert!(pick(&list, "box").unwrap_err().contains("more than one"));
+        assert!(pick(&list, "nope").unwrap_err().contains("no server"));
+        assert!(connect_verb(None, true).is_err(), "off needs a machine");
+        assert!(connect_verb(Some("no-such-machine"), false).is_err(), "never remembered");
+    }
 
     #[test]
     fn a_server_is_upgraded_only_when_older_and_restarted_only_when_needed() {

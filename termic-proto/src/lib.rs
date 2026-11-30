@@ -149,7 +149,10 @@ use std::io::{self, BufRead, Read, Write};
 /// v30: the `move` verb reorders a task in its project's sidebar list:
 /// before or after another task, or to the top or bottom (of its group,
 /// when it is in one). A v29 server does not know it.
-pub const PROTOCOL_VERSION: u32 = 30;
+///
+/// v31: the `notify` verb tells the user something (a desktop banner, paired
+/// phones), or reports how they would be reached. A v30 server does not know it.
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -725,6 +728,23 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
     },
+    /// v31: notify the user. Without `message`, only report how they would be
+    /// reached. Replies `ReplyData::Notify`.
+    Notify {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+        /// The user asked to be told about this: it reaches their phones even
+        /// while they are at the computer. Never past a "never" of theirs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        asked: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// The CLI's working directory, for worktree-first resolution.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
     /// v29 (GH #473): put a tab's sidebar status by hand. Only for when a
     /// human asks: Termic sets done and attention itself. Replies
     /// `ReplyData::Tab`.
@@ -1067,6 +1087,15 @@ pub enum Command {
     /// Set the local name of a paired machine (empty: back to the name it
     /// gives itself). Local only: the other machine is not told.
     PeerRename { target: String, name: String },
+    /// v31: switch a machine of this computer's (a server, a paired computer)
+    /// on or off, as its sidebar row does; remembered. Without `target`, list
+    /// them. Replies `ReplyData::Machines`.
+    PeerConnect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        off: bool,
+    },
     /// Put an image (base64 PNG) on this computer's clipboard. A paired
     /// computer sends it before forwarding a Ctrl+V to an agent here, which
     /// then reads the image from the clipboard natively, as a local paste.
@@ -1346,6 +1375,8 @@ pub enum ReplyData {
     Agents(AgentsData),
     Prompts(PromptsData),
     Tab(TabData),
+    Notify(NotifyData),
+    Machines(MachinesData),
     TabClose(TabCloseData),
     Prop(PropData),
     Quit(QuitData),
@@ -1387,6 +1418,59 @@ pub struct PropEntry {
 /// One key of a task's collected view: the distinct values its tabs hold,
 /// in tab strip order. Keys come in the order each was first set anywhere
 /// in the task.
+/// The machines this computer drives.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct MachinesData {
+    pub machines: Vec<MachineInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct MachineInfo {
+    pub id: String,
+    pub name: String,
+    /// `server` or `computer`.
+    pub kind: String,
+    /// `online`, `connecting`, `offline`, or `disconnected` (switched off).
+    pub state: String,
+    /// Why it is offline, in one sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What `notify` did, and how the user can be reached.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct NotifyData {
+    /// A message was given (false: this only reports).
+    pub notified: bool,
+    /// The desktop banner: `shown`, `watching` (they are looking at the task),
+    /// or `off` (turned off in Settings). Reporting only: `on` or `off`.
+    pub desktop: String,
+    pub phones: Vec<NotifyPhone>,
+    /// Seconds since anyone used this computer, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_s: Option<u64>,
+    /// Phones are told by Termic itself once the computer has gone this long
+    /// unused: when an agent needs the user (a question, a permission), and
+    /// when a turn ends. 0 at once, -1 never.
+    pub needs_you_after_s: i32,
+    pub done_after_s: i32,
+    /// One sentence saying the above.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct NotifyPhone {
+    pub name: String,
+    /// How it can be reached: `open` (Termic is open on it), `push`, or why
+    /// not: `off` (notifications off in the app), `denied` (off in the phone's
+    /// own settings), `no_pro`, `unavailable`, `never` (Settings here).
+    pub reach: String,
+    /// `sent`, `held` (they are at the computer), or `skipped` (see `reach`).
+    /// Absent when nothing was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CollectedProp {
     pub key: String,
@@ -2909,6 +2993,8 @@ mod tests {
             Command::Prop { task: None, project: None, tab: None, key: None, value: None, cwd: Some("/t".into()) },
             // v29 (GH #473): every state, with and without a tab.
             Command::Mark { task: Some("fix-auth".into()), project: Some("web".into()), tab: Some("2".into()), state: MarkState::Done, cwd: None },
+            Command::Notify { message: Some("the build is green".into()), asked: true, task: Some("fix-auth".into()), project: None, cwd: None },
+            Command::Notify { message: None, asked: false, task: None, project: None, cwd: Some("/t".into()) },
             Command::Mark { task: None, project: None, tab: None, state: MarkState::Attention, cwd: Some("/t".into()) },
             Command::Mark { task: None, project: None, tab: Some("tab-1".into()), state: MarkState::Unread, cwd: None },
             Command::Mark { task: None, project: None, tab: None, state: MarkState::Clear, cwd: None },
@@ -2967,6 +3053,8 @@ mod tests {
             Command::PeerPair { target: "laptop".into(), code: None },
             Command::PeerUnpair { target: "laptop".into() },
             Command::PeerRename { target: "laptop".into(), name: "".into() },
+            Command::PeerConnect { target: Some("box".into()), off: true },
+            Command::PeerConnect { target: None, off: false },
             Command::Send {
                 task: Some("fix-auth".into()),
                 project: Some("web".into()),

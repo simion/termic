@@ -746,6 +746,49 @@ pub fn tab_rename_text(t: &TabData, reset: bool) -> String {
     }
 }
 
+pub fn machines_text(d: &termic_proto::MachinesData) -> String {
+    if d.machines.is_empty() {
+        return "No servers or paired computers.".into();
+    }
+    let line = |m: &termic_proto::MachineInfo| {
+        let state = if m.state == "disconnected" { "off" } else { &m.state };
+        let why = m.error.as_deref().filter(|_| m.state == "offline").map(|e| format!(" ({e})")).unwrap_or_default();
+        format!("{}  {}  {state}{why}", m.name, m.kind)
+    };
+    d.machines.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+pub fn notify_text(n: &termic_proto::NotifyData) -> String {
+    let why = |r: &str| match r {
+        "open" => "Termic is open on it".to_string(),
+        "push" => "can be pushed to".to_string(),
+        "off" => "notifications are off in the app".to_string(),
+        "denied" => "notifications are off in the phone's settings".to_string(),
+        "no_pro" => "no Termic Pro, so no push".to_string(),
+        "never" => "set to never in Settings".to_string(),
+        _ => "cannot be reached now".to_string(),
+    };
+    let mut out = vec![match n.desktop.as_str() {
+        "shown" => "Desktop: shown.".to_string(),
+        "watching" => "Desktop: the user is looking at this task.".to_string(),
+        "on" => "Desktop: notifications on.".to_string(),
+        _ => "Desktop: notifications are off.".to_string(),
+    }];
+    for p in &n.phones {
+        out.push(match p.result.as_deref() {
+            Some("sent") => format!("{}: sent.", p.name),
+            Some("held") => format!("{}: not sent, the user is at this computer.", p.name),
+            Some(_) => format!("{}: not sent ({}).", p.name, why(&p.reach)),
+            None => format!("{}: {}.", p.name, why(&p.reach)),
+        });
+    }
+    if n.phones.is_empty() {
+        out.push("No paired phones.".into());
+    }
+    out.push(n.note.clone());
+    out.join("\n")
+}
+
 pub fn mark_text(t: &TabData, state: &str) -> String {
     let label = if t.title.is_empty() { t.cli.clone() } else { t.title.clone() };
     if state == "clear" {

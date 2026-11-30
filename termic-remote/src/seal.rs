@@ -1,4 +1,5 @@
-//! Session crypto for the stream.
+//! Session crypto for the stream, before Noise (noise.rs).
+//! REMOVE WITH seal: docs/tech-debt.md 6.
 //!
 //! The pair key never encrypts anything itself. Each connection derives two
 //! fresh keys from it:

@@ -18,6 +18,7 @@ layer above Project shipped as [docs/profiles.md](profiles.md).
 | 3 | `LEGACY_IDS` (pre-registry language ids) | v0.28.x | a few minor releases | active |
 | 4 | `atlasPageVersionGuard` (GH #314) | v1.6.x | `@xterm/addon-webgl` 0.20.0 stable | active |
 | 5 | `migrate_task_roles_seeded` (role seeding) | v1.22.x | a few minor releases | active |
+| 6 | The stream's crypto before Noise (`seal.rs`, #478) | v2.5.x | no phone or computer without Noise left | active |
 
 ---
 
@@ -279,3 +280,36 @@ build with it once. A few minor releases after it ships.
       `Settings` literal. `#[serde(default)]` lets an old file with the field
       still load.
 - [ ] Its row in the table above.
+
+---
+
+## 6. The stream's crypto before Noise (#478)
+
+The stream speaks Noise (`termic-remote/src/noise.rs`). A phone or a paired
+computer from before it still connects with the crypto it has (`seal.rs`:
+HKDF from the pair key and two salts, no forward secrecy), and an older
+computer is still reached with it, once, to learn that it has no Noise.
+
+**Why it is safe to keep running.** A side that has seen the other speak Noise
+never goes back, so the old crypto is only ever used with one that has nothing
+else. It is authenticated like before.
+
+**Safe to remove when** both store versions of Termic Remote and every paired
+computer have Noise: raise `REQUIRES_DESKTOP` (compat.rs) to the first release
+with it, and let one phone release go by. Phones too old then fail to connect,
+so this wants a notice in the release before.
+
+### Purge checklist (each is marked `REMOVE WITH seal` in the code)
+
+- [ ] `termic-remote/src/seal.rs`, except `random_bytes`, `SALT_LEN` and
+      `KEY_LEN`, which Noise uses: move those.
+- [ ] `conn.rs`: `Open::Seal`, `Seal::Seal`, the second half of both
+      handshakes, `with_noise`, `Accepted.noise` and their tests.
+- [ ] `remote_client.rs` `connect_addr` (its retry), `PeerRecord.noise`,
+      `Node::note_noise`, and the `, Noise` in the connect log line.
+- [ ] `caps::NOISE` in the welcome and `n=1` in the pairing link may stay one
+      release longer: a newer phone still reads them.
+- [ ] Phone: `Session` and the old half of `Handshake` in `wire.ts`,
+      `Computer.noise`, `onNoise`, `Look.noise`, `NOISE_CAP`.
+- [ ] "Before Noise" in `docs/remote.md`, and this row.
+- [ ] The demo host (demo.termic.dev) must speak Noise first.

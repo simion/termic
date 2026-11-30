@@ -90,16 +90,24 @@ pub(crate) fn phones_push(title: String, body: String, task: Option<String>, att
     if targets.is_empty() {
         return;
     }
+    if deliver(&node, &targets, &title, &body, &task.unwrap_or_default(), attention) == 0 {
+        crate::dlog(&format!("[push] {} away phone(s), none with push", targets.len()));
+    }
+}
+
+/// Seal and send to `targets`; how many had what a push needs. Sent in the
+/// background, nothing retried.
+fn deliver(node: &std::sync::Arc<crate::peers::Node>, targets: &[(String, PushReg)], title: &str, body: &str, task: &str, attention: bool) -> usize {
     let computer = node.self_id();
-    let task = task.unwrap_or_default();
-    let reqs: Vec<(String, String, String)> = requests(&targets, &computer, &title, &body, &task, attention)
+    let reqs: Vec<(String, String, String)> = requests(targets, &computer, title, body, task, attention)
         .into_iter()
         .filter_map(|(id, handle, b)| Some((id.to_string(), handle.to_string(), serde_json::to_string(&b).ok()?)))
         .collect();
-    if reqs.is_empty() {
-        crate::dlog(&format!("[push] {} away phone(s), none with push", targets.len()));
-        return;
+    let n = reqs.len();
+    if n == 0 {
+        return 0;
     }
+    let node = node.clone();
     tauri::async_runtime::spawn(async move {
         let client = reqwest::Client::new();
         for (phone, handle, json) in reqs {
@@ -114,6 +122,53 @@ pub(crate) fn phones_push(title: String, body: String, task: Option<String>, att
             }
         }
     });
+    n
+}
+
+/// What an agent's `notify` does with one phone. `asked`: the user wanted
+/// this, so being at the computer does not hold it. A reason not to reach the
+/// phone (`never` included) is never overridden.
+fn verdict(reach: &str, asked: bool, after_s: i32, idle_ms: u64) -> &'static str {
+    match reach {
+        "open" | "push" if asked || due(after_s, idle_ms) => "sent",
+        "open" | "push" => "held",
+        _ => "skipped",
+    }
+}
+
+/// Milliseconds this computer has gone unused.
+pub(crate) fn idle_ms(app_idle_ms: Option<u64>) -> Option<u64> {
+    system_idle_ms().or(app_idle_ms)
+}
+
+/// `termic notify`'s phones: what reached each, or (no `message`) what would.
+pub(crate) fn agent_notify(node: &std::sync::Arc<crate::peers::Node>, message: Option<(&str, &str)>, task: &str, asked: bool, idle: Option<u64>) -> Vec<termic_proto::NotifyPhone> {
+    let after = node.notify_prefs().0;
+    node.notify_phones()
+        .into_iter()
+        .map(|p| {
+            let mut reach = p.reach;
+            let result = message.map(|(title, body)| {
+                let v = verdict(&reach, asked, after, idle.unwrap_or(u64::MAX));
+                if v != "sent" {
+                    return v;
+                }
+                let push = || p.reg.clone().is_some_and(|r| deliver(node, &[(p.id.clone(), r)], title, body, task, true) > 0);
+                let notice = termic_remote::wire::ServerMsg::Notice { title: title.into(), body: body.into(), task: (!task.is_empty()).then(|| task.into()) };
+                // Open a moment ago and gone now: the push still gets there.
+                if reach == "open" && node.send_notice(&p.id, &notice) {
+                    return "sent";
+                }
+                if push() {
+                    reach = "push".into();
+                    return "sent";
+                }
+                reach = "unavailable".into();
+                "skipped"
+            });
+            termic_proto::NotifyPhone { name: p.name, reach, result: result.map(String::from) }
+        })
+        .collect()
 }
 
 /// Whether phones are told now: the delay for this kind against how long
@@ -177,6 +232,18 @@ mod tests {
         let mut buf = sealed.to_vec();
         let plain = k.open_in_place(Nonce::try_assume_unique_for_key(nonce).unwrap(), Aad::empty(), &mut buf).unwrap();
         serde_json::from_slice(plain).unwrap()
+    }
+
+    #[test]
+    fn an_agents_message_waits_for_you_to_leave_unless_you_asked_for_it() {
+        assert_eq!(verdict("push", false, 30, 5_000), "held", "at the computer");
+        assert_eq!(verdict("push", false, 30, 31_000), "sent", "away");
+        assert_eq!(verdict("push", true, 30, 5_000), "sent", "asked");
+        assert_eq!(verdict("open", true, 30, 0), "sent");
+        // Nothing overrides the user's own settings.
+        for reach in ["never", "off", "denied", "no_pro", "unavailable"] {
+            assert_eq!(verdict(reach, true, 30, u64::MAX), "skipped", "{reach}");
+        }
     }
 
     #[test]

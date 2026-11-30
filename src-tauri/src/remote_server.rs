@@ -68,6 +68,8 @@ pub(crate) struct StreamClient {
     /// Asked for task snapshots in its hello (`caps: ["tasks"]`). A one-off
     /// `--peer` call does not, and costs the host no task list or diffs.
     pub wants_tasks: bool,
+    /// Shows `ServerMsg::Notice` (its hello said so).
+    pub wants_notices: bool,
     /// A computer's app version from its hello (None from a phone, or a
     /// Termic too old to send one): peers::peer_compatible reads it.
     pub version: Option<String>,
@@ -139,7 +141,7 @@ pub(crate) fn serve_conn(r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, kill: Tc
         return;
     };
     let live = node.register_live(&client.id, kill);
-    dlog(&format!("[remote] {} ({:?}) connected from {from}", client.name, client.kind));
+    dlog(&format!("[remote] {} ({:?}) connected from {from}{}", client.name, client.kind, if accepted.noise { ", Noise" } else { "" }));
     run(node.clone(), client.clone(), accepted.reader, accepted.writer);
     node.unregister_live(live);
     dlog(&format!("[remote] {} disconnected", client.name));
@@ -147,7 +149,7 @@ pub(crate) fn serve_conn(r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, kill: Tc
 
 fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer: MsgWriter) {
     let host = node.host();
-    let mut caps_list = vec![caps::CALL.to_string()];
+    let mut caps_list = vec![caps::CALL.to_string(), caps::NOISE.to_string()];
     if client.drives() {
         caps_list.extend([caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT].map(String::from));
         // The last window to be worked in owns the size: a viewer claims it
@@ -206,6 +208,12 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         std::thread::spawn(move || state_loop(&s))
     });
 
+    // An agent's `notify` reaches a phone that has the app open this way.
+    let notices = client.wants_notices.then(|| {
+        let weak = Arc::downgrade(&s);
+        node.register_notices(&client.id, Box::new(move |m| weak.upgrade().is_some_and(|s| { s.out.send(m); true })))
+    });
+
     loop {
         match reader.recv::<ClientMsg>() {
             Ok(Some(msg)) => handle(&s, msg),
@@ -217,6 +225,9 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
                 break;
             }
         }
+    }
+    if let Some(seq) = notices {
+        node.unregister_notices(seq);
     }
     s.done.store(true, Ordering::SeqCst);
     close_term(&s);
@@ -398,13 +409,14 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                 send(&s, msg);
             });
         }
-        ClientMsg::PushReg { handle, key, ent } => {
+        ClientMsg::PushReg { handle, key, ent, state } => {
             if s.client.kind == ClientKind::Phone {
                 // An empty handle with a token is a Pro phone with notifications
                 // off: no push, but it still turns the relay on.
                 let reg = (!handle.is_empty() || !ent.is_empty()).then_some(crate::peers::PushReg { handle, key, ent });
                 let was_on = relay_msg(&s.node).is_some();
                 s.node.set_phone_push(&s.client.id, reg);
+                s.node.set_phone_notify_state(&s.client.id, &state);
                 // This registration may be what turned the relay on: say so
                 // now rather than on the phone's next connect.
                 if !was_on {
@@ -831,6 +843,14 @@ fn state_loop(s: &Session) {
                 let entry = since.entry(t.id.clone()).or_insert_with(|| (state.clone(), first()));
                 if entry.0 != state {
                     *entry = (state.clone(), if state == "working" { started.unwrap_or(now) } else { now });
+                }
+                // The agent's own counter, when it shows one: the same time the
+                // terminal does. Moved only when off by more than the polling
+                // wobble, so the row does not change on every poll.
+                if let Some(ms) = screen.as_deref().filter(|_| state == "working").and_then(termic_remote::screen::elapsed_ms) {
+                    if (entry.1 - (now - ms)).abs() > 2_500 {
+                        entry.1 = now - ms;
+                    }
                 }
                 let activity = screen.as_deref().filter(|_| state == "working").and_then(termic_remote::screen::activity);
                 if state != "waiting" {

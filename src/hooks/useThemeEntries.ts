@@ -17,13 +17,14 @@ const SCHEME_RANK: Record<ThemeEntry["scheme"], number> = { system: 0, dark: 1, 
 // theme names, the same in every language.
 const THEME_LABELS: Record<Exclude<BuiltinThemeMode, "auto" | "light" | "dark">, string> = {
   claude: "Claude",
+  "claude-contrast": "Claude Contrast",
   solarized: "Solarized",
   cobalt: "Cobalt",
   matrix: "Matrix",
   rosepine: "Rosé Pine",
   monokai: "Monokai",
 };
-const THEME_ORDER: BuiltinThemeMode[] = ["auto", "light", "dark", "claude", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
+const THEME_ORDER: BuiltinThemeMode[] = ["auto", "light", "dark", "claude", "claude-contrast", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
 
 export function useThemeEntries(): ThemeEntry[] {
   const { t } = useTranslation("dialogs");

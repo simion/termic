@@ -682,6 +682,21 @@ export const PERMISSION_PROMPT_SIGNALS: Record<string, string[]> = {
   agy: ["Requesting permission for:", "Do you want to proceed\\?"],
 };
 
+/** Agents whose hook says "working" only while no prompt of theirs is open
+ *  (agent_hooks.rs: their extension holds its heartbeat meanwhile), so a
+ *  working report after a needs-you IS the answer, with nothing to look for
+ *  on screen. The prompt may never have been there: a pi extension can ask in
+ *  a dialog of its own, and the bell it raised stayed on for good (#477). */
+const WORKING_MEANS_ANSWERED = new Set(["pi", "omp"]);
+
+/** Whether a working hook report clears a held needs-you bell. `ageMs`: since
+ *  the bell was marked; inside `echoMs` claude's own reports cross it (see
+ *  the caller), which an exact reporter's cannot. */
+export function workingClearsBell(cli: string, rows: () => string[], ageMs: number, echoMs: number, agents: Agent[] = useApp.getState().agents): boolean {
+  if (WORKING_MEANS_ANSWERED.has(builtinBaseId(cli, agents))) return true;
+  return ageMs > echoMs && !permissionPromptShown(cli, rows(), agents);
+}
+
 /** Rows a permission prompt's question and choices sit within, from the last
  *  painted row up. An edit prompt draws its diff ABOVE the question, so the
  *  question itself is always near the bottom. */

@@ -22,7 +22,7 @@ vi.mock("@/lib/utils", () => ({
   slugify: (s: string) => s.toLowerCase().replace(/\s+/g, "-"),
 }));
 
-import { resumeIdArgsForCli, resumePickerArgsForCli, cliSupportsCaptureResume, postLaunchCaptureForCli, spawnArgsForCli, defaultCliFirst, visibleCliIds, cliSupportsIdSession, cliSupportsResumeById, agentDisplayName, decideResume, spawnResumeShape, isTerminalCli, workDoneCapable, terminalLaunchCommand, classifyAgentTitle, compileSignals, BUILTIN_TITLE_SIGNALS, BUILTIN_OUTPUT_SIGNALS, builtinBaseId, YOLO_ARGS_NOTES, yoloArgsNote, resolveAgent, agentOverrides, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, permissionPromptShown } from "@/lib/agents";
+import { resumeIdArgsForCli, resumePickerArgsForCli, cliSupportsCaptureResume, postLaunchCaptureForCli, spawnArgsForCli, defaultCliFirst, visibleCliIds, cliSupportsIdSession, cliSupportsResumeById, agentDisplayName, decideResume, spawnResumeShape, isTerminalCli, workDoneCapable, terminalLaunchCommand, classifyAgentTitle, compileSignals, BUILTIN_TITLE_SIGNALS, BUILTIN_OUTPUT_SIGNALS, builtinBaseId, YOLO_ARGS_NOTES, yoloArgsNote, resolveAgent, agentOverrides, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, permissionPromptShown, workingClearsBell } from "@/lib/agents";
 import type { Agent, CliInfo } from "@/lib/types";
 import type { ResumeDecision } from "@/lib/agents";
 
@@ -1898,5 +1898,25 @@ describe("permissionPromptShown", () => {
   });
   it("counts an agent with no patterns as still shown, so its bell is kept", () => {
     expect(permissionPromptShown("codex", ["anything"], agents)).toBe(true);
+  });
+});
+
+describe("workingClearsBell (#477)", () => {
+  const prompt = () => ["Do you want to proceed?", "1. Yes"];
+  const none = () => ["just output"];
+  it("takes an exact reporter's word at once, whatever is on screen", () => {
+    expect(workingClearsBell("pi", none, 0, 10_000, [])).toBe(true);
+    expect(workingClearsBell("omp", prompt, 0, 10_000, [])).toBe(true);
+  });
+  it("never scans the screen for one", () => {
+    expect(workingClearsBell("pi", () => { throw new Error("scanned"); }, 0, 10_000, [])).toBe(true);
+  });
+  it("still needs the prompt gone, and the echo window past, for claude", () => {
+    expect(workingClearsBell("claude", none, 5_000, 10_000, [])).toBe(false);
+    expect(workingClearsBell("claude", prompt, 60_000, 10_000, [])).toBe(false);
+    expect(workingClearsBell("claude", none, 60_000, 10_000, [])).toBe(true);
+  });
+  it("keeps the bell for an agent that says nothing about its prompts", () => {
+    expect(workingClearsBell("codex", none, 60_000, 10_000, [])).toBe(false);
   });
 });

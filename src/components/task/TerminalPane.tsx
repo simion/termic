@@ -2,6 +2,7 @@
 // the resize/refit dance and the attention/unread heuristics. Stays mounted
 // across tab switches (parent toggles visibility) so we don't reconnect PTYs.
 
+import { TitleRevive } from "@/lib/titleRevive";
 import { onClaimTerminal } from "@/lib/claimTerminal";
 import { terminalKeysAfter, terminalKeysBefore } from "@/lib/terminalKeys";
 import { listen } from "@tauri-apps/api/event";
@@ -71,7 +72,7 @@ import { wrapWithDotEnv, loadTaskDotEnv } from "@/lib/dotenv";
 import { maybeRebuildDockerImageForLaunch } from "@/lib/dockerDailyRebuild";
 import { commandShell, loginShell, loginShellArgs } from "@/lib/loginShell";
 import { usePrefs, useResolvedThemeFull, currentTerminalStack, currentTerminalTheme, currentColorFgBg, currentMinimumContrastRatio } from "@/store/prefs";
-import { spawnArgsForCli, spawnCommandForCli, tryToggleYoloLive, envForCli, agentDisplayName, cliSupportsIdSession, cliSupportsCaptureResume, postLaunchCaptureForCli, decideResume, spawnResumeShape, resumeIdArgsForCli, resumePickerArgsForCli, workDoneCapable, terminalLaunchCommand, isTerminalCli, classifyAgentTitle, compileSignals, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, STICKY_DONE_MS, ATTENTION_ECHO_MS, permissionPromptShown, PERMISSION_PROMPT_TAIL_ROWS, builtinBaseId, BUILTIN_OUTPUT_SIGNALS, resolveAgent } from "@/lib/agents";
+import { spawnArgsForCli, spawnCommandForCli, tryToggleYoloLive, envForCli, agentDisplayName, cliSupportsIdSession, cliSupportsCaptureResume, postLaunchCaptureForCli, decideResume, spawnResumeShape, resumeIdArgsForCli, resumePickerArgsForCli, workDoneCapable, terminalLaunchCommand, isTerminalCli, classifyAgentTitle, compileSignals, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, STICKY_DONE_MS, ATTENTION_ECHO_MS, workingClearsBell, PERMISSION_PROMPT_TAIL_ROWS, builtinBaseId, BUILTIN_OUTPUT_SIGNALS, resolveAgent } from "@/lib/agents";
 import { recordTitle, recordHook, noteSubmit, noteDone } from "@/lib/agentSignalLog";
 import { MessageQueueButton } from "./MessageQueueButton";
 import { ReviewCommentsBar } from "./ReviewCommentsBar";
@@ -1748,6 +1749,7 @@ const captureArmedRef = useRef(false);
 
     const goAttention = (reason: string, message?: string) => {
       if (!workDoneEnabled) return;
+      titleRevive.reset();
       cancelSettle(reason);
       localBusy = false;
       // Mark workState=done so the visual indicator is consistent — the
@@ -1942,6 +1944,8 @@ const captureArmedRef = useRef(false);
     // Only used as a busy/idle source for CLIs without OSC 9;4 (gemini,
     // codex). For claude (OSC 9;4 source) the title is a label only.
     let lastTitleState: "busy" | "idle" | "attention" | null = null;
+    // A hook done that another Stop hook overruled (lib/titleRevive.ts).
+    const titleRevive = new TitleRevive();
     term.onTitleChange(t => {
       // Windows' console host announces the program's path first; that is
       // not the agent speaking (see isConsoleHostTitle).
@@ -1998,7 +2002,9 @@ const captureArmedRef = useRef(false);
           && isUserWatching(task.id, tab.id))
           || Date.now() - remoteInterruptAt(ptyRef.current) < ESC_INTERRUPT_WINDOW_MS;
         if (hooksOwnStateRef.current && hookSeenRef.current) {
+          const opened = titleRevive.idle();
           if (interrupted) goInterrupted("title idle after interrupt");
+          else if (opened) goIdle("title idle, ending a turn the title revived");
           else wdlog("title idle ignored (hooks own done for this agent)");
           if (state) lastTitleState = state;
           return;
@@ -2037,7 +2043,9 @@ const captureArmedRef = useRef(false);
         // remove. The heartbeat (PreToolUse) is what makes dropping it safe:
         // working is re-asserted by the protocol many times per turn.
         if (hooksOwnStateRef.current && hookSeenRef.current) {
-          wdlog("title busy ignored (hooks own both edges for this agent)");
+          // Except when it outlasts a hook done: the turn went on.
+          if (titleRevive.busy(Date.now())) goWorking("title busy outlasted the hook done");
+          else wdlog("title busy ignored (hooks own both edges for this agent)");
         } else if (submittedSinceSpawnRef.current) {
           // Gate on submittedSinceSpawnRef: startup animations (Codex Braille
           // spinner, Claude's initial render) look identical to working
@@ -2382,7 +2390,22 @@ const captureArmedRef = useRef(false);
       logWorkState("hook-osc", `cli=${tab.cli} osc=${origin};${sub} task=${JSON.stringify(taskNameRef.current)}`);
       wdlog(`${origin} ${sub}`);
       dbg("osc133", sub);
+      if (origin === "hook" && sub === "D") titleRevive.done();
       if (sub === "C") {
+        titleRevive.reset();
+        // The agent's own loop is running again, so the detached-work grace
+        // has nothing to time. Left standing it fired mid-turn, and then on
+        // every later heartbeat against the same stale stamp (`goWorking`
+        // clears it only on a busy EDGE, and the grace leaves `localBusy`
+        // set): a second of working per tool call, idle for the rest.
+        // Agent-owned work is left alone: ITS tool calls report C too.
+        if (origin === "hook") {
+          const live = useApp.getState().tabs[task.id]
+            ?.find(t => t.id === tab.id) as TerminalTab | undefined;
+          if (live?.delegatedSince && live.delegatedWork && !isAgentOwned(live.delegatedWork)) {
+            patchTab(task.id, tab.id, { delegatedSince: 0 });
+          }
+        }
         goWorking(`${origin} C`);
         // A bell whose prompt went away without an answer: auto-denied by
         // claude's own safety check after its countdown, or answered from a
@@ -2405,8 +2428,8 @@ const captureArmedRef = useRef(false);
           }
           const term = termRef.current;
           if (live?.unread?.reason === "attention" && term
-            && Date.now() - attnMarkedAtRef.current > ATTENTION_ECHO_MS
-            && !permissionPromptShown(tab.cli, visibleTailRows(term, PERMISSION_PROMPT_TAIL_ROWS))) {
+            && workingClearsBell(tab.cli, () => visibleTailRows(term, PERMISSION_PROMPT_TAIL_ROWS),
+              Date.now() - attnMarkedAtRef.current, ATTENTION_ECHO_MS)) {
             logWorkState("attention-cleared", `cli=${tab.cli} task=${JSON.stringify(taskNameRef.current)}`
               + " working again with no permission prompt on screen");
             useApp.getState().clearAttention(task.id, tab.id);
@@ -2515,6 +2538,7 @@ const captureArmedRef = useRef(false);
         const wasWorking = localBusy || live?.workState === "working";
         if (!wasWorking) return;
         localBusy = false;
+        titleRevive.done();
         // `force`, and this is the one place it is load-bearing outside the
         // ceiling. claude's `pending` screen patterns (lib/agents.ts) include
         // "N shells still running", which is on screen for exactly as long as

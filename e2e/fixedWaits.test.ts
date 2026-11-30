@@ -30,7 +30,7 @@ const SPECS = path.join(__dirname, "specs");
 /** Fixed waits we have accepted, and the clock each file is outlasting. */
 const ALLOWED: Record<string, { count: number; why: string }> = {
   "agent.e2e.ts": {
-    count: 16,
+    count: 17,
     why: "work-state timers the cases exist to prove: SURVIVE_MS, the detached "
       + "grace, RESUME_FAILURE_MS, and several 'no badge / no bell / no respawn' "
       + "negatives that need a window to fail in; and the key-repeat interval of "

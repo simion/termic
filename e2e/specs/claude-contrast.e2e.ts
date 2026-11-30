@@ -1,0 +1,66 @@
+// The Claude Contrast theme (#474): what it promises is a number, so the
+// numbers are measured on the colours the running app resolves.
+import { archiveTask, openTask, requireTermicApi, snap, waitForAppShell } from "../helpers.js";
+
+/** WCAG contrast of each token against the sidebar's ground, resolved by the
+ *  engine (color-mix and all) through a canvas. */
+const ratios = (tokens: string[]) => browser.execute((names) => {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 1;
+  const cx = cv.getContext("2d", { willReadFrequently: true })!;
+  const probe = document.createElement("span");
+  document.body.append(probe);
+  const rgb = (token: string) => {
+    probe.style.color = `var(--color-${token})`;
+    cx.clearRect(0, 0, 1, 1);
+    cx.fillStyle = getComputedStyle(probe).color;
+    cx.fillRect(0, 0, 1, 1);
+    return [...cx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const lum = (c: number[]) => {
+    const [r, g, b] = c.map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const bg = lum(rgb("bg-1"));
+  const out: Record<string, number> = {};
+  for (const n of names) { const l = lum(rgb(n)); out[n] = (Math.max(l, bg) + 0.05) / (Math.min(l, bg) + 0.05); }
+  probe.remove();
+  return out;
+}, tokens);
+
+const theme = (mode: string) => browser.execute((m) => { window.__termic!.usePrefs.getState().setThemeMode(m as never); }, mode);
+
+describe("Claude Contrast theme", () => {
+  let was = "claude";
+  let task = "";
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    was = await browser.execute(() => window.__termic!.usePrefs.getState().themeMode);
+    task = await openTask("e2e-contrast");
+  });
+  after(async () => { await theme(was); if (task) await archiveTask(task); });
+
+  it("keeps every text token readable on the sidebar", async () => {
+    await theme("claude-contrast");
+    expect(await browser.execute(() => document.documentElement.classList.contains("claude-contrast"))).toBe(true);
+    const r = await ratios(["fg", "fg-dim", "fg-faint", "loc", "accent", "fg-idle", "mark-working"]);
+    for (const [k, v] of Object.entries(r)) if (v < 4.5) throw new Error(`${k} is ${v.toFixed(2)}:1, under 4.5`);
+    const { "mark-idle": moon } = await ratios(["mark-idle"]);
+    if (moon < 3) throw new Error(`mark-idle is ${moon.toFixed(2)}:1, under 3`);
+    await snap("claude-contrast.png");
+  });
+
+  it("leaves the Claude theme's idle and working marks as they were", async () => {
+    await theme("claude");
+    expect(await browser.execute(() => document.documentElement.classList.contains("claude-contrast"))).toBe(false);
+    const r = await ratios(["fg-idle", "mark-idle", "mark-working", "fg-faint"]);
+    // What opacity-60 and opacity-40 gave: 3.3:1 and 1.5:1 (issue #474).
+    expect(r["fg-idle"]).toBeGreaterThan(3.1);
+    expect(r["fg-idle"]).toBeLessThan(3.5);
+    expect(r["mark-idle"]).toBeGreaterThan(1.3);
+    expect(r["mark-idle"]).toBeLessThan(1.7);
+    expect(r["mark-working"]).toBeCloseTo(r["fg-faint"], 1);
+    await snap("claude-theme.png");
+  });
+});

@@ -23,6 +23,11 @@ pub const PTY_RESTARTED: &str = "restarted";
 /// What a host can do, named in `welcome.caps`. A client only uses what is
 /// listed.
 pub mod caps {
+    /// The host accepts the Noise handshake (noise.rs). A client that sees it
+    /// uses Noise with that host from then on and never goes back.
+    pub const NOISE: &str = "noise1";
+    /// In a hello: this client shows `notice` messages.
+    pub const NOTICE: &str = "notice";
     /// `tasks` snapshots.
     pub const TASKS: &str = "tasks";
     /// `call`: any CLI verb (termic-proto Request/Reply).
@@ -189,6 +194,11 @@ pub enum ClientMsg {
         key: String,
         #[serde(default)]
         ent: String,
+        /// Whether this phone can be notified, in its own words: `on`, `off`
+        /// (the switch in the app), `denied` (the phone's settings), `no_pro`
+        /// or `unavailable`. Empty from an older app.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        state: String,
     },
     /// Set this computer's phone-notification delays (the same two settings
     /// as its Settings > Notifications): seconds without input before paired
@@ -283,6 +293,14 @@ pub enum ServerMsg {
     /// it when the direct addresses fail. Sent to a phone after the welcome
     /// while the relay is on.
     Relay { addr: String, servers: Vec<String> },
+    /// An agent's message to the user (`termic notify`), for a phone that has
+    /// the app open and said it shows these (`caps::NOTICE` in its hello).
+    Notice {
+        title: String,
+        body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+    },
     /// This computer's phone-notification delays, after the welcome and in
     /// answer to `ClientMsg::NotifyPrefs`.
     NotifyPrefs { attention_s: i32, done_s: i32 },
@@ -591,8 +609,12 @@ mod tests {
             (ClientMsg::Transcript { id: "2".into(), task: "x".into() }, json!({"t":"transcript","id":"2","task":"x"})),
             (ClientMsg::Ping {}, json!({"t":"ping"})),
             (
-                ClientMsg::PushReg { handle: "aGFuZGxl".into(), key: "a2V5".into(), ent: "e.s".into() },
+                ClientMsg::PushReg { handle: "aGFuZGxl".into(), key: "a2V5".into(), ent: "e.s".into(), state: String::new() },
                 json!({"t":"push_reg","handle":"aGFuZGxl","key":"a2V5","ent":"e.s"}),
+            ),
+            (
+                ClientMsg::PushReg { handle: "".into(), key: "".into(), ent: "e.s".into(), state: "off".into() },
+                json!({"t":"push_reg","handle":"","key":"","ent":"e.s","state":"off"}),
             ),
             (ClientMsg::NotifyPrefs { attention_s: 30, done_s: -1 }, json!({"t":"notify_prefs","attention_s":30,"done_s":-1})),
         ];
@@ -659,7 +681,7 @@ mod tests {
         );
         assert_eq!(
             ClientMsg::parse(br#"{"t":"push_reg","handle":"h","key":"k"}"#),
-            Some(ClientMsg::PushReg { handle: "h".into(), key: "k".into(), ent: String::new() })
+            Some(ClientMsg::PushReg { handle: "h".into(), key: "k".into(), ent: String::new(), state: String::new() })
         );
     }
 

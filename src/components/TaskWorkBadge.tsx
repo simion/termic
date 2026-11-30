@@ -86,7 +86,7 @@ export function TaskWorkBadge(
       <span
         data-testid={testId}
         data-work-state="working"
-        className="shrink-0 flex items-center justify-center text-[var(--color-fg-faint)]"
+        className="shrink-0 flex items-center justify-center text-[var(--color-mark-working)]"
         title={t("taskWorkBadge.working")}
         aria-label={t("taskWorkBadge.workingAria")}
       >

@@ -120,7 +120,13 @@ use std::path::{Path, PathBuf};
 // rejected outright by opencode 2 and reports nothing at all. The TUI plugin
 // also reports the session id of the root a turn starts in, because
 // `opencode session list` only knows the newest session in the folder.
-pub const SCHEMA_VERSION: u32 = 17;
+// v18 reports an AskUserQuestion prompt as "needs your input", not as a
+// permission. Stale-and-misworded: a v17 install works and says the wrong thing.
+// v19 keeps pi and omp from reporting "working" while a prompt of theirs is
+// open, so the report that follows means it was answered and the desktop can
+// clear the bell on it (#477). Stale-and-harmful: a v18 pi leaves the bell on
+// for good when a prompt is answered outside the terminal.
+pub const SCHEMA_VERSION: u32 = 19;
 
 /// Directory we create inside the agent's config dir. Also the prefix that
 /// identifies our entries for removal, which is why it must never be renamed
@@ -1459,7 +1465,7 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
     } else if sig == Signal::Attention && matches!(agent, "claude" | "codex" | "devin") {
         format!(
             "[ -n \"$TERMIC_PTY\" ] || exit 0\n\
-             if [ -n \"$tool\" ]; then\n\
+             if [ -n \"$tool\" ] && [ \"$tool\" != AskUserQuestion ]; then\n\
                body=\"needs your permission: $tool\"\n\
              else\n\
                body='{ATTENTION_BODY}'\n\
@@ -1650,7 +1656,7 @@ export default function (pi: any) {{
       try {{ if (isMain(ctx)) fn(event, ctx); }} catch {{ /* never throw into omp */ }}
     }});
   on("before_agent_start", () => {{ send(WORKING); lastBeat = Date.now(); }});
-  on("tool_call", () => beat());
+  on("tool_call", () => {{ if (!awaiting) beat(); }});
   on("tool_approval_requested", () => {{ awaiting = true; send(ATTENTION); }});
   on("tool_approval_resolved", () => {{ awaiting = false; send(WORKING); }});
   // omp's ask tool blocks on the user without an approval event; this is the
@@ -1729,8 +1735,10 @@ const WORKING   = "{working}";
 const DONE      = "{done}";
 const CTX       = "{ctx}";
 
+let awaiting = false;
 let lastBeat = 0;
 const beat = () => {{
+  if (awaiting) return;
   const now = Date.now();
   if (now - lastBeat < {HEARTBEAT_MS}) return;
   lastBeat = now;
@@ -1752,15 +1760,17 @@ export default function (pi: any) {{
   if (!ACTIVE) return;
   const on = (event: string, fn: (ctx: any) => void) =>
     pi.on(event, async (_event: any, ctx: any) => {{ try {{ fn(ctx); }} catch {{ /* never throw into pi */ }} }});
-  on("before_agent_start", () => {{ send(WORKING); lastBeat = Date.now(); }});
+  on("before_agent_start", () => {{ awaiting = false; send(WORKING); lastBeat = Date.now(); }});
   on("tool_call", () => beat());
-  on("ui_prompt_start", () => send(ATTENTION));
-  on("ui_prompt_end", () => send(WORKING));
+  // While a prompt is open nothing else says working (a parallel tool call
+  // would): the next one means it was answered, wherever that happened.
+  on("ui_prompt_start", () => {{ awaiting = true; send(ATTENTION); }});
+  on("ui_prompt_end", () => {{ awaiting = false; lastBeat = Date.now(); send(WORKING); }});
   on("turn_end", ctx => reportContext(ctx));
   on("session_compact", ctx => reportContext(ctx));
   // A resumed session already has a context before its first turn.
   on("session_start", ctx => reportContext(ctx));
-  on("agent_settled", ctx => {{ reportContext(ctx); send(DONE); }});
+  on("agent_settled", ctx => {{ awaiting = false; reportContext(ctx); send(DONE); }});
 }}
 "#
     )
@@ -5124,7 +5134,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // dialogs, v4 holds a tab on `working` for the rest of the session,
         // v14 says nothing at all when a done is held and spins until the
         // ceiling, v16 is refused outright by opencode 2's plugin loader.
-        assert_eq!(SCHEMA_VERSION, 17, "bump me with the hook set, or installs go stale silently");
+        assert_eq!(SCHEMA_VERSION, 19, "bump me with the hook set, or installs go stale silently");
     }
 
     #[test]
@@ -5442,6 +5452,8 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             attention_body_for(&permission_payload("Bash", r#"{"command":"rm -rf build"}"#)),
             "needs your permission: Bash",
         );
+        // Claude asking YOU something is not a permission.
+        assert_eq!(attention_body_for(&permission_payload("AskUserQuestion", "{}")), ATTENTION_BODY);
         // An MCP tool id is still a bare identifier, and is the case most worth
         // naming: "needs your permission" alone tells you nothing about which
         // of six servers is asking.

@@ -3454,14 +3454,18 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             ? "bg-[var(--color-sel)] text-[var(--color-fg)]"
             : isActive
             ? "text-[var(--color-fg)] hover:bg-[var(--color-hover)]"
+            // Idle (not loaded) rows take their own token instead of
+            // `opacity-60` over fg-dim: an opacity multiplies whatever the
+            // theme sets, so no theme could make these rows readable.
+            : !isLoaded
+            ? "text-[var(--color-fg-idle)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]"
             : "text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]",
-          !isLoaded && "opacity-60",
           // Lifted look while dragging, mirroring the project header.
           dragging && "bg-[var(--color-accent)]/15 text-[var(--color-accent)] shadow-lg",
         )}
       >
         {terminalTabs.length === 0
-          ? <Moon className="shrink-0 h-3.5 w-3.5 mx-0.5 text-[var(--color-fg-faint)] opacity-40" />
+          ? <Moon className="shrink-0 h-3.5 w-3.5 mx-0.5 text-[var(--color-mark-idle)]" />
           : <button
               onClick={(e) => { e.stopPropagation(); setTaskCollapsed(w.id, !collapsed); }}
               className="shrink-0 rounded p-0.5 hover:bg-[var(--color-bg-3)] transition-colors"

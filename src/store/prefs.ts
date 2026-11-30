@@ -184,16 +184,16 @@ export const parseTerminalRenderer = (
 ): TerminalRendererKind =>
   v === "webgl" || v === "canvas" || v === "dom" ? v : fallback;
 
-export type BuiltinThemeMode = "auto" | "light" | "dark" | "claude" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai";
+export type BuiltinThemeMode = "auto" | "light" | "dark" | "claude" | "claude-contrast" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai";
 /** The user's selection: a built-in mode, or a custom theme file id
  *  (`custom:<file-stem>`, see lib/customTheme.ts). */
 export type ThemeMode = BuiltinThemeMode | `custom:${string}`;
 /** What `applyTheme` resolves a BUILT-IN mode to: a concrete palette name.
  *  `auto` is never returned; it gets mapped to light/dark based on OS
  *  preference. Custom ids resolve to themselves (see resolveThemeFull). */
-export type ResolvedTheme = "light" | "dark" | "claude" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai";
+export type ResolvedTheme = "light" | "dark" | "claude" | "claude-contrast" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai";
 
-const VALID_MODES: ReadonlyArray<BuiltinThemeMode> = ["auto", "light", "dark", "claude", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
+const VALID_MODES: ReadonlyArray<BuiltinThemeMode> = ["auto", "light", "dark", "claude", "claude-contrast", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
 /** Defensive parse: localStorage may hold a theme id that's been
  *  removed in a later version. Fall back to "claude" (the default
  *  theme) instead of letting the unknown string flow through and
@@ -236,6 +236,19 @@ export const TERMINAL_THEMES: Record<ResolvedTheme, Record<string, string>> = {
     black: "#1a1918", red: "#ef5350", green: "#4caf50", yellow: "#f0b13a",
     blue: "#4c8bf5", magenta: "#c084fc", cyan: "#22d3ee", white: "#f5f4ee",
     brightBlack: "#6e747e", brightRed: "#ff6b66", brightGreen: "#7cd57e", brightYellow: "#ffd166",
+    brightBlue: "#7fb1ff", brightMagenta: "#d7a4ff", brightCyan: "#67e8f9", brightWhite: "#ffffff",
+  },
+  "claude-contrast": {
+    // Claude's terminal with the ANSI grey lifted: brightBlack #6e747e is
+    // 3.6:1 on #1f1e1d, too faint for the dimmed text agents print in it.
+    background: "#1f1e1d",
+    foreground: "#f5f4ee",
+    cursor: "#e2855f",
+    cursorAccent: "#1f1e1d",
+    selectionBackground: "rgba(51,117,240,0.75)",
+    black: "#1a1918", red: "#ef5350", green: "#4caf50", yellow: "#f0b13a",
+    blue: "#4c8bf5", magenta: "#c084fc", cyan: "#22d3ee", white: "#f5f4ee",
+    brightBlack: "#8a8f98", brightRed: "#ff6b66", brightGreen: "#7cd57e", brightYellow: "#ffd166",
     brightBlue: "#7fb1ff", brightMagenta: "#d7a4ff", brightCyan: "#67e8f9", brightWhite: "#ffffff",
   },
   light: {
@@ -2358,6 +2371,7 @@ export function applyTheme(mode: ThemeMode) {
   html.classList.toggle("light",     custom ? custom.colorScheme === "light" : resolved === "light");
   html.classList.toggle("dark",      resolved === "dark");
   html.classList.toggle("claude",    resolved === "claude");
+  html.classList.toggle("claude-contrast", resolved === "claude-contrast");
   html.classList.toggle("solarized", resolved === "solarized");
   html.classList.toggle("cobalt",    resolved === "cobalt");
   html.classList.toggle("matrix",    resolved === "matrix");

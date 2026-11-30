@@ -3493,6 +3493,28 @@ describe("delegated work", () => {
       );
     }
   });
+
+  // Claude stopped with a shell running, then carried on: a long foreground
+  // command fires no hook, and the stale stamp ended every working report
+  // about a second after it arrived.
+  it("does not end a turn the agent resumed, however old the detached report", async function () {
+    this.timeout(90_000);
+    await submitToAgent(taskId, "#delegated 1 shell b10");
+    // By its id: the label is still the last case's "shell", so waiting on
+    // that sent the next line into a turn that had not reported yet.
+    await browser.waitUntil(() => browser.execute((id) =>
+      ((window.__termic!.useApp.getState().tabs[id][0] as never as { delegatedWork?: { ids: string[] } }).delegatedWork?.ids ?? []).includes("b10"), taskId),
+      { timeout: 20_000, timeoutMsg: "the report for b10 never arrived" });
+    await submitToAgent(taskId, "#hookturn");
+    const until = Date.now() + GRACE_MS + 6_000;
+    while (Date.now() < until) {
+      const work = await browser.execute((id) =>
+        (window.__termic!.useApp.getState().tabs[id][0] as never as { workState?: string }).workState, taskId);
+      if (work !== "working") throw new Error(`the grace ended a resumed turn: ${work}`);
+      // Sampling across the grace clock: the wrong done is a moment, not a state to wait for.
+      await browser.pause(500);
+    }
+  });
 });
 
 // A message from another agent (or the message queue) must never be typed

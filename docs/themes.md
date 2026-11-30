@@ -177,6 +177,9 @@ just `bg` and `accent` and still look coherent.
 | `ok-fg` | ink on a solid `ok` fill (toggle knobs). Defaults to white |
 | `warn` | warning yellow |
 | `err` | error red |
+| `fg-idle` | title of an idle task row in the sidebar (no agent loaded). Defaults to `fg-dim` mixed 60 % into `bg-1`, the look it had as `opacity-60` |
+| `mark-idle` | the moon glyph on an idle task row. Defaults to `fg-faint` mixed 40 % into `bg-1` |
+| `mark-working` | the agent-working spinner on sidebar, dashboard and tab rows. Defaults to `fg-faint`; set your accent to make running tasks stand out |
 | `palette-red` … `palette-pink` | hue-named accent ramp for user-assigned marks (today: project-group folder colors). 8 keys: `palette-red`, `palette-orange`, `palette-yellow`, `palette-green`, `palette-teal`, `palette-blue`, `palette-purple`, `palette-pink`. Tune shades to your theme, but keep each hue recognizable: users pick colors by name and expect "red" to stay red across themes |
 
 The `--color-cli-*` agent tint variables are not themeable in v1; they keep

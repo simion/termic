@@ -149,6 +149,19 @@
      (link = main checkout, branch = worktree) carries the distinction. */
   --color-loc:  #8c8985;
 
+  /* Sidebar status marks, as tokens rather than opacity at the point of use.
+     The idle task row used to be `fg-dim` under `opacity-60` and its moon
+     glyph `fg-faint` under `opacity-40`: an opacity multiplies whatever a
+     theme sets, so no theme could lift either one (Claude: 3.3:1 and 1.5:1
+     on --color-bg-1). The defaults below reproduce those exact colours, so
+     no existing theme changes; a theme that wants more contrast now sets
+     the key instead of fighting a multiplier.
+     `mark-working` is the agent-working spinner. It stays `fg-faint` by
+     default; a theme can give it its accent so a running task stands out. */
+  --color-fg-idle:      color-mix(in srgb, var(--color-fg-dim) 60%, var(--color-bg-1));
+  --color-mark-idle:    color-mix(in srgb, var(--color-fg-faint) 40%, var(--color-bg-1));
+  --color-mark-working: var(--color-fg-faint);
+
   --color-cli-claude:  #d97757;
   --color-cli-codex:   #16a34a;
   --color-cli-agy:     #8b5cf6;
@@ -333,6 +346,52 @@
     --color-palette-blue:   #6da8e0;
     --color-palette-purple: #a685d6;
     --color-palette-pink:   #d179ad;
+    color-scheme: dark;
+  }
+
+  /* "Claude Contrast": the Claude theme with the same surfaces and
+     terracotta accent, tuned for reading. Every text token clears WCAG AA
+     on every surface it sits on, the sidebar (--color-bg-1) included:
+       fg 13.8:1 · fg-dim 9.1:1 · fg-faint 5.4:1 · accent 5.6:1 on bg-1
+       fg-faint 4.6:1 on bg-3 (hover/active rows)
+     The stock Claude theme has fg-faint at 2.7:1 on the sidebar, which is
+     what the working spinner, chevrons, counts and timestamps are drawn
+     in. The ladder keeps its three steps; only the floor moved up. */
+  html.claude-contrast {
+    --color-bg:          #1f1e1d;
+    --color-bg-1:        #262624;
+    --color-bg-2:        #2d2b28;
+    --color-bg-3:        #34312d;       /* one stop further from bg-1 so the active row reads */
+    --color-fg:          #f5f4ee;
+    --color-fg-dim:      #cfc8bb;
+    --color-fg-faint:    #a19a8e;
+    --color-loc:         #aaa49a;
+    --color-border:      rgba(245, 244, 238, 0.16);
+    --color-border-soft: rgba(245, 244, 238, 0.09);
+    --color-hover:       rgba(245, 244, 238, 0.06);
+    --color-sel:         rgba(226, 133, 95, 0.18);
+    --color-accent:      #e2855f;
+    --color-accent-soft: rgba(226, 133, 95, 0.20);
+    --color-accent-deep: #b35e3f;
+    --color-accent-fg:   #1f1e1d;
+    --color-ok:          #8cc47a;
+    --color-ok-fg:       #1f1e1d;
+    --color-warn:        #f0b84f;
+    --color-err:         #f07a6e;
+    /* Idle rows: fg-faint at full strength (5.4:1), not dimmed fg-dim. The
+       moon stays a step quieter than the title but clears 3:1 (non-text). */
+    --color-fg-idle:      var(--color-fg-faint);
+    --color-mark-idle:    color-mix(in srgb, var(--color-fg-faint) 70%, var(--color-bg-1));
+    /* A running agent is the one thing in the sidebar you look for. */
+    --color-mark-working: var(--color-accent);
+    --color-palette-red:    #f07a6e;
+    --color-palette-orange: #eb9a5f;
+    --color-palette-yellow: #e6bd5c;
+    --color-palette-green:  #8cc47a;
+    --color-palette-teal:   #5cc0ae;
+    --color-palette-blue:   #7fb4ea;
+    --color-palette-purple: #b494e6;
+    --color-palette-pink:   #e08cbf;
     color-scheme: dark;
   }
 

@@ -47,6 +47,10 @@ export const UI_KEYS = [
   "hover", "sel",
   "accent", "accent-soft", "accent-deep", "accent-fg",
   "ok", "ok-fg", "warn", "err",
+  // Sidebar status marks (index.css explains why these are tokens). Their
+  // defaults derive from fg-dim / fg-faint, so a theme that omits them
+  // looks exactly as before.
+  "fg-idle", "mark-idle", "mark-working",
   // Palette ramp: hue-named accents for user-assigned marks (project-group
   // folders consume it). Optional like everything else — omitted keys keep
   // the built-in hues. Tune shades to your theme but keep hues recognizable.
@@ -232,14 +236,22 @@ export function deriveChrome(
   // surfaces step toward fg; light themes need a slightly bigger step to
   // read, since the eye is less sensitive to small changes near white
   const step = dark ? 1 : 1.3;
+  const bg1 = mix(bg, fg, 0.04 * step);
+  const fgDim = mix(fg, bg, 0.3);
+  const fgFaint = mix(fg, bg, 0.52);
   const ui: Record<string, string> = {
     bg: toHex(bg),
-    "bg-1": toHex(mix(bg, fg, 0.04 * step)),
+    "bg-1": toHex(bg1),
     "bg-2": toHex(mix(bg, fg, 0.07 * step)),
     "bg-3": toHex(mix(bg, fg, 0.12 * step)),
     fg: toHex(fg),
-    "fg-dim": toHex(mix(fg, bg, 0.3)),
-    "fg-faint": toHex(mix(fg, bg, 0.52)),
+    "fg-dim": toHex(fgDim),
+    "fg-faint": toHex(fgFaint),
+    // The same values index.css derives with color-mix, so an import looks
+    // exactly as it did before these were keys.
+    "fg-idle": toHex(mix(fgDim, bg1, 0.4)),
+    "mark-idle": toHex(mix(fgFaint, bg1, 0.6)),
+    "mark-working": toHex(fgFaint),
     border: toHex(mix(bg, fg, 0.17 * step)),
     "border-soft": toHex(mix(bg, fg, 0.09 * step)),
     hover: rgba(fg, dark ? 0.045 : 0.05),

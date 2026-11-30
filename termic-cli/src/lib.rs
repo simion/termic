@@ -185,7 +185,10 @@ with `run` when it has a run script configured (it runs in the task's Run \
 tab, where the user sees and stops it; `run --status` shows the script) \
 rather than launching your own npm run dev or similar in a shell; retitle \
 your own task (`rename`);label your own tab with what you are working on, shown on \
-the task's sidebar row (`prop ticket ABC-1`); and keep notes, plans, findings, logs and reports the user \
+the task's sidebar row (`prop ticket ABC-1`); tell the user something with `notify`, when \
+they asked to be notified or it is news they would want now (never for the end of your \
+turn or a question: Termic notifies for those by itself, as their settings say; \
+`notify --status` shows them); and keep notes, plans, findings, logs and reports the user \
 should READ in a scratchpad (`scratchpad new`, `scratchpad write`), a tab \
 in your task that updates live and stays out of git: use one instead of \
 dropping temporary .md files into the repo, and tidy up after yourself with \
@@ -1337,6 +1340,39 @@ disabled, 6 refused, 8 connection lost."
         project: Option<String>,
     },
 
+    /// Notify the user: a desktop banner, and their paired phones.
+    #[command(
+        after_help = "For when the user asked to be told about something (--asked), or for news they \
+would want now and would not otherwise get. Not for the end of a turn or a \
+question: Termic already notifies for both, as the user's settings say.\n\n\
+At the computer, the user gets the desktop banner; their phones are told once \
+it has gone unused for the delay they set, or at once with --asked. Nothing \
+gets past a notification they turned off. --status sends nothing and reports \
+all of that: which phones can be reached, or why not.\n\n\
+Limits: one line, 500 characters, 10 seconds apart, 20 an hour per task.\n\n\
+Exit codes: 0 ok (also when every phone was skipped: read the reply), 1 error, \
+4 app not running, 5 CLI disabled, 6 refused, 8 connection lost."
+    )]
+    Notify {
+        /// One short line to show.
+        #[arg(required_unless_present = "status", conflicts_with = "status")]
+        message: Option<String>,
+        /// The user asked to be notified of this: reach their phones even
+        /// while they are at the computer.
+        #[arg(long)]
+        asked: bool,
+        /// Send nothing; report how the user can be reached.
+        #[arg(long)]
+        status: bool,
+        /// Task name, task id, or qualified project/name. Default: your own
+        /// task ($TERMIC_TASK_ID), then the current directory.
+        #[arg(long, value_name = "TASK")]
+        task: Option<String>,
+        /// Project name, to disambiguate. Requires --task.
+        #[arg(long, requires = "task")]
+        project: Option<String>,
+    },
+
     /// Set a tab's sidebar status by hand, ONLY when a person asks you to.
     #[command(
         after_help = "Termic sets these by itself: a tab turns done when its \
@@ -1855,6 +1891,17 @@ Exit codes: 0 removed, 1 error (unknown project, declined, no TTY without \
 
 #[derive(Subcommand, Debug)]
 pub enum PeerCmd {
+    /// Switch a server or a paired computer on (or --off); without one, list
+    /// them. Remembered, as its switch in the sidebar is.
+    Connect {
+        /// Its name or id. Omitted: list them all and their state.
+        #[arg(id = "machine", value_name = "MACHINE")]
+        peer: Option<String>,
+        /// Switch it off instead.
+        #[arg(long, requires = "machine")]
+        off: bool,
+    },
+
     /// This machine's name, the machines paired with it, and unpaired ones in sight.
     #[command(
         after_help = "Prints this machine (the name others see, whether sharing is on, its \
@@ -2324,6 +2371,8 @@ outside.",
             | Cmd::Prop { .. }
     // `mark` too: a status lives on an open tab.
             | Cmd::Mark { .. }
+    // `notify` too: launching the app to say something would be worse.
+            | Cmd::Notify { .. }
     );
     let mut conn = match client::connect_or_launch(&paths, cli.no_launch || quitting || closing_tab)
     {
@@ -2673,6 +2722,20 @@ outside.",
                     tab: target_tab,
                     key: key.clone(),
                     value: value.clone(),
+                    cwd: std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
+                },
+                &token,
+            )?;
+            render(&cli.cmd, format, data).map(Output::ok)
+        }
+        Cmd::Notify { message, asked, status: _, task, project } => {
+            let data = client::request(
+                &mut conn,
+                proto::Command::Notify {
+                    message: message.clone(),
+                    asked: *asked,
+                    task: task.clone().or_else(|| own_env("TERMIC_TASK_ID")),
+                    project: project.clone(),
                     cwd: std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
                 },
                 &token,
@@ -3426,6 +3489,12 @@ fn execute_peer(
                 "rename",
             )?;
             Ok(Output::ok(final_stdout(format, &output::peers_text(&d), &d)))
+        }
+        PeerCmd::Connect { peer, off } => {
+            match client::request(conn, proto::Command::PeerConnect { target: peer.clone(), off: *off }, token)? {
+                proto::ReplyData::Machines(d) => Ok(Output::ok(final_stdout(format, &output::machines_text(&d), &d))),
+                _ => Err(CliError::new(exit_code::ERROR, "unexpected reply to peer connect")),
+            }
         }
         PeerCmd::Unpair { peer, yes } => {
             let mut fresh: Option<client::Conn> = None;
@@ -4188,6 +4257,11 @@ pub fn render(cmd: &Cmd, format: OutputFormat, data: proto::ReplyData) -> Result
             OutputFormat::Text => output::prop_text(&p, value.is_some()),
         }),
         (Cmd::Prop { .. }, _) => Err(unexpected("prop")),
+        (Cmd::Notify { .. }, proto::ReplyData::Notify(n)) => Ok(match format {
+            OutputFormat::Json | OutputFormat::StreamJson => output::json(&n),
+            OutputFormat::Text => output::notify_text(&n),
+        }),
+        (Cmd::Notify { .. }, _) => Err(unexpected("notify")),
         (Cmd::Mark { state, .. }, proto::ReplyData::Tab(t)) => Ok(match format {
             OutputFormat::Json | OutputFormat::StreamJson => output::json(&t),
             OutputFormat::Text => output::mark_text(&t, state),
@@ -5316,6 +5390,11 @@ mod tests {
         assert!(Cli::try_parse_from(["termic", "peer", "list"]).is_ok());
         assert!(Cli::try_parse_from(["termic", "peer", "unpair", "laptop", "--yes"]).is_ok());
         assert!(Cli::try_parse_from(["termic", "peer", "rename", "laptop", ""]).is_ok(), "empty clears");
+        let cli = Cli::try_parse_from(["termic", "peer", "connect", "box", "--off"]).unwrap();
+        assert_eq!(cli.peer, None, "the machine is not the global --peer");
+        assert!(matches!(&cli.cmd, Cmd::Peer(PeerCmd::Connect { peer: Some(p), off: true }) if p == "box"));
+        assert!(Cli::try_parse_from(["termic", "peer", "connect"]).is_ok(), "lists");
+        assert!(Cli::try_parse_from(["termic", "peer", "connect", "--off"]).is_err(), "off needs a machine");
         assert!(Cli::try_parse_from(["termic", "peer"]).is_err(), "a subcommand is required");
         assert!(Cli::try_parse_from(["termic", "peer", "pair"]).is_err(), "pair needs a target");
     }

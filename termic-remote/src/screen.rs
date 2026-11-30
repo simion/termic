@@ -401,6 +401,28 @@ pub fn activity(lines: &[String]) -> Option<String> {
     (!t.is_empty()).then(|| t.chars().take(80).collect())
 }
 
+/// How long the agent says its turn has run, in ms: the counter on Claude's
+/// spinner line (`✢ Forming… (16m 31s · ↓ 14.8k tokens)`). The line starts at
+/// the edge with its glyph; a running command's own counter
+/// (`   pgrep -… (7m 58s · 2 lines)`) is indented under its tool.
+pub fn elapsed_ms(lines: &[String]) -> Option<i64> {
+    lines.iter().rev().find_map(|l| {
+        let mut c = l.chars();
+        let glyph = c.next()?;
+        if glyph.is_alphanumeric() || glyph.is_whitespace() || "●⏺❯>│⎿".contains(glyph) || c.next() != Some(' ') {
+            return None;
+        }
+        let counter = l.split_once("… (")?.1.split(['·', ')']).next()?.trim();
+        let mut ms = 0;
+        for part in counter.split(' ') {
+            let unit = part.chars().last()?;
+            let n: i64 = part[..part.len() - unit.len_utf8()].parse().ok()?;
+            ms += n.checked_mul(match unit { 'h' => 3_600_000, 'm' => 60_000, 's' => 1_000, _ => return None })?;
+        }
+        Some(ms)
+    })
+}
+
 /// FNV-1a, hex: a stable id for a question's text within one host.
 fn fnv(s: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -651,6 +673,15 @@ Enter to confirm · Esc to cancel",
         let s = lines("output\n✻ Running the tests… (42s · ↑ 1.2k tokens · esc to interrupt)\n\n❯ \n");
         assert_eq!(activity(&s).as_deref(), Some("Running the tests"));
         assert_eq!(activity(&lines("idle screen\n❯ ")), None);
+    }
+
+    #[test]
+    fn elapsed_reads_the_spinner_and_not_a_command_counter() {
+        let s = lines("  ⎿  until grep -… (7m 58s · 2 lines)\n     (ctrl+b to run in background)\n\n✢ Forming… (16m 31s · ↓ 14.8k tokens)\n  ⎿  Tip\n❯ \n");
+        assert_eq!(elapsed_ms(&s), Some((16 * 60 + 31) * 1000));
+        assert_eq!(elapsed_ms(&lines("✻ Running… (1h 2m 3s · esc to interrupt)")), Some(3_723_000));
+        assert_eq!(elapsed_ms(&lines("✻ Running… (42s)")), Some(42_000));
+        assert_eq!(elapsed_ms(&lines("     pgrep -… (7m 58s · 2 lines)\n● Read… (2 files)\n✻ Cooked for 3m 2s")), None);
     }
 
     #[test]

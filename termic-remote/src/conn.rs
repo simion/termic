@@ -9,6 +9,9 @@
 //! ...               sealed messages both ways
 //! ```
 //!
+//! With Noise (noise.rs) the client's first frame and the host's answer are the
+//! Noise handshake instead, and the hello and welcome follow under its keys.
+//!
 //! The host looks the client's id up to find the pair key (or, for a phone
 //! scanning a pairing code, tries the pending key). The hello opening under
 //! that key IS the client's proof; the welcome opening on the client is the
@@ -20,6 +23,7 @@ use std::io;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::noise;
 use crate::seal::{self, Opener, Role, Sealer, KEY_LEN, SALT_LEN};
 use crate::wire::{ClientMsg, ServerMsg};
 use crate::{FrameRead, FrameWrite};
@@ -31,29 +35,44 @@ pub const CLOSE_REVOKED: u16 = 4003;
 
 pub struct MsgReader {
     inner: Box<dyn FrameRead>,
-    opener: Option<Opener>,
+    opener: Open,
+}
+
+enum Open {
+    Plain,
+    Seal(Opener),
+    Noise(noise::Receiver),
+}
+
+enum Seal {
+    Plain,
+    Seal(Sealer),
+    Noise(noise::Sender),
 }
 
 pub struct MsgWriter {
     inner: Box<dyn FrameWrite>,
-    sealer: Option<Sealer>,
+    sealer: Seal,
 }
 
 impl MsgReader {
     /// Unsealed (SSH stdio).
     pub fn plain(inner: Box<dyn FrameRead>) -> MsgReader {
-        MsgReader { inner, opener: None }
+        MsgReader { inner, opener: Open::Plain }
     }
     /// The next message's bytes. A frame that fails to open is an error:
     /// the connection is no longer trustworthy and must end.
     pub fn recv_bytes(&mut self) -> io::Result<Option<Vec<u8>>> {
-        let Some(frame) = self.inner.recv()? else { return Ok(None) };
-        match self.opener.as_mut() {
-            None => Ok(Some(frame)),
-            Some(o) => o
-                .open(&frame)
-                .map(Some)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a frame failed to open")),
+        loop {
+            let Some(frame) = self.inner.recv()? else { return Ok(None) };
+            return match &mut self.opener {
+                Open::Plain => Ok(Some(frame)),
+                Open::Seal(o) => o.open(&frame).map(Some).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a frame failed to open")),
+                Open::Noise(n) => match n.open(&frame)? {
+                    Some(m) => Ok(Some(m)),
+                    None => continue,
+                },
+            };
         }
     }
     /// The next message, skipping any that are not JSON this side can read
@@ -70,15 +89,16 @@ impl MsgReader {
 
 impl MsgWriter {
     pub fn plain(inner: Box<dyn FrameWrite>) -> MsgWriter {
-        MsgWriter { inner, sealer: None }
+        MsgWriter { inner, sealer: Seal::Plain }
     }
     pub fn send_bytes(&mut self, plain: &[u8]) -> io::Result<()> {
-        match self.sealer.as_mut() {
-            None => self.inner.send(plain),
-            Some(s) => {
+        match &mut self.sealer {
+            Seal::Plain => self.inner.send(plain),
+            Seal::Seal(s) => {
                 let f = s.seal(plain);
                 self.inner.send(&f)
             }
+            Seal::Noise(s) => s.seal(plain)?.iter().try_for_each(|f| self.inner.send(f)),
         }
     }
     pub fn send<T: Serialize>(&mut self, msg: &T) -> io::Result<()> {
@@ -97,6 +117,8 @@ pub struct Accepted {
     /// a pending phone pairing's key otherwise).
     pub key_index: usize,
     pub hello: ClientMsg,
+    /// Over Noise, not the crypto before it.
+    pub noise: bool,
     pub reader: MsgReader,
     pub writer: MsgWriter,
 }
@@ -118,6 +140,26 @@ pub fn host_handshake(
     let host_salt = seal::random_bytes::<SALT_LEN>();
     writer.send(&host_salt)?;
     let first = reader.recv()?.ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "closed before the handshake"))?;
+    if let Some((id, msg)) = noise::parse_first(&first) {
+        let client_id = crate::id_from_bytes(&id).expect("16 bytes");
+        for (i, key) in keys_for(&client_id).iter().enumerate() {
+            let Some((reply, tx, rx)) = noise::host_reply(key, &host_salt, host_id, &client_id, msg)? else { continue };
+            writer.send(&reply)?;
+            let mut reader = MsgReader { inner: reader, opener: Open::Noise(rx) };
+            // Opening it proves the client finished the exchange: the first
+            // message alone could be a replay of this connection's.
+            let hello = match reader.recv_bytes() {
+                Ok(Some(b)) => ClientMsg::parse(&b),
+                _ => return Err(deny(&mut writer, "the hello did not open")),
+            };
+            let Some(hello @ ClientMsg::Hello { .. }) = hello else {
+                return Err(deny(&mut writer, "first message was not a hello"));
+            };
+            return Ok(Accepted { client_id, key_index: i, hello, noise: true, reader, writer: MsgWriter { inner: writer, sealer: Seal::Noise(tx) } });
+        }
+        return Err(deny(&mut writer, "unknown client or wrong key"));
+    }
+    // REMOVE WITH seal (docs/tech-debt.md 6): a client without Noise.
     if first.len() != SALT_LEN + 16 {
         return Err(deny(&mut writer, "malformed client hello"));
     }
@@ -135,8 +177,9 @@ pub fn host_handshake(
             client_id,
             key_index: i,
             hello,
-            reader: MsgReader { inner: reader, opener: Some(opener) },
-            writer: MsgWriter { inner: writer, sealer: Some(sealer) },
+            noise: false,
+            reader: MsgReader { inner: reader, opener: Open::Seal(opener) },
+            writer: MsgWriter { inner: writer, sealer: Seal::Seal(sealer) },
         });
     }
     Err(deny(&mut writer, "unknown client or wrong key"))
@@ -150,7 +193,9 @@ pub struct Connected {
 }
 
 /// The client's half: send the hello sealed with `key`, and require a
-/// welcome sealed by the host holding the same key.
+/// welcome sealed by the host holding the same key. `with_noise`: the host is
+/// known to speak Noise, so nothing else will do (a host that refuses it is an
+/// error, never a reason to fall back).
 pub fn client_handshake(
     mut reader: Box<dyn FrameRead>,
     mut writer: Box<dyn FrameWrite>,
@@ -158,6 +203,7 @@ pub fn client_handshake(
     client_id: &str,
     key: &[u8; KEY_LEN],
     hello: &ClientMsg,
+    with_noise: bool,
 ) -> io::Result<Connected> {
     let refused = || io::Error::new(io::ErrorKind::PermissionDenied, "the host refused this pairing");
     let host_salt: [u8; SALT_LEN] = reader
@@ -165,8 +211,23 @@ pub fn client_handshake(
         .ok_or_else(refused)?
         .try_into()
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "malformed host salt"))?;
-    let client_salt = seal::random_bytes::<SALT_LEN>();
     let id = crate::id_to_bytes(client_id).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "client id is not 32 hex"))?;
+    if with_noise {
+        let (first, start) = noise::client_start(key, &host_salt, host_id, client_id, &id)?;
+        writer.send(&first)?;
+        let (tx, rx) = start.finish(&reader.recv()?.ok_or_else(refused)?)?;
+        let mut reader = MsgReader { inner: reader, opener: Open::Noise(rx) };
+        let mut writer = MsgWriter { inner: writer, sealer: Seal::Noise(tx) };
+        writer.send(hello)?;
+        let welcome = reader
+            .recv_bytes()?
+            .and_then(|p| ServerMsg::parse(&p))
+            .filter(|m| matches!(m, ServerMsg::Welcome { .. }))
+            .ok_or_else(refused)?;
+        return Ok(Connected { welcome, reader, writer });
+    }
+    // REMOVE WITH seal (docs/tech-debt.md 6): a host without Noise.
+    let client_salt = seal::random_bytes::<SALT_LEN>();
     let mut first = client_salt.to_vec();
     first.extend_from_slice(&id);
     writer.send(&first)?;
@@ -180,8 +241,8 @@ pub fn client_handshake(
         .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "the host's answer did not check out"))?;
     Ok(Connected {
         welcome,
-        reader: MsgReader { inner: reader, opener: Some(opener) },
-        writer: MsgWriter { inner: writer, sealer: Some(sealer) },
+        reader: MsgReader { inner: reader, opener: Open::Seal(opener) },
+        writer: MsgWriter { inner: writer, sealer: Seal::Seal(sealer) },
     })
 }
 
@@ -233,10 +294,14 @@ mod tests {
     }
 
     fn connect(addr: std::net::SocketAddr, key: &[u8; 32]) -> io::Result<Connected> {
+        connect_with(addr, key, true)
+    }
+
+    fn connect_with(addr: std::net::SocketAddr, key: &[u8; 32], with_noise: bool) -> io::Result<Connected> {
         let mut s = TcpStream::connect(addr)?;
         ws::client_handshake(&mut s, &addr.to_string(), "/s")?;
         let (r, w) = ws::split_tcp(s, End::Client)?;
-        client_handshake(Box::new(r), Box::new(w), HOST, PHONE, key, &hello())
+        client_handshake(Box::new(r), Box::new(w), HOST, PHONE, key, &hello(), with_noise)
     }
 
     #[test]
@@ -248,6 +313,48 @@ mod tests {
         assert_eq!(c.reader.recv::<ServerMsg>().unwrap().unwrap(), ServerMsg::Pong {});
         c.writer.close(1000, "");
         assert_eq!(h.join().unwrap().unwrap(), (PHONE.to_string(), 0));
+    }
+
+    /// A phone or a computer from before Noise still connects, and is still
+    /// refused with the wrong key.
+    #[test]
+    fn a_client_without_noise_still_connects() {
+        let (addr, h) = host(vec![[5; 32]]);
+        let mut c = connect_with(addr, &[5; 32], false).unwrap();
+        c.writer.send(&ClientMsg::Ping {}).unwrap();
+        assert_eq!(c.reader.recv::<ServerMsg>().unwrap().unwrap(), ServerMsg::Pong {});
+        c.writer.close(1000, "");
+        assert!(h.join().unwrap().is_ok());
+        let (addr, h) = host(vec![[5; 32]]);
+        assert!(connect_with(addr, &[6; 32], false).is_err());
+        assert!(h.join().unwrap().is_err());
+    }
+
+    /// A host that does not answer Noise is refused, never retried without it:
+    /// that retry is what a downgrade attack would ask for.
+    #[test]
+    fn a_client_that_expects_noise_never_falls_back() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                std::io::Read::read_exact(&mut s, &mut b).unwrap();
+                head.push(b[0]);
+            }
+            let key = String::from_utf8(head).unwrap().lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ").map(String::from)).unwrap();
+            ws::write_upgrade_response(&mut s, &key).unwrap();
+            let (mut r, mut w) = ws::split_tcp(s, End::Server).unwrap();
+            w.send(&[7; SALT_LEN]).unwrap();
+            let first = r.recv().unwrap().unwrap();
+            w.close(CLOSE_UNAUTHENTICATED, "unauthenticated");
+            (first.len(), l.set_nonblocking(true).is_ok() && l.accept().is_err())
+        });
+        let e = connect(addr, &[5; 32]).err().expect("connected without Noise");
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(h.join().unwrap(), (noise::FIRST_LEN, true));
     }
 
     #[test]

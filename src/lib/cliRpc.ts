@@ -23,7 +23,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { planTaskMove, type MovePlace } from "@/lib/taskMove";
-import { useApp, tabFromPersisted } from "@/store/app";
+import { useApp, tabFromPersisted, isUserWatching } from "@/store/app";
+import { useUI } from "@/store/ui";
+import { taskLabel } from "@/lib/taskLabel";
+import { notify } from "@/lib/ipc";
 import { agentSendDisposition } from "@/lib/agentSendDisposition";
 import { usePrefs } from "@/store/prefs";
 import { usePromptLibrary } from "@/store/prompts";
@@ -58,6 +61,7 @@ import { markUnattendedSpawn, takeUnattendedSpawn } from "@/lib/unattendedSpawns
 import { reportCliPromptDelivery } from "@/lib/cliPromptReports";
 import { agentTabFor, defaultAgentTab, deliverPromptWhenReady, waitForAgentPty } from "@/lib/agentDelivery";
 import { deliverMessage } from "@/lib/agentSend";
+import { sinceLastInput } from "@/lib/userPresence";
 import {
   agentDisplayName, cliSupportsResumeById, isTerminalCli, isTerminalEntry, visibleCliIds,
   workDoneCapable,
@@ -1689,6 +1693,30 @@ export async function markTabHandler(params: unknown): Promise<{ taskId: string;
   return { taskId: p.taskId, tabId: p.tabId, state };
 }
 
+/** `termic notify` / MCP `notify_user`: the desktop half (Rust does phones).
+ *  No message: report only. The banner follows the same rules as the automatic
+ *  one: the desktop setting, and nothing over a task being looked at, except
+ *  that there it is a toast, since the user was meant to read it. */
+export async function notifyUserHandler(params: unknown): Promise<{ title: string; desktop: string; appIdleMs: number }> {
+  const p = params as { taskId?: unknown; message?: unknown };
+  const taskId = typeof p?.taskId === "string" && p.taskId ? p.taskId : null;
+  const s = useApp.getState();
+  const prefs = usePrefs.getState();
+  const w = taskId ? s.tasks.find(t => t.id === taskId) : undefined;
+  const proj = w ? s.projects.find(x => x.id === w.project_id) : undefined;
+  const label = w ? taskLabel(w, prefs.useBranchAsTaskName) : "";
+  const title = [proj?.name, label].filter(Boolean).join(" · ") || "Termic";
+  const out = (desktop: string) => ({ title, desktop, appIdleMs: sinceLastInput() });
+  if (typeof p?.message !== "string" || !p.message) return out(prefs.desktopNotifications ? "on" : "off");
+  if (taskId && isUserWatching(taskId)) {
+    useUI.getState().pushToast(`${title}: ${p.message}`, "info");
+    return out("watching");
+  }
+  if (!prefs.desktopNotifications) return out("off");
+  await notify(title, p.message, taskId ? { taskId, tabId: "" } : undefined, { attention: true });
+  return out("shown");
+}
+
 // ─────────────────────────── dispatch ────────────────────────────────
 
 const handlers: Record<string, Handler> = {
@@ -1699,6 +1727,7 @@ const handlers: Record<string, Handler> = {
   rename_tab: renameTabHandler,
   tab_props: tabPropsHandler,
   mark_tab: markTabHandler,
+  notify_user: notifyUserHandler,
   list_agents: listAgentsHandler,
   list_prompts: listPromptsHandler,
   send_prompt: sendPromptHandler,
