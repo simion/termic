@@ -176,7 +176,12 @@ read, so it is fetched whole (`cat` over `exec`) and read on the
 desktop; only by the conversation id its hooks reported, since scanning
 the box's conversations would mean fetching all of them:
 
-- Claude (and its clones): its JSONL under `<config dir>/projects/<cwd as a dir name>/`, where the config dir is the agent's `CLAUDE_CONFIG_DIR` from Settings, falling back to `~/.claude` (server tasks: the box's `~/.claude` only; Docker-sandboxed tasks are not covered, their container writes under termic's `docker-agents` mount).
+- Claude (and its clones): its JSONL under
+  `<config dir>/projects/<cwd as a dir name>/`, where the config dir is
+  the agent's `CLAUDE_CONFIG_DIR` from Settings (a clone with no env of
+  its own inherits its parent's), falling back to `~/.claude`. Server
+  tasks read the box's `~/.claude` only. Docker-sandboxed tasks are not
+  covered: their container writes under termic's `docker-agents` mount.
 - Codex: its rollout under `~/.codex/sessions/YYYY/MM/DD/`. What Codex
   adds to a prompt (`<environment_context>`, the AGENTS.md preamble) is
   dropped; after 0.150 it no longer writes `user_message` events, so the
@@ -189,8 +194,8 @@ the box's conversations would mean fetching all of them:
 The file is the one named by the session id the task's tab recorded
 (agent_hooks.rs captures Codex's and agy's); without one, the newest
 session started in the task's folder, which a task sharing the project
-checkout cannot use, so it gets none. Account-relocated config dirs are
-not followed yet: the default home dirs are read.
+checkout cannot use, so it gets none. A named account's config dir is
+not followed yet: the agent's own dir (above) is read.
 
 **Copy and image paste cross machines.** An agent's copy (OSC 52, Claude's
 "copied N chars") lands on the viewing computer's clipboard: the paired
