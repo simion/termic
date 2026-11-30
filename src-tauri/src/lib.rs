@@ -4603,7 +4603,7 @@ fn member_effective_files_to_copy(repo: &str, override_val: &[String]) -> Vec<St
 /// common shell/system vars a numeric override would break. Mirrored
 /// in src/lib/namedPorts.ts for the Settings editor.
 const RESERVED_PORT_NAMES: &[&str] = &[
-    "TERMIC_PORT", "TERMIC_TASK", "TERMIC_TASK_ID", "TERMIC_TAB_ID", "TERMIC_WORKSPACE_NAME",
+    "TERMIC_PORT", "TERMIC_TASK", "TERMIC_TASK_ID", "TERMIC_AGENT", "TERMIC_HOOK_PID", "TERMIC_TAB_ID", "TERMIC_WORKSPACE_NAME",
     "TERMIC_CLI", "TERMIC_CLI_HELP", "CONDUCTOR_PORT", "CONDUCTOR_WORKSPACE_NAME",
     "PORT", "PATH", "HOME", "SHELL", "USER", "TMPDIR", "PWD", "TERM", "LANG",
     "COLORFGBG", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
@@ -4661,6 +4661,11 @@ pub(crate) fn task_spawn_env(args: &SpawnArgs) -> Vec<(String, String)> {
             env.push(("TERMIC_TASK".into(), task.name.clone()));
         }
         env.push(("TERMIC_TASK_ID".into(), wid.to_string()));
+    }
+    env.push(("TERMIC_AGENT".into(), args.agent_id.as_deref().map_or("", docker::hook_agent).into()));
+    // Each spawn is its own agent, not a child of whatever started Termic.
+    for k in ["TERMIC_HOOK_PID", "CODEX_TOOL_CALL_ID"] {
+        env.push((k.into(), String::new()));
     }
     if let Some(tab) = agent_tab_id(args) {
         env.push(("TERMIC_TAB_ID".into(), tab.to_string()));

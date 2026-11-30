@@ -126,7 +126,10 @@ use std::path::{Path, PathBuf};
 // open, so the report that follows means it was answered and the desktop can
 // clear the bell on it (#477). Stale-and-harmful: a v18 pi leaves the bell on
 // for good when a prompt is answered outside the terminal.
-pub const SCHEMA_VERSION: u32 = 19;
+// v20 keeps a NESTED agent quiet: one another agent runs inherits this tab's
+// environment, and its hooks reported into this tab. Stale-and-harmful: a codex
+// run by claude ended claude's turn and replaced its session id.
+pub const SCHEMA_VERSION: u32 = 20;
 
 /// Directory we create inside the agent's config dir. Also the prefix that
 /// identifies our entries for removal, which is why it must never be renamed
@@ -1508,6 +1511,14 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
         "# This file is only read by its own agent."
     };
 
+    // The same agent run by itself, which TERMIC_AGENT cannot tell apart. Both
+    // measured: `claude -p` hooks carry this entrypoint whatever the parent's
+    // was, and codex puts its call id in everything a tool call runs.
+    let nested = match agent {
+        "claude" => "[ \"$CLAUDE_CODE_ENTRYPOINT\" != sdk-cli ] || exit 0\n",
+        "codex" => "[ -z \"$CODEX_TOOL_CALL_ID\" ] || exit 0\n",
+        _ => "",
+    };
     let what = sig.stem();
     bound_emits(&format!(
         r#"#!/bin/sh
@@ -1521,6 +1532,10 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
 # in iTerm, Ghostty and CI). Stay silent there.
 [ -n "$TERMIC_TASK_ID" ] || exit 0
 
+# An agent run by another agent inherits this tab's environment. The tab is the
+# outer agent's: only that one reports here.
+case "$TERMIC_AGENT" in ''|{agent}) ;; *) exit 0 ;; esac
+{nested}
 {provenance}
 
 {guard}{emit}
@@ -1592,7 +1607,14 @@ import {{ openSync, writeSync, closeSync, constants as fsConstants }} from "node
 
 const PTY = process.env.TERMIC_PTY;
 // Installed globally, so it also loads under a plain `omp` in any terminal.
-const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID);
+const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID
+// Nor for an agent another agent runs: the tab, whose environment it inherits,
+// is the outer one's.
+  && (!process.env.TERMIC_AGENT || process.env.TERMIC_AGENT === "omp")
+// Nor for one run by another of its kind, which inherits the first one's claim.
+// (A reload keeps the pid.)
+  && (!process.env.TERMIC_HOOK_PID || process.env.TERMIC_HOOK_PID === String(process.pid)));
+if (ACTIVE) process.env.TERMIC_HOOK_PID = String(process.pid);
 const TARGETS = [PTY, "/proc/1/fd/1", "/dev/tty"];
 
 const send = (payload: string) => {{
@@ -1712,7 +1734,14 @@ import {{ openSync, writeSync, closeSync, constants as fsConstants }} from "node
 
 const PTY = process.env.TERMIC_PTY;
 // Installed globally, so it also loads under a plain `pi` in any terminal.
-const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID);
+const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID
+// Nor for an agent another agent runs: the tab, whose environment it inherits,
+// is the outer one's.
+  && (!process.env.TERMIC_AGENT || process.env.TERMIC_AGENT === "pi")
+// Nor for one run by another of its kind, which inherits the first one's claim.
+// (A reload keeps the pid.)
+  && (!process.env.TERMIC_HOOK_PID || process.env.TERMIC_HOOK_PID === String(process.pid)));
+if (ACTIVE) process.env.TERMIC_HOOK_PID = String(process.pid);
 const TARGETS = [PTY, "/proc/1/fd/1", "/dev/tty"];
 
 const send = (payload: string) => {{
@@ -1798,7 +1827,10 @@ import {{ openSync, writeSync, closeSync, constants as fsConstants }} from "fs";
 const PTY = process.env.TERMIC_PTY;
 // Not spawned by a termic pty (this file is installed globally, so it also
 // loads under a plain `opencode` in any terminal). Do nothing there.
-const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID);
+const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID
+// Nor for an agent another agent runs: the tab, whose environment it inherits,
+// is the outer one's.
+  && (!process.env.TERMIC_AGENT || process.env.TERMIC_AGENT === "opencode"));
 
 // Same three targets as the shell hooks, same reason: $TERMIC_PTY is a HOST
 // path, so a Docker-sandboxed opencode cannot see it. /proc/1/fd/1 is the
@@ -1998,7 +2030,10 @@ import {{ openSync, writeSync, closeSync, constants as fsConstants }} from "fs";
 const PTY = process.env.TERMIC_PTY;
 // Not spawned by a termic pty (this file is installed globally, so it also
 // loads under a plain `opencode` in any terminal). Do nothing there.
-const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID);
+const ACTIVE = Boolean(PTY && process.env.TERMIC_TASK_ID
+// Nor for an agent another agent runs: the tab, whose environment it inherits,
+// is the outer one's.
+  && (!process.env.TERMIC_AGENT || process.env.TERMIC_AGENT === "opencode"));
 
 // Same three targets as the shell hooks, same reason: $TERMIC_PTY is a HOST
 // path, so a Docker-sandboxed opencode cannot see it. /proc/1/fd/1 is the
@@ -3066,7 +3101,7 @@ fn config_slot(agent: &str) -> Option<ConfigSlot> {
 
 /// The env vars muse is told to forward to managed hooks. Names only: muse
 /// refuses to START on a glob like `TERMIC_*` (measured, exit 1).
-const MUSE_ENV_VARS: &[&str] = &["TERMIC_PTY", "TERMIC_TASK_ID"];
+const MUSE_ENV_VARS: &[&str] = &["TERMIC_PTY", "TERMIC_TASK_ID", "TERMIC_AGENT"];
 
 /// Claim muse's managed-hooks slot in its settings, or None when it is someone
 /// else's. Pure, for the tests. `schema_version` is left exactly as found:
@@ -3690,7 +3725,7 @@ pub fn agent_hooks_plan(agent_id: String) -> Result<HookPlan, String> {
             "muse strips the environment it gives ordinary hooks, so these are \
              registered as MANAGED hooks: settings.json gets managed_hooks_path \
              pointing at termic's file, and managed_hooks_env_vars naming \
-             TERMIC_PTY and TERMIC_TASK_ID, the only two variables muse is asked to \
+             TERMIC_PTY, TERMIC_TASK_ID and TERMIC_AGENT, the only variables muse is asked to \
              pass through. If managed_hooks_path already names another file, \
              nothing is changed and the install fails."
                 .into(),
@@ -4363,7 +4398,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
 
         let mut child = Command::new("/bin/sh")
             .arg(&script)
-            .env("TERMIC_TASK_ID", "t1")
+            .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .env("TERMIC_PTY", &pty)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -4573,7 +4608,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         let root = serde_json::json!({ "schema_version": 1, "model": "m" });
         let claimed = muse_claim_managed(&root, &file, prefix).expect("free");
         assert_eq!(claimed["managed_hooks_path"], file.as_str());
-        assert_eq!(claimed["managed_hooks_env_vars"], serde_json::json!(["TERMIC_PTY", "TERMIC_TASK_ID"]));
+        assert_eq!(claimed["managed_hooks_env_vars"], serde_json::json!(["TERMIC_PTY", "TERMIC_TASK_ID", "TERMIC_AGENT"]));
         assert_eq!(claimed["schema_version"], 1, "muse rejects a file without it");
         assert_eq!(muse_release_managed(&claimed, prefix), Some(root.clone()));
         // An enterprise or user managed file is not ours to replace.
@@ -4583,7 +4618,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // A var the user listed survives both directions, and is not doubled.
         let mixed = serde_json::json!({ "schema_version": 1, "managed_hooks_env_vars": ["FOO", "TERMIC_PTY"] });
         let c = muse_claim_managed(&mixed, &file, prefix).unwrap();
-        assert_eq!(c["managed_hooks_env_vars"], serde_json::json!(["FOO", "TERMIC_PTY", "TERMIC_TASK_ID"]));
+        assert_eq!(c["managed_hooks_env_vars"], serde_json::json!(["FOO", "TERMIC_PTY", "TERMIC_TASK_ID", "TERMIC_AGENT"]));
         let r = muse_release_managed(&c, prefix).unwrap();
         assert_eq!(r["managed_hooks_env_vars"], serde_json::json!(["FOO"]));
     }
@@ -4602,7 +4637,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             std::fs::write(&script, script_body("grok", Signal::Attention)).unwrap();
             std::fs::write(&pty, "").unwrap();
             let mut child = Command::new("/bin/sh").arg(&script)
-                .env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
+                .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
                 .env("GROK_HOOK_EVENT", "notification")
                 .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
                 .spawn().unwrap();
@@ -4647,7 +4682,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             std::fs::write(&script, body).unwrap();
             let started = std::time::Instant::now();
             let mut child = Command::new("/bin/sh").arg(&script)
-                .env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &fifo)
+                .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &fifo)
                 .env_remove("GROK_HOOK_EVENT")
                 .env("GROK_HOOK_EVENT", if name.starts_with("grok") { "stop" } else { "" })
                 .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
@@ -4718,7 +4753,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             std::fs::write(&script, script_body("agy", Signal::Working)).unwrap();
             std::fs::write(&pty, "").unwrap();
             let mut child = Command::new("/bin/sh").arg(&script)
-                .env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
+                .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
                 .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
                 .spawn().unwrap();
             {
@@ -4754,7 +4789,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             std::fs::write(&script, script_body("muse", Signal::Done)).unwrap();
             std::fs::write(&pty, "").unwrap();
             let mut child = Command::new("/bin/sh").arg(&script)
-                .env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
+                .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
                 .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
                 .spawn().unwrap();
             {
@@ -4876,6 +4911,43 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
     /// Installed globally, so it also runs in iTerm, Ghostty and CI. Silence
     /// there is both correct and required: an empty status line is what a
     /// non-termic terminal should render.
+    /// An agent run by another one inherits its tab's environment, and must not
+    /// report there: a codex run by claude ended claude's turn and took its
+    /// session id. Runs the real scripts.
+    #[test]
+    #[cfg(unix)]
+    fn a_nested_agent_reports_nothing_in_the_outer_ones_tab() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let emits = |agent: &str, sig: Signal, env: &[(&str, &str)]| {
+            let (script, pty) = (dir.path().join("h.sh"), dir.path().join("pty"));
+            std::fs::write(&script, script_body(agent, sig)).unwrap();
+            std::fs::write(&pty, "").unwrap();
+            let mut c = Command::new("/bin/sh");
+            c.arg(&script).env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty);
+            for k in ["TERMIC_AGENT", "CODEX_TOOL_CALL_ID", "CLAUDE_CODE_ENTRYPOINT", "GROK_HOOK_EVENT"] {
+                c.env_remove(k);
+            }
+            let mut child = c.envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            // Gone already when the script exited without reading it.
+            let _ = child.stdin.take().unwrap().write_all(br#"{"session_id":"01a22cc3-f81d-7151-8e0a-54d74fcd297e"}"#);
+            assert!(child.wait().unwrap().success());
+            !std::fs::read(&pty).unwrap().is_empty()
+        };
+        for sig in [Signal::Working, Signal::Done, Signal::Attention, Signal::Ready] {
+            let w = sig.stem();
+            assert!(emits("codex", sig, &[("TERMIC_AGENT", "codex")]), "codex in its own tab: {w}");
+            assert!(emits("codex", sig, &[("TERMIC_AGENT", "")]), "a tab of no built-in: {w}");
+            assert!(emits("codex", sig, &[]), "an older Termic: {w}");
+            assert!(!emits("codex", sig, &[("TERMIC_AGENT", "claude")]), "codex run by claude: {w}");
+            assert!(!emits("codex", sig, &[("TERMIC_AGENT", "codex"), ("CODEX_TOOL_CALL_ID", "exec-1")]), "codex run by codex: {w}");
+            assert!(emits("claude", sig, &[("TERMIC_AGENT", "claude"), ("CLAUDE_CODE_ENTRYPOINT", "cli")]), "claude in its own tab: {w}");
+            assert!(!emits("claude", sig, &[("TERMIC_AGENT", "codex"), ("CLAUDE_CODE_ENTRYPOINT", "cli")]), "claude run by codex: {w}");
+            assert!(!emits("claude", sig, &[("TERMIC_AGENT", "claude"), ("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")]), "claude -p run by claude: {w}");
+        }
+    }
+
     #[test]
     #[cfg(unix)]
     fn the_status_line_is_silent_outside_a_termic_pty() {
@@ -4888,7 +4960,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         for (task, pty) in [("", "/dev/null"), ("t1", "")] {
             let mut child = Command::new("/bin/sh")
                 .arg(&script)
-                .env("TERMIC_TASK_ID", task)
+                .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", task)
                 .env("TERMIC_PTY", pty)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -5134,7 +5206,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // dialogs, v4 holds a tab on `working` for the rest of the session,
         // v14 says nothing at all when a done is held and spins until the
         // ceiling, v16 is refused outright by opencode 2's plugin loader.
-        assert_eq!(SCHEMA_VERSION, 19, "bump me with the hook set, or installs go stale silently");
+        assert_eq!(SCHEMA_VERSION, 20, "bump me with the hook set, or installs go stale silently");
     }
 
     #[test]
@@ -5225,7 +5297,8 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         }
         // And the hold is REPORTED now, never silent: see
         // `a_held_done_reports_what_it_is_holding_for`.
-        assert!(!claude.contains("exit 0 ;;"), "a hold must write, not exit");
+        // (The one `exit 0 ;;` is the nested-agent gate above all of this.)
+        assert_eq!(claude.matches("exit 0 ;;").count(), 1, "a hold must write, not exit");
         // Sliced out of the array, not matched across the whole payload:
         // `last_assistant_message` is the agent's own prose.
         assert!(claude.contains(r#"tasks=${flat##*'"background_tasks":['}"#),
@@ -5308,7 +5381,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // as "the guard held".
         let mut cmd = Command::new("/bin/sh");
         cmd.arg(&script)
-            .env("TERMIC_TASK_ID", "t1")
+            .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .env("TERMIC_PTY", &pty);
         if agent == "grok" { cmd.env("GROK_HOOK_EVENT", "stop"); }
         else { cmd.env_remove("GROK_HOOK_EVENT"); }
@@ -5352,7 +5425,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             std::fs::write(&script, script_body("codex", Signal::Done)).unwrap();
             std::fs::write(&pty, "").unwrap();
             let mut child = Command::new("/bin/sh").arg(&script)
-                .env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
+                .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
                 .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
                 .spawn().unwrap();
             {
@@ -5404,7 +5477,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
 
         let mut child = Command::new("/bin/sh")
             .arg(&script)
-            .env("TERMIC_TASK_ID", "t1")
+            .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .env("TERMIC_PTY", &pty)
             .env_remove("GROK_HOOK_EVENT")
             .stdin(Stdio::piped())
@@ -5563,7 +5636,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         std::fs::write(&pty, "").unwrap();
         let mut child = Command::new("/bin/sh")
             .arg(&script)
-            .env("TERMIC_TASK_ID", "t1")
+            .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .env("TERMIC_PTY", &pty)
             .env_remove("GROK_HOOK_EVENT")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
@@ -5635,7 +5708,9 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         ];
         for (source, vars) in cases {
             let out = ready_output_with_env("claude", &claude_session_start_payload(sid, source), vars);
-            assert!(out.contains(&format!("{NOTIFY_PREFIX}{READY_BODY}")), "{source} {vars:?}: ready must still be sent: {out:?}");
+            // A nested run says nothing at all: its ready is not this tab's.
+            let nested = vars.contains(&("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"));
+            assert_eq!(out.contains(&format!("{NOTIFY_PREFIX}{READY_BODY}")), !nested, "{source} {vars:?}: {out:?}");
             assert!(!out.contains(SESSION_BODY_PREFIX), "{source} {vars:?}: must not report an id: {out:?}");
         }
         // And an id that is not a uuid never reaches a `--resume` command line.
@@ -5781,7 +5856,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         std::fs::write(&pty, "").unwrap();
         let mut child = Command::new("/bin/sh")
             .arg(&script)
-            .env("TERMIC_TASK_ID", "t1")
+            .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .env("TERMIC_PTY", &pty)
             .env_remove("GROK_HOOK_EVENT")
             .stdin(Stdio::piped())
@@ -6144,7 +6219,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             .current_dir(&work)
             .env("CODEX_HOME", &codex_home)
             .env("TERMIC_PTY", &pty)
-            .env("TERMIC_TASK_ID", "live-fire")
+            .env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "live-fire")
             .stdin(std::process::Stdio::null())
             .output()
             .expect("run codex exec");
@@ -6652,7 +6727,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             }));
         "#).unwrap();
         let out = Command::new("node").arg(&driver).arg(&plugin)
-            .env("TERMIC_PTY", &pty).env("TERMIC_TASK_ID", "t1").output().unwrap();
+            .env("TERMIC_PTY", &pty).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let got: Value = serde_json::from_slice(&out.stdout).unwrap();
         // Only `default`: opencode 1's fallback registers every export.
@@ -6780,7 +6855,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             appendFileSync(log, "handlers=" + [...handlers.values()].reduce((n, s) => n + s.size, 0) + "\n");
         "#).unwrap();
         let out = Command::new("node").arg(&driver).arg(&plugin).arg(&pty).arg(&log)
-            .env("TERMIC_PTY", &pty).env("TERMIC_TASK_ID", "t1").output().unwrap();
+            .env("TERMIC_PTY", &pty).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let log = std::fs::read_to_string(&log).unwrap();
         let at = |k: &str| {
@@ -6881,7 +6956,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         "#).unwrap();
         let out = Command::new("node")
             .arg(&driver).arg(&plugin)
-            .env("TERMIC_PTY", &pty).env("TERMIC_TASK_ID", "t1")
+            .env("TERMIC_PTY", &pty).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let got = std::fs::read_to_string(&pty).unwrap();
@@ -6900,7 +6975,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         "#).unwrap();
         let out = Command::new("node")
             .arg(&driver).arg(&plugin)
-            .env("TERMIC_PTY", &pty).env("TERMIC_TASK_ID", "t1")
+            .env("TERMIC_PTY", &pty).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(std::fs::read_to_string(&pty).unwrap(), ctx("10230 200000 5"));
@@ -6944,7 +7019,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             await step("again", () => h.event(msg("m2", { time: { completed: 2 }, finish: "stop" })));
         "#).unwrap();
         let out = Command::new("node").arg(&driver).arg(&plugin).arg(&pty).arg(&log)
-            .env("TERMIC_PTY", &pty).env("TERMIC_TASK_ID", "t1").output().unwrap();
+            .env("TERMIC_PTY", &pty).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1").output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let log = std::fs::read_to_string(&log).unwrap();
         let at = |k: &str| log.lines().find(|l| l.starts_with(&format!("{k}="))).unwrap().to_string();
@@ -7081,7 +7156,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         let out = Command::new("node")
             .arg("--experimental-strip-types")
             .arg(&driver).arg(&ext)
-            .env("TERMIC_PTY", &pty).env("TERMIC_TASK_ID", "t1")
+            .env("TERMIC_PTY", &pty).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TERMIC_TASK_ID", "t1")
             .output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let reads: Vec<(String, String)> = serde_json::from_slice(&out.stdout).unwrap();

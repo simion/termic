@@ -240,6 +240,15 @@ pub fn base_agent_id_str(id: &str) -> &'static str {
     BUILTINS.iter().copied().find(|b| *b == base).unwrap_or("claude")
 }
 
+/// Which agent a tab runs, as its hook scripts are named, or "" when that is
+/// not a built-in's (a custom agent's hooks, if any, are then never silenced).
+/// Always set, so an agent never reads the one Termic itself was started from.
+pub(crate) fn hook_agent(id: &str) -> &'static str {
+    let agents = crate::load_settings_inner().agents;
+    let base = base_agent_id(&agents, id);
+    BASE_BUILTINS.iter().copied().find(|b| *b == base && *b != "antigravity").unwrap_or("")
+}
+
 pub fn base_agent_id<'a>(agents: &'a [crate::Agent], id: &'a str) -> &'a str {
     let mut cur = id;
     for _ in 0..8 {
@@ -1304,6 +1313,7 @@ pub fn build_spec(
     // terminal (hooks have none). Measured in the real sandbox image.
     env.push(("TERMIC_PTY".to_string(), "/proc/1/fd/1".to_string()));
     env.push(("TERMIC_TASK_ID".to_string(), task.id.clone()));
+    env.push(("TERMIC_AGENT".to_string(), hook_agent(agent_id).to_string()));
 
     DockerSpec {
         warnings,
@@ -2444,6 +2454,7 @@ mod tests {
                               &[], &[], "pty-hooks01", "claude", &[], None);
         let get = |k: &str| spec.env.iter().rev().find(|(a, _)| a == k).map(|(_, v)| v.clone());
         assert_eq!(get("TERMIC_TASK_ID"), Some(task.id.clone()));
+        assert_eq!(get("TERMIC_AGENT").as_deref(), Some("claude"));
         // NOT the host device path: the container has no entry for it, which
         // is the whole reason this exists.
         let pty = get("TERMIC_PTY").expect("TERMIC_PTY must reach the container");

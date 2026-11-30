@@ -306,6 +306,18 @@ for every hook subprocess, the main session's included. An interactive claude
 started from inside the agent and then cleared is not covered; the agent has no
 interactive terminal to start one in.
 
+**A nested agent reports nothing (schema 20).** Any agent run by another one
+inherits the tab's environment, and until v20 its hooks reported there: a
+`codex exec` run by claude ended claude's turn (a false done, pushed to the
+phone) and replaced its session id, so the chat froze and a resume would have
+failed. Every realm (host, server, Docker) now sets `TERMIC_AGENT`, and a
+script or plugin of another agent stays silent; empty or missing means "do not
+gate". The same agent run by itself needs its own marker: claude's entrypoint
+is `sdk-cli`, codex puts `CODEX_TOOL_CALL_ID` in everything a tool call runs
+(both measured), and pi and omp claim the tab in `TERMIC_HOOK_PID`, which their
+children inherit. The other agents have no such marker: one of those run by
+itself still reports.
+
 The id lands on the tab whose terminal it arrived in (`TERMIC_PTY` is per
 spawn), keyed by tab id, so several agent tabs in one task, in any order, each
 keep their own. Unless another tab already holds it: a

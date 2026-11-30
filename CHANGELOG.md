@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.1] - 2026-11-30
+## [2.5.2] - 2026-11-30
 
 Noise encryption for remote connections, agents that can notify you, and a contrast theme.
 
@@ -16,6 +16,7 @@ Noise encryption for remote connections, agents that can notify you, and a contr
 - The phone shows how long a Claude turn has run as Claude itself counts it, also when you come back to it.
 
 ### Bug fixes
+- An agent run by another agent (a `codex exec` inside Claude, for example) no longer reports into that agent's tab: it ended the turn with a false "finished", and replaced the saved session, which froze the phone's chat and broke resuming.
 - A task no longer reads done or idle while its agent works, when the agent had left a shell running earlier, or when a Claude goal makes it carry on.
 - A needs-you bell from pi or omp clears when the prompt is answered outside the terminal ([#477](https://github.com/simion/termic/issues/477)).
 - A phone that was reinstalled is no longer cut off from the relay by the next notification sent to it.
