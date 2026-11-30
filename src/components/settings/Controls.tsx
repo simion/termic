@@ -170,7 +170,7 @@ export function Toggle({ label, hint, value, onChange, mark, disabled }: {
             /* Knob picks up the on-accent ink when the track is filled —
                themes with a light accent (rosepine rose) need a dark knob
                there or knob and track melt together. */
-            background: value ? "var(--color-accent-fg)" : "#fff",
+            background: value ? "var(--color-accent-knob)" : "#fff",
             boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
             /* Color cross-fades with the slide so the knob doesn't snap
                between its on/off inks mid-travel. */

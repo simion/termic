@@ -98,7 +98,7 @@ function Switch({ id, label, value, onChange }: { id: string; label: string; val
       <span
         className={cn(
           "absolute left-[2px] top-[2px] h-[13px] w-[13px] rounded-full transition-transform",
-          value ? "translate-x-[13px] bg-[var(--color-accent-fg)]" : "bg-[var(--color-fg)]",
+          value ? "translate-x-[13px] bg-[var(--color-accent-knob)]" : "bg-[var(--color-fg)]",
         )}
       />
     </button>

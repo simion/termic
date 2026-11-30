@@ -83,6 +83,10 @@ pub struct RepoScripts {
 pub struct RunCommand {
     pub label: String,
     pub command: String,
+    /// Where this command's server answers (#479), `$TERMIC_PORT` and named
+    /// ports expanded per task. Empty: no preview, and nothing written.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preview_url: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -332,8 +336,8 @@ mod tests {
                 run: "npm run dev".into(),
                 files_to_copy: vec![".env".into(), ".env.local".into()],
                 run_scripts: vec![
-                    RunCommand { label: "Build".into(), command: "./build.sh".into() },
-                    RunCommand { label: "Build prod".into(), command: "npm run build:prod".into() },
+                    RunCommand { label: "Build".into(), command: "./build.sh".into(), preview_url: "https://localhost:$TERMIC_PORT/x".into() },
+                    RunCommand { label: "Build prod".into(), command: "npm run build:prod".into(), ..Default::default() },
                 ],
                 ..Default::default()
             },
@@ -347,6 +351,10 @@ mod tests {
         assert_eq!(reloaded.scripts.run_scripts.len(), 2);
         assert_eq!(reloaded.scripts.run_scripts[0].label, "Build");
         assert_eq!(reloaded.scripts.run_scripts[1].command, "npm run build:prod");
+        assert_eq!(reloaded.scripts.run_scripts[0].preview_url, "https://localhost:$TERMIC_PORT/x");
+        assert_eq!(reloaded.scripts.run_scripts[1].preview_url, "");
+        let raw = std::fs::read_to_string(p.join(".termic.yaml")).unwrap();
+        assert_eq!(raw.matches("preview_url: https").count(), 1, "a command without one writes none:\n{raw}");
     }
 
     #[test]

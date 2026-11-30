@@ -1489,6 +1489,9 @@ Storybook, a worker, a test watcher: the Run button's dropdown, from \
 `scripts.run_scripts` in `.termic.yaml` or added in the app). --script \
 <LABEL> starts, stops or shows one of those, each in its own Run tab.
 
+A script with a preview URL reports it and its port, with the task's ports \
+filled in: open that page instead of reading the port off the output.
+
 --status starts nothing: it shows each configured script, the project's \
 named run commands, and whether each is running. --stop stops it. Read its \
 output with `logs --tab <tab id>`.
@@ -1497,8 +1500,9 @@ Without <TASK>, targets your own task ($TERMIC_TASK_ID), then the current \
 directory.
 
 With --output-format json, one object: {\"task\", \"which\", \"targets\": \
-[{\"member\", \"label\", \"script\", \"tab_id\", \"running\", \"outcome\"}], \
-\"scripts\": [{\"label\", \"command\", \"running\", \"tab_id\"}]}, which is run, \
+[{\"member\", \"label\", \"script\", \"tab_id\", \"running\", \"outcome\", \
+\"preview_url\", \"port\"}], \"scripts\": [{\"label\", \"command\", \"running\", \
+\"tab_id\", \"preview_url\", \"port\"}]}, which is run, \
 setup or script; outcome one of started, already_running, stopped, \
 not_running (absent for --status); scripts lists the named run commands \
 (with --status, or when there is no run script).
@@ -5016,7 +5020,7 @@ mod tests {
         assert_eq!(output::run_text(&d(vec![])), "web/x has no run script configured");
         let t = proto::RunTarget {
             member: "api".into(), label: None, script: "npm run dev".into(), tab_id: Some("t1".into()),
-            running: true, outcome: Some("already_running".into()),
+            running: true, outcome: Some("already_running".into()), preview_url: None, port: None,
         };
         assert_eq!(output::run_text(&d(vec![t])), "web/x (api): run already running, tab t1: npm run dev");
 
@@ -5030,20 +5034,21 @@ mod tests {
             targets: vec![proto::RunTarget {
                 member: String::new(), label: Some("Storybook".into()), script: "npm run storybook".into(),
                 tab_id: Some("t2".into()), running: true, outcome: Some("started".into()),
+                preview_url: Some("http://localhost:18101/docs".into()), port: Some(18101),
             }],
         };
-        assert_eq!(output::run_text(&started), "web/x (Storybook): run command started, tab t2: npm run storybook");
+        assert_eq!(output::run_text(&started), "web/x (Storybook): run command started, tab t2: npm run storybook\n  preview: http://localhost:18101/docs");
         // --status lists the named commands after the run script.
         let status = proto::RunData {
             scripts: vec![
-                proto::RunScript { label: "Storybook".into(), command: "npm run storybook".into(), running: true, tab_id: Some("t2".into()) },
-                proto::RunScript { label: "Worker".into(), command: "npm run worker".into(), running: false, tab_id: None },
+                proto::RunScript { label: "Storybook".into(), command: "npm run storybook".into(), running: true, tab_id: Some("t2".into()), preview_url: Some("http://localhost:18101".into()), port: Some(18101) },
+                proto::RunScript { label: "Worker".into(), command: "npm run worker".into(), running: false, tab_id: None, preview_url: None, port: None },
             ],
             ..d(vec![])
         };
         assert_eq!(
             output::run_text(&status),
-            "web/x has no run script configured\nrun commands (--script <label>):\n  Storybook: running, tab t2: npm run storybook\n  Worker: not running: npm run worker",
+            "web/x has no run script configured\nrun commands (--script <label>):\n  Storybook: running, tab t2: npm run storybook\n    preview: http://localhost:18101\n  Worker: not running: npm run worker",
         );
     }
 

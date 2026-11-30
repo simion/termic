@@ -2757,7 +2757,7 @@ function MenuSwitchRow({ label, tip, on, onToggle, testId }: {
             className="absolute top-0.5 h-3 w-3 rounded-full shadow-sm"
             style={{
               left: on ? 14 : 2,
-              background: on ? "var(--color-accent-fg)" : "#fff",
+              background: on ? "var(--color-accent-knob)" : "#fff",
               transition: "left 150ms, background-color 150ms",
             }}
           />

@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Task, TerminalTab } from "@/lib/types";
 import { useApp } from "@/store/app";
+import { runTabPreviewUrl } from "@/lib/runTabs";
 import { TerminalPane } from "./TerminalPane";
 import { Play } from "lucide-react";
 
@@ -50,6 +51,21 @@ export function RunPane({ task, tab, active }: {
     window.addEventListener("termic-run-tab-restart", onRestart);
     return () => window.removeEventListener("termic-run-tab-restart", onRestart);
   }, [tab.id]);
+
+  // Read when it starts, and when the config or the ports change: the pill
+  // shows the port (#479), and a restored tab comes back with no URL.
+  const project = useApp(s => s.projects.find(p => p.id === task.project_id));
+  const member = tab.runTab?.kind === "setup" ? undefined : tab.runTab?.member;
+  useEffect(() => {
+    if (member === undefined) return;
+    let cancelled = false;
+    void runTabPreviewUrl(task, member).catch(() => null).then(previewUrl => {
+      const live = useApp.getState().tabs[task.id]?.find(x => x.id === tab.id) as TerminalTab | undefined;
+      if (cancelled || !live?.runTab || (live.runTab.previewUrl ?? null) === previewUrl) return;
+      patchTab(task.id, tab.id, { runTab: { ...live.runTab, previewUrl } });
+    });
+    return () => { cancelled = true; };
+  }, [member, gen, started, tab.id, task.id, task.port, task.name, task.extra_named_ports, project?.preview_url, project?.run_scripts]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!started) {
     return (

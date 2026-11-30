@@ -274,7 +274,8 @@ pub fn run_text(d: &termic_proto::RunData) -> String {
                     None => "not running",
                 };
                 let tab = t.tab_id.as_deref().map(|id| format!(", tab {id}")).unwrap_or_default();
-                format!("{who}: {which} {state}{tab}: {}", t.script)
+                let page = t.preview_url.as_deref().map(|u| format!("\n  preview: {u}")).unwrap_or_default();
+                format!("{who}: {which} {state}{tab}: {}{page}", t.script)
             })
             .collect()
     };
@@ -284,7 +285,8 @@ pub fn run_text(d: &termic_proto::RunData) -> String {
         for s in &d.scripts {
             let state = if s.running { "running" } else { "not running" };
             let tab = s.tab_id.as_deref().map(|id| format!(", tab {id}")).unwrap_or_default();
-            lines.push(format!("  {}: {state}{tab}: {}", s.label, s.command));
+            let page = s.preview_url.as_deref().map(|u| format!("\n    preview: {u}")).unwrap_or_default();
+            lines.push(format!("  {}: {state}{tab}: {}{page}", s.label, s.command));
         }
     }
     lines.join("\n")

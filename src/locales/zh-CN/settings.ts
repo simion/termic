@@ -1560,6 +1560,7 @@ export default {
 
   runCommands: {
     labelPlaceholder: "标签",
+    previewPlaceholder: "预览 URL（可选）",
     add: "添加命令",
   },
 };

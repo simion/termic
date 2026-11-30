@@ -23,7 +23,7 @@ const state = {
 vi.mock("@/store/app", () => ({ useApp: { getState: () => state } }));
 vi.mock("@/store/ui", () => ({ useUI: { getState: () => ({ pushToast: vi.fn() }) } }));
 // The project's named run commands (the Run button's dropdown).
-let customCmds: Array<{ label: string; command: string; source: "personal" | "yaml" }> = [];
+let customCmds: Array<{ label: string; command: string; preview_url?: string; source: "personal" | "yaml" }> = [];
 vi.mock("@/lib/runCommands", async (orig) => ({
   ...(await orig<typeof import("@/lib/runCommands")>()),
   resolveCustomCommands: async () => customCmds,
@@ -135,6 +135,19 @@ describe("runScriptRpc", () => {
       expect(tab.command).toBe("npm run storybook");
       expect(tab.runTab).toMatchObject({ member: "label:Storybook" });
       expect(r).toMatchObject({ which: "script", targets: [{ label: "Storybook", script: "npm run storybook", outcome: "started" }] });
+    });
+
+    it("returns the resolved URL and port, on start and in status (#479)", async () => {
+      state.tasks[0].port = 18100;
+      customCmds[0].preview_url = "http://localhost:$TERMIC_PORT/docs";
+      const page = { preview_url: "http://localhost:18100/docs", port: 18100 };
+      const r = await runScriptRpc({ taskId: "t1", which: "run", action: "start", script: "Storybook" });
+      expect(r.targets[0]).toMatchObject(page);
+      state.projects[0].preview_url = "http://localhost:$TERMIC_PORT";
+      const s = await runScriptRpc({ taskId: "t1", which: "run", action: "status" });
+      expect(s.targets[0]).toMatchObject({ preview_url: "http://localhost:18100", port: 18100 });
+      expect(s.scripts?.[0]).toMatchObject(page);
+      expect(s.scripts?.[1]).not.toHaveProperty("preview_url");
     });
 
     it("finds one with no label by its command, and leaves a running one alone", async () => {

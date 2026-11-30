@@ -1584,6 +1584,7 @@ export default {
 
   runCommands: {
     labelPlaceholder: "Label",
+    previewPlaceholder: "Preview URL (optional)",
     add: "Add command",
   },
 };

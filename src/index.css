@@ -161,6 +161,10 @@
   --color-fg-idle:      color-mix(in srgb, var(--color-fg-dim) 60%, var(--color-bg-1));
   --color-mark-idle:    color-mix(in srgb, var(--color-fg-faint) 40%, var(--color-bg-1));
   --color-mark-working: var(--color-fg-faint);
+  /* A switch's knob when on. Its own token because ink dark enough for text on
+     the accent can match the page, and then the knob reads as a hole. */
+  --color-accent-knob: var(--color-accent-fg);
+  --color-ok-knob:     var(--color-ok-fg);
 
   --color-cli-claude:  #d97757;
   --color-cli-codex:   #16a34a;
@@ -378,10 +382,13 @@
     --color-ok-fg:       #1f1e1d;
     --color-warn:        #f0b84f;
     --color-err:         #f07a6e;
-    /* Idle rows: fg-faint at full strength (5.4:1), not dimmed fg-dim. The
-       moon stays a step quieter than the title but clears 3:1 (non-text). */
-    --color-fg-idle:      var(--color-fg-faint);
-    --color-mark-idle:    color-mix(in srgb, var(--color-fg-faint) 70%, var(--color-bg-1));
+    /* Dark ink is right for text on the accent, but it is this page's colour. */
+    --color-accent-knob: #ffffff;
+    --color-ok-knob:     #ffffff;
+    /* Idle rows step well back from the live ones: the stock Claude theme's
+       3.3:1, with a moon a step clearer than its 1.5:1. */
+    --color-fg-idle:      color-mix(in srgb, var(--color-fg-dim) 49%, var(--color-bg-1));
+    --color-mark-idle:    color-mix(in srgb, var(--color-fg-faint) 48%, var(--color-bg-1));
     /* A running agent is the one thing in the sidebar you look for. */
     --color-mark-working: var(--color-accent);
     --color-palette-red:    #f07a6e;

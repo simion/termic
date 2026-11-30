@@ -1473,7 +1473,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "task_run",
         cli_verb: "run",
-        description: "Start the task's configured run script (its dev server) in its Run tab, where the user sees and can stop it. When one is configured, use this instead of running npm run dev or similar yourself. A project can also have named run commands (a Storybook, a worker, a test watcher): status=true lists them, and script runs one by its label. A running script is left alone. task_log with the returned tab_id reads its output.",
+        description: "Start the task's configured run script (its dev server) in its Run tab, where the user sees and can stop it. When one is configured, use this instead of running npm run dev or similar yourself. A project can also have named run commands (a Storybook, a worker, a test watcher): status=true lists them, and script runs one by its label. A running script is left alone. task_log with the returned tab_id reads its output; a returned preview_url is the page to open.",
         params: &[
             P_TASK_SELF,
             P_PROJECT,
@@ -4319,7 +4319,8 @@ mod tests {
         // keeps agents from repeating what Termic already notifies.
         // 34848: peer_connect, parity with `termic peer connect`: switch a server
         // or paired computer on or off, or list them.
-        const RECORDED: usize = 34848;
+        // 34892: task_run's reply names the page to open (#479).
+        const RECORDED: usize = 34892;
         assert!(
             size <= RECORDED,
             "serialized tools/list grew to {size} bytes (recorded {RECORDED}); grow it consciously"

@@ -1848,6 +1848,11 @@ pub struct RunScript {
     pub running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_id: Option<String>,
+    /// Where it answers, variables expanded (#479), and the port in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1868,6 +1873,11 @@ pub struct RunTarget {
     /// "not_running". Absent for `status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
+    /// Where it answers, variables expanded (#479), and the port in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 /// One scratchpad, as `pad list` and every other pad verb report it.
@@ -3539,8 +3549,10 @@ mod tests {
                     tab_id: Some("t1".into()),
                     running: true,
                     outcome: Some("started".into()),
+                    preview_url: Some("http://localhost:18100".into()),
+                    port: Some(18100),
                 }],
-                scripts: vec![RunScript { label: "Storybook".into(), command: "npm run storybook".into(), running: false, tab_id: None }],
+                scripts: vec![RunScript { label: "Storybook".into(), command: "npm run storybook".into(), running: false, tab_id: None, preview_url: None, port: None }],
             }),
             ReplyData::Schedule(ScheduleData {
                 schedules: vec![ScheduleSummary {

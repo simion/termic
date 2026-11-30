@@ -252,7 +252,7 @@ function Switch({ value, onChange, label, testId }: {
         className="absolute top-[2px] h-[14px] w-[14px] rounded-full"
         style={{
           left: value ? 16 : 2,
-          background: value ? "var(--color-accent-fg)" : "var(--color-fg-dim)",
+          background: value ? "var(--color-accent-knob)" : "var(--color-fg-dim)",
           transition: "left 150ms",
         }}
       />

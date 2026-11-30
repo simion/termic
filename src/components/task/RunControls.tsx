@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/Dropdown";
 import { ptyKill } from "@/lib/ipc";
 import { openWebUrlForProject } from "@/lib/previewBrowser";
-import { launchRunTabs, launchSetupTab, launchCustomRun, customRunMember, isCustomRunMember, resolveRunTargets, runsAtRepoRoot, type RunTarget } from "@/lib/runTabs";
+import { commandPreviewUrl, previewPort, launchRunTabs, launchSetupTab, launchCustomRun, customRunMember, isCustomRunMember, resolveRunTargets, runsAtRepoRoot, type RunTarget } from "@/lib/runTabs";
 import { resolveCustomCommands, runCommandLabel, type ResolvedCommand } from "@/lib/runCommands";
 import { Play, Square, ChevronDown, Wrench, Globe, Settings, SlidersHorizontal } from "lucide-react";
 
@@ -75,6 +75,18 @@ export function RunControls({ task }: { task: Task }) {
   // is still gated on `running` to avoid opening a connection-refused page.
   const previewUrl = targets.find(t => t.member === "")?.previewUrl ?? null;
 
+  // Every page that is up: the run script's, then each running command's own
+  // (#479). One opens from the globe; several open its menu.
+  const previews = [
+    ...(running && previewUrl ? [{ key: "", label: runLabel, url: previewUrl }] : []),
+    ...customCmds.flatMap((cmd, i) => {
+      const url = commandPreviewUrl(cmd, task);
+      const up = runTabs.some(t => !!t.ptyId && t.runTab?.member === customRunMember(cmd));
+      return url && up ? [{ key: `${cmd.source}:${i}`, label: runCommandLabel(cmd), url }] : [];
+    }),
+  ];
+  const openPreview = (url: string) => { void openWebUrlForProject(url, previewBrowser, project); };
+
   // Resolve run targets (incl. host preview URL) for EVERY task, not just
   // multi-repo — single-repo needs the host target too. One `.termic.yaml`
   // read per task switch (RunControls renders only for the active
@@ -103,16 +115,38 @@ export function RunControls({ task }: { task: Task }) {
       {/* Icon-only shortcut to open the preview in the browser. Shown only
           while running (the dev server is up) and a preview URL is set. The
           full URL still lives (with text) in the chevron dropdown below. */}
-      {running && previewUrl && (
-        <Tip content={t("runControls.openPreviewTip", { url: previewUrl })} side="bottom">
+      {previews.length === 1 && (
+        <Tip content={t("runControls.openPreviewTip", { url: previews[0].url })} side="bottom">
           <Button
-            size="sm" variant="ghost" className="px-1.5" data-no-drag
+            size="sm" variant="ghost" className="px-1.5" data-no-drag data-testid="run-preview"
             aria-label={t("runControls.openPreviewAria")}
-            onClick={() => { void openWebUrlForProject(previewUrl, previewBrowser, project); }}
+            onClick={() => openPreview(previews[0].url)}
           >
             <Globe className="h-3.5 w-3.5" />
           </Button>
         </Tip>
+      )}
+      {previews.length > 1 && (
+        <DropdownRoot>
+          <DropdownTrigger asChild>
+            <Button
+              size="sm" variant="ghost" className="gap-0.5 px-1.5" data-no-drag data-testid="run-preview"
+              aria-label={t("runControls.openPreviewAria")}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <ChevronDown className="h-3.5 w-3.5" />
+            </Button>
+          </DropdownTrigger>
+          <DropdownMenu align="end" className="[&_[role=menuitem]]:items-center [&_[role=menuitem]>svg]:mt-0">
+            {previews.map(p => (
+              <DropdownItem key={p.key} data-testid="run-preview-item" onSelect={() => openPreview(p.url)}>
+                <Globe className="h-4 w-4" />
+                <span className="min-w-0 truncate">{p.label}</span>
+                <span className="ml-auto pl-4 font-mono text-[12px] text-[var(--color-fg-faint)]">{p.url}</span>
+              </DropdownItem>
+            ))}
+          </DropdownMenu>
+        </DropdownRoot>
       )}
       {running ? (
         <Tip content={stopTip} side="bottom">
@@ -224,6 +258,9 @@ export function RunControls({ task }: { task: Task }) {
                       ? <Square className="h-4 w-4 text-[var(--color-err)]" fill="currentColor" />
                       : <Play className="h-4 w-4" />}
                     <span className="min-w-0 flex-1 truncate">{runCommandLabel(cmd)}</span>
+                    {runningCmd && previewPort(commandPreviewUrl(cmd, task)) && (
+                      <span className="font-mono text-[12px] text-[var(--color-fg-faint)]">:{previewPort(commandPreviewUrl(cmd, task))}</span>
+                    )}
                   </DropdownItem>
                 );
               })}

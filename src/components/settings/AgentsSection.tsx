@@ -1136,7 +1136,7 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
                   // Track is --color-ok when on, so the knob takes the ok ink,
                   // not the accent ink. Off-track is dark in every theme.
                   "pointer-events-none inline-block h-4 w-4 transform rounded-full shadow ring-0 transition duration-200 ease-in-out",
-                  !agent.disabled ? "translate-x-4 bg-[var(--color-ok-fg)]" : "translate-x-0 bg-white"
+                  !agent.disabled ? "translate-x-4 bg-[var(--color-ok-knob)]" : "translate-x-0 bg-white"
                 )}
               />
             </button>
@@ -1355,7 +1355,7 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
                 <span
                   className={cn(
                     "pointer-events-none inline-block h-4 w-4 transform rounded-full shadow ring-0 transition duration-200 ease-in-out",
-                    tracked ? "translate-x-4 bg-[var(--color-accent-fg)]" : "translate-x-0 bg-white"
+                    tracked ? "translate-x-4 bg-[var(--color-accent-knob)]" : "translate-x-0 bg-white"
                   )}
                 />
               </button>
@@ -1463,7 +1463,7 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
                     <span
                       className={cn(
                         "pointer-events-none inline-block h-4 w-4 transform rounded-full shadow ring-0 transition duration-200 ease-in-out", /* allow-shortcut: toggle knob circle, matches the Agent state switch above (Orel-approved) */
-                        agent.capabilities?.match_output ? "translate-x-4 bg-[var(--color-accent-fg)]" : "translate-x-0 bg-white"
+                        agent.capabilities?.match_output ? "translate-x-4 bg-[var(--color-accent-knob)]" : "translate-x-0 bg-white"
                       )}
                     />
                   </button>
@@ -1785,7 +1785,7 @@ function FooterReadouts({ agentId }: { agentId: string }) {
                 >
                   <span
                     className="absolute top-0.5 h-3 w-3 rounded-full shadow-sm"
-                    style={{ left: on ? 14 : 2, background: on ? "var(--color-accent-fg)" : "#fff", transition: "left 150ms, background-color 150ms" }}
+                    style={{ left: on ? 14 : 2, background: on ? "var(--color-accent-knob)" : "#fff", transition: "left 150ms, background-color 150ms" }}
                   />
                 </button>
                 <span className="cursor-default select-none text-[13px]" onClick={() => setShown(agentId, key, !on)}>{label}</span>

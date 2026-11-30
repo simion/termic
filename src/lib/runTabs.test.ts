@@ -11,7 +11,7 @@ vi.mock("@/lib/ipc", () => ({
 vi.mock("@/store/app", () => ({ useApp: { getState: () => ({ projects: [], tabs: {} }) } }));
 vi.mock("@/store/ui", () => ({ useUI: { getState: () => ({}) } }));
 
-import { customRunMember, customRunTitle, expandPreviewUrl, isCustomRunMember } from "@/lib/runTabs";
+import { customRunMember, customRunTitle, commandPreviewUrl, previewPort, expandPreviewUrl, isCustomRunMember } from "@/lib/runTabs";
 import type { Project, Task } from "@/lib/types";
 
 describe("customRunMember", () => {
@@ -82,6 +82,17 @@ describe("expandPreviewUrl", () => {
     expect(
       expandPreviewUrl(project("http://localhost:$API_PORT/x?e=$API_PORT_EXT&p=$TERMIC_PORT"), t),
     ).toBe("http://localhost:18101/x?e=18102&p=18100");
+  });
+
+  it("gives a run command its own URL, its port, and none when unset (#479)", () => {
+    const t = task([{ name: "DOCS_PORT", port: 18101 }]);
+    const url = commandPreviewUrl({ label: "Docs", command: "x", preview_url: " https://localhost:$DOCS_PORT/some-page " }, t);
+    expect(url).toBe("https://localhost:18101/some-page");
+    expect(previewPort(url)).toBe(18101);
+    expect(commandPreviewUrl({ label: "Docs", command: "x" }, t)).toBeNull();
+    expect(previewPort("https://app.test/")).toBeNull();
+    expect(previewPort("not a url")).toBeNull();
+    expect(previewPort(null)).toBeNull();
   });
 
   it("expands the braced form too", () => {

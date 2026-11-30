@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.3] - 2026-11-30
+## [2.5.4] - 2026-11-30
 
 Noise encryption for remote connections, agents that can notify you, and a contrast theme.
 
@@ -14,9 +14,13 @@ Noise encryption for remote connections, agents that can notify you, and a contr
 - Claude Contrast, a built-in theme with a readable sidebar, and three new theme keys (`fg-idle`, `mark-idle`, `mark-working`). Thanks to [MoritzGrellner](https://github.com/MoritzGrellner) ([#474](https://github.com/simion/termic/issues/474)).
 - Switch servers and paired computers on and off with `termic peer connect`, the `peer_connect` MCP tool, or from your phone.
 - The phone shows how long a Claude turn has run as Claude itself counts it, also when you come back to it.
+- Each run command can have its own preview URL (`preview_url` in `run_scripts`, or the Run configuration dialog), with the task's ports filled in. A running command shows its port on its tab, the globe opens its page (or lists them when several run), and `termic run` and `task_run` return the URL and port ([#479](https://github.com/simion/termic/issues/479)).
+- Claude Contrast is the default theme for anyone who has not picked one, and its idle tasks are dimmer.
 - Debug it yourself, or have your agent do it: Termic's logs are kept in its own folder, with dates, and [docs/debugging.md](https://github.com/simion/termic/blob/main/docs/debugging.md) has a prompt to paste into your agent, what the lines mean, and what a bug report needs. Phone notifications are in the log too: held, dropped and why, or sent.
 
 ### Bug fixes
+- Switches in Claude Contrast no longer look like a piece is missing: the knob had the colour of the page.
+- The `termic` command starts the app it belongs to. Termic Beta's could start an older Termic beside it, on the same data.
 - A finished turn waits 10 seconds before it is sent to phones, and is dropped if by then the agent works again, needs you, or got a new prompt. The real end of that turn is then sent instead.
 - An agent run by another agent (a `codex exec` inside Claude, for example) no longer reports into that agent's tab: it ended the turn with a false "finished", and replaced the saved session, which froze the phone's chat and broke resuming.
 - A task no longer reads done or idle while its agent works, when the agent had left a shell running earlier, or when a Claude goal makes it carry on.

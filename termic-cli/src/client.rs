@@ -159,8 +159,15 @@ pub fn connect_or_launch(paths: &SocketPaths, no_launch: bool) -> Result<Conn, C
         // the user's screen. `open --args` only reaches an app it actually
         // LAUNCHES, which is exactly the case we want it to apply to - an
         // already-running Termic keeps whatever state it is in.
+        let app = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.canonicalize().ok())
+            .and_then(|p| app_bundle(&p))
+            .unwrap_or_else(|| "Termic".into());
         let launched = std::process::Command::new("open")
-            .args(["-ga", "Termic", "--args", "--headless"])
+            .arg("-ga")
+            .arg(app)
+            .args(["--args", "--headless"])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
@@ -343,8 +350,24 @@ pub fn reply_to_result(reply: proto::Reply) -> Result<proto::ReplyData, CliError
         .ok_or_else(|| CliError::new(exit_code::ERROR, "empty reply from Termic"))
 }
 
+/// The app bundle this CLI ships in. It launches THAT app: Termic Beta's CLI
+/// asking for "Termic" started the other install, usually an older one, on the
+/// same data folder beside a Beta that was still opening its socket.
+#[cfg(any(test, all(target_os = "macos", not(debug_assertions))))]
+fn app_bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(Into::into)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cli_launches_the_app_it_ships_in() {
+        let of = |p: &str| app_bundle(std::path::Path::new(p));
+        assert_eq!(of("/Applications/Termic Beta.app/Contents/MacOS/termic-cli"), Some("/Applications/Termic Beta.app".into()));
+        assert_eq!(of("/Applications/Termic.app/Contents/MacOS/termic-cli"), Some("/Applications/Termic.app".into()));
+        assert_eq!(of("/usr/local/bin/termic-cli"), None);
+    }
+
     use super::*;
 
     // `quit` passes no_launch internally and swallows APP_NOT_RUNNING into a

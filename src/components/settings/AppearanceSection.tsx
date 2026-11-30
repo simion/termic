@@ -1040,7 +1040,7 @@ function Toggle({ label, hint, value, onChange, badge }: {
             width: 16, height: 16,
             borderRadius: 999,
             /* Dark ink knob on a filled track (see GeneralSection Toggle). */
-            background: value ? "var(--color-accent-fg)" : "#ffffff",
+            background: value ? "var(--color-accent-knob)" : "#ffffff",
             boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
             transition: "left 150ms, background-color 150ms",
           }}

@@ -195,7 +195,7 @@ export type ResolvedTheme = "light" | "dark" | "claude" | "claude-contrast" | "s
 
 const VALID_MODES: ReadonlyArray<BuiltinThemeMode> = ["auto", "light", "dark", "claude", "claude-contrast", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
 /** Defensive parse: localStorage may hold a theme id that's been
- *  removed in a later version. Fall back to "claude" (the default
+ *  removed in a later version. Fall back to "claude-contrast" (the default
  *  theme) instead of letting the unknown string flow through and
  *  silently land on the @theme default. NOTE: this also migrates the
  *  old "vscode" id for free — that theme was renamed to "claude", and
@@ -207,7 +207,7 @@ const VALID_MODES: ReadonlyArray<BuiltinThemeMode> = ["auto", "light", "dark", "
 function parseThemeMode(raw: string): ThemeMode {
   if ((VALID_MODES as readonly string[]).includes(raw)) return raw as ThemeMode;
   if (isCustomId(raw) && readThemeCache()?.id === raw) return raw;
-  return "claude";
+  return "claude-contrast";
 }
 
 /** xterm theme objects keyed by resolved palette. Each must define enough
@@ -1111,7 +1111,7 @@ interface PrefsState {
   /** Convenience: cycle auto → light → dark → auto. */
   cycleThemeMode:     () => void;
   /** Fetch + sanitize the custom theme files, then reconcile the active
-   *  selection: file deleted → fall back to "claude" (persisted), file
+   *  selection: file deleted → fall back to "claude-contrast" (persisted), file
    *  edited → re-apply vars + bump customThemeRev. Safe to fire often. */
   loadCustomThemes:   () => Promise<void>;
   loadImportedThemes: () => Promise<void>;
@@ -1429,7 +1429,7 @@ function readStoredPrefs() {
    *  again" is what makes the second checkout a single click. */
   const initialConfirmCodeNav = lsGetBool(LS_CONFIRM_CODE_NAV, true);
   const initialShowAllFonts = lsGetBool(LS_SHOW_ALL_FONTS, APPEARANCE_DEFAULTS.showAllInstalledFonts);
-  const initialTheme        = parseThemeMode(lsGet(LS_THEME, "claude"));
+  const initialTheme        = parseThemeMode(lsGet(LS_THEME, "claude-contrast"));
   const initialDesktopNotif = lsGetBool(LS_DESKTOPNOTIF, false);
   const initialMutedNotices = (() => {
     try { const v = JSON.parse(lsGet(LS_MUTED_NOTICES, "[]")); return Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : []; }
@@ -1894,7 +1894,7 @@ export const usePrefs = create<PrefsState>(set => ({
       // The active theme's file was deleted — fall back to the default
       // theme and persist so the pref doesn't dangle on a dead id.
       clearThemeCache();
-      usePrefs.getState().setThemeMode("claude");
+      usePrefs.getState().setThemeMode("claude-contrast");
       return;
     }
     const cached = readThemeCache();

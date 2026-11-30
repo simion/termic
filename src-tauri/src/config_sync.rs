@@ -3660,7 +3660,7 @@ mod tests {
             code_intel_commands: Some(hm("python", "pylsp")),
             non_git: false,
             group: Some("work".into()),
-            run_scripts: vec![crate::repo_config::RunCommand { label: "t".into(), command: "make".into() }],
+            run_scripts: vec![crate::repo_config::RunCommand { label: "t".into(), command: "make".into(), preview_url: "http://localhost:3001".into() }],
             on_pr_merge: Some("ask".into()),
             watch_pr_comments: true,
             watch_untrusted_comments: true,

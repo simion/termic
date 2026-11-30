@@ -236,6 +236,9 @@ export interface Project {
 export interface RunCommand {
   label: string;
   command: string;
+  /** Where this command's server answers (#479); same variables as the
+   *  project's. Absent or empty: no preview. */
+  preview_url?: string;
 }
 
 /** Per-member entry on a multi-repo Project. Self-contained: a member is

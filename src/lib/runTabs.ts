@@ -39,7 +39,29 @@ export function runsAtRepoRoot(project: Project | null | undefined): boolean {
  *  set in the run script's env. Includes legacy `$CONDUCTOR_*` aliases so
  *  templates saved under the old name keep working after the rename. */
 export function expandPreviewUrl(project: Project | null, task: Task, yamlUrl = ""): string | null {
-  const tmpl = project?.preview_url?.trim() || yamlUrl.trim();
+  return expandUrl(project?.preview_url?.trim() || yamlUrl.trim(), task);
+}
+
+/** A named run command's own preview URL (#479), or null without one. */
+export function commandPreviewUrl(cmd: RunCommand, task: Task): string | null {
+  return expandUrl(cmd.preview_url?.trim() ?? "", task);
+}
+
+/** The port a resolved preview URL names, or null (none, or not a URL). */
+export function previewPort(url: string | null | undefined): number | null {
+  try { return Number(new URL(url ?? "").port) || null; } catch { return null; }
+}
+
+/** The resolved preview URL of a task's Run tab, from the CURRENT config. */
+export async function runTabPreviewUrl(task: Task, member: string): Promise<string | null> {
+  if (!isCustomRunMember(member)) {
+    return (await resolveRunTargets(task.id)).find(t => t.member === member)?.previewUrl ?? null;
+  }
+  const cmd = (await resolveCustomCommands(task.project_id)).find(c => customRunMember(c) === member);
+  return cmd ? commandPreviewUrl(cmd, task) : null;
+}
+
+function expandUrl(tmpl: string, task: Task): string | null {
   // No preview URL configured → no Open/Copy buttons. We deliberately don't
   // guess `http://localhost:<port>`: many projects have no web server, and a
   // dead Open button is worse than none.
@@ -282,7 +304,13 @@ function restartRunTab(tabId: string): void {
   }, 0);
 }
 
-type ScriptTarget = { member: string; script: string };
+/** What a reply says about a script's page; nothing when it has none. */
+const previewInfo = (url: string | null): { preview_url?: string; port?: number } => {
+  const port = previewPort(url);
+  return url ? { preview_url: url, ...(port ? { port } : {}) } : {};
+};
+
+type ScriptTarget = { member: string; script: string; preview_url?: string; port?: number };
 /** A named run command's label: what `--script` matches (its full label,
  *  or the command when it has none, untruncated). */
 const fullLabel = (cmd: RunCommand) => cmd.label.trim() || cmd.command.trim();
@@ -294,7 +322,7 @@ const fullLabel = (cmd: RunCommand) => cmd.label.trim() || cmd.command.trim();
 export async function runScriptRpc(raw: unknown): Promise<{
   task: string; which: "run" | "setup" | "script";
   targets: Array<ScriptTarget & { label?: string; tab_id: string | null; running: boolean; outcome?: string }>;
-  scripts?: Array<{ label: string; command: string; running: boolean; tab_id: string | null }>;
+  scripts?: Array<{ label: string; command: string; running: boolean; tab_id: string | null; preview_url?: string; port?: number }>;
 }> {
   const p = raw as { taskId?: unknown; which?: unknown; action?: unknown; member?: unknown; script?: unknown };
   const script = typeof p?.script === "string" && p.script.trim() ? p.script.trim() : undefined;
@@ -312,7 +340,7 @@ export async function runScriptRpc(raw: unknown): Promise<{
 
   const configured: ScriptTarget[] = which === "setup"
     ? [{ member: "", script: await resolveSetupScript(taskId) }].filter(t => t.script)
-    : (await resolveRunTargets(taskId)).map(t => ({ member: t.member, script: t.script }));
+    : (await resolveRunTargets(taskId)).map(t => ({ member: t.member, script: t.script, ...previewInfo(t.previewUrl) }));
   const targets = member === undefined ? configured : configured.filter(t => t.member === member);
   if (member !== undefined && targets.length === 0) {
     const names = configured.map(t => t.member || "(host)").join(", ") || "none";
@@ -389,7 +417,7 @@ async function namedCommands(taskId: string) {
   const cmds = await resolveCustomCommands(task.project_id).catch(() => []);
   return cmds.map(cmd => {
     const tab = runTabFor(taskId, customRunMember(cmd));
-    return { label: fullLabel(cmd), command: cmd.command, running: !!tab?.ptyId, tab_id: tab?.id ?? null };
+    return { label: fullLabel(cmd), command: cmd.command, running: !!tab?.ptyId, tab_id: tab?.id ?? null, ...previewInfo(commandPreviewUrl(cmd, task)) };
   });
 }
 
@@ -433,6 +461,6 @@ async function runNamedCommand(p: { taskId?: unknown; action?: unknown }, label:
   return {
     task: "",
     which: "script" as const,
-    targets: [{ member: "", label: fullLabel(cmd), script: cmd.command, tab_id: tab?.id ?? null, running, ...(outcome ? { outcome } : {}) }],
+    targets: [{ member: "", label: fullLabel(cmd), script: cmd.command, tab_id: tab?.id ?? null, running, ...(outcome ? { outcome } : {}), ...previewInfo(commandPreviewUrl(cmd, task)) }],
   };
 }

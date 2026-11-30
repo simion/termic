@@ -1,5 +1,5 @@
 // Editor for a list of extra Run commands (GH #124). Each row is a
-// label + command pair; an empty label falls back to the command at launch
+// label + command + optional preview URL; an empty label falls back to the command at launch
 // (`runCommandLabel`), which the Label placeholder previews.
 // Shared by the Settings "Run commands" surface and the Run Commands manager
 // dialog. Persistence is the caller's job (via `onChange`) so the same editor
@@ -35,12 +35,21 @@ export function RunCommandsEditor({ value, onChange }: {
                 onChange={(e) => update(i, { label: e.target.value })}
                 placeholder={cmd.command.trim() ? runCommandLabel(cmd) : t("runCommands.labelPlaceholder")}
                 autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-                className="w-40 shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]"
+                className="w-32 shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]"
               />
               <input
                 value={cmd.command}
                 onChange={(e) => update(i, { command: e.target.value })}
                 placeholder="./build.sh"
+                autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+                className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]"
+              />
+              <input
+                value={cmd.preview_url ?? ""}
+                onChange={(e) => update(i, { preview_url: e.target.value })}
+                placeholder={t("runCommands.previewPlaceholder")}
+                aria-label={t("runCommands.previewPlaceholder")}
+                data-testid="run-command-preview"
                 autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
                 className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 font-mono text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]"
               />

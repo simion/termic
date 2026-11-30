@@ -474,6 +474,94 @@ describe("run button", () => {
   });
 });
 
+// #479: each run command can have its own preview URL.
+describe("run command previews", () => {
+  let taskId!: string;
+  const setProject = (patch: Record<string, unknown>) =>
+    browser.execute(async (p) => {
+      const t = window.__termic!;
+      const proj = t.useApp.getState().projects.find((x: any) => x.name === "fixture-repo");
+      await t.ipc.projectUpdate({ ...proj, ...p });
+      await t.useApp.getState().loadAll();
+    }, patch);
+  const command = (label: string, port: number) =>
+    ({ label, command: "sleep 60", preview_url: `http://localhost:${port}/${label}` });
+  const launch = (cmd: ReturnType<typeof command>) =>
+    browser.execute((id, c) => window.__termic!.runTabs.launchCustomRun(id, c as never), taskId, cmd);
+  // What the user sees in the active task, in place.
+  const shown = (sel: string) => browser.execute((q) =>
+    [...document.querySelectorAll<HTMLElement>(q)].filter(e => e.getBoundingClientRect().width > 0)
+      .map(e => e.textContent?.trim() ?? ""), sel);
+  const ports = () => shown('[data-testid="run-tab-port"]');
+  const one = command("e2e-docs", 18471), two = command("e2e-app", 18472);
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    await setProject({ run_script: "", preview_url: "", run_scripts: [one, two, { label: "e2e-none", command: "sleep 60" }] });
+    taskId = await openTask("e2e-run-previews");
+    await ensureActiveTask(taskId);
+  });
+  after(async () => {
+    await browser.keys("Escape");
+    await setProject({ run_script: "", preview_url: "", run_scripts: [] });
+    if (taskId) await archiveTask(taskId);
+  });
+
+  it("offers nothing while no command is running", async () => {
+    expect(await shown('[data-testid="run-preview"]')).toEqual([]);
+    expect(await ports()).toEqual([]);
+  });
+
+  it("shows a running command's port on its tab, and one preview button", async () => {
+    await launch(one);
+    await browser.waitUntil(async () => (await ports()).join() === ":18471", { timeout: 20_000, timeoutMsg: "the run tab never showed its port" });
+    await browser.waitUntil(async () => (await shown('[data-testid="run-preview"]')).length === 1, { timeout: 8_000 });
+    await snap("run-preview-one.png");
+  });
+
+  it("lists every running page once there are several, and no command without one", async () => {
+    await launch(two);
+    await browser.execute((id) => window.__termic!.runTabs.launchCustomRun(id, { label: "e2e-none", command: "sleep 60" }), taskId);
+    await browser.waitUntil(async () => [...await ports()].sort().join() === ":18471,:18472", { timeout: 20_000, timeoutMsg: "both ports never showed" });
+    await browser.execute(() => {
+      const el = [...document.querySelectorAll<HTMLElement>('[data-testid="run-preview"]')].find(e => e.getBoundingClientRect().width > 0)!;
+      const opts = { bubbles: true, cancelable: true, pointerType: "mouse", button: 0, isPrimary: true, pointerId: 1 } as any;
+      el.dispatchEvent(new PointerEvent("pointerdown", opts));
+      el.dispatchEvent(new PointerEvent("pointerup", opts));
+    });
+    await waitVisible('[data-testid="run-preview-item"]');
+    expect(await shown('[data-testid="run-preview-item"]')).toEqual([
+      "e2e-docshttp://localhost:18471/e2e-docs", "e2e-apphttp://localhost:18472/e2e-app",
+    ]);
+    await snap("run-preview-menu.png");
+    await browser.keys("Escape");
+  });
+
+  it("follows a changed URL without a restart, and goes when the command stops", async () => {
+    await setProject({ run_scripts: [command("e2e-docs", 18479), two] });
+    await browser.waitUntil(async () => [...await ports()].sort().join() === ":18472,:18479", { timeout: 8_000, timeoutMsg: "the port never followed the config" });
+    await browser.execute(async (id) => {
+      const t = window.__termic!;
+      for (const x of t.useApp.getState().tabs[id] as any[]) if (x.runTab && x.ptyId) await t.ipc.ptyKill(x.ptyId);
+    }, taskId);
+    await browser.waitUntil(async () => (await ports()).length === 0 && (await shown('[data-testid="run-preview"]')).length === 0,
+      { timeout: 10_000, timeoutMsg: "a stopped command kept its preview" });
+  });
+
+  it("edits the URL in the run configuration", async () => {
+    await browser.execute(() => {
+      const proj = window.__termic!.useApp.getState().projects.find((p: any) => p.name === "fixture-repo");
+      window.__termic!.useUI.getState().openRunCommands(proj.id);
+    });
+    await waitVisible('[data-testid="run-command-preview"]');
+    const values = await browser.execute(() => [...document.querySelectorAll<HTMLInputElement>('[data-testid="run-command-preview"]')].map(e => e.value));
+    expect(values).toEqual(["http://localhost:18479/e2e-docs", "http://localhost:18472/e2e-app"]);
+    await snap("run-preview-config.png");
+    await browser.execute(() => window.__termic!.useUI.getState().closeRunCommands?.());
+  });
+});
+
 // P1: the Run commands manager (GH #124). Guards that it opens for a project
 // and closes. (Persisting a command edits projects.json; opening + rendering is
 // the robust check that the dialog is wired.)

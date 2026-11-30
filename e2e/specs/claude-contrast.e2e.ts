@@ -44,11 +44,22 @@ describe("Claude Contrast theme", () => {
   it("keeps every text token readable on the sidebar", async () => {
     await theme("claude-contrast");
     expect(await browser.execute(() => document.documentElement.classList.contains("claude-contrast"))).toBe(true);
-    const r = await ratios(["fg", "fg-dim", "fg-faint", "loc", "accent", "fg-idle", "mark-working"]);
+    const r = await ratios(["fg", "fg-dim", "fg-faint", "loc", "accent", "mark-working"]);
     for (const [k, v] of Object.entries(r)) if (v < 4.5) throw new Error(`${k} is ${v.toFixed(2)}:1, under 4.5`);
-    const { "mark-idle": moon } = await ratios(["mark-idle"]);
-    if (moon < 3) throw new Error(`mark-idle is ${moon.toFixed(2)}:1, under 3`);
+    // Idle rows are the exception: dimmed on purpose, but not past these.
+    const idle = await ratios(["fg-idle", "mark-idle"]);
+    if (idle["fg-idle"] < 3.1 || idle["fg-idle"] > 3.8) throw new Error(`fg-idle is ${idle["fg-idle"].toFixed(2)}:1`);
+    if (idle["mark-idle"] < 1.8 || idle["mark-idle"] > 2.6) throw new Error(`mark-idle is ${idle["mark-idle"].toFixed(2)}:1`);
+    // A knob in the page's own colour reads as a hole in the switch.
+    const knob = await ratios(["accent-knob", "ok-knob"]);
+    if (Math.min(...Object.values(knob)) < 10) throw new Error(`a switch knob is lost against the page: ${JSON.stringify(knob)}`);
     await snap("claude-contrast.png");
+    // The switches, on and off, with the knob measured above.
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("notifications" as never));
+    await browser.waitUntil(() => browser.execute(() => !!document.querySelector('[role="switch"][aria-checked="true"]')),
+      { timeout: 8_000, timeoutMsg: "no switch that is on in Settings" });
+    await snap("claude-contrast-switches.png");
+    await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
   });
 
   it("leaves the Claude theme's idle and working marks as they were", async () => {

@@ -23,6 +23,7 @@ import { TabContextMenu } from "./TabContextMenu";
 import { focusMainTab } from "@/lib/tabFocus";
 import { visibleCliIds, agentDisplayName, isTerminalEntry } from "@/lib/agents";
 import { cn } from "@/lib/utils";
+import { previewPort } from "@/lib/runTabs";
 import { queueLoopRunning } from "@/lib/scheduledQueue";
 import { delegatedTitle } from "@/lib/delegatedWork";
 import { BackgroundRing } from "@/components/ui/BackgroundRing";
@@ -309,6 +310,8 @@ export function TabPill({ task, tab, active, paneFocused, compact, onSelect, onC
   // Failed run/setup tab (GH #54 + exit-code plumbing): the script exited
   // non-zero. Outranks everything else — a red flag on a background setup
   // tab is the whole point of surfacing it without stealing focus.
+  const runPort = tab.type === "terminal" && tab.ptyId ? previewPort((tab as TerminalTab).runTab?.previewUrl) : null;
+  const showsPort = runPort !== null;
   const showFailed  = tab.type === "terminal" && !!(tab as TerminalTab).runTab?.failed;
   const showBell    = attentionIndicator && !showFailed && reason === "attention";
   const showDone    = settledHighlight && !showFailed && !showBell && workState === "done";
@@ -441,6 +444,8 @@ export function TabPill({ task, tab, active, paneFocused, compact, onSelect, onC
       className={cn(
         "group flex h-full self-stretch cursor-pointer items-center gap-1.5 px-3.5 text-[12.5px] transition-colors relative select-none border-b-2",
         compact ? "min-w-[120px] max-w-[220px]" : "min-w-[140px] max-w-[260px]",
+        // A running tab that shows its port keeps room for its name too.
+        showsPort && "min-w-[240px] max-w-[260px]",
         dragging
           ? "cursor-grabbing !transition-none border-transparent bg-[var(--color-bg)] text-[var(--color-fg)] shadow-lg"
           : active
@@ -537,6 +542,9 @@ export function TabPill({ task, tab, active, paneFocused, compact, onSelect, onC
         };
         return (
           <span className="flex shrink-0 items-center gap-0.5">
+            {running && runPort && (
+              <span data-testid="run-tab-port" className="text-[11px] tabular-nums text-[var(--color-fg-faint)]" title={(tab as TerminalTab).runTab!.previewUrl ?? undefined}>:{runPort}</span>
+            )}
             {running ? (
               <>
                 <button

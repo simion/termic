@@ -292,7 +292,9 @@ A project can also have named run commands besides its run script (a
 Storybook, a worker, a test watcher: the Run button's dropdown).
 `run --status` lists them, and `run --script <label>` starts, stops or
 shows one, each in its own Run tab. The reply names each script's tab:
-`logs --tab <tab id>` reads its output. With nothing configured, `run`
+`logs --tab <tab id>` reads its output. A script with a preview URL
+also reports it (`preview_url`, `port`), with the task's ports filled
+in: open that page. With nothing configured, `run`
 fails and `run --status` lists no scripts; then start it yourself. Over
 MCP: `task_run` (`setup`, `stop`, `status`, `member`, `script`).
 

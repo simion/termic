@@ -378,7 +378,7 @@ function MachineSwitch({ m }: { m: MachineView }) {
         style={{ background: on ? "var(--color-accent)" : "color-mix(in srgb, var(--color-fg-faint) 55%, transparent)", transition: "background-color 150ms" }}
       >
         <span className="absolute top-0.5 h-3 w-3 rounded-full"
-          style={{ left: on ? 14 : 2, background: on ? "var(--color-accent-fg)" : "#fff", boxShadow: "0 1px 2px rgba(0,0,0,0.25)", transition: "left 150ms, background-color 150ms" }} />
+          style={{ left: on ? 14 : 2, background: on ? "var(--color-accent-knob)" : "#fff", boxShadow: "0 1px 2px rgba(0,0,0,0.25)", transition: "left 150ms, background-color 150ms" }} />
       </button>
     </Tip>
   );

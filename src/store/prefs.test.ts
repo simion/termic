@@ -1005,7 +1005,7 @@ describe("prefs: custom and imported themes", () => {
     const { usePrefs } = await pick("paper", [file("paper")]);
     listed = () => Promise.resolve([]);
     await usePrefs.getState().loadCustomThemes();
-    expect(usePrefs.getState().themeMode).toBe("claude");
+    expect(usePrefs.getState().themeMode).toBe("claude-contrast");
     expect(localStorage.getItem("customThemeCache")).toBeNull();
   });
 
@@ -1080,7 +1080,7 @@ describe("prefs: custom and imported themes", () => {
     usePrefs.getState().setThemeMode("custom:paper");
     listed = () => Promise.resolve([file("ink")]);
     await usePrefs.getState().loadCustomThemes();
-    expect(usePrefs.getState().themeMode).toBe("claude");
+    expect(usePrefs.getState().themeMode).toBe("claude-contrast");
   });
 
   it("republishes an unchanged scan when the list was cleared", async () => {
