@@ -183,6 +183,13 @@ agent's own done for that turn still pushes, once, even though the row was
 already marked. A done seen on a server or another computer is not pushed
 either: its row does not say whether it was reported or guessed.
 
+### A done waits 10 seconds before it reaches a phone
+
+A push cannot be taken back, so a reported done is held (`lib/phonePush.ts`,
+`DONE_HOLD_MS`) and sent only if it still holds: working again, asking
+something, a new prompt or a closed tab clears it, and the turn's real done is
+then held and sent in its place. Once a turn. The desktop banner does not wait.
+
 ### Agent messages while delegated
 
 In the delegated and partially-done states the agent's own loop has
@@ -261,7 +268,7 @@ Priority, high to low, and it is the same chain everywhere:
 
 ## When a tab reads wrong
 
-Everything above is traced to `termic-workstate.log` in the OS temp dir
+Everything above is traced to `termic-workstate.log` ([debugging.md](debugging.md))
 (`-dev` and `-e2e` suffixes per build flavour, `lib/workStateLog.ts`). It is
 always on, because the person a stuck spinner happens to is running a packaged
 build with no devtools.

@@ -128,14 +128,18 @@ AI contributions are more than welcome. One important caveat: must be manually t
 
 ### Reporting bugs
 
-Open an [issue](https://github.com/simion/termic/issues/new) with:
+**Debug it first, or have your agent do it.** Termic's logs are always on, and
+[docs/debugging.md](docs/debugging.md) says where they are, how to read them,
+and has a prompt to paste into your agent that finds the cause and drafts the
+report. Most reports that come with their log lines are fixed the same day.
 
-1. **macOS version + arch** (`sw_vers && uname -m`)
-2. **Termic version** (toolbar → theme picker → look at the corner, or
-   `defaults read /Applications/Termic.app/Contents/Info CFBundleShortVersionString`)
-3. **What you did, what you expected, what actually happened**
-4. **The debug log** if the bug is sandbox-related or a hang —
-   `tail -200 "$(python3 -c 'import tempfile; print(tempfile.gettempdir() + "/termic-debug.log")')"`
+Then open an [issue](https://github.com/simion/termic/issues/new) with:
+
+1. **Termic's version, your OS and its version, the agent and its version**
+2. **What you did, what you expected, what happened, and when**
+3. **The log lines that show it, cleaned**: names, paths, hosts and ids
+   replaced, because issues are public
+4. **What you ruled out**, and the cause if you found it
 
 Screenshots of the actual symptom beat any description.
 

@@ -29,31 +29,13 @@ export const WORK_STATE_LOG =
   : import.meta.env.DEV ? "termic-workstate-dev.log"
   : "termic-workstate.log";
 
-// A session cannot fill the disk. Transitions are rare, so this is generous for
-// a long day and still bounded; the cap is announced in the log rather than
-// leaving a reader to wonder why the tail stops mid-session.
-const MAX_LINES = 20_000;
-let written = 0;
-
 /** Fire and forget. Never throws, never blocks a state transition: a
  *  diagnostic that can break the thing it observes is worse than none. */
 export function logWorkState(event: string, detail: string): void {
-  // `>=`, not `>`: with `>` the counter reached the cap, emitted the notice,
-  // and then wrote one more ordinary line after it, so the log ended by
-  // contradicting itself about where it stopped.
-  if (written >= MAX_LINES) return;
-  written += 1;
-  const line = written === MAX_LINES
-    ? `${new Date().toISOString()} log-capped   reached ${MAX_LINES} lines, stopping`
-    : `${new Date().toISOString()} ${event.padEnd(12)} ${detail}`;
+  const line = `${new Date().toISOString()} ${event.padEnd(12)} ${detail}`;
   try {
     void ptyDebugAppend(WORK_STATE_LOG, line).catch(() => {});
   } catch {
     // Pre-IPC (tests, SSR-ish contexts). Silence is correct here.
   }
-}
-
-/** Reset the session cap. Tests only. */
-export function __resetWorkStateLog(): void {
-  written = 0;
 }

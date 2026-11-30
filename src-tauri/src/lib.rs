@@ -24195,15 +24195,48 @@ fn log_line(msg: String) { dlog(&msg); }
 /// Safe to call at high frequency — just an append open + write + close.
 #[tauri::command]
 fn pty_debug_append(file: String, line: String) {
-    use std::io::Write;
-    // Restrict to temp dir only — no path traversal.
+    // A bare file name in the log folder: no path traversal.
     let name = std::path::Path::new(&file)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "termic-pty-debug.log".into());
-    let p = std::env::temp_dir().join(name);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = writeln!(f, "{}", line);
+    log_append(&name, &line);
+}
+
+/// Where the diagnostic logs go: `logs/` in the app's data folder, where they
+/// outlive a reboot and a temp cleanup. A debug build (dev, e2e) keeps to the
+/// temp dir, which its tests and CI read.
+fn diag_log_dir() -> PathBuf {
+    if cfg!(debug_assertions) {
+        return std::env::temp_dir();
+    }
+    global_dir().map(|d| d.join("logs")).unwrap_or_else(|_| std::env::temp_dir())
+}
+
+/// Past this a log moves to `<name>.1`, replacing the one before: about two
+/// weeks of a busy machine, and never more than twice this on disk per log.
+const DIAG_LOG_MAX: u64 = 8 * 1024 * 1024;
+
+fn log_append(name: &str, line: &str) {
+    log_append_in(&diag_log_dir(), name, line, DIAG_LOG_MAX);
+}
+
+fn log_append_in(dir: &Path, name: &str, line: &str, max: u64) {
+    use std::io::Write;
+    let p = dir.join(name);
+    if std::fs::metadata(&p).is_ok_and(|m| m.len() > max) {
+        let _ = std::fs::rename(&p, dir.join(format!("{name}.1")));
+    }
+    let open = || {
+        let mut o = std::fs::OpenOptions::new();
+        o.create(true).append(true);
+        // Task names and paths: for this user only.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&p)
+    };
+    if let Ok(mut f) = open().or_else(|_| std::fs::create_dir_all(dir).and_then(|_| open())) {
+        let _ = writeln!(f, "{line}");
     }
 }
 
@@ -24245,11 +24278,7 @@ fn terminal_stage_file(task_id: String, src: String) -> Result<String, String> {
 /// Persistent file lets us debug post-mortem; eprintln stderr only
 /// shows up if the user redirected the dev process to a logfile.
 pub fn dlog(msg: &str) {
-    use std::io::Write;
-    let p = std::env::temp_dir().join("termic-debug.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = writeln!(f, "[{}] {}", chrono::Utc::now().format("%H:%M:%S%.3f"), msg);
-    }
+    log_append("termic-debug.log", &format!("[{}] {}", chrono::Utc::now().format("%Y-%m-%d %H:%M:%S%.3f"), msg));
     // Also echo to stderr so `npm run tauri:dev` foreground shows it.
     eprintln!("{msg}");
 }
@@ -38617,6 +38646,22 @@ mod tests {
         let e = git_branch_new(dir.path(), "feat", "nope").unwrap_err().to_string();
         assert!(!e.contains("no commits yet"), "{e}");
         assert!(git_branch_new(dir.path(), "feat", "HEAD").is_ok());
+    }
+
+    #[test]
+    fn a_log_makes_its_folder_keeps_one_generation_and_is_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("logs");
+        for i in 0..4 {
+            log_append_in(&logs, "a.log", &format!("line {i}"), 10);
+        }
+        assert_eq!(std::fs::read_to_string(logs.join("a.log.1")).unwrap(), "line 0\nline 1\n");
+        assert_eq!(std::fs::read_to_string(logs.join("a.log")).unwrap(), "line 2\nline 3\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(logs.join("a.log")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

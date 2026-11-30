@@ -1407,7 +1407,7 @@ for an unrecognised base. Right for choosing a Docker mount, wrong here.
 
 ## Diagnostics
 
-`termic-workstate.log` in the OS temp dir (`-dev` and `-e2e` suffixes per build
+`termic-workstate.log` (where: [debugging.md](debugging.md); `-dev` and `-e2e` suffixes per build
 flavour, so two live apps do not interleave). Always on, no flag: by the time
 anyone notices a wrong badge, the evidence has to already be on disk.
 

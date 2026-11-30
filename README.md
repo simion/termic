@@ -534,6 +534,13 @@ see in iTerm.
 
 ---
 
+## Something wrong?
+
+Termic keeps logs of what it did and why, always on and only on your machine.
+Point your agent at them before you report a bug: [docs/debugging.md](docs/debugging.md)
+has the prompt to paste, where the logs are and how to read them, and what a
+report needs.
+
 ## Contributing
 
 **Ideas first, code second.** I am genuinely curious what you would add to

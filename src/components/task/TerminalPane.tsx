@@ -67,7 +67,7 @@ import { SudoTouchIdBanner } from "@/components/task/SudoTouchIdBanner";
 import { TerminalFindBar } from "@/components/task/TerminalFindBar";
 import { isTerminalFindCombo } from "@/lib/terminalFind";
 import * as ipc from "@/lib/ipc";
-import { pushPhonesForTask } from "@/lib/phonePush";
+import { holdDonePush } from "@/lib/phonePush";
 import { wrapWithDotEnv, loadTaskDotEnv } from "@/lib/dotenv";
 import { maybeRebuildDockerImageForLaunch } from "@/lib/dockerDailyRebuild";
 import { commandShell, loginShell, loginShellArgs } from "@/lib/loginShell";
@@ -490,9 +490,6 @@ export function TerminalPane({ task, tab, active }: Props) {
   // late OSC 9 "waiting for input" arriving tens of seconds after the
   // user already saw the answer.
   const doneFiredSinceSubmitRef = useRef(false);
-  // The turn (its lastInputAt) a guess called over, so its reported done can
-  // still push to phones.
-  const guessedForInputAtRef = useRef<number | null>(null);
   // When that token was spent. A busy signal arriving more than STICKY_DONE_MS
   // later means the done was premature, so goWorking hands the token back —
   // without that the turn's REAL completion is dropped as "already fired this
@@ -631,15 +628,9 @@ const captureArmedRef = useRef(false);
 
   const fireDone = useCallback((reason: string, attn: "done" | "attention" = "done", seen = false, force = false, fromHook = false, guess = false): boolean => {
     // `guess`: no one reported this end, a clock or a quiet screen decided it.
-    // It marks the row, and it NEVER reaches a phone. A reported done for the
-    // same turn still does, once: the guess must not use up its push.
-    const turnNow = () => (useApp.getState().tabs[task.id]
-      ?.find(t => t.id === tab.id) as TerminalTab | undefined)?.lastInputAt ?? 0;
-    const pushAfterGuess = () => {
-      if (guess || guessedForInputAtRef.current === null || guessedForInputAtRef.current !== turnNow()) return;
-      guessedForInputAtRef.current = null;
-      pushPhonesForTask(task.id, false);
-    };
+    // It marks the row, and it NEVER reaches a phone. Phones hear a reported
+    // done once a turn, after a hold (lib/phonePush.ts), whatever the row shows.
+    const reported = attn === "done" && !guess;
     // Trust the hook. The one-done-per-submit token exists for HEURISTIC dones
     // (a settle timer, byte-quiet, a late OSC 9) where a repeat is noise and
     // the user has already been told. A hook done is the agent stating that
@@ -668,7 +659,7 @@ const captureArmedRef = useRef(false);
       } else {
         debugLogRef.current?.("done-suppressed", `already fired this turn (${reason})`);
       }
-      pushAfterGuess();
+      if (reported) holdDonePush(task.id, tab.id);
       return true;
     }
     // The agent's UI still says it has work outstanding (backgrounded
@@ -738,11 +729,7 @@ const captureArmedRef = useRef(false);
       app.setWorkState(task.id, tab.id, "idle", `done-while-watching: ${reason}`);
       // Seen here means no badge, not that you are at the computer: a phone
       // that is away still hears it (Rust's idle delay decides; lib/phonePush).
-      if (guess) guessedForInputAtRef.current = turnNow();
-      else {
-        guessedForInputAtRef.current = null;
-        pushPhonesForTask(task.id, false);
-      }
+      if (reported) holdDonePush(task.id, tab.id);
       return true;
     }
     debugLogRef.current?.("state→done", reason);
@@ -761,9 +748,7 @@ const captureArmedRef = useRef(false);
       announcedForInputAtRef.current = turnKey;
     }
     app.markAttention(task.id, tab.id, attn, undefined, repeat, guess);
-    if (guess) guessedForInputAtRef.current = turnKey;
-    else if (repeat) pushAfterGuess();
-    else guessedForInputAtRef.current = null;
+    if (reported) holdDonePush(task.id, tab.id);
     // End of a turn: the title standing right now is the idle candidate for a
     // signal capture. No-op unless one is recording for this agent.
     noteDone(tab.cli, lastTitleRef.current);

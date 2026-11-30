@@ -88,8 +88,10 @@ pub(crate) fn phones_push(title: String, body: String, task: Option<String>, att
     }
     let targets = node.away_push_targets();
     if targets.is_empty() {
+        crate::dlog("[push] no phone is away");
         return;
     }
+    crate::dlog(&format!("[push] {} for task {}", if attention { "needs you" } else { "finished" }, task.as_deref().unwrap_or("-")));
     if deliver(&node, &targets, &title, &body, &task.unwrap_or_default(), attention) == 0 {
         crate::dlog(&format!("[push] {} away phone(s), none with push", targets.len()));
     }
@@ -112,7 +114,7 @@ fn deliver(node: &std::sync::Arc<crate::peers::Node>, targets: &[(String, PushRe
         let client = reqwest::Client::new();
         for (phone, handle, json) in reqs {
             match client.post(PUSH_URL).header("content-type", "application/json").body(json).send().await {
-                Ok(r) if r.status().is_success() => {}
+                Ok(r) if r.status().is_success() => crate::dlog(&format!("[push] sent to {phone}")),
                 Ok(r) if r.status() == reqwest::StatusCode::GONE => {
                     crate::dlog("[push] a phone's device is gone, dropping its registration");
                     node.forget_push_handle(&phone, &handle);

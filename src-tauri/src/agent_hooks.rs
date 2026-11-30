@@ -4931,7 +4931,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             }
             let mut child = c.envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
             // Gone already when the script exited without reading it.
-            let _ = child.stdin.take().unwrap().write_all(br#"{"session_id":"01a22cc3-f81d-7151-8e0a-54d74fcd297e"}"#);
+            let _ = child.stdin.take().unwrap().write_all(br#"{"session_id":"01234567-89ab-7cde-8f01-23456789abcd"}"#);
             assert!(child.wait().unwrap().success());
             !std::fs::read(&pty).unwrap().is_empty()
         };

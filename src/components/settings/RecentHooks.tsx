@@ -1,7 +1,7 @@
 // The last hook reports one agent sent, grouped per tab, newest first, under
 // its state source in Settings. The question it answers is "did the hook fire
 // at all", which is the first thing to ask when a badge reads wrong, and until
-// now the only place to ask it was termic-workstate.log in the OS temp dir.
+// now the only place to ask it was termic-workstate.log (docs/debugging.md).
 // Measured case: a tab parked on a usage limit reads here as "working", then
 // usage heartbeats at 100 and nothing else, which is the whole diagnosis.
 //

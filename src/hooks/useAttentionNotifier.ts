@@ -90,7 +90,8 @@ export function useAttentionNotifier() {
           if (desktopNotifications && !watching) {
             notify(title, body, { taskId, tabId: t.id }, { sound: t.unread!.reason === "done", attention }).catch(() => {});
           }
-          if (reachesPhones(t.unread)) pushPhones(title, body, taskId, attention);
+          // A done goes to phones from its own hold (lib/phonePush.ts).
+          if (t.unread!.reason !== "done" && reachesPhones(t.unread)) pushPhones(title, body, taskId, attention);
         }
       }
     });

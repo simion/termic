@@ -3,10 +3,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const append = vi.fn((_file: string, _line: string) => Promise.resolve());
 vi.mock("@/lib/ipc", () => ({ ptyDebugAppend: (f: string, l: string) => append(f, l) }));
 
-import { logWorkState, __resetWorkStateLog, WORK_STATE_LOG } from "@/lib/workStateLog";
+import { logWorkState, WORK_STATE_LOG } from "@/lib/workStateLog";
 
 describe("logWorkState", () => {
-  beforeEach(() => { append.mockClear(); __resetWorkStateLog(); });
+  beforeEach(() => { append.mockClear(); });
 
   it("writes one line per event to a single file", () => {
     logWorkState("set", "task=\"a\" eff=working");
@@ -19,13 +19,9 @@ describe("logWorkState", () => {
     expect(line).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
-  it("caps a session so a long-running app cannot fill the disk", () => {
+  it("never goes quiet in a long session (Rust rotates the file)", () => {
     for (let i = 0; i < 20_050; i++) logWorkState("set", `n=${i}`);
-    expect(append.mock.calls.length).toBeLessThanOrEqual(20_000);
-    // The cap ANNOUNCES itself: a tail that just stops mid-session reads as a
-    // crash, which would send the next reader chasing the wrong thing.
-    const lines = append.mock.calls.map(c => (c as unknown as [string, string])[1]);
-    expect(lines.some(l => l.includes("log-capped"))).toBe(true);
+    expect(append).toHaveBeenCalledTimes(20_050);
   });
 
   it("never throws when the IPC bridge is missing", () => {
