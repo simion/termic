@@ -303,11 +303,11 @@ Keys are the macOS ones; every shortcut can be rebound.
   home or a cloud server. It copies one small program there
   (termic-server, no sudo), runs your agents on that machine in their own
   worktrees, and shows its projects and tasks in your sidebar like local
-  ones. Close the laptop and they keep going. Settings > Remote, or the +
+  ones. Close the laptop and they keep going. Settings > Servers, or the +
   on REMOTE in the sidebar.
 - **Termic Remote, on your phone.** Answer a waiting agent, send a
   prompt, watch its terminal, or stop and start it from your iPhone or
-  Android phone. Pair it once with a QR code in Settings > Remote; the
+  Android phone. Pair it once with a QR code in Settings > Remote control; the
   phone runs nothing, every action happens on your computer. iPhone:
   [TestFlight](https://testflight.apple.com/join/SqxhPr6a), open to
   anyone. Android:
@@ -390,7 +390,7 @@ Keys are the macOS ones; every shortcut can be rebound.
   has to press Create on.
 - **MCP server.** The same verbs as MCP tools for Claude Code, Codex,
   Claude Desktop and any other client, with one-click setup in Settings,
-  Agent access. Reachable from another device when you allow it.
+  MCP & CLI. Reachable from another device when you allow it.
 - **Scheduled tasks.** Recurring agent runs, daily, on weekdays, weekly or
   once: a morning triage, a nightly dependency check. Each run is a new
   task in the schedule's group and writes a report you can open from the
@@ -426,7 +426,7 @@ Keys are the macOS ones; every shortcut can be rebound.
   used, ⌥↑/↓ walks the sidebar, ⌥⌘↑/↓ hops task to task, ⌘D / ⇧⌘D split,
   ⌘T new tab, ⌘W close. Rebind anything in Settings, Shortcuts, including
   the mouse's back and forward buttons. See [docs/shortcuts.md](docs/shortcuts.md).
-- **Themes.** Nine built-in (System, Light, Dark, Claude, Solarized,
+- **Themes.** Ten built-in (System, Light, Dark, Claude, Claude Soft, Solarized,
   Cobalt, Matrix, Rosé Pine, Monokai), each re-theming both the chrome and the
   terminal. Your Ghostty and Warp themes show up in the list beside them,
   or drop a JSON file in the themes folder. See [docs/themes.md](docs/themes.md).
@@ -589,8 +589,6 @@ specs and get an issue at the same time. That is the whole promotion path:
 
 ### Planned
 
-- **Mobile app.** ([#165](https://github.com/simion/termic/issues/165)) A
-  companion app for checking on and steering tasks while away from the Mac.
 - **Apple Containers as a sandbox backend.**
   ([#296](https://github.com/simion/termic/issues/296)) A third cage beside
   the Seatbelt profile and Docker mode, using macOS's own `container`
