@@ -699,7 +699,9 @@ Google carry ciphertext they cannot read.
   Every unread edge the notifiers see (src/hooks/useAttentionNotifier.ts,
   and a paired computer's alerts in src/lib/remote.ts) goes to `pushPhones`
   (src/lib/ipc.ts) and on to `phones_push` (src-tauri/src/push.rs) with
-  its task id and whether it is a needs-you. This is separate from the
+  its task id and whether it is a needs-you. A paired computer's task goes
+  without an id (a tap opens the list): only this computer's own tasks and
+  its servers' are in the list it gives phones. This is separate from the
   desktop banner: Desktop notifications can be off and phones still hear.
   It is held back while the person is at this computer: the machine must
   go without input for a delay first, one for a needs-you (default 30 s)

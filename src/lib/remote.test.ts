@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { addressKind, countdown, hostFold, isTerminalReply, joinableGroups, layoutRemote, nameFromPrompt, profilesOf, remoteAlerts, remoteProps, remoteTaskRequest, visibleTasks, type RemoteTask } from "@/lib/remote";
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/ipc", async orig => ({ ...(await orig<typeof import("@/lib/ipc")>()), pushPhones: vi.fn(), notify: vi.fn(() => Promise.resolve()) }));
+
+import { pushPhones } from "@/lib/ipc";
+import { addressKind, countdown, hostFold, isTerminalReply, joinableGroups, layoutRemote, nameFromPrompt, profilesOf, remoteAlerts, remoteProps, remoteTaskRequest, useRemote, visibleTasks, type RemoteTask } from "@/lib/remote";
 
 describe("isTerminalReply", () => {
   it("drops xterm's automatic answers to terminal queries", () => {
@@ -116,6 +121,14 @@ describe("remoteAlerts: what is worth ringing the desktop for", () => {
       [mach("online", [task("t1", "waiting", "Do you want to proceed?"), task("t2", "done"), task("t3", "done")])]);
     expect(a.map(x => [x.task, x.kind, x.question])).toEqual([["t1", "waiting", "Do you want to proceed?"], ["t2", "done", undefined]]);
     expect(a[0]).toMatchObject({ machine: "m1", machineName: "Studio", project: "api", taskName: "t1" });
+  });
+
+  it.each([["server", "t1"], ["computer", null]] as const)("a %s's task reaches phones as %s", async (kind, id) => {
+    vi.mocked(pushPhones).mockClear();
+    const on = (state: string) => [{ ...mach("online", [task("t1", state)]), id: `push-${kind}`, kind }];
+    useRemote.getState().setMachines(on("working"));
+    useRemote.getState().setMachines(on("waiting"));
+    await vi.waitFor(() => expect(pushPhones).toHaveBeenCalledWith(expect.any(String), expect.any(String), id, true));
   });
 
   it("says nothing on a first snapshot, for a new task, or across a reconnect", () => {

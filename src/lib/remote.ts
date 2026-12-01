@@ -275,6 +275,10 @@ export interface RemoteAlert {
   taskName: string;
   project: string;
   kind: "waiting" | "done";
+  /** The id a phone paired here finds it by. Null on a paired computer:
+   *  only a server's tasks are in the list this desktop gives its phones,
+   *  and an id that is not there opens as a task that is gone. */
+  phoneTask: string | null;
   /** The question it is asking, when its screen could be read. */
   question?: string;
 }
@@ -294,7 +298,7 @@ export function remoteAlerts(prev: MachineView[], next: MachineView[]): RemoteAl
       if (!before || before.state === t.state) continue;
       const kind = t.state === "waiting" ? "waiting" : t.state === "done" && before.state === "working" ? "done" : null;
       if (!kind) continue;
-      out.push({ machine: m.id, machineName: m.name, task: t.id, taskName: t.name, project: t.project, kind, question: kind === "waiting" ? t.question?.title : undefined });
+      out.push({ machine: m.id, machineName: m.name, task: t.id, taskName: t.name, project: t.project, kind, phoneTask: m.kind === "server" ? t.id : null, question: kind === "waiting" ? t.question?.title : undefined });
     }
   }
   return out;
@@ -323,7 +327,7 @@ function ring(alerts: RemoteAlert[]) {
       if (desktopNotifications && !watching) notify(title, body, undefined, { sound: a.kind === "done", attention: a.kind === "waiting" }).catch(() => {});
       // Not a done: a row carries no word on whether its machine was told or
       // guessed, and a guess never reaches a phone.
-      if (a.kind === "waiting") pushPhones(title, body, null, true);
+      if (a.kind === "waiting") pushPhones(title, body, a.phoneTask, true);
     }
   });
 }
