@@ -2,7 +2,7 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { archiveTask, spawnArgvLog, FILE_MANAGER_NAME, waitForAgentReady, clickByText, clickMenuItem, clickWhenVisible, cliRpc, dismissOverlays, ensureActiveTask, openTask, pointerDrag, readClipboard, requireTermicApi, runCli, snap, waitForAgentPty, waitForAppShell, waitForText, waitForTextGone, waitForWorkBadge, waitGone, waitVisible, setInputValue, clickPresent, rmTree, textOf, newTaskSection, settledSnap } from "../helpers";
+import { archiveTask, spawnArgvLog, FILE_MANAGER_NAME, waitForAgentReady, clickByText, clickMenuItem, clickMenuItemUntil, clickWhenVisible, cliRpc, dismissOverlays, ensureActiveTask, openTask, pointerDrag, readClipboard, requireTermicApi, runCli, snap, waitForAgentPty, waitForAppShell, waitForText, waitForTextGone, waitForWorkBadge, waitGone, waitVisible, setInputValue, clickPresent, rmTree, textOf, newTaskSection, settledSnap } from "../helpers";
 import { dataDir } from "../../wdio.conf.js";
 
 // Click a button by its exact text inside the NewTaskDialog specifically
@@ -4896,5 +4896,202 @@ describe("renaming a task", () => {
     } finally {
       await archiveTask(id);
     }
+  });
+});
+
+describe("task and group menus: new task in place, stop all", () => {
+  let lead: string;
+  let member: string;
+  const created: string[] = [];
+  const row = (id: string) => `[data-sidebar-task-id="${id}"]`;
+  const nameInput = 'input[placeholder="Task name"]';
+  const blockRows = (gid: string) =>
+    browser.execute(
+      (g) => [...document.querySelectorAll<HTMLElement>(`[data-task-group-id="${g}"] [data-sidebar-task-id]`)]
+        .map(el => el.dataset.sidebarTaskId!),
+      gid,
+    ) as Promise<string[]>;
+  const rightClick = (sel: string) =>
+    browser.execute((s) => {
+      const el = document.querySelector(s) as HTMLElement;
+      if (!el) throw new Error(`nothing at ${s}`);
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 5,
+      }));
+    }, sel);
+  const clickInMenu = (text: string) =>
+    browser.waitUntil(() => browser.execute((t) => {
+      for (const m of [...document.querySelectorAll<HTMLElement>('[role="menu"]')]) {
+        const hit = [...m.querySelectorAll<HTMLElement>("*")].reverse().find(el => el.textContent?.trim() === t);
+        if (hit) { (hit.closest('[role="menuitem"], [data-radix-collection-item]') as HTMLElement ?? hit).click(); return true; }
+      }
+      return false;
+    }, text), { timeout: 8_000, timeoutMsg: `no open menu offered "${text}"` });
+  /** In the open launcher: Main checkout mode, then Terminal, which opens
+   *  the inline name prompt. Returns the name it was prefilled with. */
+  const pickTerminal = async () => {
+    await browser.waitUntil(async () => {
+      const text = await browser.execute(() =>
+        [...document.querySelectorAll('[role="menu"]')].map(m => m.textContent ?? "").join("|"));
+      if (text.includes("Main checkout") && !text.includes("Branch from")) return true;
+      await browser.execute(() => {
+        const el = [...document.querySelectorAll('[role="menu"] button')].find(
+          (e) => e.textContent?.trim() === "Main checkout" && e.getBoundingClientRect().width > 0,
+        );
+        if (el) (el as HTMLElement).click();
+      });
+      return false;
+    }, { timeout: 8_000, interval: 250, timeoutMsg: "the launcher never settled into main checkout mode" });
+    await clickMenuItemUntil("Terminal", nameInput);
+    await waitVisible(nameInput);
+    // A name of its own: the prefilled terminal-N can collide with a task an
+    // earlier spec in this file left (archived) under the same name.
+    const name = `e2e-menus-${Date.now()}`;
+    await setInputValue(nameInput, name);
+    return name;
+  };
+  /** Commit the prompt and return the task it created. */
+  const commit = async (name: string) => {
+    await browser.keys("Enter");
+    await browser.waitUntil(
+      () => browser.execute((n) => window.__termic!.useApp.getState().tasks.some((t: any) => t.name === n), name),
+      { timeout: 10_000, timeoutMsg: `${name} was never created` },
+    );
+    const id = await browser.execute((n) => window.__termic!.useApp.getState().tasks.find((t: any) => t.name === n)!.id as string, name);
+    created.push(id);
+    return id;
+  };
+  /** Where the prompt sits: the ids of the rows drawn before and after it. */
+  const promptNeighbours = () =>
+    browser.execute((sel) => {
+      const input = document.querySelector(sel)!;
+      const rows = [...document.querySelectorAll<HTMLElement>("[data-sidebar-task-id]")];
+      const before = rows.filter(r => r.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING && !r.contains(input));
+      const after = rows.filter(r => r.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_PRECEDING);
+      return {
+        prev: before.at(-1)?.dataset.sidebarTaskId ?? null,
+        next: after[0]?.dataset.sidebarTaskId ?? null,
+        group: (input.closest("[data-task-group-id]") as HTMLElement | null)?.dataset.taskGroupId ?? null,
+      };
+    }, nameInput);
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    lead = await openTask("menus-lead", false);
+    member = await openTask("menus-member", false);
+    await browser.execute(async (m, l) => {
+      const t = window.__termic!;
+      await t.ipc.taskGroupJoin(m, l);
+      await t.useApp.getState().loadAll();
+      const p = t.useApp.getState().tasks.find((x: any) => x.id === l)!.project_id;
+      t.useApp.getState().setProjectCollapsed(p, false);
+    }, member, lead);
+    await dismissOverlays();
+    await waitVisible(`[data-task-group-id="${lead}"]`);
+  });
+
+  after(async () => {
+    for (const id of [...created, member, lead]) await archiveTask(id);
+  });
+
+  // The launcher's mode toggle is two plain buttons; inside a SUBMENU a
+  // flip must not close it (the content remounts on a flip).
+  it("flips the launcher between worktree and main checkout without closing the submenu", async () => {
+    const flip = (label: string) => browser.execute((l) => {
+      const el = [...document.querySelectorAll('[role="menu"] button')].find(
+        (e) => e.textContent?.trim() === l && e.getBoundingClientRect().width > 0,
+      );
+      (el as HTMLElement | undefined)?.click();
+      return !!el;
+    }, label);
+    const menus = () => browser.execute(() =>
+      [...document.querySelectorAll('[role="menu"]')].map(m => m.textContent ?? "").join("|"));
+    await rightClick(row(lead));
+    await clickInMenu("New task below");
+    await browser.waitUntil(async () => (await menus()).includes("Main checkout"), { timeout: 5_000 });
+    expect(await flip("Worktree")).toBe(true);
+    await browser.waitUntil(async () => (await menus()).includes("Branch from"), {
+      timeout: 5_000, timeoutMsg: "the submenu closed (or never switched) on Worktree",
+    });
+    expect(await flip("Main checkout")).toBe(true);
+    await browser.waitUntil(async () => {
+      const m = await menus();
+      return m.includes("Main checkout") && !m.includes("Branch from");
+    }, { timeout: 5_000, timeoutMsg: "the submenu closed (or never switched) on Main checkout" });
+    await browser.keys("Escape");
+    await dismissOverlays();
+  });
+
+  it("New task below opens the launcher, and its prompt and task land under the row, in its group", async () => {
+    await rightClick(row(lead));
+    await clickInMenu("New task below");
+    const name = await pickTerminal();
+    expect(await promptNeighbours()).toEqual({ prev: lead, next: member, group: lead });
+    await snap("task-menus-01-new-below-prompt.png");
+    const id = await commit(name);
+    await browser.waitUntil(async () => (await blockRows(lead)).join() === [lead, id, member].join(), {
+      timeout: 8_000, timeoutMsg: "the new task did not land between the lead and the member",
+    });
+    const g = await browser.execute(async (x) => {
+      const all: any[] = await window.__termic!.ipc.tasksList();
+      return all.find(t => t.id === x)?.group?.id ?? null;
+    }, id);
+    expect(g).toBe(lead);
+  });
+
+  it("New task above puts it over the row", async () => {
+    await rightClick(row(member));
+    await waitVisible('[data-testid="task-menu-new-task-above"]');
+    await snap("task-menus-03-task-menu.png");
+    await clickInMenu("New task above");
+    const name = await pickTerminal();
+    const n = await promptNeighbours();
+    expect(n.next).toBe(member);
+    const id = await commit(name);
+    await browser.waitUntil(async () => {
+      const rows = await blockRows(lead);
+      return rows.indexOf(id) === rows.indexOf(member) - 1;
+    }, { timeout: 8_000, timeoutMsg: "the new task did not land right above the member" });
+  });
+
+  it("the group caption's New task puts it at the top of the group", async () => {
+    await rightClick(`[data-testid="task-group-header-${lead}"]`);
+    await clickInMenu("New task");
+    // A submenu beside the item, like the task menu's: the group menu stays
+    // open next to the launcher instead of closing first.
+    await browser.waitUntil(() => browser.execute(() => {
+      const menus = [...document.querySelectorAll('[role="menu"]')].map(m => m.textContent ?? "");
+      return menus.some(m => m.includes("Ungroup tasks")) && menus.some(m => m.includes("Main checkout"));
+    }), { timeout: 5_000, timeoutMsg: "the launcher did not open as a submenu of the group menu" });
+    const name = await pickTerminal();
+    expect(await promptNeighbours()).toMatchObject({ next: lead, group: lead });
+    await snap("task-menus-02-group-new-task-prompt.png");
+    const id = await commit(name);
+    await browser.waitUntil(async () => (await blockRows(lead))[0] === id, {
+      timeout: 8_000, timeoutMsg: "the new task did not land at the top of the group",
+    });
+  });
+
+  it("Stop all tasks stops the group's running members only", async () => {
+    const live = await browser.execute((ids) => {
+      const m = window.__termic!.useApp.getState().mountedTasks;
+      return ids.filter((x: string) => m.has(x));
+    }, created);
+    expect(live.length).toBeGreaterThan(0);
+    await rightClick(`[data-testid="task-group-header-${lead}"]`);
+    await waitVisible('[data-testid="group-menu-stop-all"]');
+    await snap("task-menus-04-group-menu.png");
+    await clickInMenu(`Stop all tasks (${live.length})`);
+    await browser.waitUntil(() => browser.execute((ids) => {
+      const m = window.__termic!.useApp.getState().mountedTasks;
+      return ids.every((x: string) => !m.has(x));
+    }, live), { timeout: 8_000, timeoutMsg: "a group member kept running" });
+    // Nothing left running: the item is gone from the menu.
+    await rightClick(`[data-testid="task-group-header-${lead}"]`);
+    await waitVisible('[data-testid="group-menu-new-task"]');
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="group-menu-stop-all"]'))).toBe(false);
+    await browser.keys("Escape");
   });
 });

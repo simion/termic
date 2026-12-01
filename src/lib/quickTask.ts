@@ -8,7 +8,8 @@
 // last choice. It has to go through `scoped()` like the dialog's: read bare,
 // a non-root profile window remembered one mode here and another there.
 
-import { taskCreate, taskOpenRepo, taskImportWorktree, settingsLoad } from "@/lib/ipc";
+import { taskCreate, taskOpenRepo, taskImportWorktree, settingsLoad, taskReorder, taskGroupJoin } from "@/lib/ipc";
+import { placementPlan, type TaskPlacement } from "@/lib/taskPlacement";
 import { projectSandboxDefault, projectYoloDefault, yoloForCreate, mergeLists } from "@/lib/projectSandboxDefault";
 import { selectionToFields } from "@/lib/types";
 import { isTerminalCli } from "@/lib/agents";
@@ -164,6 +165,8 @@ export async function createQuickTask(opts: {
   checkoutExisting?: boolean;
   command?: string;
   id?: string;
+  /** Beside a row or at the top of a group, instead of the bottom. */
+  place?: TaskPlacement;
 }): Promise<Task> {
   const { projectId, mode, cli, name } = opts;
   const trimmedName = name.trim();
@@ -216,6 +219,19 @@ export async function createQuickTask(opts: {
         yolo,
       }),
     );
+  }
+
+  // Placed BEFORE the reload, so the row appears where it was asked for
+  // instead of at the bottom for the frames until a second reload. A failed
+  // placement leaves the task where every create puts it.
+  if (opts.place) {
+    const plan = placementPlan(useApp.getState().tasks, projectId, task.id, opts.place);
+    if (plan) {
+      try {
+        await taskReorder(plan.ids);
+        if (plan.joinVia) await taskGroupJoin(task.id, plan.joinVia);
+      } catch { /* stays at the bottom */ }
+    }
   }
 
   await useApp.getState().loadAll();

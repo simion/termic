@@ -166,6 +166,8 @@ export default {
   stopTask: "停止任务",
   archiveTask: "归档任务",
   closeTab: "关闭标签页",
+  taskMenuNewTaskAbove: "在上方新建任务",
+  taskMenuNewTaskBelow: "在下方新建任务",
   tabMenuNewAbove: "在上方新建",
   tabMenuNewBelow: "在下方新建",
   tabMenuMarkUnread: "标记为未读",
