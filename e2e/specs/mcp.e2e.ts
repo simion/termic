@@ -315,7 +315,7 @@ describe("MCP endpoint: files, discovery, and the Phase A boundary", () => {
       "task_result", "task_log", "task_diff", "task_open", "task_rename", "task_pin", "task_move", "task_group", "task_run",
       "scratchpad_new", "scratchpad_write", "scratchpad_read", "scratchpad_list",
       "scratchpad_remove", "scratchpad_clear",
-      "task_apply", "task_archive", "task_stop", "task_tab", "task_tab_close", "task_prop", "notify_user", "task_mark", "task_agents",
+      "task_apply", "task_archive", "task_stop", "task_tab", "task_tab_close", "task_prop", "notify_user", "show_user", "task_mark", "task_agents",
       "prompts", "project_list", "project_add", "project_remove",
       // #380: recurring schedules, the `termic schedule` verbs.
       "schedule_list", "schedule_show", "schedule_set", "schedule_run", "schedule_delete",
@@ -513,6 +513,17 @@ describe("MCP tools/call: a real task round-trip through the live webview", () =
   // An agent moving a task between groups, which the sidebar's Move to group
   // could do and the CLI and MCP could not: into another task's group, out
   // of it, and refused across projects or mixed with a rename.
+  it("shows the user a file over MCP, and refuses one that is not there", async () => {
+    const file = path.join(dataDir, "mcp-shown.txt");
+    fs.writeFileSync(file, "hello");
+    const r = await call("show_user", { files: [file], caption: "From MCP", task: "mcp-task" });
+    expect(r.isError ?? false).toBe(false);
+    expect(r.structuredContent.files[0].name).toBe("mcp-shown.txt");
+    const bad = await call("show_user", { files: [path.join(dataDir, "nope.png")], task: "mcp-task" });
+    expect(bad.isError).toBe(true);
+    fs.rmSync(file);
+  });
+
   it("tells an agent how the user is reached, without telling the user anything", async () => {
     const r = await call("notify_user", { status: true });
     expect(r.isError ?? false).toBe(false);

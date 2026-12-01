@@ -10459,7 +10459,8 @@ mod tests {
         assert!(why(go(&["a"], &"x".repeat(501), "w3")).contains("500"));
         assert_eq!(go(&["a"], "", "nope").error.unwrap().code, ErrorCode::NotFound);
         // Relative to the task, as an MCP client sends it.
-        assert!(why(go(&["missing.png"], "", "w3")).contains("/tasks/web/solo/missing.png"));
+        let missing = why(go(&["missing.png"], "", "w3")).replace('\\', "/");
+        assert!(missing.contains("/tasks/web/solo/missing.png"), "{missing}");
         assert!(why(go(&["/"], "", "w3")).contains("not a file"));
     }
 
