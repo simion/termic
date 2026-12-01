@@ -223,6 +223,11 @@ export default {
     hintScheduled: "Sends the next time this chat is open on or after {{date}}.",
   },
 
+  fileSearch: {
+    placeholder: "Search files",
+    clear: "Clear search",
+    noMatches: "No matching files",
+  },
   fileTree: {
     rootFailed: "Couldn't read the task folder. {{short}}.",
     empty: "(empty)",

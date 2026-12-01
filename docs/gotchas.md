@@ -514,6 +514,18 @@ fixed it, restoring it broke it. The fade now applies only while unpinned
 (the hover reveal). Rule of thumb: when React state flips a property that
 carries a CSS transition, assert the computed value in a spec.
 
+### And a state-flipped background-color
+
+The All files search marks (`FileTree.tsx`) add a tinted
+`bg-[var(--color-accent)]/[0.08]` to a row that already carried
+`transition-colors`, and the computed background stayed transparent
+(`oklab(0 0 0 / 0)`) for as long as the search was on, while a row MOUNTED
+with the class painted fine. Dropping the transition while a search is on
+fixed it; with it back the row is transparent again (`files.e2e.ts`, the
+file search block, asserts the painted colour both ways). Note the trap in
+the first assertion: `oklab(0 0 0 / 0)` and `rgba(0, 0, 0, 0)` are different
+strings for the same transparent, so "not equal to an unmarked row" passed.
+
 ## An overhanging hit area is clipped out of existence
 
 `overflow: hidden` clips hit testing, not just painting. A child positioned

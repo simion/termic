@@ -2,7 +2,7 @@ import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { dataDir } from "../../wdio.conf.js";
-import { archiveTask, createWorktreeTask, dismissOverlays, ensureActiveTask, openTask, readClipboard, requireTermicApi, snap, waitForAppShell, rmTree } from "../helpers";
+import { archiveTask, createWorktreeTask, dismissOverlays, ensureActiveTask, openRightTab, openTask, readClipboard, requireTermicApi, setInputValue, snap, waitForAppShell, waitVisible, rmTree } from "../helpers";
 
 // The seeded fixture repo every spec in this file works against.
 const fixture = process.env.E2E_FIXTURE ?? path.join(process.cwd(), ".e2e", "fixture-repo");
@@ -1680,3 +1680,180 @@ describe("a file on its forge", () => {
     await dismissOverlays();
   });
 });
+
+// The search field over the All files tree. A query keeps the tree on
+// screen: on every level the entries with hits move up, a folder holding hits
+// is marked faintly and stays as it was (closed stays closed), a direct hit is
+// marked strongly. Clearing it brings the tree back in its own order.
+describe("file search in All files", () => {
+  let taskId!: string;
+  const stamp = Date.now();
+  const dir = `e2e-search-${stamp}`;
+  // Sorts before `dir`, so the hit folder has somewhere to move up from.
+  const other = `a-e2e-search-other-${stamp}`;
+  const needle = `${dir}/needle-${stamp}.txt`;
+  // Sorts before the needle inside `dir`.
+  const sibling = `${dir}/aaa-${stamp}.txt`;
+  const input = '[data-testid="file-search-input"]';
+  const row = (p: string) => `[data-path="${p}"]:not([data-pinned-root])`;
+  /** Task-relative paths of the rows on one level, in screen order. */
+  const level = (parent: string) =>
+    browser.execute((pr) => [...document.querySelectorAll<HTMLElement>("[data-path]:not([data-pinned-root])")]
+      .filter(el => el.getBoundingClientRect().height > 0)
+      .map(el => el.dataset.path!)
+      .filter(p => (pr ? p.startsWith(pr + "/") && !p.slice(pr.length + 1).includes("/") : !p.includes("/"))), parent) as Promise<string[]>;
+  const mark = (p: string) =>
+    browser.execute((sel) => (document.querySelector(sel) as HTMLElement | null)?.dataset.search ?? null, row(p));
+  const style = (p: string) =>
+    browser.execute((sel) => {
+      const el = document.querySelector(sel) as HTMLElement;
+      const cs = getComputedStyle(el);
+      return { bg: cs.backgroundColor, shadow: cs.boxShadow, bold: el.querySelectorAll("b").length };
+    }, row(p)) as Promise<{ bg: string; shadow: string; bold: number }>;
+  /** Does a computed colour actually paint? Transparent comes back as
+   *  `rgba(0, 0, 0, 0)` or as an oklab with alpha 0, and comparing the two
+   *  strings once passed a row that was not tinted at all. */
+  const painted = (c: string) => !/^rgba\(0, 0, 0, 0\)$|\/ 0\)$|^transparent$/.test(c.trim());
+  const activeEdit = () =>
+    browser.execute((id) => {
+      const s = window.__termic!.useApp.getState();
+      const tab = (s.tabs[id] ?? []).find((t: any) => t.id === s.activeTab[id]) as any;
+      return tab?.type === "edit" ? { path: tab.path as string, preview: !!tab.preview } : null;
+    }, taskId);
+  let rootBefore: string[] = [];
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    mkdirSync(path.join(fixture, dir), { recursive: true });
+    mkdirSync(path.join(fixture, other), { recursive: true });
+    writeFileSync(path.join(fixture, needle), "needle\n");
+    writeFileSync(path.join(fixture, sibling), "sibling\n");
+    writeFileSync(path.join(fixture, other, "plain.txt"), "plain\n");
+    // Its letters contain r-e-a-d-m-e scattered (⌘P's fallback found it for
+    // "readme"); the tree must not. Its word starts spell "uud".
+    writeFileSync(path.join(fixture, other, "usageUnknownDismissed.ts"), "x\n");
+    taskId = await openTask("e2e-file-search");
+    await ensureActiveTask(taskId);
+    await dismissOverlays();
+    await openRightTab("All files");
+    await waitVisible(input);
+    // The tree may have been read before the fixture dirs existed.
+    await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
+    await browser.waitUntil(async () => {
+      const l = await level("");
+      return l.includes(dir) && l.includes(other);
+    }, { timeout: 10_000, timeoutMsg: "the tree never listed the fixture folders" });
+    rootBefore = await level("");
+    expect(rootBefore.indexOf(other)).toBeLessThan(rootBefore.indexOf(dir));
+  });
+
+  after(async () => {
+    rmSync(path.join(fixture, dir), { recursive: true, force: true });
+    rmSync(path.join(fixture, other), { recursive: true, force: true });
+    if (taskId) await archiveTask(taskId);
+  });
+
+  it("a query keeps the tree, moves the folder with the hit up and marks it faintly, closed", async () => {
+    await setInputValue(input, `needle ${stamp}`);
+    await browser.waitUntil(async () => (await mark(dir)) === "within", {
+      timeout: 10_000, timeoutMsg: "the folder holding the hit was never marked",
+    });
+    const l = await level("");
+    expect(l[0]).toBe(dir);
+    // Nothing is left out: the folder without hits is still there, below.
+    expect(l).toContain(other);
+    expect(l).toContain("README.md");
+    expect(await mark(other)).toBe(null);
+    // Not opened: the hit inside is not on screen.
+    expect(await level(dir)).toEqual([]);
+    // Faint, but there: the row is tinted, unlike an unmarked one, and has no bar.
+    const marked = await style(dir);
+    expect(painted(marked.bg)).toBe(true);
+    expect(painted((await style(other)).bg)).toBe(false);
+    expect(marked.shadow).toBe("none");
+    await snap("file-search-01-folder-marked.png");
+  });
+
+  it("opening the marked folder shows the hit first, marked strongly with its letters", async () => {
+    await browser.execute((sel) => (document.querySelector(sel) as HTMLElement).click(), row(dir));
+    await browser.waitUntil(async () => (await level(dir)).length === 2, {
+      timeout: 8_000, timeoutMsg: "the folder never listed its two files",
+    });
+    expect(await level(dir)).toEqual([needle, sibling]);
+    expect(await mark(needle)).toBe("hit");
+    expect(await mark(sibling)).toBe(null);
+    const hit = await style(needle);
+    expect(hit.bold).toBeGreaterThan(0);
+    expect(hit.shadow).not.toBe("none");
+    expect(painted(hit.bg)).toBe(true);
+    expect(hit.bg).not.toBe((await style(dir)).bg);
+    await snap("file-search-02-hit-marked.png");
+  });
+
+  it("re-reads the list when the tree reloads, so a new file is marked", async () => {
+    const second = `${dir}/needle-${stamp}-b.txt`;
+    writeFileSync(path.join(fixture, second), "b\n");
+    await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
+    await browser.waitUntil(async () => (await mark(second)) === "hit", {
+      timeout: 10_000, timeoutMsg: "a file written during the search was never marked",
+    });
+  });
+
+  it("Enter keeps the best hit open", async () => {
+    await browser.execute((sel) => (document.querySelector(sel) as HTMLInputElement).focus(), input);
+    await browser.keys("Enter");
+    await browser.waitUntil(async () => {
+      const e = await activeEdit();
+      return !!e && e.path.startsWith(`${dir}/needle-`) && !e.preview;
+    }, { timeout: 8_000, timeoutMsg: "Enter did not keep a hit open" });
+  });
+
+  it("marks only real hits: no scattered letters, but camelCase abbreviations", async () => {
+    const camel = `${other}/usageUnknownDismissed.ts`;
+    await setInputValue(input, "readme");
+    await browser.waitUntil(async () => (await mark("README.md")) === "hit", {
+      timeout: 8_000, timeoutMsg: "README.md was never marked for \"readme\"",
+    });
+    expect(await mark(other)).toBe(null);
+    await setInputValue(input, "uud");
+    await browser.waitUntil(async () => (await mark(other)) === "within", {
+      timeout: 8_000, timeoutMsg: "the camelCase abbreviation never marked its folder",
+    });
+    expect(await mark("README.md")).toBe(null);
+    // Its letters are the word starts, highlighted where they are.
+    await browser.execute((sel) => (document.querySelector(sel) as HTMLElement).click(), row(other));
+    await browser.waitUntil(async () => (await mark(camel)) === "hit", {
+      timeout: 8_000, timeoutMsg: "the abbreviated file was not marked as a hit",
+    });
+    const bold = await browser.execute((sel) =>
+      [...document.querySelector(sel)!.querySelectorAll("b")].map(b => b.textContent).join(""), row(camel));
+    expect(bold).toBe("uUD");
+    // Closed again, so the Esc case below finds the root as it was.
+    await browser.execute((sel) => (document.querySelector(sel) as HTMLElement).click(), row(other));
+  });
+
+  it("says so when nothing matches, and marks nothing", async () => {
+    await setInputValue(input, `zzqq-${stamp}-nothing`);
+    await waitVisible('[data-testid="file-search-empty"]');
+    expect(await mark(dir)).toBe(null);
+    expect(await mark(needle)).toBe(null);
+  });
+
+  it("Esc clears the query and puts the tree back in its own order, folders as they were", async () => {
+    await browser.execute((sel) => (document.querySelector(sel) as HTMLInputElement).focus(), input);
+    await browser.keys("Escape");
+    await browser.waitUntil(async () => JSON.stringify(await level("")) === JSON.stringify(rootBefore), {
+      timeout: 5_000, timeoutMsg: "the root did not go back to its own order",
+    });
+    expect(await browser.execute((sel) => (document.querySelector(sel) as HTMLInputElement).value, input)).toBe("");
+    expect(await browser.execute(() => document.querySelectorAll("[data-search]").length)).toBe(0);
+    // Painted back, not just unflagged: a transitioned colour flipped by state
+    // can stay at its old value in WKWebView (docs/gotchas.md).
+    expect(painted((await style(dir)).bg)).toBe(false);
+    // The folder opened during the search stays open, in its own order.
+    expect((await level(dir))[0]).toBe(sibling);
+    await snap("file-search-03-cleared.png");
+  });
+});
+
