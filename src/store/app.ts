@@ -275,6 +275,9 @@ export interface AppState {
   disableFooterTerm: (taskId: string) => void;
   setProjectCollapsed:   (projectId: string, collapsed: boolean) => void;
   setTaskCollapsed: (taskId: string,      collapsed: boolean) => void;
+  /** Several tasks in one write: a project's or a task group's Expand /
+   *  Collapse all. Leaves the state untouched when none changes. */
+  setTasksCollapsed: (taskIds: string[], collapsed: boolean) => void;
   /** Set a project-group's collapse state (keyed by group name). */
   setGroupCollapsed: (group: string, collapsed: boolean) => void;
   setTaskGroupCollapsed: (groupId: string, collapsed: boolean) => void;
@@ -1412,6 +1415,13 @@ export const useApp = create<AppState>((set, get) => ({
   }),
   setTaskCollapsed: (taskId, collapsed) => set(s => {
     const next = { ...s.collapsedTasks, [taskId]: collapsed };
+    try { localStorage.setItem(LS_COLLAPSED_TASK, JSON.stringify(next)); } catch {}
+    return { collapsedTasks: next };
+  }),
+  setTasksCollapsed: (taskIds, collapsed) => set(s => {
+    if (taskIds.every(id => s.collapsedTasks[id] === collapsed)) return s; // bear trap 8
+    const next = { ...s.collapsedTasks };
+    for (const id of taskIds) next[id] = collapsed;
     try { localStorage.setItem(LS_COLLAPSED_TASK, JSON.stringify(next)); } catch {}
     return { collapsedTasks: next };
   }),

@@ -277,6 +277,13 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     if (!queryOn) { setAllGroupsCollapsed(folded); return; }
     for (const g of new Set(projects.map(groupOf))) if (g) setTreeFold("folder", g, folded, compact);
   };
+  /** A project's or a task group's Expand / Collapse all: the same two
+   *  writes as the view menu's, narrowed to these tasks and groups. Task
+   *  rows have no throwaway fold, so under a query they are left alone. */
+  const setSubtreeFolded = (taskIds: string[], groupIds: string[], folded: boolean) => {
+    if (!queryOn) useApp.getState().setTasksCollapsed(taskIds, folded);
+    for (const g of groupIds) setTreeFold("taskGroup", g, folded, compact);
+  };
 
   /** Build a mailto: URL with prefilled subject + body and hand it to
    *  the OS's default mail handler via `open_path` (the same Rust
@@ -1959,6 +1966,32 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       </ContextMenuItem>
                     );
                   })()}
+                  {/* The view menu's Expand / Collapse all for this project
+                      only. Collapse leaves the project open, or it would be
+                      the chevron again and hide what it tidied. */}
+                  {!compact && taskList.length > 0 && (() => {
+                    const ids = taskList.map(w => w.id);
+                    const groupIds = [...new Set(taskList.flatMap(w => (w.group ? [w.group.id] : [])))];
+                    return (
+                      <>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                          data-testid="project-menu-expand-all"
+                          onSelect={() => { setTreeFold("project", p.id, false, compact); setSubtreeFolded(ids, groupIds, false); }}
+                        >
+                          <ChevronsUpDown />
+                          {t("expandAll")}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          data-testid="project-menu-collapse-all"
+                          onSelect={() => setSubtreeFolded(ids, groupIds, true)}
+                        >
+                          <ChevronsDownUp />
+                          {t("collapseAll")}
+                        </ContextMenuItem>
+                      </>
+                    );
+                  })()}
                   <ContextMenuSeparator />
                   <ContextMenuItem onSelect={() => openSettings("repositories", p.id)}>
                     <Cog />
@@ -2117,6 +2150,9 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       compact={compact}
                       count={seg.tasks.length}
                       memberIds={seg.tasks.map(t => t.id)}
+                      // Collapse all keeps the group open, like the project's.
+                      onExpandAll={() => setSubtreeFolded(seg.tasks.map(t => t.id), [seg.group.id], false)}
+                      onCollapseAll={() => setSubtreeFolded(seg.tasks.map(t => t.id), [], true)}
                       collapsed={groupCollapsed}
                       summarized={rowsHidden}
                       onToggleCollapsed={() => {
@@ -3470,6 +3506,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
               onClick={(e) => { e.stopPropagation(); setTaskCollapsed(w.id, !collapsed); }}
               className="shrink-0 rounded p-0.5 hover:bg-[var(--color-bg-3)] transition-colors"
               data-no-drag
+              aria-expanded={!collapsed}
             >
               {collapsed
                 ? <ChevronRight className="h-3.5 w-3.5 text-[var(--color-fg-faint)]" />

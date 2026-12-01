@@ -21,7 +21,7 @@ import { useUI } from "@/store/ui";
 import type { TaskGroup } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function TaskGroupBlock({ group, projectId, label, compact, count, memberIds, collapsed = false, summarized = collapsed, onToggleCollapsed, dragging = false, dragTy = 0, onDragPointerDown, children }: {
+export function TaskGroupBlock({ group, projectId, label, compact, count, memberIds, onExpandAll, onCollapseAll, collapsed = false, summarized = collapsed, onToggleCollapsed, dragging = false, dragTy = 0, onDragPointerDown, children }: {
   group: TaskGroup;
   projectId: string;
   /** Resolved by `groupLabel`: own name, else the lead's live name. */
@@ -31,6 +31,10 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
   count: number;
   /** Their task ids, for the collapsed caption's marks. */
   memberIds: string[];
+  /** Expand / Collapse all: the members' tab rows, and on expand the group
+   *  itself. */
+  onExpandAll?: () => void;
+  onCollapseAll?: () => void;
   /** Members hidden behind the caption (the Sidebar passes only the active
    *  task's row as children then, if it is one of them). */
   collapsed?: boolean;
@@ -194,6 +198,8 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
             onSetColor={key => { void taskGroupUpdate(group.id, group.name ?? null, key).finally(reload); }}
             onRename={() => setRenaming(label)}
             onUngroup={() => { void taskGroupDissolve(group.id).finally(reload); }}
+            onExpandAll={onExpandAll}
+            onCollapseAll={onCollapseAll}
             ungroupLabel={t("taskGroup.ungroupTasks")}
           />
         </ContextMenuContent>
