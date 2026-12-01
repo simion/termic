@@ -18,7 +18,9 @@ import { useFileViewed, useIsViewed } from "@/store/fileViewed";
 import { usePrefs, resolveTheme } from "@/store/prefs";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { EditorState, Prec, type Extension } from "@codemirror/state";
-import { EditorView, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { EditorView, lineNumbers, highlightActiveLine, keymap } from "@codemirror/view";
+import { search, searchKeymap } from "@codemirror/search";
+import { noAutocorrectOnPanelInputs } from "@/lib/cmPanelInputs";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { cn } from "@/lib/utils";
@@ -317,8 +319,17 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
 
       const lang = byPath?.ext ?? null;
       const baseExt: Extension[] = [
-        EditorView.editable.of(false),
+        // readOnly ALONE, never `EditorView.editable.of(false)`: an
+        // uneditable content DOM cannot take focus, and every CodeMirror
+        // keymap binds there, so ⌘F (the find bar below) went dead
+        // (docs/gotchas.md, the `.claude/` link bullet).
         EditorState.readOnly.of(true),
+        // Find in the diff, the editor's own bar: ⌘F in the side that has
+        // focus, Enter / ⇧Enter step, Esc closes. Read-only, so its Replace
+        // fields do nothing.
+        search({ top: true }),
+        keymap.of(searchKeymap),
+        noAutocorrectOnPanelInputs,
         lineNumbers(),
         highlightActiveLine(),
         EditorView.lineWrapping,
@@ -593,6 +604,7 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
             <button
               type="button"
               title={tr("diff.unifiedTip")}
+              data-testid="diff-mode-unified"
               onClick={() => setModeAndPersist("unified")}
               className={cn(
                 "h-6 rounded-[5px] px-1.5 text-[11.5px] transition-colors",
@@ -604,6 +616,7 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
             <button
               type="button"
               title={oneSided ? tr("diff.sideBySideUnavailable") : tr("diff.sideBySideTip")}
+              data-testid="diff-mode-side"
               disabled={oneSided}
               onClick={() => setModeAndPersist("side")}
               className={cn(
