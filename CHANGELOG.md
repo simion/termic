@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.7] - 2026-12-01
+## [2.5.8] - 2026-12-01
 
 Noise encryption for remote connections, agents that can notify you, and a contrast theme.
 
@@ -35,6 +35,7 @@ Noise encryption for remote connections, agents that can notify you, and a contr
 - Tapping a needs-you notification about a server's task opens that task on the phone, instead of the list.
 - On Linux, Termic opens again after an update instead of only closing. The version you update from does the reopening, so this shows from the update after this one.
 - A phone shows the chat of a Claude agent that sets `CLAUDE_CONFIG_DIR`, and of Claude clones, instead of "No messages yet". Thanks to [earthpyy](https://github.com/earthpyy) ([#480](https://github.com/simion/termic/pull/480)).
+- Reading a server task's chat on your phone marks it read, also while the task is open on your computer.
 
 ## [2.4.6] - 2026-11-29
 

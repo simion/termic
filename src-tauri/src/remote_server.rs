@@ -255,13 +255,14 @@ fn server_task(s: &Session, task: &str) -> Option<(String, String)> {
     Some((server, t.id.clone()))
 }
 
-/// A phone or a paired computer opened a local task's chat or terminal: its
+/// A phone or a paired computer opened a task's chat or terminal: its
 /// windows read what its agents finished, as a desktop visit does (App.tsx
 /// `remote://seen`). Phones only, before: a task opened from a paired
 /// computer stayed "done" here, and so in that computer's REMOTE list too.
 /// A paired computer opens a terminal only when its person views the task
 /// (it fetches no transcripts in the background), so this is a real visit.
-/// A server task's "done" is the box's (termic-server marks it seen).
+/// A server task open here too: its "done" is this desktop's then, and the
+/// box's (which termic-server marks seen) only while it is not.
 fn seen_by_remote(s: &Session, task: &str) {
     let (projects, tasks) = s.host.projects_tasks();
     if let Ok(t) = crate::cli_server::resolve_by_name(&projects, &tasks, task, None) {
@@ -397,6 +398,11 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                         Ok(_) => ServerMsg::Transcript { id, task: task_id, turns: Vec::new(), error: Some("unexpected answer from the server".into()) },
                         Err(e) => ServerMsg::Transcript { id, task: task_id, turns: Vec::new(), error: Some(e) },
                     };
+                    // The ask marked it seen on the box, whose state is only
+                    // shown while the task is not open here (state_loop).
+                    if let ServerMsg::Transcript { task, error: None, .. } = &msg {
+                        seen_by_remote(&s, task);
+                    }
                     return send(&s, msg);
                 }
                 let msg = match crate::cli_server::transcript_turns(s.host.as_ref(), &task) {
