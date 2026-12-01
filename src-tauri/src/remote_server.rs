@@ -21,7 +21,7 @@
 //! and one forwards the open terminal. Every wait is a blocking read, a
 //! channel or the cache's condvar (CLAUDE.md: no sleep-polls).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -787,6 +787,21 @@ fn state_loop(s: &Session) {
         let state_of = |id: &str| -> String {
             states.as_ref().and_then(|m| m.get(id)).map(|i| i.state.clone()).unwrap_or_else(|| "unknown".into())
         };
+        // Tasks running a claude clone, whose chat is claude's. The other
+        // readers still match the agent id exactly, and a server task's
+        // reader only knows the box's default dir. Settings are read only
+        // when a task runs a non-built-in agent, once per profile.
+        let mut profile_agents: HashMap<crate::profiles::ProfileId, Vec<crate::Agent>> = HashMap::new();
+        let claude_clones: HashSet<&str> = live
+            .iter()
+            .filter(|t| !crate::docker::BASE_BUILTINS.contains(&t.cli.as_str()))
+            .filter(|t| !projects.iter().any(|p| p.id == t.project_id && p.server.is_some()))
+            .filter(|t| {
+                let agents = profile_agents.entry(t.profile.clone()).or_insert_with(|| crate::load_settings_in(&t.profile).agents);
+                crate::docker::base_agent_id(agents, &t.cli) == "claude"
+            })
+            .map(|t| t.id.as_str())
+            .collect();
         let mut rows: Vec<TaskRow> = live
             .iter()
             .map(|t| {
@@ -892,7 +907,7 @@ fn state_loop(s: &Session) {
                     name: t.name.clone(),
                     project,
                     agent: t.cli.clone(),
-                    chat: Some(crate::cli_server::chat_supported(&t.cli, on_server)),
+                    chat: Some(crate::cli_server::chat_supported(if claude_clones.contains(t.id.as_str()) { "claude" } else { &t.cli }, on_server)),
                     branch: (!t.branch.is_empty()).then(|| t.branch.clone()),
                     since_ms: since,
                     activity,
