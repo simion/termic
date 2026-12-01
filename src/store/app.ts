@@ -2904,7 +2904,10 @@ export const useApp = create<AppState>((set, get) => ({
       // Only on this branch, which is a user opening the same file a second
       // time. A `commit:` diff is exempt: both its sides are committed blobs
       // and cannot have moved.
-      if (data.type === "diff" && !data.scope?.startsWith("commit:")) {
+      // A diff holding unsaved edits on its right side is exempt too: the
+      // re-read would rebuild the view (cursor, scroll, undo) only to keep
+      // those edits anyway, and its banner already says when the file moved.
+      if (data.type === "diff" && !data.scope?.startsWith("commit:") && !existing.dirty) {
         patch.reloadNonce = ((existing as { reloadNonce?: number }).reloadNonce ?? 0) + 1;
       }
       // A permanent open of a file that is sitting in the preview slot pins

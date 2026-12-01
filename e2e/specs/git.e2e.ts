@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { archiveTask, clickByText, clickMenuItem, clickWhenVisible, createWorktreeTask, dismissOverlays, ensureActiveTask, openRightTab, flushEditorMeasure, openTask, requireTermicApi, setInputValue, snap, waitForAppShell, waitForText, waitForTextGone, waitGone, waitVisible, waitForAttr, rmTree, textOf, newTaskSection, settledSnap } from "../helpers";
@@ -456,6 +456,265 @@ describe("git dirty tree", () => {
 // one commit renders as an unbroken wall of `+`, and a markdown file loses
 // its preview entirely - so every row offers the file itself as well as its
 // diff, through the context menu and an ⌥-click fast path.
+// The right side of a diff is the file on disk for "unstaged", "base:" and
+// no scope, and there it is editable: an edit re-diffs live, ⌘S writes the
+// file, the tab carries the dirty dot. "staged" and "commit:" stay read-only
+// and say why, and so does a diff whose file has unsaved changes in an editor.
+//
+// Edits go in through CodeMirror's own view (`dispatch` with a user event),
+// like editor.e2e.ts does: WebDriver's character keys follow the host's
+// keyboard layout, so a typed string is not the string that arrives.
+describe("diff: edit the working side", () => {
+  const MOD = process.platform === "darwin" ? "Meta" : "Control";
+  let taskId!: string;
+  let dir!: string;
+  let original = "";
+  const readme = () => readFileSync(path.join(dir, "README.md"), "utf8");
+
+  /** The VISIBLE diff pane: every visited task's tabs stay mounted. */
+  const pane = () => browser.execute(() => {
+    const p = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+    const ro = p?.querySelector<HTMLElement>('[data-testid="diff-readonly"]');
+    const right = p?.querySelector(".cm-merge-b .cm-content") ?? p?.querySelector(".cm-content");
+    const view = (right as any)?.cmTile?.root?.view;
+    return {
+      loaded: p?.getAttribute("data-diff-loaded") === "1",
+      readOnlyChip: ro ? ro.getAttribute("data-reason") : null,
+      readOnly: view ? !!view.state.readOnly : null,
+      right: view ? String(view.state.doc.toString()) : "",
+      // changed lines of the right side, in either mode
+      changed: right?.querySelectorAll(".cm-changedLine, .cm-insertedLine").length ?? 0,
+      stale: !!p?.querySelector('[data-testid="diff-stale-banner"]'),
+    };
+  });
+  /** An edit on the visible diff's right side, as a user's input would make
+   *  it; with `focus`, the side then holds the keyboard (for ⌘S). */
+  const edit = (where: "start" | "end", text: string) => browser.execute((w, t) => {
+    const p = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+    const right = p?.querySelector(".cm-merge-b .cm-content") ?? p?.querySelector(".cm-content");
+    const view = (right as any)?.cmTile?.root?.view;
+    if (!view) throw new Error("no right side in the diff pane");
+    view.focus();
+    const at = w === "start" ? 0 : view.state.doc.length;
+    view.dispatch({ changes: { from: at, insert: t }, selection: { anchor: at + t.length }, userEvent: "input.type" });
+  }, where, text);
+  const focusRight = () => browser.execute(() => {
+    const p = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+    const right = p?.querySelector(".cm-merge-b .cm-content") ?? p?.querySelector(".cm-content");
+    (right as any)?.cmTile?.root?.view?.focus();
+  });
+  const save = async () => { await focusRight(); await browser.keys([MOD, "s"]); };
+  const diffTab = (scope?: string): Promise<any> => browser.execute((id: string, sc: string | null) =>
+    (window.__termic!.useApp.getState().tabs[id] ?? []).find((t: any) => t.type === "diff" && t.path === "README.md" && (t.scope ?? null) === sc),
+  taskId, scope ?? null);
+  const dirtyDot = (tabId: string) => browser.execute((tid) =>
+    !!document.querySelector(`[data-tab-id="${tid}"] [data-testid="tab-dirty-dot"]`), tabId);
+  const openDiff = async (scope?: string, file = "README.md") => {
+    await browser.execute((id, sc, f) => {
+      window.__termic!.useApp.getState().openPreviewTab(id, { type: "diff", path: f, title: f, scope: sc as any, permanent: true });
+    }, taskId, scope as any, file);
+    await browser.waitUntil(async () => { const s = await pane(); return s.loaded && s.right.length > 0; },
+      { timeout: 8_000, timeoutMsg: `the ${scope ?? "default"} diff never loaded` });
+  };
+  /** The visible editor tab's text (not the diff's), for the two-buffer
+   *  cases; with `insert`, an edit at its start first. */
+  const editorText = (insert?: string) => browser.execute((ins) => {
+    const v = [...document.querySelectorAll<HTMLElement>(".cm-editor")]
+      .filter(e => e.offsetParent !== null && !e.closest('[data-testid="diff-pane"]'))
+      .map(e => (e.querySelector(".cm-content") as any)?.cmTile?.root?.view).find(Boolean);
+    if (!v) return "";
+    if (ins) v.dispatch({ changes: { from: 0, insert: ins }, userEvent: "input.type" });
+    return String(v.state.doc.toString());
+  }, insert ?? "");
+  const dialog = (title: string) => browser.execute((tt) =>
+    !![...document.querySelectorAll('[role="dialog"]')].find(d => (d.textContent ?? "").includes(tt)), title);
+  const clickInDialog = (title: string, testid: string) => browser.execute((tt, tid) => {
+    const d = [...document.querySelectorAll('[role="dialog"]')].find(x => (x.textContent ?? "").includes(tt));
+    (d?.querySelector(`[data-testid="${tid}"]`) as HTMLElement | null)?.click();
+  }, title, testid);
+  const activate = (tabId: string) => browser.execute((id, tid) =>
+    window.__termic!.useApp.getState().setActiveTabId(id, tid), taskId, tabId);
+  const addEditTab = () => browser.execute((id) => {
+    const tid = crypto.randomUUID();
+    window.__termic!.useApp.getState().addTab(id, { id: tid, type: "edit", path: "README.md", title: "README.md" } as any);
+    return tid;
+  }, taskId);
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    taskId = await openTask("e2e-diff-edit");
+    dir = await browser.execute((id) =>
+      (window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id))!.path as string, taskId);
+    original = readme();
+    writeFileSync(path.join(dir, "README.md"), original + "\nchanged by the agent\n");
+  });
+
+  after(async () => {
+    if (!dir) return;
+    execGit(`git -C "${dir}" reset -q -- README.md`);
+    writeFileSync(path.join(dir, "README.md"), original);
+    await browser.execute((id) => {
+      const s = window.__termic!.useApp.getState();
+      // Straight through the store: the close prompts are the subject of
+      // these cases, not something teardown should click through.
+      for (const t of s.tabs[id] ?? []) if (t.type === "diff" || t.type === "edit") s.closeTab(id, t.id);
+      localStorage.removeItem("diffMode");
+    }, taskId);
+    if (taskId) await archiveTask(taskId);
+  });
+
+  it("re-diffs on an edit to the right side, in either mode, and marks the tab dirty", async () => {
+    await browser.execute(() => localStorage.setItem("diffMode", "unified"));
+    await openDiff("unstaged");
+    const s0 = await pane();
+    expect(s0.readOnlyChip).toBe(null);
+    expect(s0.readOnly).toBe(false);
+    const tab = await diffTab("unstaged");
+    expect(await dirtyDot(tab.id)).toBe(false);
+    await edit("end", "\ntyped in the diff\n");
+    await browser.waitUntil(async () => (await pane()).changed > s0.changed,
+      { timeout: 5_000, timeoutMsg: "an edit did not add a changed line to the unified diff" });
+    await browser.waitUntil(() => dirtyDot(tab.id), { timeout: 5_000, timeoutMsg: "no dirty dot after an edit" });
+    await snap("git-diff-edit-unified.png");
+
+    // Switching modes keeps the unsaved text, and the side view re-diffs too.
+    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-side"]') as HTMLElement).click());
+    await browser.waitUntil(async () => browser.execute(() =>
+      !![...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null)?.querySelector(".cm-merge-b")),
+      { timeout: 8_000, timeoutMsg: "the side-by-side view never mounted" });
+    await browser.waitUntil(async () => (await pane()).right.includes("typed in the diff"),
+      { timeout: 5_000, timeoutMsg: "switching to side by side lost the unsaved edit" });
+    const sideBefore = (await pane()).changed;
+    await edit("end", "and on the side\n");
+    await browser.waitUntil(async () => (await pane()).changed > sideBefore,
+      { timeout: 5_000, timeoutMsg: "an edit on the side did not re-diff" });
+    expect(await dirtyDot(tab.id)).toBe(true);
+    await snap("git-diff-edit-side.png");
+    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-unified"]') as HTMLElement).click());
+    await browser.waitUntil(async () => (await pane()).right.includes("and on the side"),
+      { timeout: 5_000, timeoutMsg: "switching back to unified lost the edit" });
+    // Nothing reached the disk yet.
+    expect(readme()).not.toContain("typed in the diff");
+  });
+
+  it("moves a review comment with its line as text is typed above it", async () => {
+    const line = (await pane()).right.split("\n").indexOf("changed by the agent") + 1;
+    expect(line).toBeGreaterThan(0);
+    const cid: string = await browser.execute((id: string, l: number) => window.__termic!.useReviewComments.getState().add({
+      taskId: id, file: "README.md", startLine: l, endLine: l, quote: "changed by the agent", body: "e2e anchor", source: "diff",
+    } as any), taskId, line);
+    try {
+      await browser.waitUntil(async () => browser.execute(() =>
+        !![...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null)?.querySelector(".tc-comment-card")),
+        { timeout: 5_000, timeoutMsg: "the comment card never rendered" });
+      await edit("start", "a\nb\n");
+      await browser.waitUntil(async () => (await browser.execute((id: string, c: string) =>
+        (window.__termic!.useReviewComments.getState().byTask[id] ?? []).find((x: any) => x.id === c)?.startLine, taskId, cid)) === line + 2,
+        { timeout: 5_000, timeoutMsg: "the comment did not move down with its line" });
+    } finally {
+      await browser.execute((id, c) => window.__termic!.useReviewComments.getState().remove(id, c), taskId, cid);
+    }
+  });
+
+  it("writes the file on ⌘S and clears the dirty dot", async () => {
+    const tab = await diffTab("unstaged");
+    await save();
+    await browser.waitUntil(async () => readme().includes("and on the side"),
+      { timeout: 8_000, timeoutMsg: "⌘S did not write the file" });
+    expect(readme()).toContain("typed in the diff");
+    expect(readme().startsWith("a\nb\n")).toBe(true);
+    await browser.waitUntil(async () => !(await dirtyDot(tab.id)), { timeout: 5_000, timeoutMsg: "the dirty dot stayed after saving" });
+    // Our own write is not news: no stale banner after the fs tick.
+    await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
+    // The pane's stale check is one diff-sides read; one of our own, issued
+    // after it, comes back after it.
+    await browser.execute(async (id) => { await window.__termic!.ipc.taskFileDiffSides(id, "README.md", "unstaged"); }, taskId);
+    expect((await pane()).stale).toBe(false);
+  });
+
+  it("asks before overwriting a file that changed on disk while the diff held edits", async () => {
+    await edit("end", "mine\n");
+    const theirs = original + "\nwritten by the agent meanwhile\n";
+    writeFileSync(path.join(dir, "README.md"), theirs);
+    await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
+    await browser.waitUntil(async () => (await pane()).stale, { timeout: 8_000, timeoutMsg: "no stale banner" });
+    // The edit is still there: no auto-reload.
+    expect((await pane()).right).toContain("mine");
+    await snap("git-diff-edit-stale.png");
+
+    await save();
+    await browser.waitUntil(() => dialog("File changed on disk"), { timeout: 5_000, timeoutMsg: "save did not ask before overwriting" });
+    await snap("git-diff-edit-overwrite.png");
+    await clickInDialog("File changed on disk", "confirm-cancel");
+    await browser.waitUntil(async () => !(await dialog("File changed on disk")), { timeout: 5_000 });
+    expect(readme()).toBe(theirs);
+
+    await save();
+    await browser.waitUntil(() => dialog("File changed on disk"), { timeout: 5_000, timeoutMsg: "second save did not ask" });
+    await clickInDialog("File changed on disk", "confirm-ok");
+    await browser.waitUntil(async () => readme().includes("mine"), { timeout: 8_000, timeoutMsg: "Overwrite did not write" });
+    await browser.waitUntil(async () => !(await pane()).stale, { timeout: 5_000, timeoutMsg: "the banner stayed after saving" });
+  });
+
+  it("goes read-only while an editor tab holds unsaved changes to the same file", async () => {
+    const diffId = (await diffTab("unstaged")).id;
+    const editId = await addEditTab();
+    await browser.waitUntil(async () => (await editorText()).length > 0, { timeout: 8_000, timeoutMsg: "the editor tab never loaded" });
+    await editorText("editor edit ");
+    await browser.waitUntil(() => dirtyDot(editId), { timeout: 5_000, timeoutMsg: "the editor never went dirty" });
+
+    await activate(diffId);
+    await browser.waitUntil(async () => (await pane()).readOnlyChip === "editor",
+      { timeout: 5_000, timeoutMsg: "the diff did not say it is read-only for the dirty editor" });
+    expect((await pane()).readOnly).toBe(true);
+    await snap("git-diff-edit-editor-dirty.png");
+
+    // The editor lets go (closed without saving): the diff is editable again.
+    await browser.execute((id, tid) => window.__termic!.useApp.getState().closeTab(id, tid), taskId, editId);
+    await activate(diffId);
+    await browser.waitUntil(async () => { const s = await pane(); return s.readOnlyChip === null && s.readOnly === false; },
+      { timeout: 5_000, timeoutMsg: "the diff stayed read-only after the editor closed" });
+  });
+
+  it("reloads a clean editor tab on the same file after a save in the diff", async () => {
+    const diffId = (await diffTab("unstaged")).id;
+    const editId = await addEditTab();
+    await browser.waitUntil(async () => (await editorText()).length > 0, { timeout: 8_000, timeoutMsg: "editor never loaded" });
+    await activate(diffId);
+    await browser.waitUntil(async () => (await pane()).readOnly === false, { timeout: 5_000 });
+    await edit("end", "saved from the diff\n");
+    await save();
+    await browser.waitUntil(async () => readme().includes("saved from the diff"), { timeout: 8_000, timeoutMsg: "save did not land" });
+    await activate(editId);
+    await browser.waitUntil(async () => (await editorText()).includes("saved from the diff"),
+      { timeout: 8_000, timeoutMsg: "the clean editor tab did not pick up the diff's save" });
+    await browser.execute((id, tid) => window.__termic!.useApp.getState().closeTab(id, tid), taskId, editId);
+    await activate(diffId);
+  });
+
+  it("keeps a staged diff and a historical one read-only, and says why", async () => {
+    execGit(`git -C "${dir}" add README.md`);
+    writeFileSync(path.join(dir, "README.md"), readme() + "\nunstaged on top\n");
+    await openDiff("staged");
+    await browser.waitUntil(async () => (await pane()).readOnlyChip === "staged",
+      { timeout: 5_000, timeoutMsg: "a staged diff did not say it is read-only" });
+    expect((await pane()).readOnly).toBe(true);
+    await snap("git-diff-edit-staged.png");
+    const staged = await diffTab("staged");
+    expect(await dirtyDot(staged.id)).toBe(false);
+
+    // The last commit that touched README, so the file is text on both sides.
+    const sha = execGit(`git -C "${dir}" log -1 --format=%H -- README.md`).toString().trim();
+    await browser.execute((id, s) => {
+      window.__termic!.useApp.getState().openPreviewTab(id, { type: "diff", path: "README.md", title: "README.md", scope: `commit:${s}` as any, permanent: true });
+    }, taskId, sha);
+    await browser.waitUntil(async () => (await pane()).readOnlyChip === "commit",
+      { timeout: 8_000, timeoutMsg: "a historical diff did not say it is read-only" });
+    expect((await pane()).readOnly).toBe(true);
+  });
+});
+
 describe("git open whole file", () => {
   let taskId!: string;
   /** Working tree this spec dirties. Captured at describe scope so teardown
