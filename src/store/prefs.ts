@@ -227,9 +227,9 @@ export const TERMINAL_THEMES: Record<ResolvedTheme, Record<string, string>> = {
     brightBlue: "#7fb1ff", brightMagenta: "#d7a4ff", brightCyan: "#67e8f9", brightWhite: "#ffffff",
   },
   claude: {
-    // "Claude" — terax-ai's warm-charcoal palette (formerly id "vscode").
+    // "Claude Soft" — terax-ai's warm-charcoal palette (formerly id "vscode").
     background: "#1f1e1d",
-    foreground: "#f5f4ee",
+    foreground: "#dedad0",
     cursor: "#d97757",
     cursorAccent: "#1f1e1d",
     selectionBackground: "rgba(51,117,240,0.75)",
@@ -239,7 +239,7 @@ export const TERMINAL_THEMES: Record<ResolvedTheme, Record<string, string>> = {
     brightBlue: "#7fb1ff", brightMagenta: "#d7a4ff", brightCyan: "#67e8f9", brightWhite: "#ffffff",
   },
   "claude-contrast": {
-    // Claude's terminal with the ANSI grey lifted: brightBlack #6e747e is
+    // "Claude": Claude Soft's terminal, brighter text and the ANSI grey lifted: brightBlack #6e747e is
     // 3.6:1 on #1f1e1d, too faint for the dimmed text agents print in it.
     background: "#1f1e1d",
     foreground: "#f5f4ee",

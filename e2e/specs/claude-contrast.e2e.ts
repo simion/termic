@@ -1,5 +1,6 @@
-// The Claude Contrast theme (#474): what it promises is a number, so the
-// numbers are measured on the colours the running app resolves.
+// The Claude themes (#474): "Claude" (id claude-contrast) and "Claude Soft"
+// (id claude). What they promise is a number, so the numbers are measured
+// on the colours the running app resolves.
 import { archiveTask, openTask, requireTermicApi, snap, waitForAppShell } from "../helpers.js";
 
 /** WCAG contrast of each token against the sidebar's ground, resolved by the
@@ -30,7 +31,7 @@ const ratios = (tokens: string[]) => browser.execute((names) => {
 
 const theme = (mode: string) => browser.execute((m) => { window.__termic!.usePrefs.getState().setThemeMode(m as never); }, mode);
 
-describe("Claude Contrast theme", () => {
+describe("Claude themes", () => {
   let was = "claude";
   let task = "";
   before(async () => {
@@ -62,16 +63,29 @@ describe("Claude Contrast theme", () => {
     await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
   });
 
-  it("leaves the Claude theme's idle and working marks as they were", async () => {
+  it("keeps Claude Soft calm, and its faint text readable", async () => {
     await theme("claude");
     expect(await browser.execute(() => document.documentElement.classList.contains("claude-contrast"))).toBe(false);
-    const r = await ratios(["fg-idle", "mark-idle", "mark-working", "fg-faint"]);
+    const r = await ratios(["fg", "fg-dim", "fg-faint", "fg-idle", "mark-idle", "mark-working"]);
+    for (const k of ["fg", "fg-dim", "fg-faint"]) if (r[k] < 4.5) throw new Error(`${k} is ${r[k].toFixed(2)}:1, under 4.5`);
+    expect(r["fg"]).toBeLessThan(11.5);
     // What opacity-60 and opacity-40 gave: 3.3:1 and 1.5:1 (issue #474).
     expect(r["fg-idle"]).toBeGreaterThan(3.1);
     expect(r["fg-idle"]).toBeLessThan(3.5);
     expect(r["mark-idle"]).toBeGreaterThan(1.3);
     expect(r["mark-idle"]).toBeLessThan(1.7);
     expect(r["mark-working"]).toBeCloseTo(r["fg-faint"], 1);
-    await snap("claude-theme.png");
+    await snap("claude-soft.png");
+  });
+
+  it("names the default Claude and the calm one Claude Soft, under their old ids", async () => {
+    await browser.execute(() => window.__termic!.useUI.getState().openCommandPalette("theme"));
+    const names = () => browser.execute(() => document.querySelector('[role="dialog"]')?.textContent ?? "");
+    await browser.waitUntil(async () => (await names()).includes("Claude Soft"),
+      { timeout: 8_000, timeoutMsg: "no Claude Soft in the theme list" });
+    expect(await names()).not.toContain("Claude Contrast");
+    await snap("claude-names.png");
+    await browser.execute(() => window.__termic!.useUI.getState().closeCommandPalette());
+    expect(await browser.execute(() => window.__termic!.usePrefs.getState().themeMode)).toBe("claude");
   });
 });

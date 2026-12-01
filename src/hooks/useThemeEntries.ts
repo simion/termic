@@ -16,15 +16,16 @@ const SCHEME_RANK: Record<ThemeEntry["scheme"], number> = { system: 0, dark: 1, 
 // auto/light/dark are common words and translate; the rest are proper-noun
 // theme names, the same in every language.
 const THEME_LABELS: Record<Exclude<BuiltinThemeMode, "auto" | "light" | "dark">, string> = {
-  claude: "Claude",
-  "claude-contrast": "Claude Contrast",
+  // The ids are older than the names: a swap of ids would switch saved themes.
+  "claude-contrast": "Claude",
+  claude: "Claude Soft",
   solarized: "Solarized",
   cobalt: "Cobalt",
   matrix: "Matrix",
   rosepine: "Rosé Pine",
   monokai: "Monokai",
 };
-const THEME_ORDER: BuiltinThemeMode[] = ["auto", "light", "dark", "claude", "claude-contrast", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
+const THEME_ORDER: BuiltinThemeMode[] = ["auto", "light", "dark", "claude-contrast", "claude", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
 
 export function useThemeEntries(): ThemeEntry[] {
   const { t } = useTranslation("dialogs");

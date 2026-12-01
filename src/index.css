@@ -317,8 +317,8 @@
     filter: brightness(0.7) saturate(1.4) contrast(1.15);
   }
 
-  /* "Dark" — termic's default theme, matched to terax-ai's "Claude"
-     palette (warm charcoal). The defining move: chrome surfaces
+  /* "Claude Soft" (id claude, shown as "Claude" until 2.5.6): the calmer
+     one, from terax-ai's "Claude" palette (warm charcoal). The defining move: chrome surfaces
      (sidebar / title bar / tab strip / right panel — all bound to
      --color-bg-1) sit ONE STOP LIGHTER than the main content area
      (--color-bg), the same elevation direction every other dark
@@ -330,9 +330,11 @@
     --color-bg-1:        #262624;       /* chrome: sidebar / title bar / tabs (terax `card`) */
     --color-bg-2:        #2a2926;       /* nested cards / badges (terax `secondary`/`muted`) */
     --color-bg-3:        #2f2d2a;       /* hover + active surfaces (terax `accent`) */
-    --color-fg:          #f5f4ee;       /* primary text (terax `foreground`) */
+    --color-fg:          #dedad0;       /* primary text: cream, 10.9:1 on bg-1 (terax has near-white) */
     --color-fg-dim:      #b0a89a;       /* muted text (terax `mutedForeground`) */
-    --color-fg-faint:    #6c685f;       /* faint icons / secondary text */
+    --color-fg-faint:    #938d82;       /* faint icons / secondary text: 4.6:1 on bg-1 (terax has 2.7:1) */
+    /* Kept where it was before fg-faint went up: the moon stays quiet. */
+    --color-mark-idle:   color-mix(in srgb, var(--color-fg-faint) 26%, var(--color-bg-1));
     --color-border:      rgba(245, 244, 238, 0.10); /* terax `border` */
     --color-border-soft: rgba(245, 244, 238, 0.05); /* hairline borders */
     --color-hover:       rgba(245, 244, 238, 0.04); /* subtle hover overlay */
@@ -353,14 +355,15 @@
     color-scheme: dark;
   }
 
-  /* "Claude Contrast": the Claude theme with the same surfaces and
+  /* "Claude", the default. Its id is claude-contrast, the name it had until
+     2.5.6; the id stays so nobody's saved theme changes. The surfaces and
      terracotta accent, tuned for reading. Every text token clears WCAG AA
      on every surface it sits on, the sidebar (--color-bg-1) included:
        fg 13.8:1 · fg-dim 9.1:1 · fg-faint 5.4:1 · accent 5.6:1 on bg-1
        fg-faint 4.6:1 on bg-3 (hover/active rows)
-     The stock Claude theme has fg-faint at 2.7:1 on the sidebar, which is
-     what the working spinner, chevrons, counts and timestamps are drawn
-     in. The ladder keeps its three steps; only the floor moved up. */
+     terax has fg-faint at 2.7:1 on the sidebar, which is what chevrons,
+     counts and timestamps are drawn in. The ladder keeps its three steps;
+     only the floor moved up. */
   html.claude-contrast {
     --color-bg:          #1f1e1d;
     --color-bg-1:        #262624;
@@ -385,7 +388,7 @@
     /* Dark ink is right for text on the accent, but it is this page's colour. */
     --color-accent-knob: #ffffff;
     --color-ok-knob:     #ffffff;
-    /* Idle rows step well back from the live ones: the stock Claude theme's
+    /* Idle rows step well back from the live ones: Claude Soft's
        3.3:1, with a moon a step clearer than its 1.5:1. */
     --color-fg-idle:      color-mix(in srgb, var(--color-fg-dim) 49%, var(--color-bg-1));
     --color-mark-idle:    color-mix(in srgb, var(--color-fg-faint) 48%, var(--color-bg-1));

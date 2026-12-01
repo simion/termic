@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.5] - 2026-12-01
+## [2.5.6] - 2026-12-01
 
 Noise encryption for remote connections, agents that can notify you, and a contrast theme.
 
@@ -16,6 +16,7 @@ Noise encryption for remote connections, agents that can notify you, and a contr
 - The phone shows how long a Claude turn has run as Claude itself counts it, also when you come back to it.
 - Each run command can have its own preview URL (`preview_url` in `run_scripts`, or the Run configuration dialog), with the task's ports filled in. A running command shows its port on its tab, the globe opens its page (or lists them when several run), and `termic run` and `task_run` return the URL and port ([#479](https://github.com/simion/termic/issues/479)).
 - Claude Contrast is the default theme for anyone who has not picked one, and its idle tasks are dimmer.
+- Claude Contrast is now called Claude. The previous Claude is now Claude Soft: the same calm colors, with cream text and a faint grey you can read. Your choice of theme is kept, only the names changed ([#474](https://github.com/simion/termic/issues/474)).
 - Debug it yourself, or have your agent do it: Termic's logs are kept in its own folder, with dates, and [docs/debugging.md](https://github.com/simion/termic/blob/main/docs/debugging.md) has a prompt to paste into your agent, what the lines mean, and what a bug report needs. Phone notifications are in the log too: held, dropped and why, or sent.
 
 ### Bug fixes
