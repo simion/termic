@@ -679,7 +679,7 @@ export function TaskView({ task }: { task: Task }) {
                           : <EditorPane task={task} tab={t} active={tabActive} />}
                     </Suspense>
                   )}
-                  {t.type === "diff"     && <Suspense fallback={null}><DiffPane task={task} tab={t} /></Suspense>}
+                  {t.type === "diff"     && <Suspense fallback={null}><DiffPane task={task} tab={t} ownsFind={ownsFind} /></Suspense>}
                   {t.type === "dir"      && <Suspense fallback={null}><DirListingPane task={task} tab={t} visible={visible} ownsFind={ownsFind} /></Suspense>}
                 </div>
               );
