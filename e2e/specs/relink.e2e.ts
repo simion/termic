@@ -1,20 +1,26 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   archiveTask, cliRpc, dismissOverlays, ensureActiveTask, openTask, requireTermicApi, rmTree, snap,
-  waitForAppShell, waitGone, waitVisible,
+  waitForAgentReady, waitForAppShell, waitGone, waitVisible,
 } from "../helpers";
 
 // Relinking a task to the worktree its agent works in (docs/data-model.md
 // "Relinking a task"). claude reports its cwd on every done as a trusted OSC
-// 777 body (`cwd <path>`); here a plain shell tab prints that same sequence,
-// which is everything the offer path reads: no claude, no tokens. The worktree
+// 777 body (`cwd <path>`); here the fixture agent prints that same sequence
+// (its `#sh` directive), which is everything the offer path reads: no claude,
+// no tokens. Only the task's default tab, or its only agent tab, may ask
+// (`tabMayOfferRelink`), so a second agent tab is there to stay quiet. The worktree
 // is a real one, made where claude's `EnterWorktree` puts them
 // (`<repo>/.claude/worktrees/<name>`), so Rust's validation runs for real.
 describe("relink a task to its agent's worktree", () => {
   const BRANCH = "e2e-relink";
-  const SHELL = "e2e-relink-shell";
+  // Unique per run: the trace file outlives a run, and a line from the last
+  // one must not pass this one.
+  const SECOND = `e2e-relink-second-${Date.now()}`;
+  let agentTab = "";
   let taskId = "";
   let root = "";
   let wt = "";
@@ -31,18 +37,25 @@ describe("relink a task to its agent's worktree", () => {
   const task = () =>
     browser.execute((id) => window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id) as any, taskId);
 
-  /** What claude's done hook writes, printed by the shell into its own pty. */
-  const reportCwd = async (dir: string) => {
-    const { ptyId } = await tab(SHELL);
-    const line = `printf '\\033]777;notify;termic;cwd %s\\007' '${dir}'\r`;
+  /** What claude's done hook writes, printed by the fixture agent into its
+   *  own pty. The default agent tab unless another is named. */
+  const reportCwd = async (dir: string, tabId = agentTab) => {
+    const { ptyId } = await tab(tabId);
+    const line = `#sh printf '\\033]777;notify;termic;cwd %s\\007' '${dir}'\r`;
     await browser.execute(
       (p: string, s: string) => window.__termic!.ipc.ptyWrite(p, Array.from(new TextEncoder().encode(s))),
       ptyId as string, line,
     );
   };
 
-  const banner = (kind?: string) =>
-    `[data-tab-id="${SHELL}"] [data-testid="worktree-link-banner"]${kind ? `[data-offer="${kind}"]` : ""}`;
+  const banner = (kind?: string, tabId = agentTab) =>
+    `[data-tab-id="${tabId}"] [data-testid="worktree-link-banner"]${kind ? `[data-offer="${kind}"]` : ""}`;
+  /** The work-state trace, where a report that may not ask leaves its line.
+   *  A debug build writes it to the temp dir (lib.rs `diag_log_dir`). */
+  const traceHas = (needle: string) => {
+    try { return fs.readFileSync(path.join(os.tmpdir(), "termic-workstate-e2e.log"), "utf8").includes(needle); }
+    catch { return false; }
+  };
   const click = (sel: string) =>
     browser.execute((s) => {
       const el = document.querySelector(s) as HTMLElement | null;
@@ -68,11 +81,15 @@ describe("relink a task to its agent's worktree", () => {
 
     taskId = await openTask("e2e-relink");
     await ensureActiveTask(taskId);
+    await waitForAgentReady(taskId);
+    agentTab = await browser.execute((id) =>
+      (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.is_default)!.id as string, taskId);
+    // A second agent of the same task, the way a user runs several on purpose.
     await browser.execute((id, t) => {
-      window.__termic!.useApp.getState().addTab(id, { id: t, type: "terminal", cli: "shell", title: t } as any);
-    }, taskId, SHELL);
-    await browser.waitUntil(async () => { const t = await tab(SHELL); return !!t?.ptyId && !!t?.lastOutputAt; },
-      { timeout: 20_000, timeoutMsg: "the shell never drew a prompt" });
+      window.__termic!.useApp.getState().addTab(id, { id: t, type: "terminal", cli: "fakeagent", title: t } as any);
+    }, taskId, SECOND);
+    await browser.waitUntil(async () => { const t = await tab(SECOND); return !!t?.ptyId && !!t?.lastOutputAt; },
+      { timeout: 20_000, timeoutMsg: "the second agent never drew anything" });
   });
 
   after(async () => {
@@ -92,6 +109,16 @@ describe("relink a task to its agent's worktree", () => {
     if (!hadClaudeDir) rmTree(path.join(root, ".claude"), { bestEffort: true });
   });
 
+  it("does not ask when a second agent tab of the task moves into a worktree", async () => {
+    await browser.execute((id, t) => window.__termic!.useApp.getState().setActiveTabId(id, t), taskId, SECOND);
+    await reportCwd(path.join(wt, "src"), SECOND);
+    await browser.waitUntil(() => traceHas(`tab=${SECOND} cwd=`),
+      { timeout: 8_000, timeoutMsg: "the second tab's report never reached the offer gate" });
+    expect(await browser.execute((s) => !!document.querySelector(s), banner(undefined, SECOND))).toBe(false);
+    expect((await task()).path).toBe(root);
+    await browser.execute((id, t) => window.__termic!.useApp.getState().setActiveTabId(id, t), taskId, agentTab);
+  });
+
   it("offers the worktree the agent moved into, and links without restarting it", async () => {
     await reportCwd(path.join(wt, "src"));
     await waitVisible(banner("free"));
@@ -99,7 +126,7 @@ describe("relink a task to its agent's worktree", () => {
     expect(text).toContain(BRANCH);
     await snap("relink-offer.png");
 
-    const ptyBefore = (await tab(SHELL)).ptyId;
+    const ptyBefore = (await tab(agentTab)).ptyId;
     await click(`${banner()} [data-testid="worktree-link-accept"]`);
     await waitGone(banner());
 
@@ -113,7 +140,7 @@ describe("relink a task to its agent's worktree", () => {
     expect(t.is_main_checkout).toBe(false);
     expect(t.branch).toBe(BRANCH);
     // The tab already worked in the worktree, so it kept running.
-    expect((await tab(SHELL)).ptyId).toBe(ptyBefore);
+    expect((await tab(agentTab)).ptyId).toBe(ptyBefore);
     await snap("relink-linked.png");
   });
 

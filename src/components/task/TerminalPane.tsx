@@ -38,7 +38,7 @@ import { resyncViewportAfterReveal } from "@/lib/xtermViewportSync";
 import { IS_MAC } from "@/lib/shortcuts";
 import { registerTerminalDropTarget } from "@/lib/terminalDrop";
 import { HOOK_OSC_TITLE, HOOK_OSC_READY_BODY, HOOK_OSC_SESSION_PREFIX, HOOK_OSC_WORKING_BODY, HOOK_OSC_DONE_BODY, HOOK_OSC_DELEGATED_PREFIX, HOOK_OSC_CWD_PREFIX, HOOK_OSC_TRANSCRIPT_PREFIX, hookOscSessionId, hookOscCwd, hookOscTranscript, pathWithin, sessionHolder } from "@/lib/agentHooks";
-import { TASK_RELINKED_EVENT, type TaskRelinkedDetail, type LinkOffer, dismissOffer, forgetAgentCwd, getAgentCwd, mustMoveAfterRelink, offerToBanner, relinkTask, setAgentCwd } from "@/lib/worktreeRelink";
+import { TASK_RELINKED_EVENT, type TaskRelinkedDetail, type LinkOffer, dismissOffer, forgetAgentCwd, getAgentCwd, mustMoveAfterRelink, offerToBanner, relinkTask, setAgentCwd, tabMayOfferRelink } from "@/lib/worktreeRelink";
 import { WorktreeLinkBanner } from "@/components/task/WorktreeLinkBanner";
 import { parseDelegatedBody, delegatedVerdict, isAgentOwned, delegatedChipText, atUsageLimit, USAGE_LIMIT_WORK, DELEGATED_DETACHED_GRACE_MS, type DelegatedWork } from "@/lib/delegatedWork";
 import { lastAgentLine } from "@/lib/resumeTail";
@@ -425,6 +425,12 @@ export function TerminalPane({ task, tab, active }: Props) {
     const taskId = task.id;
     const live = useApp.getState().tasks.find(t => t.id === taskId);
     if (!live) return;
+    // Only the default tab, or the task's only agent tab, speaks for the task
+    // (tabMayOfferRelink). Any other just leaves a line in the log.
+    if (!tabMayOfferRelink(tab.id, useApp.getState().tabs[taskId] ?? [])) {
+      logWorkState("worktree-offer-skipped", `cli=${tab.cli} tab=${tab.id} cwd=${JSON.stringify(cwd)} resume=${resume}`);
+      return;
+    }
     // A done in the task's own worktree: nothing to ask, and no git call.
     const next = !resume && !live.is_main_checkout && pathWithin(cwd, live.path)
       ? Promise.resolve(null)

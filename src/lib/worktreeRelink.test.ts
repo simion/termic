@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mustMoveAfterRelink, offerToBanner, shortDir, setAgentCwd, getAgentCwd, forgetAgentCwd } from "@/lib/worktreeRelink";
+import { mustMoveAfterRelink, offerToBanner, shortDir, setAgentCwd, getAgentCwd, forgetAgentCwd, tabMayOfferRelink } from "@/lib/worktreeRelink";
 import { isSubagentWorktree, taskCanRelink } from "@/components/sidebar/LinkWorktreeMenu";
 import { useApp } from "@/store/app";
-import type { Task } from "@/lib/types";
+import type { Tab, Task } from "@/lib/types";
 
 describe("offerToBanner", () => {
   const free = { kind: "free", path: "/r/app/.claude/worktrees/su1", branch: "ju_su1", main_checkout: false } as const;
@@ -109,5 +109,34 @@ describe("applyTaskRecord", () => {
     const before = useApp.getState().tasks;
     useApp.getState().applyTaskRecord({ ...base });
     expect(useApp.getState().tasks).toBe(before);
+  });
+});
+
+describe("tabMayOfferRelink", () => {
+  const agent = (id: string, is_default = false, cli = "claude") =>
+    ({ id, type: "terminal", cli, is_default }) as unknown as Tab;
+  const shell = (id: string) => ({ id, type: "terminal", cli: "shell" }) as unknown as Tab;
+  const diff = (id: string) => ({ id, type: "diff" }) as unknown as Tab;
+
+  it("lets the default tab ask, however many agent tabs the task runs", () => {
+    const tabs = [agent("d", true), ...Array.from({ length: 7 }, (_, i) => agent(`a${i}`))];
+    expect(tabMayOfferRelink("d", tabs)).toBe(true);
+  });
+
+  it("keeps every other agent tab of a several-agent task quiet", () => {
+    const tabs = [agent("d", true), agent("a1"), agent("a2", false, "codex")];
+    expect(tabMayOfferRelink("a1", tabs)).toBe(false);
+    expect(tabMayOfferRelink("a2", tabs)).toBe(false);
+    // No default tab at all (it was closed): still only a lone agent asks.
+    expect(tabMayOfferRelink("a1", [agent("a1"), agent("a2")])).toBe(false);
+  });
+
+  it("lets the only agent tab ask, with shells and other tabs beside it", () => {
+    expect(tabMayOfferRelink("a1", [agent("a1"), shell("s"), diff("x")])).toBe(true);
+  });
+
+  it("does not let a tab that is no agent tab, or not in the task, ask", () => {
+    expect(tabMayOfferRelink("s", [agent("a1"), shell("s")])).toBe(false);
+    expect(tabMayOfferRelink("gone", [agent("a1", true)])).toBe(false);
   });
 });
