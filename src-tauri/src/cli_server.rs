@@ -1052,6 +1052,9 @@ pub(crate) fn dispatch_authenticated(
         Command::Rename { task, project, name, cwd } => {
             handle_rename(&req.id, host, task.as_deref(), project.as_deref(), cwd.as_deref(), name)
         }
+        Command::Link { task, project, path, cwd } => {
+            handle_link(&req.id, host, task.as_deref(), project.as_deref(), cwd.as_deref(), path)
+        }
         Command::Pin { task, project, pinned, cwd } => {
             handle_pin(&req.id, host, task.as_deref(), project.as_deref(), cwd.as_deref(), *pinned)
         }
@@ -4043,6 +4046,51 @@ fn handle_stop(id: &str, host: &dyn CliHost, task: &str, project: Option<&str>) 
     // kill, which counts what it stopped (the unmount kills PTYs too).
     let _ = host.rpc("stop_task", serde_json::json!({ "taskId": t.id }), Duration::from_secs(5));
     Reply::ok(id, ReplyData::Stop(proto::StopData { task_id: t.id, name: t.name, project: project_name, stopped_agents: stopped }))
+}
+
+// ───────────────────────────── link ──────────────────────────────────
+
+/// Point a task at another worktree of its repo, or back at the main
+/// checkout: the task menu's "Link to worktree" as a verb. Routed through
+/// the webview relink_task RPC, which runs the same relink the menu does
+/// (every check lives there, in task_relink.rs) and then restarts the
+/// task's tabs that are not already working in the new directory.
+fn handle_link(
+    id: &str,
+    host: &dyn CliHost,
+    task: Option<&str>,
+    project: Option<&str>,
+    cwd: Option<&str>,
+    path: &str,
+) -> Reply {
+    let path = path.trim();
+    if path.is_empty() || !std::path::Path::new(path).is_absolute() {
+        return Reply::err(id, ErrorCode::BadRequest, "path must be an absolute directory");
+    }
+    let (projects, tasks) = host.projects_tasks();
+    let t = match resolve_task_arg(&projects, &tasks, task, project, cwd) {
+        Ok(t) => t.clone(),
+        Err(e) => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
+    };
+    let changed = crate::canon_str(path) != crate::canon_str(&t.path);
+    if changed {
+        if let Err(e) = host.rpc(
+            "relink_task",
+            serde_json::json!({ "taskId": t.id, "path": path }),
+            PROJECT_RPC_TIMEOUT,
+        ) {
+            return Reply::err(id, ErrorCode::Conflict, format!("link failed: {e}"));
+        }
+    }
+    let (projects, tasks) = host.projects_tasks();
+    let linked = match tasks.iter().find(|w| w.id == t.id) {
+        Some(w) => summarize(w, &projects, &tasks, None, None),
+        None => return Reply::err(id, ErrorCode::Internal, "task disappeared during link"),
+    };
+    Reply::ok(
+        id,
+        ReplyData::Link(proto::LinkData { task: linked, old_path: t.path, old_branch: t.branch, changed }),
+    )
 }
 
 // ───────────────────────────── rename ────────────────────────────────
@@ -9093,6 +9141,84 @@ mod tests {
         assert_eq!(e.code, ErrorCode::BadRequest);
         assert!(e.message.contains("teal"), "names the choices: {}", e.message);
         assert!(host.rpc_calls.lock().unwrap().is_empty());
+    }
+
+    fn link_cmd(task: Option<&str>, path: &str, cwd: Option<&str>) -> Command {
+        Command::Link {
+            task: task.map(str::to_string),
+            project: None,
+            path: path.into(),
+            cwd: cwd.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn link_routes_through_the_webview_rpc_and_names_where_it_was() {
+        let host = StubHost::default();
+        host.script_rpc("relink_task", Ok(serde_json::Value::Null));
+        let reply = handle(&req(link_cmd(Some("solo"), "/repos/web/.claude/worktrees/x", None), Some("tok")), &host);
+        assert!(reply.ok, "{reply:?}");
+        let Some(ReplyData::Link(r)) = reply.data else { panic!("expected link, got {reply:?}") };
+        assert!(r.changed);
+        assert_eq!(r.old_path, "/tasks/web/solo");
+        let calls = host.rpc_calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "relink_task");
+        assert_eq!(calls[0].1["taskId"], "w3");
+        assert_eq!(calls[0].1["path"], "/repos/web/.claude/worktrees/x");
+    }
+
+    #[test]
+    fn link_to_where_the_task_already_points_writes_nothing() {
+        let host = StubHost::default();
+        let reply = handle(&req(link_cmd(Some("solo"), "/tasks/web/solo", None), Some("tok")), &host);
+        assert!(reply.ok, "{reply:?}");
+        let Some(ReplyData::Link(r)) = reply.data else { panic!("expected link, got {reply:?}") };
+        assert!(!r.changed);
+        assert!(host.rpc_calls.lock().unwrap().is_empty(), "nothing reached the webview");
+    }
+
+    #[test]
+    fn link_refuses_a_relative_path_and_reports_a_refused_relink() {
+        let host = StubHost::default();
+        let reply = handle(&req(link_cmd(Some("solo"), "worktrees/x", None), Some("tok")), &host);
+        assert_eq!(reply.error.expect("error").code, ErrorCode::BadRequest);
+        assert!(host.rpc_calls.lock().unwrap().is_empty());
+
+        // Rust's relink refused (not a worktree, held by another task): the
+        // caller reads why, with a non-success code.
+        let host = StubHost::default();
+        host.script_rpc("relink_task", Err("that path is not a worktree of this repo".into()));
+        let reply = handle(&req(link_cmd(Some("solo"), "/elsewhere", None), Some("tok")), &host);
+        let err = reply.error.expect("error");
+        assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(err.message.contains("not a worktree"), "{}", err.message);
+    }
+
+    #[test]
+    fn link_without_a_task_resolves_from_cwd() {
+        let host = StubHost::default();
+        host.script_rpc("relink_task", Ok(serde_json::Value::Null));
+        let reply = handle(&req(link_cmd(None, "/repos/web/wt", Some("/tasks/web/solo/src")), Some("tok")), &host);
+        assert!(reply.ok, "{reply:?}");
+        assert_eq!(host.rpc_calls.lock().unwrap()[0].1["taskId"], "w3");
+    }
+
+    /// `termic link` hands the server what `git rev-parse --show-toplevel`
+    /// printed, which on Windows is `C:/x/y`, while the task stores `C:\x\y`.
+    /// `handle_link` and Rust's relink compare through `canon_str`, so the two
+    /// spellings of one existing directory must come out equal, or a link to
+    /// where the task already points would restart its tabs for nothing.
+    #[test]
+    #[cfg(windows)]
+    fn link_compares_a_forward_slash_path_as_the_same_directory() {
+        let dir = std::env::temp_dir().join(format!("termic-link-win-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("wt")).unwrap();
+        let native = dir.join("wt").to_string_lossy().into_owned();
+        let forward = native.replace('\\', "/");
+        assert_ne!(native, forward, "the temp dir has no backslash to swap");
+        assert_eq!(crate::canon_str(&forward), crate::canon_str(&native));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn rename_cmd(task: Option<&str>, project: Option<&str>, name: &str) -> Command {

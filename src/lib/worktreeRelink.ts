@@ -69,14 +69,20 @@ export const shortDir = (path: string) => path.replace(/\/+$/, "").split("/").po
  *  shown as a toast and returned as false; nothing is half-applied, because
  *  Rust writes the record in one save. */
 export async function relinkTask(taskId: string, path: string): Promise<boolean> {
-  const oldPath = useApp.getState().tasks.find(t => t.id === taskId)?.path ?? "";
-  let task: Task;
   try {
-    task = await ipc.taskRelinkWorktree(taskId, path);
+    await relinkTaskOrThrow(taskId, path);
+    return true;
   } catch (e) {
     useUI.getState().pushToast(String(e), "error");
     return false;
   }
+}
+
+/** The relink itself, for callers that report the error themselves (the
+ *  `termic link` verb answers its caller instead of toasting). */
+export async function relinkTaskOrThrow(taskId: string, path: string): Promise<Task> {
+  const oldPath = useApp.getState().tasks.find(t => t.id === taskId)?.path ?? "";
+  const task = await ipc.taskRelinkWorktree(taskId, path);
   const app = useApp.getState();
   app.applyTaskRecord(task);
   // The file tree and open editors were showing the old checkout.
@@ -85,7 +91,7 @@ export async function relinkTask(taskId: string, path: string): Promise<boolean>
   window.dispatchEvent(new CustomEvent<TaskRelinkedDetail>(TASK_RELINKED_EVENT, {
     detail: { taskId, path: task.path, oldPath },
   }));
-  return true;
+  return task;
 }
 
 /** "Not now": remembered per task and worktree, across restarts. */

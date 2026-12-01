@@ -175,6 +175,7 @@ Termic on two computers of one network can be paired. `"$TERMIC_CLI" peer list` 
 - `"$TERMIC_CLI" prompts --json` - the user's prompt library.
 - `"$TERMIC_CLI" agents --json` - the agent ids `--agent` accepts.
 - `"$TERMIC_CLI" rename "<new name>"` - retitle YOUR OWN task.
+- `"$TERMIC_CLI" link .` - point YOUR OWN task at the worktree you work in (after `EnterWorktree`); `link <task> <path>` for another.
 - `"$TERMIC_CLI" archive <task> --yes` - kill the task's agents and remove its worktree.
 - `"$TERMIC_CLI" project add <path>` - register a repo.
 

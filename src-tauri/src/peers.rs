@@ -160,7 +160,8 @@ impl Grant {
 /// Why a verb is refused to a peer even with Drive. Quitting kills every
 /// agent here; attach is a live stream with no place on a request/reply
 /// hop; adding or removing projects reaches outside the folders the user
-/// already chose to give agents; and a peer may not pair, unpair or rename
+/// already chose to give agents; link names a directory on THIS machine,
+/// which the caller cannot see; and a peer may not pair, unpair or rename
 /// on this machine's behalf, nor chain a call on to a third machine.
 fn drive_denied(cmd: &Command) -> Option<&'static str> {
     Some(match cmd {
@@ -174,6 +175,7 @@ fn drive_denied(cmd: &Command) -> Option<&'static str> {
         Command::PeerPair { .. } => "peer pair",
         Command::PeerUnpair { .. } => "peer unpair",
         Command::PeerRename { .. } => "peer rename",
+        Command::Link { .. } => "link",
         Command::PeerConnect { .. } => "peer connect",
         Command::Hello | Command::Raise | Command::OpenUrl { .. } => "this verb",
         _ => return None,

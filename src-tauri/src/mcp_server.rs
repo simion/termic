@@ -1444,6 +1444,24 @@ const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
+        name: "task_link",
+        cli_verb: "link",
+        description: "Point a task at another worktree of its repo, or back at the main checkout.",
+        params: &[
+            P_TASK_SELF,
+            P_PROJECT,
+            ParamDef { name: "path", json_type: "string", required: true, description: "The worktree's root, absolute.", cli_flag: Some("path") },
+        ],
+        destructive: false,
+        read_only: false,
+        build: |a| Ok(Command::Link {
+            task: Some(need_str(a, "task")?),
+            project: arg_str(a, "project")?,
+            path: need_str(a, "path")?,
+            cwd: None,
+        }),
+    },
+    ToolDef {
         name: "task_group",
         cli_verb: "group",
         description: "Show, name or recolour a task's sidebar group (tasks you create join yours), or move a task in or out. Name it for the batch of work. An ungrouped task founds its group.",
@@ -4341,7 +4359,10 @@ mod tests {
         // 35820: show_user, parity with `termic show`: pictures and files for
         // the user to look at. Half of it says when, which is the point.
         // 35971: notify_user says to notify once when blocked on the user.
-        const RECORDED: usize = 35971;
+        // 36466: task_link, parity with `termic link` (the task menu's Link
+        // to worktree). One clause and one short param; the rest is the
+        // per-tool scaffolding every tool pays.
+        const RECORDED: usize = 36466;
         assert!(
             size <= RECORDED,
             "serialized tools/list grew to {size} bytes (recorded {RECORDED}); grow it consciously"

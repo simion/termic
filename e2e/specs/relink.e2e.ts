@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  archiveTask, dismissOverlays, ensureActiveTask, openTask, requireTermicApi, rmTree, snap,
+  archiveTask, cliRpc, dismissOverlays, ensureActiveTask, openTask, requireTermicApi, rmTree, snap,
   waitForAppShell, waitGone, waitVisible,
 } from "../helpers";
 
@@ -169,5 +169,31 @@ describe("relink a task to its agent's worktree", () => {
     const t = await task();
     expect(t.path).toBe(root);
     expect(t.branch).toBe("main");
+  });
+
+  it("links over the CLI, says when nothing changed, and refuses a plain directory", async () => {
+    const r = await cliRpc({ cmd: "link", task: taskId, path: wt });
+    expect(r.ok).toBe(true);
+    expect(r.data.kind).toBe("link");
+    expect(r.data.changed).toBe(true);
+    expect(r.data.old_path).toBe(root);
+    expect(r.data.task.branch).toBe(BRANCH);
+    await browser.waitUntil(
+      () => browser.execute((b) => (document.querySelector("header[data-active-task]")?.textContent ?? "").includes(b), BRANCH),
+      { timeout: 8_000, timeoutMsg: "the breadcrumb never followed the CLI link" },
+    );
+
+    const again = await cliRpc({ cmd: "link", task: taskId, path: wt });
+    expect(again.ok).toBe(true);
+    expect(again.data.changed).toBe(false);
+
+    const refused = await cliRpc({ cmd: "link", task: taskId, path: path.join(root, ".claude") });
+    expect(refused.ok).toBe(false);
+    expect(refused.error.message).toContain("not a worktree");
+    expect((await task()).path).toBe(wt);
+
+    const back = await cliRpc({ cmd: "link", task: taskId, path: root });
+    expect(back.ok).toBe(true);
+    expect((await task()).is_main_checkout).toBe(true);
   });
 });
