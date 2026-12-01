@@ -39,7 +39,7 @@ export function CloseDialog() {
   // which ConfirmDialog's list misses.
   const stacked = useUI(s =>
     s.newProjectOpen || s.newTaskProjectId !== null || s.welcomeOpen ||
-    s.changelogOpen || s.broadcastForTaskId !== null ||
+    s.changelogOpen || s.broadcastForTaskId !== null || s.broadcastForTaskIds !== null ||
     s.sandboxForTaskId !== null || s.raceProjectId !== null);
 
   // Fresh checkbox per REQUEST, keyed on the nonce rather than on `open`: a

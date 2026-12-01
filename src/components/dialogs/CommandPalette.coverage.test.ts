@@ -44,6 +44,7 @@ const EXCLUDED: Record<string, string> = {
   openRace: "surfaced",
   openBroadcast: "surfaced",
   openProjectBroadcast: "surfaced",
+  openTasksBroadcast: "needs a task list (a group or the multi-selection); reached from those sidebar menus",
   openRunCommands: "surfaced",
   openResumeOverride: "surfaced",
   openScratchExport: "needs a specific scratchpad file and scope; reached from scratchpad editor breadcrumb or tree context menu",

@@ -4169,6 +4169,176 @@ describe("task multi-selection", () => {
     await snap("task-multi-03-dragged.png");
   });
 });
+// The same broadcast the project menu offers, for a task group's members and
+// for the multi-selection. Both reach the MAIN agent of each task that has one
+// running, and both stay disabled at 0 or 1 such task. A task row's own menu
+// opens that one task's broadcast.
+describe("broadcast to a task group, a selection and a task row", () => {
+  let g1: string, g2: string, x: string, y: string;
+  const row = (id: string) => `[data-sidebar-task-id="${id}"]`;
+  const rightClick = (sel: string) =>
+    browser.execute((s) => {
+      const el = document.querySelector(s) as HTMLElement;
+      if (!el) throw new Error(`nothing at ${s}`);
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 5,
+      }));
+    }, sel);
+  const metaClick = (id: string) =>
+    browser.execute((sel) => {
+      (document.querySelector(sel) as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+    }, row(id));
+  const selected = () =>
+    browser.execute(() => [...document.querySelectorAll<HTMLElement>("[data-multi-selected]")]
+      .map(el => el.dataset.sidebarTaskId!)) as Promise<string[]>;
+  /** The menu item as the user sees it: its text and whether it is greyed. */
+  const item = (testid: string) => browser.execute((t) => {
+    const el = document.querySelector(`[data-testid="${t}"]`);
+    return el ? { text: el.textContent?.trim() ?? "", disabled: el.hasAttribute("data-disabled") } : null;
+  }, testid);
+  /** The tasks the open dialog lists, sorted. */
+  const targets = () => browser.execute(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="broadcast-target"]')]
+      .map(el => el.dataset.taskId!).sort()) as Promise<string[]>;
+  /** lastInputAt of each task's main agent tab (0 when never typed into). */
+  const inputAt = (ids: string[]) => browser.execute((xs) => {
+    const s = window.__termic!.useApp.getState();
+    return xs.map((id: string) => (s.tabs[id] ?? []).find((t: any) =>
+      t.type === "terminal" && t.is_default && !t.paneId && t.ptyId)?.lastInputAt ?? 0);
+  }, ids) as unknown as Promise<number[]>;
+  /** Type into the open dialog and press Send. */
+  const sendFromDialog = async (msg: string) => {
+    await setInputValue('[role="dialog"] textarea', msg);
+    await browser.execute(() => {
+      const b = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find(el => el.textContent?.trim() === "Send");
+      if (!b) throw new Error("no Send button");
+      b.click();
+    });
+    await waitGone('[data-testid="broadcast-target"]');
+  };
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    g1 = await openTask("bcast-g1", false);
+    g2 = await openTask("bcast-g2", false);
+    x = await openTask("bcast-x", false);
+    y = await openTask("bcast-y", false);
+    // g1, g2 and x get a running main agent; y is never opened, so has none.
+    for (const id of [g1, g2, x]) {
+      await ensureActiveTask(id);
+      await waitForAgentPty(id);
+    }
+    await browser.execute(async (m, l) => {
+      const t = window.__termic!;
+      await t.ipc.taskGroupJoin(m, l);
+      await t.useApp.getState().loadAll();
+      const p = t.useApp.getState().tasks.find((q: any) => q.id === l)!.project_id;
+      t.useApp.getState().setProjectCollapsed(p, false);
+    }, g2, g1);
+    await dismissOverlays();
+    await waitVisible(`[data-task-group-id="${g1}"]`);
+    await waitVisible(row(y));
+  });
+
+  after(async () => {
+    await browser.keys("Escape");
+    await browser.execute(() => window.__termic!.useUI.getState().closeBroadcast());
+    for (const id of [g1, g2, x, y].filter(Boolean)) await archiveTask(id);
+  });
+
+  it("the group menu counts the members' main agents, and the dialog lists exactly the members", async () => {
+    await rightClick(`[data-testid="task-group-header-${g1}"]`);
+    await waitVisible('[data-testid="group-menu-broadcast"]');
+    expect(await item("group-menu-broadcast")).toEqual({ text: "Broadcast message (2)", disabled: false });
+    await snap("broadcast-groups-01-group-menu.png");
+    await clickPresent('[data-testid="group-menu-broadcast"]');
+    await browser.waitUntil(async () => (await targets()).length > 0, {
+      timeout: 5_000, timeoutMsg: "the broadcast dialog never listed a target",
+    });
+    expect(await targets()).toEqual([g1, g2].sort());
+    await snap("broadcast-groups-02-group-dialog.png");
+  });
+
+  it("Send reaches the members' agents and nobody else", async () => {
+    const before = await inputAt([g1, g2, x]);
+    await sendFromDialog("hello group");
+    await browser.waitUntil(async () => {
+      const now = await inputAt([g1, g2]);
+      return now[0] > before[0] && now[1] > before[1];
+    }, { timeout: 5_000, timeoutMsg: "a member's agent never got the broadcast" });
+    expect((await inputAt([x]))[0]).toBe(before[2]);
+  });
+
+  it("the selection's menu broadcasts to the selected tasks only", async () => {
+    await ensureActiveTask(x);
+    await metaClick(g2);
+    await browser.waitUntil(async () => (await selected()).sort().join() === [x, g2].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⌘-click did not select the two tasks",
+    });
+    await rightClick(row(x));
+    await waitVisible('[data-testid="multi-task-broadcast"]');
+    expect(await item("multi-task-broadcast")).toEqual({ text: "Broadcast message (2)", disabled: false });
+    await snap("broadcast-groups-03-selection-menu.png");
+    await clickPresent('[data-testid="multi-task-broadcast"]');
+    await browser.waitUntil(async () => (await targets()).length > 0, {
+      timeout: 5_000, timeoutMsg: "the broadcast dialog never listed a target",
+    });
+    expect(await targets()).toEqual([x, g2].sort());
+    // The action ends the selection, like the menu's others.
+    expect(await selected()).toEqual([]);
+    const before = await inputAt([x, g2, g1]);
+    await sendFromDialog("hello selection");
+    await browser.waitUntil(async () => {
+      const now = await inputAt([x, g2]);
+      return now[0] > before[0] && now[1] > before[1];
+    }, { timeout: 5_000, timeoutMsg: "a selected agent never got the broadcast" });
+    expect((await inputAt([g1]))[0]).toBe(before[2]);
+  });
+
+  it("is disabled when only one selected task has a running main agent", async () => {
+    await ensureActiveTask(x);
+    await metaClick(y);
+    await browser.waitUntil(async () => (await selected()).sort().join() === [x, y].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⌘-click did not select the two tasks",
+    });
+    await rightClick(row(x));
+    await waitVisible('[data-testid="multi-task-broadcast"]');
+    expect(await item("multi-task-broadcast")).toEqual({ text: "Broadcast message (1)", disabled: true });
+    await browser.keys("Escape");
+    await browser.keys("Escape");
+    await dismissOverlays();
+  });
+  it("a task row's own menu opens that task's broadcast, and is disabled with nothing running", async () => {
+    await browser.waitUntil(async () => (await selected()).length === 0, {
+      timeout: 5_000, timeoutMsg: "setup: the selection did not end",
+    });
+    await rightClick(row(y));
+    await waitVisible('[data-testid="task-menu-broadcast"]');
+    expect(await item("task-menu-broadcast")).toEqual({ text: "Broadcast message (0)", disabled: true });
+    await browser.keys("Escape");
+    await dismissOverlays();
+    await rightClick(row(x));
+    await waitVisible('[data-testid="task-menu-broadcast"]');
+    expect(await item("task-menu-broadcast")).toEqual({ text: "Broadcast message (1)", disabled: false });
+    await snap("broadcast-groups-04-task-menu.png");
+    await clickPresent('[data-testid="task-menu-broadcast"]');
+    await browser.waitUntil(async () => (await targets()).length > 0, {
+      timeout: 5_000, timeoutMsg: "the task's broadcast dialog never listed a tab",
+    });
+    expect(await targets()).toEqual([x]);
+    expect(await browser.execute(() => window.__termic!.useUI.getState().broadcastForTaskId)).toBe(x);
+    const before = await inputAt([x, g1]);
+    await sendFromDialog("hello task");
+    await browser.waitUntil(async () => (await inputAt([x]))[0] > before[0], {
+      timeout: 5_000, timeoutMsg: "the task's agent never got the broadcast",
+    });
+    expect((await inputAt([g1]))[0]).toBe(before[1]);
+  });
+});
+
 describe("spawn links across projects", () => {
   let fixtureProjectId: string;
   let orch: string;

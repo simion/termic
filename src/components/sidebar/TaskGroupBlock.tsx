@@ -21,7 +21,7 @@ import { useUI } from "@/store/ui";
 import type { TaskGroup } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function TaskGroupBlock({ group, projectId, label, compact, count, memberIds, collapsed = false, summarized = collapsed, onToggleCollapsed, dragging = false, dragTy = 0, onDragPointerDown, children }: {
+export function TaskGroupBlock({ group, projectId, label, compact, count, memberIds, broadcastCount = 0, collapsed = false, summarized = collapsed, onToggleCollapsed, dragging = false, dragTy = 0, onDragPointerDown, children }: {
   group: TaskGroup;
   projectId: string;
   /** Resolved by `groupLabel`: own name, else the lead's live name. */
@@ -31,6 +31,8 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
   count: number;
   /** Their task ids, for the collapsed caption's marks. */
   memberIds: string[];
+  /** Members with a live main agent: what the group's broadcast reaches. */
+  broadcastCount?: number;
   /** Members hidden behind the caption (the Sidebar passes only the active
    *  task's row as children then, if it is one of them). */
   collapsed?: boolean;
@@ -194,6 +196,10 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
             onSetColor={key => { void taskGroupUpdate(group.id, group.name ?? null, key).finally(reload); }}
             onRename={() => setRenaming(label)}
             onUngroup={() => { void taskGroupDissolve(group.id).finally(reload); }}
+            broadcastCount={broadcastCount}
+            // After the menu has closed, so the dialog takes focus. A timer, not
+            // a frame: rAF never fires on an occluded window (docs/gotchas.md).
+            onBroadcast={() => setTimeout(() => useUI.getState().openTasksBroadcast(memberIds), 0)}
             ungroupLabel={t("taskGroup.ungroupTasks")}
           />
         </ContextMenuContent>

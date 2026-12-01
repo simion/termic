@@ -40,6 +40,7 @@ import { copyAgentBriefing } from "@/lib/agentBriefing";
 import { groupOf, projectSections } from "@/lib/projectGroups";
 import { createQuickTask, derivedBranch, type NewTaskMode } from "@/lib/quickTask";
 import { selectionWith, useTaskSelection } from "@/store/taskSelection";
+import { liveMainAgentTaskIds, taskBroadcastTabs } from "@/lib/broadcastTargets";
 import { withCreateLock } from "@/lib/createLock";
 import { confirmAndArchive } from "@/lib/archiveTask";
 import { startSpotlight, stopSpotlight } from "@/lib/spotlight";
@@ -2146,6 +2147,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       compact={compact}
                       count={seg.tasks.length}
                       memberIds={seg.tasks.map(t => t.id)}
+                      broadcastCount={seg.tasks.filter(t => tabFacts[t.id]?.liveDefault).length}
                       collapsed={groupCollapsed}
                       summarized={rowsHidden}
                       onToggleCollapsed={() => {
@@ -2828,6 +2830,8 @@ function MultiTaskMenu({ onClose }: { onClose: () => void }) {
   });
   const st = useApp.getState();
   const live = ids.filter(id => st.mountedTasks.has(id));
+  // The selected tasks a broadcast reaches: those with a live main agent.
+  const broadcastIds = liveMainAgentTaskIds(ids, st.tabs);
   // The tasks markTaskUnread would mark: it picks the active terminal tab,
   // else the first. Tasks never opened have none, and one already marked
   // has nothing left to mark; both are left out of the count.
@@ -2859,6 +2863,23 @@ function MultiTaskMenu({ onClose }: { onClose: () => void }) {
           >
             <CircleDot className="h-4 w-4" />
             <span>{t("multiMarkUnread", { count: unreadIds.length })}</span>
+          </DropdownItem>
+          {/* Disabled at 0 or 1 like the project's: one main agent is the
+              single-task broadcast's job. */}
+          <DropdownItem
+            className="items-center [&>svg]:mt-0"
+            data-testid="multi-task-broadcast"
+            disabled={broadcastIds.length <= 1}
+            onSelect={() => {
+              done();
+              // After the menu has closed, so the dialog takes focus. A timer,
+              // not a frame: rAF never fires on an occluded window
+              // (docs/gotchas.md).
+              setTimeout(() => useUI.getState().openTasksBroadcast(broadcastIds), 0);
+            }}
+          >
+            <Megaphone className="h-4 w-4" />
+            <span>{t("broadcast", { count: broadcastIds.length })}</span>
           </DropdownItem>
           {live.length > 0 && (
             <DropdownItem
@@ -3923,6 +3944,26 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                 {w.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                 <span>{w.pinned ? t("unpinTask") : t("pinTask")}</span>
               </DropdownItem>
+              {/* This task's own broadcast: every live terminal tab of it, the
+                  same dialog as the tab bar's megaphone and ⇧⌘B. Disabled
+                  with nothing running. */}
+              {!serverId && (() => {
+                const n = taskBroadcastTabs(tabs).length;
+                return (
+                  <DropdownItem
+                    className="items-center [&>svg]:mt-0"
+                    data-testid="task-menu-broadcast"
+                    disabled={n === 0}
+                    // After the menu has closed, so the dialog takes focus. A
+                    // timer, not a frame: rAF never fires on an occluded
+                    // window (docs/gotchas.md).
+                    onSelect={() => setTimeout(() => useUI.getState().openBroadcast(w.id), 0)}
+                  >
+                    <Megaphone className="h-4 w-4" />
+                    <span>{t("broadcast", { count: n })}</span>
+                  </DropdownItem>
+                );
+              })()}
               {/* GH #473: undo an accidental visit. Read from the store at
                   click time rather than subscribed, so no row grows a
                   selector for a menu that is almost never open. */}
