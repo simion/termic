@@ -5436,7 +5436,9 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             .expect("spawn sh");
         {
             use std::io::Write as _;
-            child.stdin.as_mut().unwrap().write_all(payload.as_bytes()).unwrap();
+            // A script that has nothing to say exits without reading: the
+            // broken pipe is its answer, not a failure.
+            let _ = child.stdin.as_mut().unwrap().write_all(payload.as_bytes());
         }
         assert!(child.wait().unwrap().success(), "a hook must never exit non-zero");
 
@@ -5530,7 +5532,9 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             .expect("spawn sh");
         {
             use std::io::Write as _;
-            child.stdin.as_mut().unwrap().write_all(payload.as_bytes()).unwrap();
+            // A script that has nothing to say exits without reading: the
+            // broken pipe is its answer, not a failure.
+            let _ = child.stdin.as_mut().unwrap().write_all(payload.as_bytes());
         }
         assert!(child.wait().unwrap().success(), "a hook must never exit non-zero");
 
@@ -5691,7 +5695,9 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             .expect("spawn sh");
         {
             use std::io::Write as _;
-            child.stdin.as_mut().unwrap().write_all(payload.as_bytes()).unwrap();
+            // A script that has nothing to say exits without reading: the
+            // broken pipe is its answer, not a failure.
+            let _ = child.stdin.as_mut().unwrap().write_all(payload.as_bytes());
         }
         assert!(child.wait().unwrap().success(), "a hook must never exit non-zero");
         let mut out = String::new();
@@ -5909,7 +5915,9 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             .expect("spawn sh");
         {
             use std::io::Write as _;
-            child.stdin.as_mut().unwrap().write_all(payload.as_bytes()).unwrap();
+            // A script that has nothing to say exits without reading: the
+            // broken pipe is its answer, not a failure.
+            let _ = child.stdin.as_mut().unwrap().write_all(payload.as_bytes());
         }
         assert!(child.wait().unwrap().success(), "a hook must never exit non-zero");
         let mut out = String::new();
