@@ -432,7 +432,7 @@ describe("sidebar tab row menu", () => {
       return b?.dataset.workState ?? null;
     }, sel) as Promise<string | null>;
 
-  it("opens on right-click with New above, New below, Mark as unread and Close, and Escape changes nothing", async () => {
+  it("opens on right-click with its entries, and Escape changes nothing", async () => {
     await waitForAppShell();
     await requireTermicApi();
     taskId = await openTask("e2e-tabrow-menu");
@@ -457,7 +457,7 @@ describe("sidebar tab row menu", () => {
       [...document.querySelectorAll('[data-testid="sidebar-tab-menu"] [role="menuitem"]')]
         .map((e) => e.textContent?.trim() ?? ""),
     );
-    expect(items).toEqual(["New above", "New below", "Mark as unread", "Close"]);
+    expect(items).toEqual(["New above", "New below", "Mark as unread", "Rename", "Lock title", "Close"]);
     await snap("sidebar-tab-row-menu.png");
 
     await browser.execute(() => {
@@ -671,6 +671,125 @@ describe("sidebar tab row menu", () => {
     await clickMenuItem("Close");
     await waitGone(`[data-sidebar-tab-id="${shell}"]`, 5_000);
     expect(await tabIds(taskId)).toEqual(before.filter((id) => id !== shell));
+  });
+
+  const rowTitle = (tabId: string) =>
+    browser.execute((t) =>
+      document.querySelector(`[data-sidebar-tab-id="${t}"] [data-testid="sidebar-tab-title"]`)?.textContent ?? null,
+    tabId) as Promise<string | null>;
+
+  const lockState = (tabId: string) =>
+    browser.execute((i, t) => {
+      const tab = (window.__termic!.useApp.getState().tabs[i] ?? []).find((x: any) => x.id === t) as any;
+      return { title: tab?.title as string, customTitle: !!tab?.customTitle, liveTitle: tab?.liveTitle as string | undefined };
+    }, taskId, tabId) as Promise<{ title: string; customTitle: boolean; liveTitle?: string }>;
+
+  const persistedCustomTitle = (tabId: string) =>
+    browser.execute(async (i, t) => {
+      const tasks = await window.__termic!.ipc.tasksList();
+      const p = (tasks.find((x: any) => x.id === i)?.persisted_tabs ?? []).find((x: any) => x.id === t);
+      return p ? { title: p.title as string, custom: !!p.custom_title } : null;
+    }, taskId, tabId) as unknown as Promise<{ title: string; custom: boolean } | null>;
+
+  /** The agent tab, once the fake agent has painted its OSC title. */
+  async function agentWithLiveTitle() {
+    const agent = await browser.execute((i) =>
+      (window.__termic!.useApp.getState().tabs[i] ?? []).find((t: any) => t.cli === "fakeagent")!.id, taskId) as string;
+    await browser.waitUntil(async () => !!(await lockState(agent)).liveTitle,
+      { timeout: 20_000, timeoutMsg: "the fake agent never set an OSC title" });
+    return agent;
+  }
+
+  it("Rename opens the inline edit on the row, focused, and Enter locks the new name", async () => {
+    const agent = await agentWithLiveTitle();
+    await openTabRowMenu(agent);
+    await clickMenuItem("Rename");
+    await waitGone('[data-testid="sidebar-tab-menu"]', 5_000);
+    const input = `[data-sidebar-tab-id="${agent}"] input`;
+    await browser.waitUntil(() => browser.execute((sel) => document.activeElement === document.querySelector(sel), input),
+      { timeout: 5_000, timeoutMsg: "the rename input never took focus" });
+    // Starts from the name the row showed, not the stored fallback.
+    const shown = await browser.execute((sel) => (document.querySelector(sel) as HTMLInputElement).value, input);
+    expect(shown).not.toBe("");
+
+    await browser.execute((sel) => {
+      const el = document.querySelector(sel) as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, "e2e-menu-renamed");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, input);
+    await browser.execute((sel) => {
+      document.querySelector(sel)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    }, input);
+
+    await browser.waitUntil(async () => (await rowTitle(agent)) === "e2e-menu-renamed",
+      { timeout: 5_000, timeoutMsg: "the row never showed the new name" });
+    expect(await lockState(agent)).toMatchObject({ title: "e2e-menu-renamed", customTitle: true });
+    await openTabRowMenu(agent);
+    const items = await browser.execute(() =>
+      [...document.querySelectorAll('[data-testid="sidebar-tab-menu"] [role="menuitem"]')]
+        .map((e) => e.textContent?.trim() ?? ""),
+    );
+    expect(items).toContain("Unlock title");
+    expect(items).not.toContain("Lock title");
+    await snap("sidebar-tab-row-unlock-title.png");
+    await dismissOverlays();
+  });
+
+  it("a locked title ignores the agent's title, and Unlock title follows it again, on disk too", async () => {
+    const agent = await agentWithLiveTitle();
+    // Setup: what the OSC handler does when the agent repaints its title.
+    await browser.execute((i, t) =>
+      window.__termic!.useApp.getState().setTabLiveTitle(i, t, "e2e-agent-session-a"), taskId, agent);
+    expect(await rowTitle(agent)).toBe("e2e-menu-renamed");
+
+    await openTabRowMenu(agent);
+    await clickMenuItem("Unlock title");
+    await waitGone('[data-testid="sidebar-tab-menu"]', 5_000);
+    expect((await lockState(agent)).customTitle).toBe(false);
+    await browser.waitUntil(async () => (await rowTitle(agent)) !== "e2e-menu-renamed",
+      { timeout: 5_000, timeoutMsg: "the row kept the locked name after Unlock title" });
+
+    await browser.execute((i, t) =>
+      window.__termic!.useApp.getState().setTabLiveTitle(i, t, "e2e-agent-session-b"), taskId, agent);
+    await browser.waitUntil(async () => (await rowTitle(agent)) === "e2e-agent-session-b",
+      { timeout: 5_000, timeoutMsg: "the unlocked row never followed the agent's title" });
+    await browser.waitUntil(async () => (await persistedCustomTitle(agent))?.custom === false,
+      { timeout: 10_000, timeoutMsg: "custom_title stayed set on disk" });
+  });
+
+  it("Lock title freezes the name shown right now", async () => {
+    const agent = await agentWithLiveTitle();
+    const shown = await rowTitle(agent);
+    expect(shown).toBe("e2e-agent-session-b");
+    await openTabRowMenu(agent);
+    await clickMenuItem("Lock title");
+    await waitGone('[data-testid="sidebar-tab-menu"]', 5_000);
+    expect(await lockState(agent)).toMatchObject({ title: shown, customTitle: true });
+
+    await browser.execute((i, t) =>
+      window.__termic!.useApp.getState().setTabLiveTitle(i, t, "e2e-agent-session-c"), taskId, agent);
+    expect(await rowTitle(agent)).toBe(shown);
+    await browser.waitUntil(async () => JSON.stringify(await persistedCustomTitle(agent)) === JSON.stringify({ title: shown, custom: true }),
+      { timeout: 10_000, timeoutMsg: "the locked name never reached disk" });
+  });
+
+  it("Escape out of a menu Rename keeps the name and the lock as they were", async () => {
+    const agent = await agentWithLiveTitle();
+    const before = await lockState(agent);
+    await openTabRowMenu(agent);
+    await clickMenuItem("Rename");
+    const input = `[data-sidebar-tab-id="${agent}"] input`;
+    await waitVisible(input, 5_000);
+    await browser.execute((sel) => {
+      const el = document.querySelector(sel) as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, "e2e-discarded");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, input);
+    await browser.execute((sel) => {
+      document.querySelector(sel)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    }, input);
+    await waitGone(input, 5_000);
+    expect(await lockState(agent)).toMatchObject({ title: before.title, customTitle: before.customTitle });
   });
 });
 
