@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { archiveTask, clickByText, clickMenuItem, clickWhenVisible, createWorktreeTask, dismissOverlays, ensureActiveTask, openRightTab, flushEditorMeasure, openTask, requireTermicApi, setInputValue, snap, waitForAppShell, waitForText, waitForTextGone, waitGone, waitVisible, waitForAttr, rmTree, textOf, newTaskSection, settledSnap } from "../helpers";
@@ -385,13 +385,15 @@ describe("git dirty tree", () => {
       await browser.waitUntil(async () => (await inVisible('[data-testid="diff-new-preview"] iframe')) != null,
         { timeout: 8_000, timeoutMsg: "the new HTML file was not rendered" });
       expect((await inVisible('[data-testid="diff-new-preview"] iframe'))?.sandbox).toBe("");
-      // The control: a file with a before still gets its washes, and has no
-      // preview switch, because a rendered page cannot show what changed.
+      // The control: a file with a before keeps its washes in Source, and is
+      // never shown as a NEW file. README is markdown, so it has the switch
+      // too; its rendered view is the two-sided one ("diff: rendered
+      // markdown" below). A changed HTML file has none (asserted there).
       await open("README.md");
+      await clickWhenVisible('[data-testid="diff-new-view-source"]');
       await browser.waitUntil(async () => (await washes()).inserted > 0,
         { timeout: 8_000, timeoutMsg: "a changed file lost its add/remove washes" });
       expect(await inVisible('[data-testid="diff-new-preview"]')).toBe(null);
-      expect(await inVisible('[data-testid="diff-new-view-source"]')).toBe(null);
     } finally {
       rmSync(path.join(dir, "NEW-NOTES.md"), { force: true });
       rmSync(path.join(dir, "NEW-REPORT.html"), { force: true });
@@ -456,6 +458,204 @@ describe("git dirty tree", () => {
 // one commit renders as an unbroken wall of `+`, and a markdown file loses
 // its preview entirely - so every row offers the file itself as well as its
 // diff, through the context menu and an ⌥-click fast path.
+// A changed markdown file also reads rendered: the old version on the left,
+// the new one on the right, the blocks holding changed lines tinted, the two
+// sides scrolled to the same section. The left side here is the INDEX (an
+// `unstaged` diff), which is how a multi-paragraph "before" gets into the
+// one-line fixture README without committing to the shared history.
+describe("diff: rendered markdown", () => {
+  let taskId!: string;
+  let dir!: string;
+  let original = "";
+  const N = 60;
+  const para = (i: number) => `Paragraph ${i} stays the same.`;
+  const staged = ["# e2e fixture", "", ...Array.from({ length: N }, (_, i) =>
+    i === 1 ? "Second paragraph, old wording." : para(i)).flatMap(p => [p, ""])].join("\n");
+  const working = ["# e2e fixture", "", ...Array.from({ length: N }, (_, i) =>
+    i === 1 ? "Second paragraph, new wording." : para(i)).flatMap((p, i) =>
+    i === 0 ? [p, "", "One paragraph that is new.", "", "Another one that is new.", ""] : [p, ""])].join("\n");
+
+  /** Facts about one side of the visible rendered diff. */
+  const sideFacts = (side: "before" | "after") => browser.execute((sd) => {
+    const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+    const root = pane?.querySelector<HTMLElement>(`[data-testid="diff-md-side-${sd}"]`);
+    if (!root) return null;
+    const cls = sd === "before" ? "md-diff-del" : "md-diff-ins";
+    const tinted = [...root.querySelectorAll(`.markdown-body .${cls}`)].map(e => (e.textContent ?? "").trim());
+    const kept = [...root.querySelectorAll<HTMLElement>(".markdown-body p")].find(p => p.textContent?.trim() === "Paragraph 0 stays the same.");
+    const bg = kept ? getComputedStyle(kept).backgroundColor : null;
+    const first = root.querySelector<HTMLElement>(`.markdown-body .${cls}`);
+    return {
+      tinted,
+      keptTinted: !!kept?.classList.contains(cls),
+      keptBg: bg,
+      tintBg: first ? getComputedStyle(first).backgroundColor : null,
+      find: !!root.querySelector('[data-testid="md-find"]'),
+    };
+  }, side);
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    taskId = await openTask("e2e-md-diff");
+    dir = await browser.execute((id) =>
+      (window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id))!.path as string, taskId);
+    original = readFileSync(path.join(dir, "README.md"), "utf8");
+    writeFileSync(path.join(dir, "README.md"), staged + "\n");
+    execGit(`git -C "${dir}" add README.md`);
+    writeFileSync(path.join(dir, "README.md"), working + "\n");
+  });
+
+  after(async () => {
+    execGit(`git -C "${dir}" reset -q -- README.md`);
+    writeFileSync(path.join(dir, "README.md"), original);
+    await browser.execute(() => localStorage.removeItem("diffNewFileView"));
+    if (taskId) await archiveTask(taskId);
+  });
+
+  it("shows both versions rendered, the changed paragraph tinted on each side and the unchanged one not", async () => {
+    await browser.execute(() => localStorage.removeItem("diffNewFileView"));
+    await browser.execute((id) => {
+      window.__termic!.useApp.getState().openPreviewTab(id, { type: "diff", path: "README.md", title: "README.md", scope: "unstaged", permanent: true });
+    }, taskId);
+    await browser.waitUntil(async () => {
+      const a = await sideFacts("before"), b = await sideFacts("after");
+      return !!a && !!b && a.tinted.length > 0 && b.tinted.length > 0;
+    }, { timeout: 10_000, timeoutMsg: "the rendered diff never showed tinted blocks on both sides" });
+    const a = (await sideFacts("before"))!, b = (await sideFacts("after"))!;
+    expect(a.tinted).toEqual(["Second paragraph, old wording."]);
+    expect(b.tinted).toEqual(expect.arrayContaining([
+      "Second paragraph, new wording.", "One paragraph that is new.", "Another one that is new.",
+    ]));
+    expect(b.tinted).not.toContain("Paragraph 0 stays the same.");
+    expect(a.keptTinted).toBe(false);
+    expect(b.keptTinted).toBe(false);
+    // The tint actually paints (a class that resolves to nothing would pass
+    // the checks above): the wash differs from an untouched paragraph's.
+    expect(a.tintBg).not.toBe(a.keptBg);
+    expect(b.tintBg).not.toBe(b.keptBg);
+    // Comments are a Source thing: no whole-file Comment button over the
+    // rendered view, and the line-based Unified / Side switch is hidden.
+    const chrome = await browser.execute(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      return {
+        comment: [...(pane?.querySelectorAll("button") ?? [])].some(b => (b.textContent ?? "").trim() === "Comment"),
+        modeShown: (pane?.querySelector<HTMLElement>('button[title="Unified (inline)"]')?.offsetParent ?? null) !== null,
+      };
+    });
+    expect(chrome).toEqual({ comment: false, modeShown: false });
+    await snap("git-diff-md-preview.png");
+  });
+
+  it("keeps both sides on the same section while scrolling", async () => {
+    const topText = (side: "before" | "after") => browser.execute((sd) => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const scroller = pane?.querySelector<HTMLElement>(`[data-testid="diff-md-side-${sd}"] .markdown-body`)?.parentElement;
+      if (!scroller) return null;
+      const top = scroller.getBoundingClientRect().top + 1;
+      const hit = [...scroller.querySelectorAll<HTMLElement>(".markdown-body p")].find(p => {
+        const r = p.getBoundingClientRect();
+        return r.bottom > top;
+      });
+      return hit?.textContent?.trim() ?? null;
+    }, side);
+    // Scroll the OLD side down to paragraph 40, the way a wheel would. The
+    // event is dispatched as well: an occluded window defers scroll events.
+    await browser.execute(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const scroller = pane?.querySelector<HTMLElement>('[data-testid="diff-md-side-before"] .markdown-body')?.parentElement;
+      const target = [...(scroller?.querySelectorAll<HTMLElement>(".markdown-body p") ?? [])]
+        .find(p => p.textContent?.trim() === "Paragraph 40 stays the same.");
+      if (!scroller || !target) throw new Error("no paragraph 40 on the old side");
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(await topText("before")).toBe("Paragraph 40 stays the same.");
+    // The new side has two more paragraphs above it, so the same scrollTop
+    // would show paragraph 38: block-wise sync shows 40 there too.
+    await browser.waitUntil(async () => (await topText("after")) === "Paragraph 40 stays the same.",
+      { timeout: 5_000, timeoutMsg: "the new side did not follow to the same paragraph" });
+    await snap("git-diff-md-preview-scrolled.png");
+    // And back the other way, from the new side.
+    await browser.execute(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const scroller = pane?.querySelector<HTMLElement>('[data-testid="diff-md-side-after"] .markdown-body')?.parentElement;
+      const target = [...(scroller?.querySelectorAll<HTMLElement>(".markdown-body p") ?? [])]
+        .find(p => p.textContent?.trim() === "Paragraph 10 stays the same.");
+      if (!scroller || !target) throw new Error("no paragraph 10 on the new side");
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await browser.waitUntil(async () => (await topText("before")) === "Paragraph 10 stays the same.",
+      { timeout: 5_000, timeoutMsg: "the old side did not follow back" });
+  });
+
+  it("finds in the side that has the focus, and only there", async () => {
+    // ⌘F is dispatched the way editor.e2e.ts drives the preview's find.
+    const pressFind = () => browser.execute(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "f", [/^(mac|darwin)/i.test(navigator.platform) ? "metaKey" : "ctrlKey"]: true, bubbles: true, cancelable: true,
+      }));
+    });
+    // Focus somewhere neutral first: then neither side may claim the key.
+    await browser.execute(() => (document.activeElement as HTMLElement | null)?.blur());
+    await pressFind();
+    expect((await sideFacts("after"))?.find).toBe(false);
+    expect((await sideFacts("before"))?.find).toBe(false);
+    // A click into a side focuses its preview (MarkdownPreview's onMouseDown).
+    await browser.execute(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const scroller = pane?.querySelector<HTMLElement>('[data-testid="diff-md-side-after"] .markdown-body')?.parentElement;
+      scroller?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    await pressFind();
+    await browser.waitUntil(async () => (await sideFacts("after"))?.find === true,
+      { timeout: 5_000, timeoutMsg: "⌘F did not open find in the focused new side" });
+    expect((await sideFacts("before"))?.find).toBe(false);
+    await snap("git-diff-md-preview-find.png");
+    await browser.execute(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      pane?.querySelector<HTMLInputElement>('[data-testid="diff-md-side-after"] [data-testid="md-find"] input')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await browser.waitUntil(async () => (await sideFacts("after"))?.find === false,
+      { timeout: 5_000, timeoutMsg: "Escape did not close find" });
+  });
+
+  it("goes back to the source diff, and remembers it", async () => {
+    await clickWhenVisible('[data-testid="diff-new-view-source"]');
+    await browser.waitUntil(async () => (await sideFacts("after")) === null,
+      { timeout: 5_000, timeoutMsg: "Source did not leave the rendered diff" });
+    expect(await browser.execute(() => localStorage.getItem("diffNewFileView"))).toBe("source");
+    await browser.waitUntil(async () => browser.execute(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const host = pane?.querySelector<HTMLElement>(".cm-editor");
+      return !!host && host.offsetParent !== null && (pane?.querySelectorAll(".cm-changedLine, .cm-insertedLine, .cm-deletedLine").length ?? 0) > 0;
+    }), { timeout: 5_000, timeoutMsg: "the source diff did not come back with its washes" });
+  });
+
+  it("offers no rendered view for a changed HTML file", async () => {
+    // Same shape, one side in the index: there is no line mapping for a page.
+    writeFileSync(path.join(dir, "PAGE.html"), "<p>one</p>\n");
+    execGit(`git -C "${dir}" add PAGE.html`);
+    writeFileSync(path.join(dir, "PAGE.html"), "<p>two</p>\n");
+    try {
+      await browser.execute((id) => {
+        window.__termic!.useApp.getState().openPreviewTab(id, { type: "diff", path: "PAGE.html", title: "PAGE.html", scope: "unstaged", permanent: true });
+      }, taskId);
+      await browser.waitUntil(async () => browser.execute(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null)?.getAttribute("data-diff-loaded") === "1"
+        && ([...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null)?.textContent ?? "").includes("PAGE.html")),
+        { timeout: 8_000, timeoutMsg: "the HTML diff never loaded" });
+      expect(await browser.execute(() =>
+        !![...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null)?.querySelector('[data-testid="diff-new-view-source"]'))).toBe(false);
+    } finally {
+      execGit(`git -C "${dir}" rm -q --cached -f PAGE.html`);
+      rmSync(path.join(dir, "PAGE.html"), { force: true });
+    }
+  });
+});
+
 describe("git open whole file", () => {
   let taskId!: string;
   /** Working tree this spec dirties. Captured at describe scope so teardown
@@ -1762,6 +1962,7 @@ describe("review comment alignment", () => {
         original,
       );
     }
+    await browser.execute(() => localStorage.removeItem("diffNewFileView"));
     if (taskId) await archiveTask(taskId);
   });
 
@@ -1848,6 +2049,9 @@ describe("review comment alignment", () => {
     await waitForAppShell();
     await requireTermicApi();
     taskId = await openTask("e2e-comment-align");
+    // README is markdown, and a changed markdown file opens rendered; this
+    // case measures the SOURCE diff's gutter.
+    await browser.execute(() => localStorage.setItem("diffNewFileView", "source"));
 
     // A diff long enough that drift below the comments is unmistakable. Append
     // rather than rewrite: an added-only diff keeps @codemirror/merge's own

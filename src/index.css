@@ -143,6 +143,14 @@
   --color-pr-open:   #3fb950;
   --color-pr-closed: color-mix(in srgb, var(--color-err) 60%, var(--color-fg-faint));
 
+  /* Diff washes: an inserted line and a removed line, at the same weight.
+     The source diff (DiffPane's line washes) and the rendered markdown diff
+     (.md-diff-ins / .md-diff-del below) share them, so the two views of one
+     change read as the same colours. Translucent, so they sit on any
+     palette; a theme may set its own. */
+  --color-diff-insert: rgba(64, 160, 90, 0.13);
+  --color-diff-delete: rgba(239, 83, 80, 0.13);
+
   /* Task location glyph tint (worktree + main checkout share it). A neutral
      warm-gray sitting a step below the task title (between fg-dim and
      fg-faint) so it reads as a faded hint, not a badge. The glyph shape
@@ -1004,6 +1012,20 @@ html.termic-mod-held .xterm .xterm-cursor-pointer { cursor: pointer; }
 }
 .markdown-body .tc-comment-card,
 .markdown-body .tc-comment-composer { margin: 8px 0; }
+/* The rendered markdown diff (MarkdownDiffPreview, lib/markdown/diffBlocks):
+   a block holding a changed line, removed/changed on the old side, new/changed
+   on the new side. The wash plus a rail hung outside the text column, like
+   the commented-block stripe above. No transition: a themed colour that
+   switches by state does not repaint under transition-colors in WKWebView
+   (docs/gotchas.md). */
+.markdown-body .md-diff-del {
+  background: var(--color-diff-delete);
+  box-shadow: -8px 0 0 0 var(--color-diff-delete), -10px 0 0 0 var(--color-err);
+}
+.markdown-body .md-diff-ins {
+  background: var(--color-diff-insert);
+  box-shadow: -8px 0 0 0 var(--color-diff-insert), -10px 0 0 0 var(--color-ok);
+}
 
 /* Review comment boxes (components/task/commentBoxes.ts), shared by the
    editor/diff widgets and the markdown preview. An accent left rail ties them

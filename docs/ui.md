@@ -2060,8 +2060,10 @@ quiet-until-hover treatment the eye has, so the resting row is no busier.
 The diff is the right default and stays it: this panel exists to show what
 changed. But it is the wrong reader often enough to need an escape hatch. A
 file added in one commit renders as an unbroken wall of `+`, which is the
-worst possible way to read a spec somebody just wrote, and a markdown file in
-a diff loses its rendered preview entirely. Opening the file goes through the
+worst possible way to read a spec somebody just wrote. (A markdown file's
+diff can itself be read rendered, both versions side by side with the changed
+blocks tinted, see docs/markdown.md "Rendered diff"; that shows what changed,
+not the document as you would read it.) Opening the file goes through the
 same `openPreviewTab` the file tree uses, so a file opened from a change row
 and the same file opened from the tree are ONE tab, and a markdown file
 arrives in whatever view you last read one in (`markdownDefaultView`).
