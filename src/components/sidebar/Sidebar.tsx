@@ -21,6 +21,7 @@ import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Set
 import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel, DropdownSub, DropdownSubTrigger, DropdownSubContent } from "@/components/ui/Dropdown";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuLabel, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from "@/components/ui/ContextMenu";
 import { ProjectActionsMenuItems, ProjectNewTaskRoot } from "./ProjectActionsMenuItems";
+import { LinkWorktreeMenu, taskCanRelink } from "./LinkWorktreeMenu";
 import { NewTabMenuItems } from "@/components/task/NewTabMenuItems";
 import { newScratchTab, openOrCreateScopedScratchTab } from "@/lib/scratchTabs";
 import { UpdateCard } from "./UpdateCard";
@@ -4050,6 +4051,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                   <span>{w.resume_override ? t("resumeOverrideOn") : t("resumeOverride")}</span>
                 </DropdownItem>
               )}
+              {project && taskCanRelink(w, project) && <LinkWorktreeMenu task={w} project={project} />}
               {w.branch && (
                 <DropdownItem
                   className="items-center [&>svg]:mt-0"

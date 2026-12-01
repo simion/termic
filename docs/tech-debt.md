@@ -39,9 +39,10 @@ The rename touched three things a user has persisted on disk:
    `Project.workspaces_path` → `Project.tasks_path`.
 3. **Renamed localStorage keys** (frontend prefs) + five renamed shortcut IDs.
 
-It is **metadata-only**: git worktree directories are never moved and
-`Task.path` is never rewritten (CWD-resume agents like Claude Code resume by
-working directory, so relocating a worktree would orphan its history). New
+It is **metadata-only**: git worktree directories are never moved and the
+migration never rewrites `Task.path` (CWD-resume agents like Claude Code resume
+by working directory, so relocating a worktree would orphan its history). A
+user-driven relink can rewrite it since, see data-model.md "Relinking a task". New
 worktrees are created under `~/APP_DIR/tasks/`; pre-existing ones stay under
 `~/APP_DIR/workspaces/` and age out as the user archives them.
 
