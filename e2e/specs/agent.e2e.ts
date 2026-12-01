@@ -2717,6 +2717,39 @@ describe("a claude session that moves after /clear is the one resumed", () => {
     const s = (await sessions(id))[idx];
     expect([s.tab, s.persisted]).toEqual([EARLY, EARLY]);
   });
+
+  // `--name` on a resume put the task slug back over a `/rename` done inside
+  // claude on every relaunch. Now only a LOCKED tab title names a resumed
+  // session, with that title; unlocked, the session keeps its own name.
+  it("names a resumed session only while the main tab's title is locked, and with that title", async () => {
+    const id = taskId!;
+    const primary = tabIds[0];
+    /** The argv of the main tab's next spawn after a stop and reopen. */
+    async function relaunchPrimary(): Promise<string> {
+      const before = spawnArgv(id).length;
+      await browser.execute((t) => {
+        const s = window.__termic!.useApp.getState();
+        s.stopTask(t);
+        s.setActiveTask(null);
+      }, id);
+      await waitTaskUnmounted(id);
+      await browser.execute((t) => window.__termic!.useApp.getState().setActiveTask(t), id);
+      await browser.waitUntil(
+        () => Promise.resolve(spawnArgv(id).slice(before).some(l => l.includes(`--resume ${CLEARED[0]}`))),
+        { timeout: 30_000, timeoutMsg: "the main tab never respawned on its session" },
+      );
+      return spawnArgv(id).slice(before).find(l => l.includes(`--resume ${CLEARED[0]}`))!;
+    }
+
+    // Unlocked (the state every case above ran in): resumed with no name.
+    expect(await relaunchPrimary()).not.toContain("--name");
+
+    await browser.execute((t, tb) => window.__termic!.useApp.getState().renameTab(t, tb, "Locked name (e2e)"), id, primary);
+    expect(await relaunchPrimary()).toContain("--name Locked name (e2e)");
+
+    await browser.execute((t, tb) => window.__termic!.useApp.getState().clearTabCustomTitle(t, tb), id, primary);
+    expect(await relaunchPrimary()).not.toContain("--name");
+  });
 });
 
 // ── a stored session that no longer resolves opens the agent's picker ─────
