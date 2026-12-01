@@ -216,6 +216,11 @@ export default {
     hintScheduled: "将在此对话于 {{date}} 或之后打开时发送。",
   },
 
+  fileSearch: {
+    placeholder: "搜索文件",
+    clear: "清除搜索",
+    noMatches: "没有匹配的文件",
+  },
   fileTree: {
     rootFailed: "无法读取任务文件夹。{{short}}。",
     empty: "（空）",

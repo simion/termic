@@ -2106,6 +2106,70 @@ vertical space and was getting whatever two file lists left over, so it became
 a sub-tab and the collapse flag, the ratio, the divider and their localStorage
 keys went with it.
 
+## File search in All files
+
+A search field sits above the All files tree
+(`src/components/task/FileSearch.tsx`, marks in `src/lib/fileSearch.ts`,
+applied by `FileTree.tsx`). Each decision below is written down with its
+reason, to be revisited:
+
+- **Always visible, not behind an icon.** The panel header is already full
+  (tabs, scratchpad, refresh), and a search hidden behind a toggle is one
+  nobody finds. Cost: one row of height, always.
+- **Same list as ⌘P, a stricter matcher.** `taskListFilesForFinder`
+  (`git ls-files` tracked + untracked, minus the exclude globs), so nothing
+  new runs in Rust. Consequence: gitignored paths the tree does show
+  (`node_modules`, `dist`) are never marked, and a project that is not a git
+  repo marks nothing. A disk walk would fix both; it would also need its own
+  limits. ⌘P's `fuzzyMatch` is not used: its fallback scatters a term's
+  letters over the whole path, so "readme" would mark
+  `src/store/usageUnknownDismissed.ts` for r(src) e(store) a-D-m-e. In ⌘P that
+  scatter ranks at the bottom and nobody sees it; the tree weighs every hit
+  the same, so it would look like a real one. The tree uses `matchPath`
+  (`src/lib/nameMatch.ts`): a term matches a name as a case-insensitive
+  substring, or as an abbreviation over word starts (camelCase / PascalCase
+  humps, and after `-` `_` `.` `/` or a letter/digit change; each piece a
+  prefix of a word, in order, words may be skipped: "uud", "usUnDis" and
+  "uDis" all find `usageUnknownDismissed`). Nothing else, so a typo finds
+  nothing; ⌘P keeps its forgiving matcher. Space-separated terms must each
+  match a segment of the path and at least one must match the entry's own
+  name, in any order ("task right" finds `task/RightPanel.tsx`).
+- **The tree stays, no result list.** A flat ranked list loses where a file
+  lives, which is half of what a tree search is for. Nothing is hidden: on
+  every level, entries with hits move up (folders holding a hit below them,
+  and entries whose own name matches), the rest follows in the listing's own
+  order.
+- **Folder state is untouched.** A folder holding hits is marked, never
+  opened; open it and the same ordering applies inside. A search does not
+  read any listing the tree has not already read: folder hits are derived
+  from the file paths, so a closed folder can be marked without loading it.
+- **Two marks.** A direct hit (a term matches the entry's own name, so
+  "issues" marks the `issues` folder, not every file in it) gets a 16%
+  accent tint, an accent bar on its left edge and the matched letters in
+  accent (`Highlighted`). A folder holding hits gets an 8% tint
+  and its name at full strength. 5% was measurably there and invisible on the
+  dark themes. The active file's selection wins over both.
+- **No colour transition on rows while a search is on.** The marks are a
+  state-flipped background, which `transition-colors` froze at transparent
+  in WKWebView (see [gotchas.md](gotchas.md) "transition-colors freezes"; the
+  spec asserts the painted colour both ways). The hover fade comes back when
+  the field is empty.
+- **Computed once per query**, not per row: `searchMarks` builds a map of
+  hits and a set of folders, and the tree reads it through a React context
+  whose value only changes with the query or the list. An empty field is a
+  `null` context and `orderForSearch` hands back the same array, so an idle
+  tree neither re-renders nor allocates because of the search.
+- **The list is read when a search starts and on every tree reload while
+  one is open**, never while idle: the panel is open all day.
+- **Enter keeps the best-scoring file hit open**, as ⌘P would. Clicks in the
+  tree behave as always (preview, double-click keeps). The first Esc clears
+  the query and the tree goes back to its own order; the second leaves the
+  field. A query that marks nothing says so under the field.
+- **A query belongs to its task**: switching tasks clears it.
+- **No shortcut to focus the field yet.** ⌘P already opens the finder
+  dialog; a second binding for the same search was left out until it is
+  missed.
+
 ## Filter field in the branch menus
 
 The Git panel's branch chip menu and Compare's "Compare against" picker
