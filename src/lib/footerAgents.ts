@@ -15,7 +15,7 @@ import type { Tab, TerminalTab } from "@/lib/types";
 
 /** An AGENT terminal, as opposed to a plain shell or a custom command. Same
  *  predicate the PR comment watcher uses to find a task's agents. */
-function isAgentTab(t: Tab): t is TerminalTab {
+export function isAgentTab(t: Tab): t is TerminalTab {
   return t.type === "terminal" && t.cli !== "shell" && t.cli !== "custom";
 }
 

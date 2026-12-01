@@ -12,9 +12,10 @@
 
 import * as ipc from "@/lib/ipc";
 import { pathWithin } from "@/lib/agentHooks";
+import { isAgentTab } from "@/lib/footerAgents";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
-import type { Task, WorktreeOffer } from "@/lib/types";
+import type { Tab, Task, WorktreeOffer } from "@/lib/types";
 
 /** Fired on `window` after a relink landed. TerminalPane listens. */
 export const TASK_RELINKED_EVENT = "termic-task-relinked";
@@ -28,6 +29,20 @@ const agentCwd = new Map<string, string>();
 export const setAgentCwd = (tabId: string, cwd: string) => { agentCwd.set(tabId, cwd); };
 export const getAgentCwd = (tabId: string) => agentCwd.get(tabId);
 export const forgetAgentCwd = (tabId: string) => { agentCwd.delete(tabId); };
+
+/** May this tab's cwd report put the relink question to the user? Only the
+ *  task's default tab speaks for the task, or the one agent tab of a task
+ *  that has no other. A task can run several agents on purpose, each in a
+ *  worktree of its own; a second tab moving into one is not the task moving,
+ *  and asking every time would teach the user to click the strip away. The
+ *  report still counts for the restart decision after a relink (setAgentCwd),
+ *  it just never asks. */
+export function tabMayOfferRelink(tabId: string, tabs: readonly Tab[]): boolean {
+  const agents = tabs.filter(isAgentTab);
+  const me = agents.find(t => t.id === tabId);
+  if (!me) return false;
+  return !!me.is_default || agents.length === 1;
+}
 
 /** Does a tab whose agent works in `cwd` have to restart after its task moved
  *  from `oldPath` to `path`? Only when it is not already there. Being below
