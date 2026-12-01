@@ -708,6 +708,9 @@ type Group = "task" | "tab" | "pane" | "bottom" | "leaves" | "chrome" | "setting
     { id: "command-palette", group: "ui" },
     { id: "new-task-quick", group: "ui" },
     { id: "task-finder", group: "ui" },
+    // Opens the Matrix view, which is shown with NO active task; reset puts
+    // task a back in front, which also leaves the matrix.
+    { id: "open-matrix", group: "task", undo: reset },
     { id: "file-finder", group: "ui" },
     { id: "find-in-files", group: "ui", modes: ["ctrl"] },
     { id: "broadcast", group: "ui" },

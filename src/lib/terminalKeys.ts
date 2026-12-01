@@ -28,7 +28,7 @@ export interface TerminalKeyTarget {
 // dispatches the command. Read from resolved prefs so user rebinds are
 // honored.
 const PASS_TO_APP: ShortcutId[] = [
-  "file-finder", "find-in-files", "broadcast", "open-settings",
+  "file-finder", "find-in-files", "broadcast", "open-settings", "open-matrix",
   // Unbound by default; once recorded it reaches the app from a terminal
   // too, the way double-Shift does (that one is tracked on the window, so
   // it never needed passing). On macOS with Cmd; elsewhere only when the

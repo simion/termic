@@ -939,6 +939,7 @@ export default {
       openSettings: { label: "Open settings" },
       fileFinder: { label: "Open file finder" },
       taskFinder: { label: "Open task finder", hint: "Quick search and switch tasks across projects" },
+      openMatrix: { label: "Open matrix", hint: "Every session of a board side by side, live; press again to go back" },
       findInFiles: { label: "Find in files" },
       toggleLeftSidebar: { label: "Toggle left sidebar", hint: "Collapse / expand the projects sidebar" },
       toggleRightSidebar: { label: "Toggle right sidebar", hint: "Show / hide the right panel" },

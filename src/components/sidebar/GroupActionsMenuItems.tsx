@@ -17,10 +17,9 @@ import { useTranslation } from "react-i18next";
 import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator } from "@/components/ui/ContextMenu";
 import { ACCENTS } from "@/lib/accents";
 import { cn } from "@/lib/utils";
-import { ChevronsDownUp, ChevronsUpDown, FolderMinus, Pencil, Megaphone } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, FolderMinus, Grid2x2, Pencil, Megaphone } from "lucide-react";
 
-export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, onExpandAll, onCollapseAll, ungroupLabel = "Ungroup projects", noDefaultColour = false, broadcastCount = 0, onBroadcast }: {
-
+export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, onExpandAll, onCollapseAll, onCreateMatrix, ungroupLabel = "Ungroup projects", noDefaultColour = false, broadcastCount = 0, onBroadcast }: {
   name: string;
   /** The group's resolved accent CSS (`accentCss(groupColors[name])`), or
    *  undefined for an uncoloured folder. */
@@ -36,6 +35,9 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
    *  item it is disabled at 0 or 1, where a single-task broadcast does it. */
   broadcastCount?: number;
   onBroadcast?: () => void;
+  /** Task groups: a Matrix board of every session in it.
+   *  Omitted (no item) where a group holds projects, not sessions. */
+  onCreateMatrix?: () => void;
   /** Task groups reuse this menu; the word is theirs to pick. */
   ungroupLabel?: string;
   /** No "default colour" swatch: a paired computer's `group` verb takes an
@@ -113,6 +115,12 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
         <ContextMenuItem onSelect={onRename}>
           <Pencil />
           {t("groupActions.renameGroup")}
+        </ContextMenuItem>
+      )}
+      {onCreateMatrix && (
+        <ContextMenuItem onSelect={onCreateMatrix}>
+          <Grid2x2 />
+          {t("createMatrix")}
         </ContextMenuItem>
       )}
       <ContextMenuItem onSelect={onUngroup}>

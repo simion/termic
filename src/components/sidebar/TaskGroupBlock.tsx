@@ -18,6 +18,7 @@ import { WorkMarkList } from "./RollupMarks";
 import { taskGroupDissolve, taskGroupUpdate } from "@/lib/ipc";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
+import { createMatrixFrom } from "@/store/matrix";
 import type { TaskGroup } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -206,6 +207,7 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
             // After the menu has closed, so the dialog takes focus. A timer, not
             // a frame: rAF never fires on an occluded window (docs/gotchas.md).
             onBroadcast={() => setTimeout(() => useUI.getState().openTasksBroadcast(memberIds), 0)}
+            onCreateMatrix={() => createMatrixFrom(label, memberIds)}
             ungroupLabel={t("taskGroup.ungroupTasks")}
           />
         </ContextMenuContent>

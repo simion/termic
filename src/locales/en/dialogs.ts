@@ -182,6 +182,7 @@ export default {
       toggleWordWrap: "Toggle word wrap",
       changeTheme: "Change theme…",
       keyboardShortcuts: "Keyboard shortcuts",
+      openMatrix: "Open matrix",
       profileRow: "Profile: {{name}}",
       newProfile: "New profile...",
       openSettings: "Settings",

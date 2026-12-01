@@ -99,6 +99,7 @@ export interface TermicApi {
   /** File-tree pins (src/store/pinnedFolders.ts). Specs seed pins for setup
    *  and clear them in teardown; the chip bar is what the spec asserts on. */
   usePinnedFolders: { getState: () => any; setState: (p: any) => void };
+  useMatrix: { getState: () => any; setState: (p: any) => void };
   /** One pass of the background PR status poller (GH #281): the real one
    *  ticks on a multi-minute cadence and has no on-screen trigger. */
   prStatusPassNow: () => Promise<void>;

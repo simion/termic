@@ -181,6 +181,7 @@ export default {
       toggleWordWrap: "切换自动换行",
       changeTheme: "更换主题…",
       keyboardShortcuts: "键盘快捷键",
+      openMatrix: "打开矩阵视图",
       profileRow: "配置：{{name}}",
       newProfile: "新建配置...",
       openSettings: "设置",
