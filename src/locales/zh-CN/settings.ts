@@ -868,6 +868,7 @@ export default {
       openSettings: { label: "打开设置" },
       fileFinder: { label: "打开文件选择器" },
       taskFinder: { label: "打开任务搜索", hint: "跨项目快速搜索并切换任务" },
+      openMatrix: { label: "打开矩阵视图", hint: "在一个画板中并排查看多个会话；再按一次返回" },
       findInFiles: { label: "在文件中查找" },
       toggleLeftSidebar: { label: "切换左侧边栏", hint: "收起 / 展开项目侧边栏" },
       toggleRightSidebar: { label: "切换右侧边栏", hint: "显示 / 隐藏右侧面板" },

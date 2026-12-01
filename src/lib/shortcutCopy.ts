@@ -61,6 +61,7 @@ const DEF_KEY: Record<ShortcutId, string> = {
   "open-settings": "openSettings",
   "file-finder": "fileFinder",
   "task-finder": "taskFinder",
+  "open-matrix": "openMatrix",
   "find-in-files": "findInFiles",
   "toggle-left-sidebar": "toggleLeftSidebar",
   "toggle-right-sidebar": "toggleRightSidebar",

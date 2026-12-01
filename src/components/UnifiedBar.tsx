@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useApp, useActiveTask } from "@/store/app";
+import { useMatrixPanelTaskId } from "@/store/matrix";
 import { useProfiles } from "@/store/profiles";
 import { profileWashCss } from "@/lib/accents";
 import { ProfileChip } from "@/components/ProfileChip";
@@ -71,6 +72,7 @@ export function UnifiedBar() {
   const compact = useApp(s => s.compactSidebar);
   const toggleCompact = useApp(s => s.toggleCompactSidebar);
   const toggleRP = useApp(s => s.toggleRightPanel);
+  const matrixPanelTask = useMatrixPanelTaskId();
   const task = useActiveTask();
   const proj = useApp(s => task ? s.projects.find(p => p.id === task.project_id) : null);
   const openSettings = useApp(s => s.openSettings);
@@ -369,6 +371,18 @@ export function UnifiedBar() {
               ><Archive className="h-4 w-4" /></Button>
             </Tip>
             {proj.server ? <ServerOpenWith serverId={proj.server} path={task.path} /> : <OpenWithButton task={task} />}
+            <div className="mx-1 h-4 w-px bg-[var(--color-border-soft)]" />
+            <Tip content={tipWithKey(t("unifiedBar.toggleRightPanel"), "toggle-right-sidebar")} side="bottom">
+              <Button size="icon" variant="icon" onClick={toggleRP} data-testid="toggle-right-panel">
+                <PanelRight className="h-4 w-4" />
+              </Button>
+            </Tip>
+          </>
+        )}
+        {/* The matrix has no active task, but its panel shows the focused
+            tile's (App.tsx), so the toggle is here too. */}
+        {!task && matrixPanelTask && (
+          <>
             <div className="mx-1 h-4 w-px bg-[var(--color-border-soft)]" />
             <Tip content={tipWithKey(t("unifiedBar.toggleRightPanel"), "toggle-right-sidebar")} side="bottom">
               <Button size="icon" variant="icon" onClick={toggleRP} data-testid="toggle-right-panel">

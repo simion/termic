@@ -18,6 +18,7 @@ import { WorkMarkList } from "./RollupMarks";
 import { taskGroupDissolve, taskGroupUpdate } from "@/lib/ipc";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
+import { createMatrixFrom } from "@/store/matrix";
 import type { TaskGroup } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -194,6 +195,7 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
             onSetColor={key => { void taskGroupUpdate(group.id, group.name ?? null, key).finally(reload); }}
             onRename={() => setRenaming(label)}
             onUngroup={() => { void taskGroupDissolve(group.id).finally(reload); }}
+            onCreateMatrix={() => createMatrixFrom(label, memberIds)}
             ungroupLabel={t("taskGroup.ungroupTasks")}
           />
         </ContextMenuContent>

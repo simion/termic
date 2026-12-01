@@ -14,7 +14,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useApp, useActiveTask } from "@/store/app";
+import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { usePr, watchTickNow, prRelevant } from "@/store/pr";
 import { useAlignedSpin } from "@/hooks/useAlignedSpin";
@@ -63,9 +63,10 @@ type FootTab = "setup" | "run" | "term" | "spotlight";
 // component reads it) so it's localStorage-backed directly rather than
 // pushed through the app store — same pattern as DiffPane's view mode.
 
-export function RightPanel() {
+/** `taskId` is the active task's, or in the matrix the focused tile's. */
+export function RightPanel({ taskId }: { taskId: string }) {
   const { t } = useTranslation("task");
-  const task = useActiveTask();
+  const task = useApp(s => s.tasks.find(w => w.id === taskId) ?? null);
   const addTab = useApp(s => s.addTab);
   const split = useApp(s => !!s.terminalSplit[task?.id ?? ""]);
   const toggleSplit = useApp(s => s.toggleTerminalSplit);
@@ -526,7 +527,7 @@ export function RightPanel() {
   };
 
   return (
-    <aside ref={asideRef} className="relative flex h-full flex-col border-l border-[var(--color-border-soft)] bg-[var(--color-bg-1)]">
+    <aside ref={asideRef} data-testid="right-panel" data-panel-task-id={task.id} className="relative flex h-full flex-col border-l border-[var(--color-border-soft)] bg-[var(--color-bg-1)]">
       {/* Drag the LEFT edge to resize the right panel's width. Reads fresh
           state from the store every frame so stale closures don't make it
           snap back to a few px after each move. */}

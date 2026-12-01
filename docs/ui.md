@@ -1025,6 +1025,137 @@ word, values for `key:`, ranked by the palettes' `fuzzyMatch`. A key or a
 value typed in full stays in the list, first, so Enter keeps what was typed
 instead of picking a longer neighbour.
 
+## Matrix view (sessions side by side)
+
+`src/components/views/MatrixView.tsx`, data in `src/store/matrix.ts`.
+Opened with `open-matrix` (default ⇧⌘M, rebindable, passed through from a
+focused terminal), the Matrix entry in the sidebar's nav strip, or the
+palette. The same chord goes back to the task it was opened from; so do
+the bar's back arrow and the nav entry, which is a toggle like the chord:
+in the matrix it draws a plain square (the single view it goes back to)
+instead of the grid. Its icon reads the same condition the overlay is shown
+on (`view.page === "matrix"` with no active task), so it cannot disagree
+with what is on screen however the matrix was opened or left.
+
+**Sidebar clicks in the matrix.** A click on a task row or tab row whose
+session the board in front holds focuses that tile, keyboard in its
+terminal, and stays in the matrix (`focusMatrixTile`). A task row keeps
+the task's tile already in front, else takes its first. Anything the
+board does not hold opens as usual, which leaves the matrix. It is the MainArea overlay with no active task, like
+History and Kanban, so every TaskView stays mounted underneath.
+
+**Boards.** Tabs along the top, every one made by the user. There is no
+built-in "every session" board: one shipped first and a grid of everything
+was unreadable, so it went. With no board the matrix offers to make one.
+A board is a stored list of `{ taskId, tabId }`, per profile
+(`scoped("matrix")`). The tabs are drawn and handled like a task's: an
+accent underline on the one in front, a × to close (always on the one in
+front, on hover for the rest; middle-click closes too), drag along the bar
+to reorder (pointer events, like the tiles; the drop is not also a click).
+Closing lands on the neighbour. `+` makes an empty one and starts its
+rename; double-click or the context menu renames. A board's tools: `Add`, `Add all` (every running
+session), `Empty grid`. Opening a board wakes the tasks its cells name and
+drops cells whose tab is gone.
+
+**Which tasks are on it, from the sidebar.** While the matrix is on screen,
+every task and tab row carries a mark just left of it
+(`src/components/sidebar/MatrixMark.tsx`): a green check when the board
+holds it (hover turns it into a red minus, a click takes it off), an accent
+dash when a task is partly on, and nothing until hover otherwise (then a
+plus that adds it, waking a sleeping task). Outside the matrix a row
+subscribes to one boolean for it. The mark has no opacity transition: in the
+e2e window the transition from the hidden plus to the check stayed at 0, so a
+ticked row looked unticked.
+
+**The Add list** groups every task under its project, running ones first,
+then newest, each with a checkbox (on / partly / off), a running dot or a
+moon, its branch and its age, which is what tells apart a dozen tasks all
+called "Support". A task with several sessions lists them under it, each
+with its own box. A session goes by the title its sidebar row shows (the
+one the agent set, unless the user named it), not the bare "claude" every
+agent tab starts as; the tile header uses the same. A sleeping task only has
+its stored titles, since the agent's own is not persisted. Picking keeps the
+list open.
+
+**Create matrix.** On a task (its row menu) and a task group (its caption's
+context menu). It wakes the tasks, collects their sessions, makes a board
+named after the source and opens it. Project folders do not offer it: a folder can hold dozens of tasks,
+and waking all of them is not something one click should do.
+
+**A session** is one terminal tab, run tabs included, except the setup
+script's (it closes itself).
+
+**A tile borrows the real terminal.** It does not render one: it moves the
+TerminalPane's host element (the div xterm opened into) into itself and puts
+it back on unmount (`src/lib/matrixHosts.ts`). One PTY, one xterm, one input
+path, so typing, paste, drop, links and the context menu behave as in the
+task, and TerminalPane's own ResizeObserver refits the terminal and the PTY
+to the tile. Two consequences to know:
+
+- React routes events through the FIBER tree, and the borrowed host's fiber
+  is still under its TaskView. The tile listens for `focusin` natively; a
+  React `onFocus` on the tile never fires for the terminal.
+- Only the tile holding the keyboard counts as "on screen" for attention
+  (`isTabOnScreenIn`); the rest of the grid keeps its done badges.
+- That tile also stands in for the active task in the sidebar: its task row
+  (or its tab row, when the task shows several) lights up exactly as the
+  active one does outside the matrix (`useMatrixFocusTab`, drawing only;
+  what a click on the row does still follows the real active task). The
+  focus is cleared when the tile leaves the screen, so an empty board or
+  another board lights nothing.
+
+**A tile** carries the project, task and session, the work state, open in
+its task, and remove: a minus in a circle, not an X, which read as closing
+the session.
+
+**Grid.** Automatic is as square as fits, wider than tall when it cannot be
+square. The picker fixes columns x rows up to 6 x 6; rows past the chosen
+count scroll. The eye dims every tile but the focused one, by the slider's
+amount.
+
+**Bigger tiles.** A grip in each of a tile's corners (shown on hover) pulls
+it over more fields, outward from that corner: the right and bottom ones
+grow it right and down, the left and top ones left and up, and the outline
+is anchored at the opposite corner. A double-click on a grip puts it back
+to one field. The header's buttons sit clear of the top-right grip
+(`mr-5`), so a pull on the corner never lands on remove. While the pointer moves the tile keeps its size and a dashed
+outline shows the fields it will cover, with its `w×h`; the span lands on
+release, so the terminal refits and its PTY resizes once, not at every field
+crossed. A field's size is measured off the tile itself (an automatic
+grid's rows are not a fixed fraction of anything the pointer could use).
+In a picked grid a tile stops at the grid's edge; an automatic grid counts
+the fields big tiles cover and grows to fit the biggest. The grid packs
+`dense`, so a wide tile that does not fit the end of a row leaves no hole:
+the smaller tiles after it fill in. Spans are stored per board by cell key
+(`board.spans`), go with the tile when it is dragged elsewhere, and are
+dropped with it when it leaves the board.
+
+**Lines between tiles.** The boundaries between columns and between rows
+move, VS Code split style: a line sits in the gap (so it never covers a
+terminal), shows on hover, and a drag trades size between the two tracks
+beside it, for the whole column or row (min 160px wide, 100px high). A
+preview line follows the pointer and the weights land on release, so the
+terminals refit once; a double-click evens that axis out. Weights are
+stored per board (`board.tracks`) and only used while their count matches
+the grid's: a grid of another size starts equal. Where a tile spans across
+a boundary the line stops for it. Positions are measured off the laid-out
+grid (resolved track sizes, tile rects) because dense packing decides where
+tiles land. The corner pull's outline still assumes equal fields, so on an
+uneven grid it is approximate; the span it lands is exact.
+
+**The right panel in the matrix.** There is no active task in the matrix,
+so the panel (and the bar's toggle for it) follows the focused tile's task,
+or the first tile's when none has focus (`useMatrixPanelTaskId`); an empty
+board shows no panel. A file or diff opened from it becomes that task's
+active tab, which no tile can show, so MatrixView goes to the task when the
+panel task's active tab turns into anything but a terminal.
+
+**Reordering.** Drag a tile by its header onto another and it takes that
+slot. Pointer events on the window, like every drag in the app (no HTML5
+drag in WKWebView, see the `e2e` skill); the dragged tile follows the
+pointer with `pointer-events: none` so the hit test sees what is under it.
+A board stores its order in its cells.
+
 ## The sidebar's status section
 
 A STATUS section above PROJECTS, in the same scroller, that lists the tasks
