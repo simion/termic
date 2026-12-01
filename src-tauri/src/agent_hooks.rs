@@ -132,7 +132,11 @@ use std::path::{Path, PathBuf};
 // v22 reports opencode 1's question tool as needs-you and ends a muse turn on
 // `StopFailure`. Stale-and-harmful: a v21 muse spins "working" after a failed
 // turn, and an opencode question never rings.
-pub const SCHEMA_VERSION: u32 = 22;
+// v23 has claude report where it works: its `cwd` on every done, and the
+// resumed conversation's `transcript_path` on a `/resume`, so termic can offer
+// to relink the task to a worktree the agent moved into (task_relink.rs).
+// Stale-but-harmless: a v22 install simply never offers.
+pub const SCHEMA_VERSION: u32 = 23;
 
 /// Directory we create inside the agent's config dir. Also the prefix that
 /// identifies our entries for removal, which is why it must never be renamed
@@ -261,6 +265,34 @@ const ATTENTION_BODY: &str = "agent needs your input";
 /// (claude). KEEP IN SYNC with `HOOK_OSC_SESSION_PREFIX` in
 /// `lib/agentHooks.ts`.
 const SESSION_BODY_PREFIX: &str = "session ";
+
+/// Prefix of the body reporting the directory claude is working in, sent with
+/// every done. It moves when claude enters a worktree of its own
+/// (`EnterWorktree`), which is the moment termic offers to relink the task.
+/// KEEP IN SYNC with `HOOK_OSC_CWD_PREFIX` in `lib/agentHooks.ts`.
+const CWD_BODY_PREFIX: &str = "cwd ";
+
+/// Prefix of the body naming a `/resume`d conversation's transcript. `/resume`
+/// switches the conversation but not the process, so the hook's `cwd` is still
+/// the old one; where the conversation last worked is in its transcript.
+/// KEEP IN SYNC with `HOOK_OSC_TRANSCRIPT_PREFIX` in `lib/agentHooks.ts`.
+const TRANSCRIPT_BODY_PREFIX: &str = "transcript ";
+
+/// Reads `cwd` out of the RAW payload into `$cwd`, or leaves it empty. Raw, not
+/// whitespace-stripped like the other fields, because a path can hold a space.
+/// Only a plain absolute path survives: a backslash means a JSON escape this
+/// cannot decode, and a `;` would split the OSC 777 payload into the wrong
+/// fields. Both forms of the separator are matched; claude writes the compact
+/// one.
+const CLAUDE_CWD: &str = concat!(
+    "cwd=''\n",
+    "case \"$raw\" in\n",
+    "  *'\"cwd\":\"'*) cwd=${raw#*'\"cwd\":\"'}; cwd=${cwd%%'\"'*} ;;\n",
+    "  *'\"cwd\": \"'*) cwd=${raw#*'\"cwd\": \"'}; cwd=${cwd%%'\"'*} ;;\n",
+    "esac\n",
+    "case \"$cwd\" in /*) ;; *) cwd='' ;; esac\n",
+    "case \"$cwd\" in *\\\\*|*';'*) cwd='' ;; esac\n",
+);
 
 /// KEEP IN SYNC with `HOOK_OSC_READY_BODY` in `lib/agentHooks.ts`. Must never be
 /// a prefix of `ATTENTION_BODY` or vice versa: the TS handler routes the two
@@ -1029,7 +1061,10 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
             "fi\n",
         ),
         ("claude", Signal::Done) => concat!(
-            "flat=$(cat | tr -d '[:space:]')\n",
+            "# Kept RAW as well: the cwd below is read from it, and a path can\n",
+            "# hold a space the stripped copy would lose.\n",
+            "raw=$(cat)\n",
+            "flat=$(printf '%s' \"$raw\" | tr -d '[:space:]')\n",
             "# Only DELEGATED work means the agent itself is still going. An\n",
             "# ambient monitor (an artifact watch) never ends, so it must not\n",
             "# hold the turn open. Unknown types fall through to done.\n",
@@ -1284,7 +1319,8 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
         // apart: claude sets it for every hook subprocess, the main session's
         // included (measured).
         ("claude", Signal::Ready) => concat!(
-            "flat=$(cat | tr -d '[:space:]')\n",
+            "raw=$(cat)\n",
+            "flat=$(printf '%s' \"$raw\" | tr -d '[:space:]')\n",
             "sid=''\n",
             "src=''\n",
             "case \"$flat\" in\n",
@@ -1311,6 +1347,18 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
             "case \"$sid\" in\n",
             "  *[!0-9a-fA-F-]*) sid='' ;;\n",
             "esac\n",
+            "# On a /resume, where the resumed conversation's transcript is, so\n",
+            "# termic can read where it last worked. Same rules as the cwd: a\n",
+            "# plain absolute path, raw so a space survives, no escape, no ';'.\n",
+            "tp=''\n",
+            "if [ \"$src\" = resume ] && [ -n \"$sid\" ]; then\n",
+            "  case \"$raw\" in\n",
+            "    *'\"transcript_path\":\"'*) tp=${raw#*'\"transcript_path\":\"'}; tp=${tp%%'\"'*} ;;\n",
+            "    *'\"transcript_path\": \"'*) tp=${raw#*'\"transcript_path\": \"'}; tp=${tp%%'\"'*} ;;\n",
+            "  esac\n",
+            "  case \"$tp\" in /*.jsonl) ;; *) tp='' ;; esac\n",
+            "  case \"$tp\" in *\\\\*|*';'*) tp='' ;; esac\n",
+            "fi\n",
         ),
         // Same report as codex's, with a wider alphabet: a devin session id is
         // a slug (`brassy-polish`), not a uuid. Captured from a live
@@ -1379,7 +1427,9 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
     // written twice. agy is absent on purpose: it reports that work exists
     // without naming any, so there is nothing to compare and its report stays
     // `1 work -` (see `delegatedVerdict`, which then always reads it as new).
-    let guard = if matches!((agent, sig), ("claude", Signal::Done) | ("grok", Signal::Done)) {
+    let guard = if matches!((agent, sig), ("claude", Signal::Done)) {
+        format!("{guard}{DELEGATED_IDS}{CLAUDE_CWD}")
+    } else if matches!((agent, sig), ("grok", Signal::Done)) {
         format!("{guard}{DELEGATED_IDS}")
     } else {
         guard.to_string()
@@ -1414,7 +1464,24 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
     //     format string would be a bug waiting for the first one that is not.
     //   - the fallback is `HOOK_OSC_BODY` verbatim (`lib/agentHooks.ts`), so a
     //     payload this cannot read behaves exactly as it did before.
-    let emit = if matches!((agent, sig), ("claude", Signal::Ready) | ("codex", Signal::Ready) | ("devin", Signal::Ready)) {
+    let emit = if matches!((agent, sig), ("claude", Signal::Ready)) {
+        // claude's ready can carry two more sequences: the moved session id,
+        // and on a `/resume` the transcript it came from. Still ONE write for
+        // the reason given below: a truncating redirect onto a plain file
+        // keeps only the last write.
+        format!(
+            "[ -n \"$TERMIC_PTY\" ] || exit 0\n\
+             if [ -n \"$tp\" ]; then\n\
+               emit() {{ printf '\\033]{ready}\\007\\033]{NOTIFY_PREFIX}{SESSION_BODY_PREFIX}%s\\007\\033]{NOTIFY_PREFIX}{TRANSCRIPT_BODY_PREFIX}%s\\007' \"$sid\" \"$tp\" > \"$1\" 2>/dev/null; }}\n\
+             elif [ -n \"$sid\" ]; then\n\
+               emit() {{ printf '\\033]{ready}\\007\\033]{NOTIFY_PREFIX}{SESSION_BODY_PREFIX}%s\\007' \"$sid\" > \"$1\" 2>/dev/null; }}\n\
+             else\n\
+               emit() {{ printf '\\033]{ready}\\007' > \"$1\" 2>/dev/null; }}\n\
+             fi\n\
+             emit \"$TERMIC_PTY\" || emit /proc/1/fd/1 || emit /dev/tty || true",
+            ready = Signal::Ready.payload()
+        )
+    } else if matches!((agent, sig), ("codex", Signal::Ready) | ("devin", Signal::Ready)) {
         // TWO sequences, ONE write. Ready keeps its exact body because the TS
         // side routes it on an exact match; the id rides a second sequence with
         // its own prefix, concatenated into the same `printf`.
@@ -1463,8 +1530,23 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
              emit \"$TERMIC_PTY\" || emit /proc/1/fd/1 || emit /dev/tty || true",
             done = Signal::Done.payload()
         )
-    } else if matches!((agent, sig),
-        ("claude", Signal::Done) | ("agy", Signal::Done) | ("grok", Signal::Done)) {
+    } else if matches!((agent, sig), ("claude", Signal::Done)) {
+        // The same done-or-delegated choice as agy's and grok's below, plus
+        // the cwd riding a second sequence of the SAME write (see Ready for
+        // why one write). The first body is chosen into `$one`, so the
+        // optional cwd does not double the branches. `%s` throughout.
+        format!(
+            "[ -n \"$TERMIC_PTY\" ] || exit 0\n\
+             if [ -n \"$dlg\" ]; then one=\"{NOTIFY_PREFIX}{DELEGATED_BODY_PREFIX}$dlg\"; else one='{done}'; fi\n\
+             if [ -n \"$cwd\" ]; then\n\
+               emit() {{ printf '\\033]%s\\007\\033]{NOTIFY_PREFIX}{CWD_BODY_PREFIX}%s\\007' \"$one\" \"$cwd\" > \"$1\" 2>/dev/null; }}\n\
+             else\n\
+               emit() {{ printf '\\033]%s\\007' \"$one\" > \"$1\" 2>/dev/null; }}\n\
+             fi\n\
+             emit \"$TERMIC_PTY\" || emit /proc/1/fd/1 || emit /dev/tty || true",
+            done = Signal::Done.payload()
+        )
+    } else if matches!((agent, sig), ("agy", Signal::Done) | ("grok", Signal::Done)) {
         // The done guard used to `exit 0` here, writing nothing. Nothing is
         // what a model mid-token also writes, so a tab could not tell a turn
         // still running from a turn that ended while a `sleep 900` it
@@ -5262,8 +5344,9 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // skips it and the user keeps that set forever: v3 types into startup
         // dialogs, v4 holds a tab on `working` for the rest of the session,
         // v14 says nothing at all when a done is held and spins until the
-        // ceiling, v16 is refused outright by opencode 2's plugin loader.
-        assert_eq!(SCHEMA_VERSION, 22, "bump me with the hook set, or installs go stale silently");
+        // ceiling, v16 is refused outright by opencode 2's plugin loader, v22
+        // never reports where claude works.
+        assert_eq!(SCHEMA_VERSION, 23, "bump me with the hook set, or installs go stale silently");
     }
 
     #[test]
@@ -5409,7 +5492,10 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
     fn delegated_for(agent: &str, payload: &str) -> Option<String> {
         let out = done_output_for(agent, payload);
         let rest = out.split(DELEGATED_BODY_PREFIX).nth(1)?;
-        Some(rest.trim_end_matches('\u{7}').trim().to_string())
+        // claude's cwd rides a second sequence of the same write; the report
+        // ends at its own BEL.
+        let rest = rest.split('\u{7}').next().unwrap_or(rest);
+        Some(rest.trim().to_string())
     }
 
     /// Run an agent's generated Done script against a real payload and return
@@ -5782,6 +5868,74 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             &[("CLAUDE_CODE_ENTRYPOINT", "cli")],
         );
         assert!(!out.contains(SESSION_BODY_PREFIX), "{out:?}");
+    }
+
+    /// A `/resume` keeps the process (and the hook's `cwd`) where it was, so
+    /// where the resumed conversation lives can only come from its transcript.
+    /// Sent on a resume only, after the id, in the same write.
+    #[test]
+    #[cfg(unix)]
+    fn claude_ready_names_the_transcript_on_a_resume_only() {
+        let sid = "5b0e6d2a-3c1f-4e8b-9a7d-2f6c1e0b9d84";
+        let cli = [("CLAUDE_CODE_ENTRYPOINT", "cli")];
+        let tp = format!("/Users/u/.claude/projects/-Users-u-proj/{sid}.jsonl");
+        let out = ready_output_with_env("claude", &claude_session_start_payload(sid, "resume"), &cli);
+        let want = format!("{NOTIFY_PREFIX}{TRANSCRIPT_BODY_PREFIX}{tp}\u{7}");
+        assert!(out.contains(&want), "resume must name its transcript: {out:?}");
+        assert!(out.find(SESSION_BODY_PREFIX).unwrap() < out.find(TRANSCRIPT_BODY_PREFIX).unwrap(), "{out:?}");
+        assert!(out.contains(READY_BODY), "ready must survive the third sequence: {out:?}");
+
+        for source in ["clear", "compact", "startup"] {
+            let out = ready_output_with_env("claude", &claude_session_start_payload(sid, source), &cli);
+            assert!(!out.contains(TRANSCRIPT_BODY_PREFIX), "{source} must not name a transcript: {out:?}");
+        }
+
+        // Raw, so a space in the home path survives; an escape or a `;` does
+        // not get through at all.
+        let with = |path: &str| format!(
+            r#"{{"session_id":"{sid}","transcript_path":"{path}","cwd":"/w","hook_event_name":"SessionStart","source":"resume"}}"#
+        );
+        let spaced = format!("/Users/u/My Home/.claude/projects/x/{sid}.jsonl");
+        let out = ready_output_with_env("claude", &with(&spaced), &cli);
+        assert!(out.contains(&format!("{TRANSCRIPT_BODY_PREFIX}{spaced}\u{7}")), "{out:?}");
+        for bad in [format!("/Users/u/a\\\"b/{sid}.jsonl"), format!("/Users/u/a;b/{sid}.jsonl"),
+                    format!("relative/{sid}.jsonl"), "/Users/u/x.txt".to_string()] {
+            let out = ready_output_with_env("claude", &with(&bad), &cli);
+            assert!(!out.contains(TRANSCRIPT_BODY_PREFIX), "{bad} must be dropped: {out:?}");
+            assert!(out.contains(SESSION_BODY_PREFIX), "{bad}: the id still goes: {out:?}");
+        }
+    }
+
+    /// Every claude done says where claude is working, so termic notices when
+    /// it moved into a worktree of its own (`EnterWorktree`).
+    #[test]
+    #[cfg(unix)]
+    fn claude_done_reports_its_cwd_beside_the_done() {
+        let out = done_output_for("claude", &stop_payload(""));
+        assert!(out.contains(&format!("{NOTIFY_PREFIX}{DONE_BODY}\u{7}")), "{out:?}");
+        assert!(out.contains(&format!("{NOTIFY_PREFIX}{CWD_BODY_PREFIX}/Users/u/proj\u{7}")), "{out:?}");
+        assert!(out.find(DONE_BODY).unwrap() < out.find(CWD_BODY_PREFIX).unwrap(), "{out:?}");
+
+        // A held done carries it too, behind the delegated report.
+        let sub = r#"{"id":"a1","type":"subagent","status":"running","description":"x"}"#;
+        let out = done_output_for("claude", &stop_payload(sub));
+        assert!(out.contains(&format!("{DELEGATED_BODY_PREFIX}1 subagent a1\u{7}")), "{out:?}");
+        assert!(out.contains(&format!("{CWD_BODY_PREFIX}/Users/u/proj\u{7}")), "{out:?}");
+
+        let with = |cwd: &str| format!(r#"{{"session_id":"s1","cwd":"{cwd}","hook_event_name":"Stop"}}"#);
+        let out = done_output_for("claude", &with("/Users/u/My Proj/.claude/worktrees/su1"));
+        assert!(out.contains(&format!("{CWD_BODY_PREFIX}/Users/u/My Proj/.claude/worktrees/su1\u{7}")), "{out:?}");
+        // The pretty-printed separator is read as well.
+        let out = done_output_for("claude", r#"{"session_id":"s1", "cwd": "/w/x", "hook_event_name":"Stop"}"#);
+        assert!(out.contains(&format!("{CWD_BODY_PREFIX}/w/x\u{7}")), "{out:?}");
+        for bad in [r#"/a\"b"#, "/a;b", "rel/dir", ""] {
+            let out = done_output_for("claude", &with(bad));
+            assert!(out.contains(DONE_BODY), "{bad:?}: done must still be sent: {out:?}");
+            assert!(!out.contains(CWD_BODY_PREFIX), "{bad:?} must be dropped: {out:?}");
+        }
+        // No cwd field at all is a plain done, as before.
+        let out = done_output_for("claude", r#"{"session_id":"s1","hook_event_name":"Stop"}"#);
+        assert!(out.contains(DONE_BODY) && !out.contains(CWD_BODY_PREFIX), "{out:?}");
     }
 
     /// codex's `SessionStart` payload, transcribed from a live 0.153.0 with

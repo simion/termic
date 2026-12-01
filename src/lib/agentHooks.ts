@@ -83,6 +83,51 @@ export const HOOK_OSC_DONE_BODY = "agent done";
  *  KEEP IN SYNC with `DELEGATED_BODY_PREFIX` in `agent_hooks.rs`. */
 export const HOOK_OSC_DELEGATED_PREFIX = "agent delegated: ";
 
+/** Prefix of the body claude's done hook adds with the directory it works in
+ *  (`cwd <abs path>`). It moves when claude enters a worktree of its own
+ *  (`EnterWorktree`), which is when termic offers to relink the task
+ *  (`WorktreeLinkBanner`). KEEP IN SYNC with `CWD_BODY_PREFIX` in
+ *  `agent_hooks.rs`. */
+export const HOOK_OSC_CWD_PREFIX = "cwd ";
+
+/** Prefix of the body claude's ready hook adds on a `/resume`: the resumed
+ *  conversation's transcript (`transcript <abs path>`). `/resume` keeps the
+ *  process where it was, so where the conversation last worked has to be read
+ *  from that file. KEEP IN SYNC with `TRANSCRIPT_BODY_PREFIX` in
+ *  `agent_hooks.rs`. */
+export const HOOK_OSC_TRANSCRIPT_PREFIX = "transcript ";
+
+/** An absolute path the hook reported after `prefix`, or null. The hook already
+ *  drops escapes and `;`; this is the second check, because the value is
+ *  agent-controlled and is handed to Rust as a path. Control characters and a
+ *  backslash are refused rather than cleaned. */
+function hookOscPath(body: string, prefix: string): string | null {
+  if (!body.startsWith(prefix)) return null;
+  const path = body.slice(prefix.length);
+  if (!path.startsWith("/") || path.length > 4096) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f\\]/.test(path)) return null;
+  return path;
+}
+
+/** The directory in a trusted `cwd <path>` body, or null. */
+export const hookOscCwd = (body: string) => hookOscPath(body, HOOK_OSC_CWD_PREFIX);
+
+/** The transcript in a trusted `transcript <path>` body, or null. Must name a
+ *  `.jsonl`; Rust checks the full `projects/<dir>/<uuid>.jsonl` shape. */
+export function hookOscTranscript(body: string): string | null {
+  const path = hookOscPath(body, HOOK_OSC_TRANSCRIPT_PREFIX);
+  return path && path.endsWith(".jsonl") ? path : null;
+}
+
+/** True when `inner` is `outer` or below it, by path segment: `/r/app-2` is
+ *  not inside `/r/app`. A trailing slash on either side is ignored. */
+export function pathWithin(inner: string, outer: string): boolean {
+  const a = inner.replace(/\/+$/, "");
+  const b = outer.replace(/\/+$/, "");
+  return a === b || a.startsWith(b + "/");
+}
+
 /** The session id in a trusted `session <uuid>` body, or null.
  *
  *  Validated as a UUID rather than taken verbatim, and that is not politeness:

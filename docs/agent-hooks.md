@@ -329,6 +329,49 @@ spawn minted: that one is only held once the spawn survives `RESUME_FAILURE_MS`
 and only persisted on the first prompt, so a `/clear` before either used to be
 undone by the next Enter (`sessionReportedRef` in `TerminalPane`).
 
+When that other tab holds it, the tab now shows a strip instead of the old
+toast (`WorktreeLinkBanner`, kind `held-session`) whose **Continue there**
+closes this tab and opens the holder, since two processes on one conversation
+lock each other out.
+
+## claude reports where it works (relink offers)
+
+Two more bodies, both claude only, both feeding one question: should this task
+point at the worktree the agent is actually in (data-model.md "Relinking a
+task")? Since v23.
+
+| Body | Sent by | When |
+|---|---|---|
+| `cwd <abs path>` | the done script, after the done or delegated report, in the same write | every done |
+| `transcript <abs path>` | the ready script, after `session <id>`, in the same write | `source=resume` only |
+
+- **Why the done carries the cwd.** `EnterWorktree` moves claude's process
+  into `<repo>/.claude/worktrees/<name>` mid-session; the next `Stop` payload's
+  `cwd` is the first place termic can see it. The TS side bails on an
+  unchanged value before any IPC (bear trap 8), so the per-turn cost is one
+  string compare.
+- **Why a resume needs the transcript instead.** `/resume` switches the
+  conversation but not the process: the hook's `cwd` is still the old
+  directory. Where the conversation last worked is the `cwd` of the last
+  user or assistant entry in its transcript (`claude_transcript_last_cwd`,
+  which reads the last 1 MB first and only refuses a path that is not
+  `…/projects/<dir>/<uuid>.jsonl`). Bookkeeping entries are skipped because
+  the resume itself may stamp the new process cwd on them. The TS side only
+  reads it when the `session` report that came with it MOVED the tab to
+  another id (`sessionMovedRef`): termic's own `--resume <id>` relaunch after
+  a relink resumes a conversation whose last messages were written in the
+  directory the task just left, and reading those would offer to undo the
+  relink at once.
+- **Parsed from the RAW payload.** Every other claude field is read from a
+  whitespace-stripped copy; a path can hold a space, so these two are read
+  from `raw` and only a plain absolute path survives: a backslash (a JSON
+  escape the script cannot decode) or a `;` (it would split the OSC 777
+  fields) drops the value, and the TS side checks again (`hookOscCwd`,
+  `hookOscTranscript`).
+- **Docker.** The container mounts the worktree at its host path, so `cwd`
+  means the same on both sides. A transcript path inside the container may not
+  exist on the host; the lookup then fails and no offer is made.
+
 ## claude's attention body names the tool, because that body is the one you read
 
 The hook wins the race and therefore composes the banner. Measured: it fires the
@@ -1094,7 +1137,9 @@ job, and it fails quietly, since a stale install still reports itself installed
 while reporting less than it could. v2 added the heartbeat; v3 added the
 container transport, which a v2 install does not have at all; v15 makes a held
 done speak, so a v14 install still spins on a tab whose agent left a shell
-running, which is the entire bug that version exists to fix.
+running, which is the entire bug that version exists to fix. v23 adds claude's
+`cwd` and `transcript` reports; a v22 install is stale but harmless, it just
+never offers a relink.
 
 Sync only touches agents already installed, so it never introduces hooks for
 one the user declined, and re-running `install` preserves the pre-install

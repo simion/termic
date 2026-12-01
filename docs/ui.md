@@ -1302,8 +1302,9 @@ Three rules the helper encodes, all load-bearing:
   rename edits, and it stays reachable in the row tooltip. The pref is a
   display choice, not a migration.
 - **The branch is the one frozen on the worktree task's record**, the same
-  value the breadcrumb has always shown. Checking out a different branch in the
-  worktree does not rewrite it (`task_git_checkout` writes git, not the
+  value the breadcrumb has always shown. Only a relink rewrites it
+  (data-model.md "Relinking a task"). Checking out a different branch in the
+  worktree does not (`task_git_checkout` writes git, not the
   record), so a task whose HEAD has moved still shows the branch it was cut
   on. Resolving live HEAD instead would mean a git call per sidebar row on
   every render, which is not a trade this app makes.

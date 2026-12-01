@@ -37,7 +37,9 @@ import { loadTerminalRenderer, awaitTerminalFonts } from "@/lib/terminalRenderer
 import { resyncViewportAfterReveal } from "@/lib/xtermViewportSync";
 import { IS_MAC } from "@/lib/shortcuts";
 import { registerTerminalDropTarget } from "@/lib/terminalDrop";
-import { HOOK_OSC_TITLE, HOOK_OSC_READY_BODY, HOOK_OSC_SESSION_PREFIX, HOOK_OSC_WORKING_BODY, HOOK_OSC_DONE_BODY, HOOK_OSC_DELEGATED_PREFIX, hookOscSessionId, sessionHolder } from "@/lib/agentHooks";
+import { HOOK_OSC_TITLE, HOOK_OSC_READY_BODY, HOOK_OSC_SESSION_PREFIX, HOOK_OSC_WORKING_BODY, HOOK_OSC_DONE_BODY, HOOK_OSC_DELEGATED_PREFIX, HOOK_OSC_CWD_PREFIX, HOOK_OSC_TRANSCRIPT_PREFIX, hookOscSessionId, hookOscCwd, hookOscTranscript, pathWithin, sessionHolder } from "@/lib/agentHooks";
+import { TASK_RELINKED_EVENT, type TaskRelinkedDetail, type LinkOffer, dismissOffer, forgetAgentCwd, getAgentCwd, mustMoveAfterRelink, offerToBanner, relinkTask, setAgentCwd } from "@/lib/worktreeRelink";
+import { WorktreeLinkBanner } from "@/components/task/WorktreeLinkBanner";
 import { parseDelegatedBody, delegatedVerdict, isAgentOwned, delegatedChipText, atUsageLimit, USAGE_LIMIT_WORK, DELEGATED_DETACHED_GRACE_MS, type DelegatedWork } from "@/lib/delegatedWork";
 import { lastAgentLine } from "@/lib/resumeTail";
 import { parseUsageBody } from "@/lib/agentUsage";
@@ -394,6 +396,69 @@ export function TerminalPane({ task, tab, active }: Props) {
   // Rust's "this PTY is at a sudo password prompt" signal (sudo_touchid.rs).
   const [sudoOffer, setSudoOffer] = useState(false);
   const offerTouchIdForSudo = usePrefs(s => s.offerTouchIdForSudo);
+  // "Link this task to the worktree the agent works in?" (lib/worktreeRelink.ts).
+  // Set from the hook's `cwd` / `transcript` reports, cleared by an answer.
+  const [linkOffer, setLinkOffer] = useState<LinkOffer | null>(null);
+  // The last cwd this tab's hook reported. Every claude done carries one, so
+  // an unchanged value must cost nothing: no IPC, no state write.
+  const lastReportedCwdRef = useRef<string | null>(null);
+  // Set while the session this tab was moved to belongs to another tab, so the
+  // transcript that follows it does not ALSO offer a relink.
+  const foreignSessionRef = useRef(false);
+  // Set when the last session report MOVED this tab to another conversation.
+  // A transcript only means "the user resumed something" then: termic's own
+  // `--resume <id>` relaunch may report the id it already holds, and that
+  // conversation's last messages were written in the directory the task just
+  // LEFT, so reading them would offer to undo a relink straight away.
+  const sessionMovedRef = useRef(false);
+  // The directory this spawn started in: the agent's cwd until it reports one.
+  const spawnCwdRef = useRef<string | null>(null);
+  // `task.path` is no longer frozen (a relink rewrites it) and the spawn
+  // effect deliberately does not list it, so a relink does not kill an agent
+  // that already works in the new place. Long-lived closures read it here.
+  const taskPathRef = useRef(task.path);
+  taskPathRef.current = task.path;
+  // Ask Rust what `cwd` means for this task and show the answer. `resume`
+  // marks a `/resume`, whose process is still in the old directory. Reads the
+  // task live (the OSC handler that calls this is a long-lived closure).
+  const considerLinkOffer = (cwd: string, resume: boolean) => {
+    const taskId = task.id;
+    const live = useApp.getState().tasks.find(t => t.id === taskId);
+    if (!live) return;
+    // A done in the task's own worktree: nothing to ask, and no git call.
+    const next = !resume && !live.is_main_checkout && pathWithin(cwd, live.path)
+      ? Promise.resolve(null)
+      : ipc.taskWorktreeOffer(taskId, cwd).then(offer => {
+          const cur = useApp.getState().tasks.find(t => t.id === taskId);
+          return cur ? offerToBanner(offer, cur, resume) : null;
+        });
+    next.then(offer => setLinkOffer(prev => {
+      // A done reports the PROCESS cwd, which a `/resume` did not move, so it
+      // must not clear an unanswered resume offer or a foreign-session strip.
+      if (!offer && !resume && prev && (prev.kind === "held-session" || (prev.kind === "free" && prev.resume))) return prev;
+      return offer;
+    })).catch(e => logWorkState("worktree-offer-failed", String(e)));
+  };
+  // After a relink each tab decides for itself: an agent already working in
+  // the new place keeps running; one that is not (a `/resume`d tab, a second
+  // claude tab, one that never reported) restarts there and resumes its
+  // conversation by id. Tabs whose agent never reports a cwd and is not
+  // claude are left alone (docs/data-model.md "Relinking a task").
+  useEffect(() => {
+    const onRelinked = (e: Event) => {
+      const d = (e as CustomEvent<TaskRelinkedDetail>).detail;
+      if (d.taskId !== task.id) return;
+      setLinkOffer(null);
+      const cwd = getAgentCwd(tab.id) ?? (tab.cli === "claude" ? spawnCwdRef.current : null);
+      if (!cwd || exited || !mustMoveAfterRelink(cwd, d.path, d.oldPath)) return;
+      logWorkState("relink-restart", `cli=${tab.cli} from=${JSON.stringify(cwd)} to=${JSON.stringify(d.path)}`);
+      forgetAgentCwd(tab.id);
+      setGen(g => g + 1);
+    };
+    window.addEventListener(TASK_RELINKED_EVENT, onRelinked);
+    return () => window.removeEventListener(TASK_RELINKED_EVENT, onRelinked);
+  }, [task.id, tab.id, tab.cli, exited]);
+  useEffect(() => () => forgetAgentCwd(tab.id), [tab.id]);
   // Sandbox status from Rust's per-spawn `sandbox-status://<ptyId>`
   // event. Drives the warning chip in the status footer when the
   // tinyproxy failed to start (= full network deny instead of
@@ -1207,10 +1272,11 @@ const captureArmedRef = useRef(false);
       target: { path: string; line?: number; col?: number }, x: number, y: number,
     ) {
       const abs = expandTilde(target.path, await ipc.cachedHomeDir());
-      // `task.path` and `task.composition` are frozen for a task's lifetime,
-      // so capturing them in this long-lived effect cannot go stale.
+      // `task.composition` is frozen for a task's lifetime; `task.path` is not
+      // (a relink rewrites it without re-running this effect), so it is read
+      // through the ref.
       const roots: TaskRoot[] = [
-        { path: task.path, prefix: "" },
+        { path: taskPathRef.current, prefix: "" },
         ...(task.composition ?? []).map(m => ({ path: m.path, prefix: m.dir_name })),
       ];
       const resolved = resolveAbsoluteClick(abs, roots);
@@ -2241,6 +2307,33 @@ const captureArmedRef = useRef(false);
       // unrecognised one falls straight through to a needs-you badge. Reporting
       // a session id would otherwise ring a bell on every session start, which
       // is the exact bug codex's own OSC 9 had just been fixed for.
+      // Where claude works: its cwd on every done, and on a `/resume` the
+      // resumed conversation's transcript. Both only ever lead to a question
+      // (WorktreeLinkBanner); routed before notifyAttention for the same
+      // reason the session id is, an unrouted trusted body badges the tab.
+      const cwdReport = trusted ? hookOscCwd(body) : null;
+      if (cwdReport) {
+        // On every turn, so an unchanged value stops here (bear trap 8).
+        if (cwdReport !== lastReportedCwdRef.current) {
+          lastReportedCwdRef.current = cwdReport;
+          setAgentCwd(tab.id, cwdReport);
+          considerLinkOffer(cwdReport, false);
+        }
+        return false;
+      }
+      const transcript = trusted ? hookOscTranscript(body) : null;
+      if (transcript) {
+        if (!foreignSessionRef.current && sessionMovedRef.current) {
+          ipc.claudeTranscriptLastCwd(transcript)
+            .then(cwd => { if (cwd) considerLinkOffer(cwd, true); })
+            .catch(e => logWorkState("transcript-cwd-failed", String(e)));
+        }
+        return false;
+      }
+      if (trusted && (body.startsWith(HOOK_OSC_CWD_PREFIX) || body.startsWith(HOOK_OSC_TRANSCRIPT_PREFIX))) {
+        logWorkState("path-rejected", `cli=${tab.cli} body=${JSON.stringify(body.slice(0, 80))}`);
+        return false;
+      }
       const reported = trusted ? hookOscSessionId(body) : null;
       // A trusted session body that fails validation is DROPPED, never
       // announced: it is a report to termic, and falling through to
@@ -2272,15 +2365,15 @@ const captureArmedRef = useRef(false);
           ? sessionHolder(reported, { taskId: task.id, tabId: tab.id },
               useApp.getState().tasks, useApp.getState().tabs)
           : null;
+        foreignSessionRef.current = !!holder;
+        sessionMovedRef.current = live?.sessionId !== reported;
         if (holder) {
           logWorkState("session-foreign",
             `cli=${tab.cli} task=${JSON.stringify(taskNameRef.current)} id=${reported}`
             + ` holder=${JSON.stringify(holder.taskName)}`);
-          useUI.getState().pushToast(
-            `That ${agentDisplayName(tab.cli)} conversation belongs to "${holder.taskName}", so Termic did not save it to this tab.`
-            + ` Two tabs on one conversation lock each other out: continue it in "${holder.taskName}", or /resume another one here.`,
-            "info",
-          );
+          // A strip rather than a toast: it offers the way out ("Continue
+          // there") and stays until answered.
+          setLinkOffer({ kind: "held-session", taskId: holder.taskId, taskName: holder.taskName, tabId: holder.tabId });
           return false;
         }
         if (live?.sessionId !== reported) {
@@ -2684,13 +2777,13 @@ const captureArmedRef = useRef(false);
       if (liveTab?.sessionId) return;
       const capture = postLaunchCaptureForCli(tab.cli);
       if (!capture) return;
-      dbg("session-capture", `${reason}: running \`${capture.command}\` in ${task.path}`);
+      dbg("session-capture", `${reason}: running \`${capture.command}\` in ${taskPathRef.current}`);
       // The agent + docker flag matter: a Docker task's sessions were written
       // INSIDE the container, into termic's mounted dir, not the user's own
       // ~/.local/share. Without them the capture returns a host session id the
       // container cannot resume ("retained session not found").
       ipc.runCaptureCommand(
-        capture.command, task.path, tab.cli,
+        capture.command, taskPathRef.current, tab.cli,
         !!useApp.getState().tasks.find(t => t.id === task.id)?.docker_sandbox_enabled,
       )
         .then(id => {
@@ -2879,6 +2972,8 @@ const captureArmedRef = useRef(false);
         if (cancelled) return;
         const taskDotEnv = !isAgent ? await loadTaskDotEnv(task?.path) : {};
         if (cancelled) return;
+        spawnCwdRef.current = task.path;
+        lastReportedCwdRef.current = null;
         const spawn = await ipc.ptySpawn({
           cwd: task.path,
           cmd: spawnCmd,
@@ -3650,7 +3745,12 @@ const captureArmedRef = useRef(false);
   // `gen` in the deps array is what makes the Restart button work: it
   // bumps, the effect tears down, the effect runs again, fresh PTY.
   // a shell's role too: switching it respawns that shell.
-  }, [task.id, task.path, task.port, tab.id, tab.cli, (tab as TerminalTab).secretsRole, patchTab, markAttention, gen]);
+  //
+  // `task.path` is NOT a dependency, on purpose: a relink rewrites it, and the
+  // agent that just moved itself into that worktree must keep running. A tab
+  // that does have to move is restarted by the relink listener above through
+  // `gen`, and the re-run reads the new path then.
+  }, [task.id, task.port, tab.id, tab.cli, (tab as TerminalTab).secretsRole, patchTab, markAttention, gen]);
 
   // Refit + focus when the tab becomes active OR when its task
   // becomes the active task (e.g., clicking a task in the
@@ -4122,6 +4222,34 @@ const captureArmedRef = useRef(false);
       {tab.cli === "shell" && tab.secretsRole && <ShellRcBanner taskId={task.id} tabId={tab.id} active={active} />}
       {sudoOffer && offerTouchIdForSudo && !exited && (
         <SudoTouchIdBanner taskId={task.id} onDismiss={() => setSudoOffer(false)} />
+      )}
+      {linkOffer && !exited && (
+        <WorktreeLinkBanner
+          offer={linkOffer}
+          agent={agentDisplayName(tab.cli)}
+          onLink={() => {
+            if (linkOffer.kind !== "free") return;
+            void relinkTask(task.id, linkOffer.path);
+          }}
+          onNotNow={() => {
+            const o = linkOffer;
+            setLinkOffer(null);
+            if (o.kind !== "held-session") void dismissOffer(task.id, o.path);
+          }}
+          onHide={() => setLinkOffer(null)}
+          onGoToTask={(id) => { setLinkOffer(null); useApp.getState().setActiveTask(id); }}
+          onContinueThere={() => {
+            if (linkOffer.kind !== "held-session") return;
+            const { taskId: there, tabId: thereTab } = linkOffer;
+            setLinkOffer(null);
+            // This tab's process is on the other tab's conversation, which
+            // locks both: closing it is what "continue there" means.
+            const app = useApp.getState();
+            app.closeTab(task.id, tab.id);
+            app.setActiveTask(there);
+            app.setActiveTabId(there, thereTab);
+          }}
+        />
       )}
       {exited && (
         // In-flow banner above the terminal (NOT a full-cover overlay): the
