@@ -15,6 +15,7 @@ import { agentDisplayName, isTerminalCli } from "@/lib/agents";
 import { discardScratchPad } from "@/lib/scratchTabs";
 import { isScheduled } from "@/lib/scheduledQueue";
 import { kbd } from "@/lib/platform";
+import { shownHide } from "@/lib/ipc";
 
 /** Scheduled queue messages (GH #300) this close would delete. They live on
  *  the tab's durable record, so a close that keeps the record (the MAIN strip
@@ -255,6 +256,8 @@ export async function requestCloseTab(taskId: string, tabId: string) {
   if (!(await confirmTabClose(taskId, tab, false))) return;
   const fastClose = tab?.type === "terminal" && tab.cli !== "shell" && !usePrefs.getState().confirmBeforeCloseAgentTab;
   useApp.getState().closeTab(taskId, tabId);
+  // Closed stays closed until something new is shown.
+  if (tab?.type === "shown") void shownHide(taskId, true).catch(() => {});
   if (fastClose && tab) toastClosedTab(taskId, tab, false);
 }
 

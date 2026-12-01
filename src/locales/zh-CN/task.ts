@@ -42,6 +42,14 @@ export default {
     hintDismiss: "关闭",
   },
 
+  shown: {
+    title: "展示",
+    empty: "还没有展示任何内容。可以让智能体给你看截图。",
+    gone: "该文件已不存在。",
+    open: "打开",
+    reveal: "在文件夹中显示",
+    remove: "移除",
+  },
   tabBar: {
     broadcastTip: "向此任务的所有智能体广播消息（{{combo}}）",
     splitRightTip: "向右分屏（{{combo}}）",

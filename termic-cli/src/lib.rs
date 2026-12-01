@@ -1373,6 +1373,35 @@ Exit codes: 0 ok (also when every phone was skipped: read the reply), 1 error, \
         project: Option<String>,
     },
 
+    /// Show the user files: pictures, charts, PDFs.
+    #[command(
+        after_help = "For something the user would want to SEE: a screenshot of the UI you changed, \
+a chart, a rendered page, a PDF. Not working files, and not every intermediate \
+version: send the one worth looking at, with a caption.\n\n\
+Each file is copied, so a temporary one may be deleted or overwritten right \
+after. It appears in the task's Shown tab in Termic and in the chat on the \
+user's phone. Phones are told once this computer has gone unused for the delay \
+the user set.\n\n\
+Limits: 10 files a call, 20 MB each, 30 calls in 10 minutes per task.\n\n\
+Exit codes: 0 ok, 1 error, 4 app not running, 5 CLI disabled, 6 refused, \
+8 connection lost."
+    )]
+    Show {
+        /// The files, relative to the current directory or absolute.
+        #[arg(required = true, num_args = 1..)]
+        files: Vec<String>,
+        /// One line saying what it is.
+        #[arg(long, short)]
+        caption: Option<String>,
+        /// Task name, task id, or qualified project/name. Default: your own
+        /// task ($TERMIC_TASK_ID), then the current directory.
+        #[arg(long, value_name = "TASK")]
+        task: Option<String>,
+        /// Project name, to disambiguate. Requires --task.
+        #[arg(long, requires = "task")]
+        project: Option<String>,
+    },
+
     /// Set a tab's sidebar status by hand, ONLY when a person asks you to.
     #[command(
         after_help = "Termic sets these by itself: a tab turns done when its \
@@ -2377,6 +2406,7 @@ outside.",
             | Cmd::Mark { .. }
     // `notify` too: launching the app to say something would be worse.
             | Cmd::Notify { .. }
+            | Cmd::Show { .. }
     );
     let mut conn = match client::connect_or_launch(&paths, cli.no_launch || quitting || closing_tab)
     {
@@ -2741,6 +2771,25 @@ outside.",
                     task: task.clone().or_else(|| own_env("TERMIC_TASK_ID")),
                     project: project.clone(),
                     cwd: std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
+                },
+                &token,
+            )?;
+            render(&cli.cmd, format, data).map(Output::ok)
+        }
+        Cmd::Show { files, caption, task, project } => {
+            let cwd = std::env::current_dir().ok();
+            let absolute = |f: &String| match &cwd {
+                Some(d) => d.join(f).to_string_lossy().into_owned(),
+                None => f.clone(),
+            };
+            let data = client::request(
+                &mut conn,
+                proto::Command::Show {
+                    files: files.iter().map(absolute).collect(),
+                    caption: caption.clone(),
+                    task: task.clone().or_else(|| own_env("TERMIC_TASK_ID")),
+                    project: project.clone(),
+                    cwd: cwd.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 },
                 &token,
             )?;
@@ -4266,6 +4315,11 @@ pub fn render(cmd: &Cmd, format: OutputFormat, data: proto::ReplyData) -> Result
             OutputFormat::Text => output::notify_text(&n),
         }),
         (Cmd::Notify { .. }, _) => Err(unexpected("notify")),
+        (Cmd::Show { .. }, proto::ReplyData::Show(s)) => Ok(match format {
+            OutputFormat::Json | OutputFormat::StreamJson => output::json(&s),
+            OutputFormat::Text => output::show_text(&s),
+        }),
+        (Cmd::Show { .. }, _) => Err(unexpected("show")),
         (Cmd::Mark { state, .. }, proto::ReplyData::Tab(t)) => Ok(match format {
             OutputFormat::Json | OutputFormat::StreamJson => output::json(&t),
             OutputFormat::Text => output::mark_text(&t, state),

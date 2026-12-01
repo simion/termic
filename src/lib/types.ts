@@ -1620,7 +1620,7 @@ export type { SplitDir, SplitNode, PaneLeaf, SplitTree } from "@/lib/splitTree";
 
 // ───────────────────────────── tab model (frontend only) ─────────────────────────────
 
-export type TabType = "terminal" | "diff" | "edit" | "dir" | "scratch" | "external";
+export type TabType = "terminal" | "diff" | "edit" | "dir" | "scratch" | "external" | "shown";
 
 export interface BaseTab {
   id: string;
@@ -2123,7 +2123,13 @@ export interface ExternalTab extends BaseTab {
   remoteImagesUnblocked?: boolean;
 }
 
-export type Tab = TerminalTab | DiffTab | EditTab | DirTab | ScratchTab | ExternalTab;
+/** What the task's agents showed the user (lib/shownTabs.ts). One per task. */
+export interface ShownTab extends BaseTab {
+  type: "shown";
+  /** Something new since it was last on screen, as on a ScratchTab. */
+  unseen?: boolean;
+}
+export type Tab = TerminalTab | DiffTab | EditTab | DirTab | ScratchTab | ExternalTab | ShownTab;
 
 /** Mirror of `repo_config::RepoConfig` (src-tauri/src/repo_config.rs).
  *  Parsed from the repo-root `.termic.yaml` — committed, team-shared

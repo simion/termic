@@ -77,6 +77,7 @@ export default {
       searchEverywhere: "全局搜索",
       findInFiles: "在文件中查找",
       newScratchpad: "新建草稿页",
+      shownFiles: "智能体展示的文件",
       renameTask: "重命名任务",
       copyBranch: "复制分支名",
       copyBriefing: "复制智能体 CLI 简报",

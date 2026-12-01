@@ -2625,7 +2625,7 @@ export const useApp = create<AppState>((set, get) => ({
         // (TS distributes the spread, not the narrowing), so cast the result
         // rather than the patch.
         // A pad's own "changed since you looked" mark clears the same way.
-        if (t.type === "scratch" && t.unseen) return { ...t, unread: null, unseen: false } as Tab;
+        if ((t.type === "scratch" || t.type === "shown") && t.unseen) return { ...t, unread: null, unseen: false } as Tab;
         if (t.unread) return { ...t, unread: null } as Tab;
         return t;
       });

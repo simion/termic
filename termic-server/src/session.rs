@@ -275,7 +275,11 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             let s = s.clone();
             std::thread::spawn(move || {
                 let msg = match transcript(&s.d, &task) {
-                    Ok((task_id, turns)) => ServerMsg::Transcript { id, task: task_id, turns, error: None },
+                    Ok((task_id, mut turns)) => {
+                        // Nothing here keeps or serves a file an agent sent yet.
+                        turns.iter_mut().for_each(|t| t.files.clear());
+                        ServerMsg::Transcript { id, task: task_id, turns, error: None }
+                    }
                     Err(e) => ServerMsg::Transcript { id, task, turns: Vec::new(), error: Some(e) },
                 };
                 send(&s, msg);

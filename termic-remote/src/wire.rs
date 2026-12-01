@@ -180,6 +180,9 @@ pub enum ClientMsg {
     /// The agent's turns, once. The client asks again when the task's
     /// state changes; nothing is polled on the host.
     Transcript { id: String, task: String },
+    /// The next piece of a file an agent showed (`Turn.files`), from byte
+    /// `at`. By the id the turn carried: a client never names a path.
+    FileGet { id: String, task: String, file: String, at: u64 },
     /// Superseded by `push_reg`: a raw device token is useless without the
     /// push service's keys. Still parsed (older phones send it), never used.
     PushToken { platform: String, token: String },
@@ -275,6 +278,16 @@ pub enum ServerMsg {
         id: String,
         task: String,
         turns: Vec<Turn>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// A piece of a file (base64), and the whole file's size. `error`: gone.
+    FileData {
+        id: String,
+        #[serde(default)]
+        data: String,
+        #[serde(default)]
+        size: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -556,6 +569,23 @@ pub struct Turn {
     /// draws "Running"). Absent from an older host, and once it returns.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
+    /// What the agent showed the user here, fetched with `file_get`. An older
+    /// client draws the turn's text, the caption.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<TurnFile>,
+}
+
+/// A file an agent showed the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TurnFile {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    /// Where the host found it. Never sent.
+    #[serde(skip)]
+    pub src: String,
 }
 
 impl ClientMsg {

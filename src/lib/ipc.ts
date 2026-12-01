@@ -1604,6 +1604,16 @@ async function resolveCompletionSoundValue(
   return completionSoundMacName(selected);
 }
 
+/** Files an agent showed the user (shown.rs), by id. */
+export interface ShownItem { id: string; name: string; mime: string; size: number; caption: string; at: string }
+export interface ShownListing { items: ShownItem[]; hidden: boolean }
+export const shownList = (taskId: string) => invoke<ShownListing>("shown_list", { taskId });
+export const shownRead = (taskId: string, id: string) => invoke<string>("shown_read", { taskId, id });
+export const shownRemove = (taskId: string, id: string) => invoke<void>("shown_remove", { taskId, id });
+export const shownHide = (taskId: string, hidden: boolean) => invoke<void>("shown_hide", { taskId, hidden });
+/** A copy under its own name, for another app. Resolves to its path. */
+export const shownExport = (taskId: string, id: string) => invoke<string>("shown_export", { taskId, id });
+
 export const openPath  = (path: string) => invoke<void>("open_path", { path });
 /** The built-in apps this machine has, in menu order, for the title bar's
  *  "open with" picker. Called lazily when the menu opens, never on a render

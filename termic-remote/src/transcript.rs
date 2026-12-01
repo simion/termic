@@ -29,6 +29,8 @@ pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
     // A tool call's place in `out`, by its id, for its result to land on.
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut results: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Claude's own "send the user this file" calls.
+    let mut sends: std::collections::HashSet<String> = std::collections::HashSet::new();
     let sent = |queue: &mut Vec<(String, Option<String>)>, text: &str| {
         if let Some(i) = queue.iter().position(|(q, _)| q == text.trim()) {
             queue.remove(i);
@@ -69,7 +71,7 @@ pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
             let text = v.pointer("/message/content").and_then(|c| c.as_str()).unwrap_or("");
             if let Some(report) = agent_report(text) {
                 let ts = v.get("timestamp").and_then(|t| t.as_str()).map(str::to_string);
-                out.push(Turn { role: "assistant".into(), text: report, tool: Some("Subagent".into()), ts, detail: None, pending: false });
+                out.push(Turn { role: "assistant".into(), text: report, tool: Some("Subagent".into()), ts, detail: None, pending: false, files: Vec::new() });
                 continue;
             }
         }
@@ -89,7 +91,7 @@ pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
                 let text = text.trim();
                 sent(&mut queue, text);
                 if !text.is_empty() {
-                    out.push(Turn { role: "user".into(), text: text.into(), tool: None, ts, detail: None, pending: false });
+                    out.push(Turn { role: "user".into(), text: text.into(), tool: None, ts, detail: None, pending: false, files: Vec::new() });
                 }
             }
             continue;
@@ -135,6 +137,14 @@ pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
                             let name = b.get("name").and_then(|n| n.as_str()).unwrap_or("tool").to_string();
                             if let Some(id) = b.get("id").and_then(|i| i.as_str()) {
                                 calls.insert(id.to_string(), out.len());
+                                if name == "SendUserFile" {
+                                    sends.insert(id.to_string());
+                                }
+                            }
+                            if name == "SendUserFile" {
+                                let caption = b.pointer("/input/caption").and_then(|c| c.as_str()).unwrap_or("");
+                                push(&mut out, "tool", caption.to_string(), Some(name), None);
+                                continue;
                             }
                             push(&mut out, "tool", tool_summary(b.get("input")), Some(name), edit_diff(b.get("input")));
                         }
@@ -144,6 +154,12 @@ pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
                         Some("tool_result") if kind == "user" => {
                             if let Some(id) = b.get("tool_use_id").and_then(|i| i.as_str()) {
                                 results.insert(id.to_string());
+                            }
+                            let call = b.get("tool_use_id").and_then(|i| i.as_str()).filter(|i| sends.contains(*i));
+                            if let Some((id, &i)) = call.and_then(|id| calls.get(id).map(|i| (id, i))) {
+                                if let Some(t) = out.get_mut(i) {
+                                    t.files = sent_files(id, v.pointer("/toolUseResult/attachments"));
+                                }
                             }
                             let at = b.get("tool_use_id").and_then(|i| i.as_str()).and_then(|i| calls.get(i)).copied();
                             if let Some(t) = at.and_then(|i| out.get_mut(i)).filter(|t| t.detail.is_none()) {
@@ -158,10 +174,24 @@ pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
         }
     }
     mark_pending(&mut out, &calls, &results);
-    out.extend(queue.into_iter().filter(|(t, _)| !injected(t)).map(|(text, ts)| Turn { role: "queued".into(), text, tool: None, ts, detail: None, pending: false }));
+    out.extend(queue.into_iter().filter(|(t, _)| !injected(t)).map(|(text, ts)| Turn { role: "queued".into(), text, tool: None, ts, detail: None, pending: false, files: Vec::new() }));
     let skip = out.len().saturating_sub(TRANSCRIPT_TURNS);
     out.drain(..skip);
     out
+}
+
+/// The files a SendUserFile call delivered: Claude records each one's path.
+fn sent_files(call: &str, list: Option<&serde_json::Value>) -> Vec<crate::wire::TurnFile> {
+    let list = list.and_then(|l| l.as_array()).map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .enumerate()
+        .filter_map(|(n, a)| {
+            let src = a.get("path")?.as_str()?.to_string();
+            let name = src.rsplit(['/', '\\']).next().unwrap_or_default().to_string();
+            let mime = a.get("media_type").and_then(|m| m.as_str()).unwrap_or_default().to_string();
+            Some(crate::wire::TurnFile { id: format!("{call}-{n}"), name, mime, size: a.get("size").and_then(|s| s.as_u64()).unwrap_or(0), src })
+        })
+        .collect()
 }
 
 /// A prompt with pasted text: the paste is the person's words, the
@@ -243,7 +273,7 @@ fn mark_pending(out: &mut [Turn], calls: &std::collections::HashMap<String, usiz
 fn push_turn(out: &mut Vec<Turn>, role: &str, text: String, tool: Option<String>, ts: Option<String>, detail: Option<String>) {
     let text = text.trim().to_string();
     if !text.is_empty() || tool.is_some() {
-        out.push(Turn { role: role.into(), text, tool, ts, detail, pending: false });
+        out.push(Turn { role: role.into(), text, tool, ts, detail, pending: false, files: Vec::new() });
     }
 }
 
@@ -1120,4 +1150,21 @@ mod tests {
         assert!(read_antigravity(&dir.join("not-sqlite.db")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_file_claude_sent_keeps_its_path_for_the_host_and_never_on_the_wire() {
+        let j = concat!(
+            r#"{"type":"assistant","timestamp":"2026-12-01T10:00:00.000Z","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"SendUserFile","input":{"files":["/tmp/a.png"],"caption":"after","status":"normal"}}]}}"#, "\n",
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"1 file delivered"}]},"toolUseResult":{"caption":"after","attachments":[{"path":"/tmp/a.png","size":12,"isImage":true,"media_type":"image/png"}]}}"#, "\n",
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/tmp/b.png"}}]}}"#, "\n",
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"x"}]},"toolUseResult":{"attachments":[{"path":"/etc/passwd"}]}}"#,
+        );
+        let t = parse_claude_jsonl(j);
+        assert_eq!((t[0].text.as_str(), t[0].files.len()), ("after", 1));
+        let f = &t[0].files[0];
+        assert_eq!((f.id.as_str(), f.name.as_str(), f.src.as_str()), ("toolu_1-0", "a.png", "/tmp/a.png"));
+        assert!(!serde_json::to_string(&t[0]).unwrap().contains("/tmp/a.png"));
+        assert!(t[1].files.is_empty(), "only SendUserFile sends files");
+    }
+
 }

@@ -44,6 +44,14 @@ export default {
     hintDismiss: "to close",
   },
 
+  shown: {
+    title: "Shown",
+    empty: "Nothing shown yet. Ask an agent to show you a screenshot.",
+    gone: "This file is no longer there.",
+    open: "Open",
+    reveal: "Show in folder",
+    remove: "Remove",
+  },
   tabBar: {
     broadcastTip: "Broadcast a message to all agents from this task ({{combo}})",
     splitRightTip: "Split right ({{combo}})",

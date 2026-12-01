@@ -152,7 +152,7 @@ use std::io::{self, BufRead, Read, Write};
 ///
 /// v31: the `notify` verb tells the user something (a desktop banner, paired
 /// phones), or reports how they would be reached. A v30 server does not know it.
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -737,6 +737,21 @@ pub enum Command {
         /// while they are at the computer. Never past a "never" of theirs.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         asked: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// The CLI's working directory, for worktree-first resolution.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
+    /// v32: show the user files (a screenshot, a chart). Replies
+    /// `ReplyData::Show`.
+    Show {
+        /// Absolute paths.
+        files: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1376,6 +1391,7 @@ pub enum ReplyData {
     Prompts(PromptsData),
     Tab(TabData),
     Notify(NotifyData),
+    Show(ShowData),
     Machines(MachinesData),
     TabClose(TabCloseData),
     Prop(PropData),
@@ -1435,6 +1451,22 @@ pub struct MachineInfo {
     /// Why it is offline, in one sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// What `show` did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ShowData {
+    pub task_id: String,
+    pub files: Vec<ShownFile>,
+    /// Who was told, as `notify` reports it.
+    pub phones: Vec<NotifyPhone>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ShownFile {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
 }
 
 /// What `notify` did, and how the user can be reached.
@@ -3005,6 +3037,7 @@ mod tests {
             Command::Mark { task: Some("fix-auth".into()), project: Some("web".into()), tab: Some("2".into()), state: MarkState::Done, cwd: None },
             Command::Notify { message: Some("the build is green".into()), asked: true, task: Some("fix-auth".into()), project: None, cwd: None },
             Command::Notify { message: None, asked: false, task: None, project: None, cwd: Some("/t".into()) },
+            Command::Show { files: vec!["/t/a.png".into()], caption: Some("after".into()), task: Some("fix-auth".into()), project: None, cwd: None },
             Command::Mark { task: None, project: None, tab: None, state: MarkState::Attention, cwd: Some("/t".into()) },
             Command::Mark { task: None, project: None, tab: Some("tab-1".into()), state: MarkState::Unread, cwd: None },
             Command::Mark { task: None, project: None, tab: None, state: MarkState::Clear, cwd: None },

@@ -129,7 +129,7 @@ use std::path::{Path, PathBuf};
 // v20 keeps a NESTED agent quiet: one another agent runs inherits this tab's
 // environment, and its hooks reported into this tab. Stale-and-harmful: a codex
 // run by claude ended claude's turn and replaced its session id.
-pub const SCHEMA_VERSION: u32 = 20;
+pub const SCHEMA_VERSION: u32 = 21;
 
 /// Directory we create inside the agent's config dir. Also the prefix that
 /// identifies our entries for removal, which is why it must never be renamed
@@ -1007,6 +1007,16 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
     // the LAST occurrence, which is the real field: claude serialises
     // `last_assistant_message` before `background_tasks`.
     let guard = match (agent, sig) {
+        // A prompt sent from the user's phone: say so to the model, which reads
+        // what this prints on UserPromptSubmit (shown.rs `hint`). Once, and
+        // only for that event: PreToolUse runs this script too.
+        ("claude", Signal::Working) => concat!(
+            "if [ -n \"$TERMIC_HINT\" ] && [ -f \"$TERMIC_HINT\" ]; then\n",
+            "  case \"$(cat | tr -d '[:space:]')\" in\n",
+            "    *'\"hook_event_name\":\"UserPromptSubmit\"'*) cat \"$TERMIC_HINT\" 2>/dev/null; rm -f \"$TERMIC_HINT\" ;;\n",
+            "  esac\n",
+            "fi\n",
+        ),
         ("claude", Signal::Done) => concat!(
             "flat=$(cat | tr -d '[:space:]')\n",
             "# Only DELEGATED work means the agent itself is still going. An\n",
@@ -4737,6 +4747,39 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         assert!(!statusline_body_for("claude").contains("/dev/tty || true"));
     }
 
+    /// A prompt from the user's phone: claude's prompt hook prints the hint for
+    /// the model, once, and no other event takes it (PreToolUse runs the same
+    /// script, and its output would be thrown away).
+    #[test]
+    #[cfg(unix)]
+    fn claudes_prompt_hook_passes_the_phone_hint_on_once() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let dir = unique_test_dir("hint");
+        let (script, pty, hint) = (dir.join("working.sh"), dir.join("pty"), dir.join("a hint"));
+        std::fs::write(&script, script_body("claude", Signal::Working)).unwrap();
+        std::fs::write(&pty, "").unwrap();
+        let run = |event: &str, with: bool| -> String {
+            let mut c = Command::new("/bin/sh");
+            c.arg(&script).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env_remove("CODEX_TOOL_CALL_ID").env_remove("CLAUDE_CODE_ENTRYPOINT")
+                .env_remove("TERMIC_HINT").env("TERMIC_TASK_ID", "t1").env("TERMIC_PTY", &pty)
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            if with { c.env("TERMIC_HINT", &hint); }
+            let mut child = c.spawn().unwrap();
+            let _ = write!(child.stdin.take().unwrap(), "{{\"hook_event_name\": \"{event}\",\"prompt\":\"hi\"}}");
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run("UserPromptSubmit", true), "", "nothing to say from the desk");
+        std::fs::write(&hint, "on the phone\n").unwrap();
+        assert_eq!(run("PreToolUse", true), "");
+        assert_eq!(run("UserPromptSubmit", false), "", "an agent not told where it is");
+        assert_eq!(run("UserPromptSubmit", true), "on the phone\n");
+        assert_eq!(run("UserPromptSubmit", true), "", "once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// agy reports its conversation id on the first model invocation, in the
     /// same write as working, so a main-checkout task can resume it with
     /// `--conversation <id>`. Anything that is not a UUID never reaches a
@@ -5206,7 +5249,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // dialogs, v4 holds a tab on `working` for the rest of the session,
         // v14 says nothing at all when a done is held and spins until the
         // ceiling, v16 is refused outright by opencode 2's plugin loader.
-        assert_eq!(SCHEMA_VERSION, 20, "bump me with the hook set, or installs go stale silently");
+        assert_eq!(SCHEMA_VERSION, 21, "bump me with the hook set, or installs go stale silently");
     }
 
     #[test]

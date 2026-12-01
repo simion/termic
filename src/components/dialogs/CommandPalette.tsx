@@ -15,7 +15,7 @@ import {
   FolderCog, RefreshCw, ScrollText, Compass, CalendarClock, Bug, SlidersHorizontal, Bot, BookText,
   Check, ChevronLeft, ListTodo, Bell, SquareTerminal, FolderPlus, History, Square,
   Play, Swords, Megaphone, Columns2, Rows2, Clock, UserPen, GitPullRequest, Activity, Code2,
-  NotepadText, Waypoints, CircleDot, UsersRound, WrapText, ListFilter, ListX, FolderOpen, type LucideIcon } from "lucide-react";
+  Image as ImageIcon, NotepadText, Waypoints, CircleDot, UsersRound, WrapText, ListFilter, ListX, FolderOpen, type LucideIcon } from "lucide-react";
 import { useUI } from "@/store/ui";
 import { useProfiles } from "@/store/profiles";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -24,6 +24,8 @@ import { copyAgentBriefing } from "@/lib/agentBriefing";
 import { useApp } from "@/store/app";
 import { jumpToNextWaiting } from "@/lib/waitingAgents";
 import { newScratchTab } from "@/lib/scratchTabs";
+import { openShownTab } from "@/lib/shownTabs";
+import { shownHide as ipcShownHide } from "@/lib/ipc";
 import {
   readRecents, recentIds, recordRecent, readThemeRecents, recordThemeRecent,
   readSchemeFilter, writeSchemeFilter, type SchemeFilter,
@@ -331,6 +333,11 @@ export function CommandPalette() {
         icon: NotepadText, shortcutId: "new-scratchpad",
         keywords: "note untitled buffer temporary todo jot draft",
         run: act(() => { void newScratchTab(task.id); }),
+      });
+      cmds.push({
+        id: "shown-files", section: "Task", label: t("commandPalette.cmd.shownFiles"),
+        icon: ImageIcon, keywords: "pictures screenshots images agent sent",
+        run: act(() => { void ipcShownHide(task.id, false).catch(() => {}); openShownTab(task.id, { focus: true }); }),
       });
       cmds.push({
         id: "rename-task", section: "Task", label: t("commandPalette.cmd.renameTask"),

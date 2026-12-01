@@ -758,6 +758,36 @@ Google carry ciphertext they cannot read.
 Machines in Termic Remote: the sidebar row's switch (`remote-off.json`),
 remembered. A phone may; a paired computer may not (`drive_denied`).
 
+## Pictures and files
+
+`termic show <file>... --caption "..."` / MCP `show_user` (cli_server.rs
+`handle_show`, shown.rs): an agent shows the user files. Each is COPIED into
+`<global dir>/shown/<task id>/` (a temporary screenshot is overwritten by the
+next), at most 100 files or 200 MB per task, oldest out, gone with a hard
+delete. The desktop draws them in the task's Shown tab; phones are told as
+`termic notify` tells them (never past a delay of the user's).
+
+- **In the chat** a shown call is a turn of its own, placed by time, with
+  `files: [{id, name, mime, size}]` and the caption as its text, which is
+  what an older phone draws. Claude's own `SendUserFile` becomes the same
+  turn: its result records each file's path, and the desktop copies it when
+  the transcript is read.
+- **The bytes** are asked for with `{"t":"file_get","id","task","file","at"}`
+  and come as `{"t":"file_data","id","data","size"}`, 192 KB a piece, the
+  client asking for the next one. By ID, looked up in the task's index: no
+  message carries a path, in either direction.
+- **`show` itself is refused to phones and paired computers** (`drive_denied`):
+  it reads a path on this machine. A caged agent cannot run it (no control
+  socket), and a path out of a caged or Docker task's transcript is never
+  opened.
+- **The hint.** A prompt sent from a phone writes `<global dir>/hints/<task>`
+  before it is typed; claude's `UserPromptSubmit` hook (the working script)
+  prints it for the model and removes it, so the agent knows the user is on
+  their phone. `$TERMIC_HINT` names the file. Unread, it goes after 10 minutes.
+  Checked against a real Claude, with and without it. Other agents' hooks do
+  not print it yet.
+- Server tasks: not yet. termic-server drops the files from its transcripts.
+
 ## Agents notifying the user
 
 `termic notify "<message>"` / MCP `notify_user` (cli_server.rs `handle_notify`,

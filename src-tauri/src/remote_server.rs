@@ -406,11 +406,27 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                     return send(&s, msg);
                 }
                 let msg = match crate::cli_server::transcript_turns(s.host.as_ref(), &task) {
-                    Ok((task_id, turns)) => {
+                    Ok((task_id, mut turns)) => {
                         seen_by_remote(&s, &task_id);
+                        let caged = s.host.projects_tasks().1.iter().find(|t| t.id == task_id)
+                            .is_none_or(|t| t.docker_sandbox_enabled || t.effective_sandbox_mode() != crate::SandboxMode::Off);
+                        crate::shown::merge(&task_id, &mut turns, caged);
                         ServerMsg::Transcript { id, task: task_id, turns, error: None }
                     }
                     Err(e) => ServerMsg::Transcript { id, task, turns: Vec::new(), error: Some(e) },
+                };
+                send(&s, msg);
+            });
+        }
+        ClientMsg::FileGet { id, task, file, at } => {
+            if !s.client.drives() {
+                return error(s, "this computer only lets yours reply to its tasks");
+            }
+            let s = s.clone();
+            std::thread::spawn(move || {
+                let msg = match crate::shown::read(&task, &file, at) {
+                    Ok((data, size)) => ServerMsg::FileData { id, data: termic_remote::b64(&data), size, error: None },
+                    Err(e) => ServerMsg::FileData { id, data: String::new(), size: 0, error: Some(e) },
                 };
                 send(&s, msg);
             });
@@ -461,6 +477,14 @@ fn call(s: &Session, id: &str, req: serde_json::Value, proto: Option<u32>) -> Re
         r["fresh"] = serde_json::Value::Bool(true);
         r
     });
+    // Before the prompt, so the agent's hook finds it with it.
+    if s.client.kind == ClientKind::Phone && req.get("cmd").and_then(|c| c.as_str()) == Some("send") {
+        let (projects, tasks) = s.host.projects_tasks();
+        let named = req.get("task").and_then(|t| t.as_str());
+        if let Some(t) = named.and_then(|n| crate::cli_server::resolve_by_name(&projects, &tasks, n, req.get("project").and_then(|p| p.as_str())).ok()) {
+            crate::shown::hint(&t.id);
+        }
+    }
     let req: Request = match serde_json::from_value(req) {
         Ok(r) => r,
         Err(e) => return Reply::err(id, ErrorCode::BadRequest, format!("malformed request: {e}")),

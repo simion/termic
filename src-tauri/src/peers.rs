@@ -166,6 +166,8 @@ fn drive_denied(cmd: &Command) -> Option<&'static str> {
     Some(match cmd {
         Command::Quit { .. } => "quit",
         Command::Attach { .. } => "attach",
+        // It reads a path on this computer.
+        Command::Show { .. } => "show",
         Command::ProjectAdd { .. } => "project add",
         Command::ProjectRemove { .. } => "project remove",
         Command::PeerList => "peer list",

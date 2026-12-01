@@ -1,7 +1,7 @@
 {
   "versions": [
     {
-      "version": "2.5.8",
+      "version": "2.5.9",
       "date": "2026-12-01",
       "summary": "Noise encryption for remote connections, agents that can notify you, and a contrast theme."
     },

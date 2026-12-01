@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.8] - 2026-12-01
+## [2.5.9] - 2026-12-01
 
 Noise encryption for remote connections, agents that can notify you, and a contrast theme.
 
@@ -19,6 +19,7 @@ Noise encryption for remote connections, agents that can notify you, and a contr
 - Claude Contrast is now called Claude. The previous Claude is now Claude Soft: the same calm colors, with cream text and a faint grey you can read. Your choice of theme is kept, only the names changed ([#474](https://github.com/simion/termic/issues/474)).
 - Debug it yourself, or have your agent do it: Termic's logs are kept in its own folder, with dates, and [docs/debugging.md](https://github.com/simion/termic/blob/main/docs/debugging.md) has a prompt to paste into your agent, what the lines mean, and what a bug report needs. Phone notifications are in the log too: held, dropped and why, or sent.
 - Updates download by themselves, and Restart to update installs one at once. Left alone, it installs when you quit, after your agents have stopped, so the next start is the new version. Restarting asks first if agents are working. On Windows, and where an install needs your password, only the button installs it. Turn it off with Download updates automatically in Settings > General.
+- Agents can show you pictures and files, with `termic show` and the `show_user` MCP tool: ask for a screenshot and it opens in the task's Shown tab, and in the chat on your phone, where you can zoom, copy, save and share it. Any agent can, and Claude is told when you write from your phone, so it knows to send one. The files Claude sends with its own tool appear there too. Needs Termic Remote 1.2.2 (83) or later. Not for server tasks yet, or for agents in a sandbox.
 
 ### Bug fixes
 - Switches in Claude Contrast no longer look like a piece is missing: the knob had the colour of the page.

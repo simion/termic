@@ -45,6 +45,7 @@ import { useAttentionPanel } from "@/hooks/useAttentionPanel";
 import { useSeenWhenWatched } from "@/hooks/useSeenWhenWatched";
 import { useIsFullscreen } from "@/hooks/useIsFullscreen";
 import { useUpdate } from "@/store/update";
+import { onShownChanged } from "@/lib/shownTabs";
 import { usePrefs } from "@/store/prefs";
 import { focusMainTab } from "@/lib/tabFocus";
 import { recordFirstPaint } from "@/lib/perfMarks";
@@ -192,6 +193,8 @@ export function App() {
     // A phone opened a task's chat or terminal (remote_server.rs
     // seen_by_phone): what it finished is read, as a visit here reads it.
     const unlistenRemoteSeen = listen<string>("remote://seen", (e) => useApp.getState().markSeenRemotely(e.payload));
+    // An agent showed the user a file (shown.rs): its task's Shown tab.
+    const unlistenShown = listen<string>("shown://changed", (e) => { void onShownChanged(e.payload); });
     // Push per-task agent state down to the Rust cache the CLI's
     // list/status/wait verbs read (lib/cliAgentState.ts).
     const stopAgentPush = initAgentStatePush();
@@ -234,6 +237,7 @@ export function App() {
       unlistenRemoteInterrupt.then(u => u()).catch(() => {});
       unlistenStoreReload.then(u => u()).catch(() => {});
       unlistenRemoteSeen.then(u => u()).catch(() => {});
+      unlistenShown.then(u => u()).catch(() => {});
       deepLinks.then(u => u());
       stopAgentPush();
       stopTrayAttention();

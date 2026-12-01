@@ -43,7 +43,7 @@ export function watchedBadgedTab(s: AppState): string {
   // does not clear it, and naming it would park the target on that tab.
   const t = tabs.find(t =>
     (unreadClearsOnSight(t.unread) || (t.type === "terminal" && (t.workState === "done" || !!t.delegatedWork?.partial))
-      || (t.type === "scratch" && t.unseen))
+      || ((t.type === "scratch" || t.type === "shown") && t.unseen))
     && isTabOnScreenIn(s, taskId, t.id));
   return t ? `${taskId}:${t.id}` : "";
 }
@@ -90,7 +90,7 @@ export function useSeenWhenWatched() {
       app.patchTab(taskId, tabId, { delegatedWork: { ...tab.delegatedWork, partial: false } });
     }
     // A pad an agent wrote while you were away: on screen now, so seen.
-    if (tab?.type === "scratch" && tab.unseen) app.patchTab(taskId, tabId, { unseen: false });
+    if ((tab?.type === "scratch" || tab?.type === "shown") && tab.unseen) app.patchTab(taskId, tabId, { unseen: false });
     // No cleanup: nothing is scheduled. Clearing makes `target` empty, so this
     // re-runs once and returns at the guard.
   }, [target, present]);

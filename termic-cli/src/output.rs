@@ -791,6 +791,19 @@ pub fn notify_text(n: &termic_proto::NotifyData) -> String {
     out.join("\n")
 }
 
+pub fn show_text(s: &termic_proto::ShowData) -> String {
+    let names: Vec<&str> = s.files.iter().map(|f| f.name.as_str()).collect();
+    let mut out = vec![format!("Shown in the task's Shown tab: {}.", names.join(", "))];
+    for p in &s.phones {
+        out.push(match p.result.as_deref() {
+            Some("sent") => format!("{}: told.", p.name),
+            Some("held") => format!("{}: in its chat; not notified, the user is at this computer.", p.name),
+            _ => format!("{}: in its chat when they open it.", p.name),
+        });
+    }
+    out.join("\n")
+}
+
 pub fn mark_text(t: &TabData, state: &str) -> String {
     let label = if t.title.is_empty() { t.cli.clone() } else { t.title.clone() };
     if state == "clear" {

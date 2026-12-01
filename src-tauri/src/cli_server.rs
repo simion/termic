@@ -1020,6 +1020,9 @@ pub(crate) fn dispatch_authenticated(
         Command::Notify { message, asked, task, project, cwd } => {
             handle_notify(&req.id, host, message.as_deref(), *asked, task.as_deref(), project.as_deref(), cwd.as_deref())
         }
+        Command::Show { files, caption, task, project, cwd } => {
+            handle_show(&req.id, host, files, caption.as_deref(), task.as_deref(), project.as_deref(), cwd.as_deref())
+        }
         Command::Mark { task, project, tab, state, cwd } => handle_mark(
             &req.id,
             host,
@@ -3760,6 +3763,59 @@ fn handle_notify(id: &str, host: &dyn CliHost, message: Option<&str>, asked: boo
             needs_you_after_s: needs,
             done_after_s: done,
             note: notify_note(needs, done),
+        }),
+    )
+}
+
+/// 30 in ten minutes: enough for a run of screenshots, not for a loop.
+fn show_limit(sent: &mut std::collections::VecDeque<Instant>, now: Instant) -> Option<String> {
+    while sent.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(600)) {
+        sent.pop_front();
+    }
+    if sent.len() >= 30 {
+        return Some("30 calls in 10 minutes is the limit for one task. Send what is worth looking at, several files in one call".into());
+    }
+    sent.push_back(now);
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_show(id: &str, host: &dyn CliHost, files: &[String], caption: Option<&str>, task: Option<&str>, project: Option<&str>, cwd: Option<&str>) -> Reply {
+    static SENT: std::sync::LazyLock<Mutex<HashMap<String, std::collections::VecDeque<Instant>>>> = std::sync::LazyLock::new(Default::default);
+    let bad = |m: &str| Reply::err(id, ErrorCode::BadRequest, m);
+    if files.is_empty() || files.len() > crate::shown::MAX_PER_CALL {
+        return bad(&format!("pass 1 to {} files", crate::shown::MAX_PER_CALL));
+    }
+    if caption.is_some_and(|c| c.chars().count() > crate::shown::CAPTION_CHARS) {
+        return bad(&format!("the caption is over {} characters", crate::shown::CAPTION_CHARS));
+    }
+    let (projects, tasks) = host.projects_tasks();
+    let t = match resolve_task_arg(&projects, &tasks, task, project, cwd) {
+        Ok(t) => t.clone(),
+        Err(e) => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
+    };
+    // A relative path (an MCP client sends one) is the task's own.
+    let paths: Vec<PathBuf> = files.iter().map(|f| Path::new(&t.path).join(f)).collect();
+    if let Some(why) = show_limit(SENT.lock().unwrap().entry(t.id.clone()).or_default(), Instant::now()) {
+        return bad(&why);
+    }
+    let caption = caption.unwrap_or_default();
+    let items = match crate::shown::add(&t.id, &paths, caption) {
+        Ok(i) => i,
+        Err(e) => return bad(&e),
+    };
+    let proj = projects.iter().find(|p| p.id == t.project_id).map(|p| p.name.as_str()).unwrap_or_default();
+    let title = format!("{proj} · {}", t.name);
+    let body = if caption.is_empty() { format!("Sent you {}", items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ")) } else { caption.to_string() };
+    let phones = crate::peers::node()
+        .map(|n| crate::push::agent_notify(&n, Some((title.as_str(), body.as_str())), &t.id, false, crate::push::idle_ms(None)))
+        .unwrap_or_default();
+    Reply::ok(
+        id,
+        ReplyData::Show(proto::ShowData {
+            task_id: t.id,
+            files: items.into_iter().map(|i| proto::ShownFile { id: i.id, name: i.name, size: i.size }).collect(),
+            phones,
         }),
     )
 }
@@ -10386,6 +10442,34 @@ mod tests {
 
     fn w3(host: &StubHost) -> Task {
         host.tasks.iter().find(|t| t.id == "w3").unwrap().clone()
+    }
+
+    // ── show (v32) ───────────────────────────────────────────────────
+
+    #[test]
+    fn show_refuses_what_it_cannot_show_before_anything_is_kept() {
+        let host = StubHost::default();
+        let go = |files: &[&str], caption: &str, task: &str| {
+            let files = files.iter().map(|f| f.to_string()).collect();
+            handle(&req(Command::Show { files, caption: Some(caption.into()), task: Some(task.into()), project: None, cwd: None }, Some("tok")), &host)
+        };
+        let why = |r: Reply| r.error.unwrap().message;
+        assert!(why(go(&[], "", "w3")).contains("1 to 10"));
+        assert!(why(go(&["a"; 11], "", "w3")).contains("1 to 10"));
+        assert!(why(go(&["a"], &"x".repeat(501), "w3")).contains("500"));
+        assert_eq!(go(&["a"], "", "nope").error.unwrap().code, ErrorCode::NotFound);
+        // Relative to the task, as an MCP client sends it.
+        assert!(why(go(&["missing.png"], "", "w3")).contains("/tasks/web/solo/missing.png"));
+        assert!(why(go(&["/"], "", "w3")).contains("not a file"));
+    }
+
+    #[test]
+    fn show_is_limited_per_task() {
+        let mut q = std::collections::VecDeque::new();
+        let t = Instant::now();
+        for _ in 0..30 { assert!(show_limit(&mut q, t).is_none()); }
+        assert!(show_limit(&mut q, t).unwrap().contains("30 calls"));
+        assert!(show_limit(&mut q, t + Duration::from_secs(601)).is_none());
     }
 
     // ── move (v30) ───────────────────────────────────────────────────

@@ -46,6 +46,8 @@ import { dirnamePosix, MARKDOWN_EXT_RE } from "@/lib/markdownPaths";
 import { isSvgPath, keepsDisplayWhenHidden, previewKindForPath } from "@/lib/previewPaths";
 import { isHtmlPath, openHtmlInBrowser } from "@/lib/htmlPreview";
 import { restoreScratchTabs } from "@/lib/scratchTabs";
+import { restoreShownTab } from "@/lib/shownTabs";
+import { ShownPane } from "./ShownPane";
 import { CodeIntelChip } from "./CodeIntelChip";
 import { FILE_MANAGER } from "@/lib/openExternal";
 import { kbd } from "@/lib/platform";
@@ -362,7 +364,7 @@ export function TaskView({ task }: { task: Task }) {
   // `persisted_tabs`, which is agent-tabs-only by construction: pads restore
   // from their own index, unfocused and behind whatever agent tab the line
   // above just seeded. Idempotent, so a remount cannot double a tab.
-  useEffect(() => { void restoreScratchTabs(task.id); }, [task.id]);
+  useEffect(() => { void restoreScratchTabs(task.id); void restoreShownTab(task.id); }, [task.id]);
 
   // Seed the first bottom tab the moment the split opens.
   useEffect(() => {
@@ -658,6 +660,7 @@ export function TaskView({ task }: { task: Task }) {
                         : <EditorPane task={task} tab={t} active={tabActive} />}
                     </Suspense>
                   )}
+                  {t.type === "shown" && <ShownPane task={task} visible={tabActive} />}
                   {t.type === "external" && (
                     <Suspense fallback={null}>
                       {/* Markdown and HTML get the preview shell; everything

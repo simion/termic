@@ -78,6 +78,7 @@ export default {
       searchEverywhere: "Search everywhere",
       findInFiles: "Find in files",
       newScratchpad: "New scratchpad",
+      shownFiles: "Files shown by agents",
       renameTask: "Rename task",
       copyBranch: "Copy branch name",
       copyBriefing: "Copy agent CLI briefing",
