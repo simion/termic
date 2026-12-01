@@ -70,6 +70,7 @@ export default {
     switchTitle: "{{name}} - switch or manage profiles",
   },
   updaterBanner: {
+    restart: "Restart to update",
     downloadRestart: "Download & restart",
     updateTo: "Update to {{version}} (current: {{current}})",
     devTitle: "Development build, not a released version.{{branchSuffix}}",

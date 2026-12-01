@@ -3817,6 +3817,11 @@ mod tests {
         let key: [u8; 32] = termic_remote::unb64url(view.link.split("&k=").nth(1).unwrap()).unwrap().try_into().unwrap();
         let phone = id_byte.repeat(16);
         drop(stream_as(m, &phone, &key, ClientKind::Phone, &[]).unwrap());
+        // Its session ends on another thread; until then it counts as connected.
+        for _ in 0..200 {
+            if !m.node.connected_ids().contains(&phone) { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         (phone, key)
     }
 

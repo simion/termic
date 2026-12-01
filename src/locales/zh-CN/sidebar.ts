@@ -186,6 +186,9 @@ export default {
     changelog: "更新日志",
     updateNow: "立即更新",
     downloading: "正在下载…",
+    restart: "重启",
+    restartNow: "重启以更新",
+    onQuit: "已下载。退出 Termic 时也会自动安装。",
     restarting: "正在重启…",
   },
   groupActions: {

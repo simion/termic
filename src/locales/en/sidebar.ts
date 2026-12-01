@@ -186,6 +186,9 @@ export default {
     changelog: "Changelog",
     updateNow: "Update now",
     downloading: "Downloading…",
+    restart: "Restart",
+    restartNow: "Restart to update",
+    onQuit: "Downloaded. It also installs when you quit Termic.",
     restarting: "Restarting…",
   },
   groupActions: {

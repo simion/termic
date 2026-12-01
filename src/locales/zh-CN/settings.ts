@@ -117,6 +117,10 @@ export default {
       hint: "Termic 运行时一直存在的小图标：为需要你处理或刚刚完成的任务提供角标和下拉菜单，以及显示/退出。",
       hintMac: "关闭它也意味着「关闭到菜单栏」（上方选项）会退回到用程序坞图标找回窗口。",
     },
+    autoUpdate: {
+      label: "自动下载更新",
+      hint: "新版本会在后台从 GitHub 下载，并校验 Termic 的签名。它们在你退出或重启时安装，绝不会在智能体工作期间安装。在 Windows 上，或安装需要密码时，只有点击「重启」按钮才会安装。关闭后，在你点击「更新」之前不会下载任何内容。",
+    },
     touchId: {
       label: "为 sudo 提供 Touch ID",
       hint: "当终端要求输入 sudo 密码时，提供为 sudo 开启 Touch ID 的选项。接受后会在一个可查看内容的标签页中运行一段短脚本，将 pam_tid.so 添加到 /etc/pam.d/sudo_local。",

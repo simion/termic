@@ -69,6 +69,7 @@ export default {
     switchTitle: "{{name}}：切换或管理配置",
   },
   updaterBanner: {
+    restart: "重启以更新",
     downloadRestart: "下载并重启",
     updateTo: "更新到 {{version}}（当前：{{current}}）",
     devTitle: "开发构建，非正式发布版本。{{branchSuffix}}",

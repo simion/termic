@@ -727,6 +727,10 @@ export const taskDiff     = (id: string) => invoke<TaskDiffSummary>("task_diff",
 export const taskDiffStat = (id: string) => invoke<TaskDiffStat>("task_diff_stat", { id });
 /** Linux AppImage only; answers `available: false` everywhere else rather
  *  than throwing, so the caller asks the same question on every platform. */
+/** Whether new versions download in the background (updates.rs). */
+export const updateAutoGet = () => invoke<boolean>("update_auto_get");
+export const updateAutoSet = (on: boolean) => invoke<void>("update_auto_set", { on });
+
 export const desktopIntegrationStatus = () => invoke<DesktopIntegration>("desktop_integration_status");
 export const desktopIntegrationAdd    = () => invoke<DesktopIntegration>("desktop_integration_add");
 export const desktopIntegrationRemove = () => invoke<DesktopIntegration>("desktop_integration_remove");

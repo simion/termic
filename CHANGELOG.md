@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.6] - 2026-12-01
+## [2.5.7] - 2026-12-01
 
 Noise encryption for remote connections, agents that can notify you, and a contrast theme.
 
@@ -18,6 +18,7 @@ Noise encryption for remote connections, agents that can notify you, and a contr
 - Claude Contrast is the default theme for anyone who has not picked one, and its idle tasks are dimmer.
 - Claude Contrast is now called Claude. The previous Claude is now Claude Soft: the same calm colors, with cream text and a faint grey you can read. Your choice of theme is kept, only the names changed ([#474](https://github.com/simion/termic/issues/474)).
 - Debug it yourself, or have your agent do it: Termic's logs are kept in its own folder, with dates, and [docs/debugging.md](https://github.com/simion/termic/blob/main/docs/debugging.md) has a prompt to paste into your agent, what the lines mean, and what a bug report needs. Phone notifications are in the log too: held, dropped and why, or sent.
+- Updates download by themselves, and Restart to update installs one at once. Left alone, it installs when you quit, after your agents have stopped, so the next start is the new version. Restarting asks first if agents are working. On Windows, and where an install needs your password, only the button installs it. Turn it off with Download updates automatically in Settings > General.
 
 ### Bug fixes
 - Switches in Claude Contrast no longer look like a piece is missing: the knob had the colour of the page.
@@ -32,6 +33,8 @@ Noise encryption for remote connections, agents that can notify you, and a contr
 - A server's task opens its terminal on the phone, and shows the state its agent reported instead of reading as working for hours, once it is open on the computer.
 - Stop ends a server's agent also when the task is not open on this computer, instead of saying "Stopped" and leaving it running.
 - Tapping a needs-you notification about a server's task opens that task on the phone, instead of the list.
+- On Linux, Termic opens again after an update instead of only closing. The version you update from does the reopening, so this shows from the update after this one.
+- A phone shows the chat of a Claude agent that sets `CLAUDE_CONFIG_DIR`, and of Claude clones, instead of "No messages yet". Thanks to [earthpyy](https://github.com/earthpyy) ([#480](https://github.com/simion/termic/pull/480)).
 
 ## [2.4.6] - 2026-11-29
 

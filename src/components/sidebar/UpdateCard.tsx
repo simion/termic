@@ -1,8 +1,8 @@
 // "Something new" card — bottom of the sidebar, just above the footer
 // row. Two mutually-exclusive modes (resolved in store/update.ts):
 //
-//   - update available → terracotta "Update now" button downloads,
-//                         installs and relaunches into the new version.
+//   - update available → "Restart to update" once it is downloaded in the
+//                         background, "Update now" before that.
 //   - what's new       → post-update nudge: the running version is
 //                         newer than the last one the user acknowledged.
 //
@@ -17,7 +17,7 @@
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
-import { useUpdate, entryFor, cmpVersion } from "@/store/update";
+import { useUpdate, readyFor, entryFor, cmpVersion } from "@/store/update";
 import { cn } from "@/lib/utils";
 import { X, ArrowDownToLine, RotateCw, ArrowRight, Sparkles, Check } from "lucide-react";
 import { releasedAgo, releaseKind } from "@/lib/updateNotice";
@@ -29,6 +29,8 @@ export function UpdateCard() {
 
   const update = useUpdate(s => s.update);
   const installing = useUpdate(s => s.installing);
+  const ready = useUpdate(readyFor);
+  const readyOnQuit = useUpdate(s => readyFor(s) && !!s.ready?.on_quit);
   const install = useUpdate(s => s.install);
   const dismissUpdate = useUpdate(s => s.dismissUpdate);
   const dismissWhatsNew = useUpdate(s => s.dismissWhatsNew);
@@ -87,9 +89,10 @@ export function UpdateCard() {
             type="button"
             onClick={() => void install()}
             disabled={installing !== null}
+            title={readyOnQuit ? t("updateCard.onQuit") : undefined}
             className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[var(--color-accent)] hover:bg-[var(--color-hover)] disabled:opacity-70"
           >
-            {installing === null ? t("updateCard.update") : (
+            {installing === null ? (ready ? t("updateCard.restart") : t("updateCard.update")) : (
               <><RotateCw className="h-3 w-3 animate-spin" />{installing === "downloading" ? t("updateCard.downloading") : t("updateCard.restarting")}</>
             )}
           </button>
@@ -150,8 +153,8 @@ export function UpdateCard() {
           <ArrowRight className="h-3 w-3" />
         </button>
         {mode === "update" && (
-          <button type="button" onClick={() => void install()} disabled={installing !== null} className={cn(cell, "text-[var(--color-accent)]")}>
-            {installing === null && (<><ArrowDownToLine className="h-3.5 w-3.5 shrink-0" />{t("updateCard.updateNow")}</>)}
+          <button type="button" onClick={() => void install()} disabled={installing !== null} title={readyOnQuit ? t("updateCard.onQuit") : undefined} className={cn(cell, "text-[var(--color-accent)]")}>
+            {installing === null && (<>{ready ? <RotateCw className="h-3.5 w-3.5 shrink-0" /> : <ArrowDownToLine className="h-3.5 w-3.5 shrink-0" />}{ready ? t("updateCard.restartNow") : t("updateCard.updateNow")}</>)}
             {installing === "downloading" && (<><RotateCw className="h-3.5 w-3.5 shrink-0 animate-spin" />{t("updateCard.downloading")}</>)}
             {installing === "installing" && (<><RotateCw className="h-3.5 w-3.5 shrink-0 animate-spin" />{t("updateCard.restarting")}</>)}
           </button>

@@ -118,6 +118,10 @@ export default {
       hint: "A small icon that's always there while Termic is running: a badge and dropdown for tasks that need your input or just finished, and Show/Quit.",
       hintMac: " Turning it off also means closing to the menu bar (above) falls back to the dock icon as your way back in.",
     },
+    autoUpdate: {
+      label: "Download updates automatically",
+      hint: "New versions are downloaded from GitHub in the background and checked against Termic's signature. They install when you quit or restart, never while agents work. On Windows, and where an install needs your password, only the Restart button installs them. Off: nothing is downloaded until you click Update.",
+    },
     touchId: {
       label: "Offer Touch ID for sudo",
       hint: "When a terminal asks for your sudo password, offer to turn on Touch ID for sudo. Accepting runs a short script, in a tab where you can read it, that adds pam_tid.so to /etc/pam.d/sudo_local.",

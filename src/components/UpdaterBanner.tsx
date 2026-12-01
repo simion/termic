@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
-import { useUpdate } from "@/store/update";
+import { readyFor, useUpdate } from "@/store/update";
 import { automationArmed } from "@/lib/ipc";
 import { betaInfo, isBetaBuild } from "@/lib/build";
 import { ArrowDownToLine, RotateCw } from "lucide-react";
@@ -20,6 +20,7 @@ export function UpdaterBanner() {
   const { t } = useTranslation("chrome");
   const update = useUpdate(s => s.update);
   const installing = useUpdate(s => s.installing);
+  const ready = useUpdate(readyFor);
   const install = useUpdate(s => s.install);
   const dismissedVersion = useUpdate(s => s.dismissedVersion);
   const compact = useApp(s => s.compactSidebar);
@@ -111,8 +112,8 @@ export function UpdaterBanner() {
     >
       {installing === null && (
         <>
-          <ArrowDownToLine className="h-3 w-3" />
-          <span>{t("updaterBanner.downloadRestart")}</span>
+          {ready ? <RotateCw className="h-3 w-3" /> : <ArrowDownToLine className="h-3 w-3" />}
+          <span>{ready ? t("updaterBanner.restart") : t("updaterBanner.downloadRestart")}</span>
         </>
       )}
       {installing === "downloading" && (

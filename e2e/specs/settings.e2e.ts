@@ -674,6 +674,45 @@ describe("settings rail", () => {
     );
   });
 
+  // The download itself cannot run here (a dev build has nothing to verify
+  // against): this is what the window says and keeps about it.
+  it("offers a restart once an update is downloaded, and the plain update before that", async () => {
+    const card = () => browser.execute(() => (document.querySelector('[data-testid="update-card"]') as HTMLElement)?.innerText ?? "");
+    const set = (ready: unknown) => browser.execute((r) => window.__termic!.useUpdate.setState({
+      update: { version: "99.0.0", date: new Date().toISOString() } as never, currentVersion: "2.0.0", dismissedVersion: "", ready: r as never,
+    }), ready);
+    const was = await browser.execute(() => window.__termic!.useUpdate.getState().currentVersion);
+    await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
+    try {
+      await set(null);
+      await browser.waitUntil(async () => (await card()).includes("Update now"), { timeout: 4_000, timeoutMsg: "no Update now" });
+      await set({ version: "99.0.0", on_quit: true });
+      await browser.waitUntil(async () => (await card()).includes("Restart to update"), { timeout: 4_000, timeoutMsg: "no Restart to update" });
+      await snap("update-ready.png");
+      // An older download is not the pending release.
+      await set({ version: "98.0.0", on_quit: true });
+      await browser.waitUntil(async () => (await card()).includes("Update now"), { timeout: 4_000, timeoutMsg: "an older download offered a restart" });
+    } finally {
+      await browser.execute((v) => window.__termic!.useUpdate.setState({ update: null, ready: null, currentVersion: v }), was);
+    }
+  });
+
+  it("keeps the automatic download switch, on unless turned off", async () => {
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
+    const sel = '#setting-auto-update [role="switch"]';
+    const on = () => browser.execute((s) => document.querySelector(s)?.getAttribute("aria-checked"), sel);
+    await browser.waitUntil(async () => (await on()) === "true", { timeout: 8_000, timeoutMsg: "automatic downloads are not on by default" });
+    await browser.execute((s) => document.querySelector(s)!.scrollIntoView({ block: "center" }), sel);
+    await snap("auto-update.png");
+    const stored = () => browser.executeAsync((done: (v: unknown) => void) => {
+      (window as any).__TAURI_INTERNALS__.invoke("update_auto_get").then(done, (e: unknown) => done(String(e)));
+    });
+    await clickWhenVisible(sel);
+    await browser.waitUntil(async () => (await stored()) === false, { timeout: 4_000, timeoutMsg: "turning it off was not stored" });
+    await clickWhenVisible(sel);
+    await browser.waitUntil(async () => (await stored()) === true, { timeout: 4_000, timeoutMsg: "turning it on was not stored" });
+  });
+
   // The same action the command palette offers, on the row where the user is
   // already looking at their version number.
   it("checks for updates from the version row and reports the outcome", async () => {

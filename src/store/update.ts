@@ -8,8 +8,9 @@
 //                                           the sidebar is collapsed.
 //
 // Two modes:
-//   - "update available" — check() found a newer signed release. The
-//     card's primary action downloads + installs + relaunches.
+//   - "update available" — check() found a newer signed release. It is
+//     downloaded in the background (updates.rs) unless that is off, and
+//     the card's action restarts into it; quitting installs it too.
 //   - "what's new"       — no pending update, but the running version
 //     is newer than the last one whose notes the user dismissed. Shown
 //     once after an update lands; click → Changelog dialog.
@@ -108,6 +109,9 @@ const lsSet = (k: string, v: string) => {
   try { localStorage.setItem(k, v); } catch { /* private mode / quota */ }
 };
 
+/** An update that is downloaded and verified (updates.rs `Status`). */
+export interface ReadyUpdate { version: string; on_quit: boolean }
+
 type Installing = "downloading" | "installing" | null;
 
 interface UpdateState {
@@ -123,6 +127,8 @@ interface UpdateState {
   /** Full CHANGELOG.md text, rendered by the Changelog dialog. null until
    *  fetched (or if the .md fetch failed but the .json succeeded). */
   changelogMarkdown: string | null;
+  /** The downloaded update, or null while there is none. */
+  ready: ReadyUpdate | null;
   /** Non-null while an install is in flight. */
   installing: Installing;
   /** Version whose update card the user dismissed (× ). */
@@ -137,6 +143,8 @@ interface UpdateState {
    *  and refetches the changelog. Resolves with the outcome so the caller
    *  can toast. In dev (no signed release) always resolves "uptodate". */
   checkNow: () => Promise<"available" | "uptodate" | "error">;
+  /** Download the pending update, unless the setting says not to. */
+  prepare: () => Promise<void>;
   install: () => Promise<void>;
   dismissUpdate: () => void;
   dismissWhatsNew: () => void;
@@ -150,6 +158,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
   changelog: null,
   changelogStatus: "idle",
   changelogMarkdown: null,
+  ready: null,
   installing: null,
   dismissedVersion: "",
   lastSeenVersion: lsGet(LS_LAST_SEEN),
@@ -203,6 +212,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
         // back to a generic, summary-less line (GH #41). Refetch so the real
         // release notes resolve for the newly-surfaced version.
         if (u && !entryFor(get().changelog, u.version)) await get().fetchChangelog();
+        await get().prepare();
       } catch (e) {
         // Network down / malformed manifest — no card, no harm.
         console.warn("[updater] check failed:", e);
@@ -268,6 +278,8 @@ export const useUpdate = create<UpdateState>((set, get) => ({
       } else {
         set({ update: u });
       }
+      // Not awaited: the answer is wanted now, the download takes a while.
+      void get().prepare();
       return u ? "available" : "uptodate";
     } catch (e) {
       console.warn("[updater] manual check failed:", e);
@@ -275,10 +287,33 @@ export const useUpdate = create<UpdateState>((set, get) => ({
     }
   },
 
+  prepare: async () => {
+    // Also with no update: a release that was pulled must not install later.
+    try {
+      set({ ready: await invoke<ReadyUpdate | null>("update_prepare", { force: false }) });
+    } catch (e) {
+      // Offline or cut off mid-download: the next probe tries again.
+      console.warn("[updater] background download failed:", e);
+    }
+  },
+
   install: async () => {
     if (!get().update || get().installing) return;
-    set({ installing: "downloading" });
+    const restart = async () => {
+      set({ installing: "installing" });
+      // False: agents are working and the person is being asked. A yes
+      // restarts by itself; a no leaves the update waiting.
+      if (!await invoke<boolean>("update_restart")) set({ installing: null });
+    };
     try {
+      if (readyFor(get())) return await restart();
+      set({ installing: "downloading" });
+      const ready = await invoke<ReadyUpdate | null>("update_prepare", { force: true });
+      if (ready) {
+        set({ ready });
+        return await restart();
+      }
+      // A package updates.rs cannot hold (deb, rpm): the plugin's own way.
       // Re-probe before installing. The pending `update` may have been
       // captured by a periodic check hours ago; meanwhile an even newer
       // release could have shipped. Installing the stale one would land the
@@ -321,6 +356,10 @@ export const useUpdate = create<UpdateState>((set, get) => ({
     set({ lastSeenVersion: v });
   },
 }));
+
+/** Whether the pending update is downloaded, so acting on it is a restart. */
+export const readyFor = (s: Pick<UpdateState, "update" | "ready">): boolean =>
+  !!s.update && s.ready?.version === s.update.version;
 
 // ─── dev mock ─────────────────────────────────────────────────────────
 

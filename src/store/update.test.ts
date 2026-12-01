@@ -3,9 +3,11 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 // Mock Tauri/store imports before importing the module.
 import { vi } from "vitest";
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@/store/app", () => ({ useApp: { getState: vi.fn(() => ({})), setState: vi.fn(), subscribe: vi.fn() } }));
 
+import { invoke } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import { cmpVersion, entryFor, useUpdate } from "@/store/update";
 import type { ChangelogEntry } from "@/store/update";
@@ -162,5 +164,79 @@ describe("checkNow", () => {
     await useUpdate.getState().checkNow();
     const s = useUpdate.getState();
     expect(s.update && s.update.version !== s.dismissedVersion).toBe(true);
+  });
+});
+
+// ── background download and restart ──────────────────────────────────
+
+describe("install", () => {
+  const calls: string[] = [];
+  let answers: Record<string, unknown>;
+  const plugin = vi.fn();
+  beforeEach(() => {
+    calls.length = 0;
+    plugin.mockReset();
+    answers = { update_restart: true };
+    vi.mocked(check).mockResolvedValue(null as never);
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      calls.push(cmd === "update_prepare" ? `prepare force=${(args as { force: boolean }).force}` : cmd);
+      const a = answers[cmd];
+      if (a instanceof Error) throw a;
+      return a as never;
+    });
+    useUpdate.setState({ update: { version: "2.0.0", downloadAndInstall: plugin } as never, ready: null, installing: null });
+  });
+
+  it("restarts at once when the update is already downloaded", async () => {
+    useUpdate.setState({ ready: { version: "2.0.0", on_quit: true } });
+    await useUpdate.getState().install();
+    expect(calls).toEqual(["update_restart"]);
+    expect(plugin).not.toHaveBeenCalled();
+  });
+
+  it("downloads first when what is ready is an older release", async () => {
+    useUpdate.setState({ ready: { version: "1.9.0", on_quit: true } });
+    answers.update_prepare = { version: "2.0.0", on_quit: true };
+    await useUpdate.getState().install();
+    expect(calls).toEqual(["prepare force=true", "update_restart"]);
+  });
+
+  it("stays usable when the person is asked about working agents", async () => {
+    useUpdate.setState({ ready: { version: "2.0.0", on_quit: true } });
+    answers.update_restart = false;
+    await useUpdate.getState().install();
+    expect(useUpdate.getState().installing).toBeNull();
+    expect(useUpdate.getState().ready?.version).toBe("2.0.0");
+  });
+
+  it("uses the plugin where nothing can be held ready", async () => {
+    answers.update_prepare = null;
+    await useUpdate.getState().install();
+    expect(plugin).toHaveBeenCalledOnce();
+    expect(calls).toEqual(["prepare force=true", "relaunch_after_update"]);
+  });
+
+  it("a failed download or restart can be tried again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    answers.update_prepare = new Error("offline");
+    await useUpdate.getState().install();
+    expect(useUpdate.getState().installing).toBeNull();
+    useUpdate.setState({ ready: { version: "2.0.0", on_quit: true } });
+    answers.update_restart = new Error("changed on disk");
+    await useUpdate.getState().install();
+    expect(useUpdate.getState().installing).toBeNull();
+  });
+
+  it("the background download honours the setting, and a failure keeps what is ready", async () => {
+    useUpdate.setState({ ready: { version: "2.0.0", on_quit: true } });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    answers.update_prepare = new Error("offline");
+    await useUpdate.getState().prepare();
+    expect(calls).toEqual(["prepare force=false"]);
+    expect(useUpdate.getState().ready?.version).toBe("2.0.0");
+    // A pulled release is no longer ready.
+    answers.update_prepare = null;
+    await useUpdate.getState().prepare();
+    expect(useUpdate.getState().ready).toBeNull();
   });
 });

@@ -100,6 +100,7 @@ mod profiles;
 mod schedules;
 mod build_dirs;
 mod sudo_touchid;
+mod updates;
 mod caffeinate;
 mod panic_log;
 #[cfg(test)]
@@ -29299,45 +29300,55 @@ fn file_web_links_blocking(path: &str, lines: Option<(u32, u32)>) -> Result<File
     })
 }
 
-/// Relaunch into a freshly installed update.
-///
-/// On macOS this does NOT use Tauri's restart, which spawns the new binary
-/// straight from this process: LaunchServices never launched it, so the Dock
-/// kept the app apart from it and labelled the icon "Running in Background".
-/// Here a detached helper waits for this process to exit and then `open`s the
-/// bundle, so LaunchServices starts the new version as a normal app; the
-/// helper ends with that. Elsewhere, Tauri's restart.
+/// Relaunch into a freshly installed update. Async, so it runs off the main
+/// thread (see `relaunch`).
 #[tauri::command]
-fn relaunch_after_update(app: AppHandle) -> Result<(), String> {
+async fn relaunch_after_update(app: AppHandle) -> Result<(), String> {
+    relaunch(&app)
+}
+
+/// Quit, and come back once this process is gone.
+///
+/// Not Tauri's restart, which spawns the next process straight from this one:
+/// - on macOS LaunchServices never launched it, so the Dock kept the app apart
+///   and labelled the icon "Running in Background". `open` starts it normally.
+/// - on Linux, called on the main thread, it skips `ExitRequested`, so the new
+///   process found this one's socket still answering, deferred to it and quit:
+///   Termic closed and did not come back. It also inherited the AppImage's
+///   library path from a mount about to go away.
+fn relaunch(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
+    let mut helper = {
+        let bundle = updates::own_bundle().ok_or("not inside an .app bundle")?;
+        updates::start_after(std::process::id(), &["/usr/bin/open".as_ref(), bundle.as_os_str()])
+    };
+    #[cfg(target_os = "linux")]
+    let mut helper = {
+        use tauri::Manager as _;
+        let exe = match app.env().appimage {
+            Some(image) => PathBuf::from(image),
+            None => {
+                // A package upgrade replaced the file we run from.
+                let p = std::env::current_exe().map_err(|e| e.to_string())?;
+                let s = p.to_string_lossy();
+                PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s))
+            }
+        };
+        let mut h = updates::start_after(std::process::id(), &[exe.as_os_str()]);
+        h.env(cli_server::RELAUNCH_ENV, "1");
+        h
+    };
+    #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt as _;
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        // <Name>.app/Contents/MacOS/<binary>
-        let bundle = exe
-            .ancestors()
-            .nth(3)
-            .filter(|p| p.extension().is_some_and(|e| e == "app"))
-            .ok_or_else(|| format!("not inside an .app bundle: {}", exe.display()))?
-            .to_path_buf();
-        std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#)
-            .arg("termic-relaunch")
-            .arg(std::process::id().to_string())
-            .arg(&bundle)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            // Its own process group, so nothing that tears down ours takes it.
-            .process_group(0)
-            .spawn()
-            .map_err(|e| format!("could not start the relaunch helper: {e}"))?;
+        helper.spawn().map_err(|e| format!("could not start the relaunch helper: {e}"))?;
+        // A teardown that outlasts the helper's wait must not be found either.
+        #[cfg(target_os = "linux")]
+        cli_server::release_socket_for_restart();
         // The ordinary exit path: RunEvent::Exit still cleans up children.
         app.exit(0);
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     {
         app.restart();
     }
@@ -30234,6 +30245,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             relaunch_after_update,
+            updates::update_auto_get,
+            updates::update_auto_set,
+            updates::update_prepare,
+            updates::update_restart,
             file_web_links,
             attention_window,
             attention_question,
@@ -30400,6 +30415,8 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 caffeinate::shutdown();
                 cleanup_children(app);
+                // Last, with the agents stopped: they call the CLI in here.
+                updates::install_at_exit();
             }
             // ⌘Q / tray Quit / the close prompt's Quit all land here first.
             // Quit is the ONLY thing that tears the app down, so it is the only
@@ -30461,6 +30478,24 @@ pub fn run() {
 /// Returns true when the quit was deferred behind a prompt, so the caller
 /// knows not to exit itself.
 fn confirm_quit_or_exit(app: &tauri::AppHandle) -> bool {
+    confirm_stop(app, "Quit Termic?", "Quit", |app| app.exit(0))
+}
+
+/// The same question before restarting into an update. True: it was asked,
+/// and a yes restarts from its own thread (an install may need the main one).
+pub(crate) fn confirm_restart(app: &tauri::AppHandle) -> bool {
+    confirm_stop(app, "Restart Termic?", "Restart", |app| {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = updates::restart_now(&app) {
+                QUIT_CONFIRMED.store(false, Ordering::SeqCst);
+                dlog(&format!("[update] restart failed: {e}"));
+            }
+        });
+    })
+}
+
+fn confirm_stop(app: &tauri::AppHandle, title: &str, yes: &str, go: fn(&tauri::AppHandle)) -> bool {
     if QUIT_CONFIRMED.load(Ordering::SeqCst) { return false; }
     let snap = cli_server::global_agent_cache().snapshot();
     let fresh = snap.age.map(|a| a <= QUIT_STATE_FRESH).unwrap_or(false);
@@ -30474,15 +30509,15 @@ fn confirm_quit_or_exit(app: &tauri::AppHandle) -> bool {
     use tauri_plugin_dialog::DialogExt;
     handle.clone().dialog()
         .message(msg)
-        .title("Quit Termic?")
+        .title(title)
         .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
-            "Quit".into(), "Cancel".into(),
+            yes.into(), "Cancel".into(),
         ))
         .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
         .show(move |quit| {
             if quit {
                 QUIT_CONFIRMED.store(true, Ordering::SeqCst);
-                handle.exit(0);
+                go(&handle);
             }
         });
     true
@@ -30494,7 +30529,7 @@ fn confirm_quit_or_exit(app: &tauri::AppHandle) -> bool {
 /// work in progress, and counting them would mean a prompt for every task that
 /// merely has a terminal open.
 /// Set once the user has answered "Quit" so the exit we then request is not
-/// intercepted again. Never reset: there is no "after" to reset it in.
+/// intercepted again. Reset only when a restart failed and the app goes on.
 static QUIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
 
 fn live_agent_tasks(app: &tauri::AppHandle) -> std::collections::BTreeSet<String> {
