@@ -83,7 +83,9 @@ function otherMainTabsOpen(taskId: string, tabId: string): boolean {
 
 async function confirmTabClose(taskId: string, tab: Tab | undefined, paneTab: boolean): Promise<boolean> {
   if (tab?.type === "scratch") return confirmScratchClose(taskId, tab);
-  if (tab?.type === "edit" && tab.dirty) {
+  // A diff whose right side was edited (it is the file on disk) holds the
+  // same kind of unsaved buffer as an editor tab, and asks the same way.
+  if ((tab?.type === "edit" || tab?.type === "diff") && tab.dirty) {
     const name = tab.path.split("/").pop() || tab.path;
     // No checkbox in the request → askConfirm resolves a plain boolean; the
     // === true keeps TS happy across its overloads.
@@ -173,7 +175,7 @@ async function confirmTabClose(taskId: string, tab: Tab | undefined, paneTab: bo
  *  this dialog counts the losses and asks once. */
 async function confirmBulkClose(tabs: Tab[]): Promise<boolean> {
   const agents = useApp.getState().agents;
-  const dirty = tabs.filter(t => t.type === "edit" && t.dirty);
+  const dirty = tabs.filter(t => (t.type === "edit" || t.type === "diff") && t.dirty);
   // Same rule as confirmTabClose: an already-exited terminal-like tab has
   // neither a process to stop nor a session to lose.
   const live = tabs.filter(t =>

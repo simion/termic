@@ -672,6 +672,7 @@ export function TabPill({ task, tab, active, paneFocused, compact, onSelect, onC
           ) : tab.dirty && (
             <span
               aria-hidden
+              data-testid="tab-dirty-dot"
               title={t("tabBar.dirtyTip")}
               className="absolute h-[7px] w-[7px] rounded-full bg-[var(--color-fg-dim)] transition-opacity group-hover:opacity-0"
             />

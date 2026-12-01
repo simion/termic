@@ -144,3 +144,26 @@ describe("agent tab close confirm", () => {
     expect(h.closeTab).toHaveBeenCalledWith("t1", "tab1");
   });
 });
+
+// A diff whose right side was edited holds an unsaved buffer like an editor
+// tab, and closing it asks the same way.
+describe("diff tab close confirm", () => {
+  it("asks before closing a dirty diff, and stays open on cancel", async () => {
+    h.tabs = [{ id: "d1", type: "diff", path: "src/a.ts", title: "Δ a.ts", dirty: true }];
+    h.askConfirm.mockResolvedValue(false);
+    await requestCloseTab("t1", "d1");
+    expect(h.askConfirm).toHaveBeenCalledTimes(1);
+    expect(h.askConfirm.mock.calls[0][0].destructive).toBe(true);
+    expect(h.closeTab).not.toHaveBeenCalled();
+    h.askConfirm.mockResolvedValue(true);
+    await requestCloseTab("t1", "d1");
+    expect(h.closeTab).toHaveBeenCalledWith("t1", "d1");
+  });
+
+  it("closes a clean diff without asking", async () => {
+    h.tabs = [{ id: "d1", type: "diff", path: "src/a.ts", title: "Δ a.ts" }];
+    await requestCloseTab("t1", "d1");
+    expect(h.askConfirm).not.toHaveBeenCalled();
+    expect(h.closeTab).toHaveBeenCalledWith("t1", "d1");
+  });
+});

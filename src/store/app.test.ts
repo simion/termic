@@ -497,6 +497,20 @@ describe("closeTab", () => {
 // ── openPreviewTab ────────────────────────────────────────────────────
 
 describe("openPreviewTab", () => {
+  // GH #266 re-reads a diff that is opened again. One holding unsaved edits
+  // on its right side keeps them and is left alone.
+  it("re-opening a diff bumps reloadNonce, unless it holds unsaved edits", () => {
+    const taskId = "ws1";
+    const diff: Tab = { id: "d1", type: "diff", title: "Δ a.ts", path: "a.ts", scope: "unstaged" } as any;
+    useApp.setState({ tabs: { [taskId]: [diff] }, activeTab: { [taskId]: "d1" } });
+    const open = () => useApp.getState().openPreviewTab(taskId, { type: "diff", path: "a.ts", title: "Δ a.ts", scope: "unstaged" });
+    open();
+    expect((useApp.getState().tabs[taskId][0] as any).reloadNonce).toBe(1);
+    useApp.getState().patchTab(taskId, "d1", { dirty: true });
+    open();
+    expect((useApp.getState().tabs[taskId][0] as any).reloadNonce).toBe(1);
+  });
+
   // `permanent` is the terminal's cmd+click open: the user asked for THAT
   // file, so it must not land in (or evict) the recyclable preview slot.
   it("permanent: opens a regular tab and leaves the preview slot alone", () => {
