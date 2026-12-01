@@ -56,6 +56,7 @@ import {
 } from "@/lib/ipc";
 import { groupMemberByName, nextGroupColor } from "@/lib/taskGroups";
 import { startArchive } from "@/lib/archiveTask";
+import { relinkTaskOrThrow } from "@/lib/worktreeRelink";
 import { withCreateLock } from "@/lib/createLock";
 import { markUnattendedSpawn, takeUnattendedSpawn } from "@/lib/unattendedSpawns";
 import { reportCliPromptDelivery } from "@/lib/cliPromptReports";
@@ -1014,6 +1015,16 @@ async function renameTaskHandler(params: unknown): Promise<null> {
   return null;
 }
 
+/** `termic link` (and MCP `task_link`): the task menu's "Link to worktree".
+ *  Every check lives in Rust's relink; a refusal comes back as the error. */
+async function relinkTaskHandler(params: unknown): Promise<null> {
+  const p = params as { taskId?: unknown; path?: unknown };
+  if (typeof p?.taskId !== "string" || !p.taskId) throw new Error("relink_task requires a taskId");
+  if (typeof p?.path !== "string" || !p.path) throw new Error("relink_task requires a path");
+  await relinkTaskOrThrow(p.taskId, p.path);
+  return null;
+}
+
 /** `termic pin` (and MCP `task_pin`, and a remote client's Pin): the row's
  *  Pin, store first so the row moves at once, then the file. */
 async function pinTaskHandler(params: unknown): Promise<null> {
@@ -1758,6 +1769,7 @@ const handlers: Record<string, Handler> = {
   stop_task: stopTaskHandler,
   archive_task: archiveTaskHandler,
   rename_task: renameTaskHandler,
+  relink_task: relinkTaskHandler,
   pin_task: pinTaskHandler,
   move_task: moveTaskHandler,
   set_task_group: setTaskGroupHandler,
