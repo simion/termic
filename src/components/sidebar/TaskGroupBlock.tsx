@@ -11,6 +11,8 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent } from "@/components/ui/ContextMenu";
 import { GroupActionsMenuItems } from "./GroupActionsMenuItems";
+import { ProjectActionsMenuItems } from "./ProjectActionsMenuItems";
+import type { NewTaskMode } from "@/lib/quickTask";
 import { accentCss } from "@/lib/accents";
 import { groupBadgeKinds, groupColorCss } from "@/lib/taskGroups";
 import { usePrefs } from "@/store/prefs";
@@ -21,7 +23,7 @@ import { useUI } from "@/store/ui";
 import type { TaskGroup } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function TaskGroupBlock({ group, projectId, label, compact, count, memberIds, onExpandAll, onCollapseAll, collapsed = false, summarized = collapsed, onToggleCollapsed, dragging = false, dragTy = 0, onDragPointerDown, children, broadcastCount = 0 }: {
+export function TaskGroupBlock({ group, projectId, label, compact, count, memberIds, liveMemberIds = [], onNewTask, onExpandAll, onCollapseAll, collapsed = false, summarized = collapsed, onToggleCollapsed, dragging = false, dragTy = 0, onDragPointerDown, children, broadcastCount = 0 }: {
   group: TaskGroup;
   projectId: string;
   /** Resolved by `groupLabel`: own name, else the lead's live name. */
@@ -37,6 +39,11 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
   onCollapseAll?: () => void;
   /** Members with a live main agent: what the group's broadcast reaches. */
   broadcastCount?: number;
+  /** The members with a running task, for "Stop all tasks". */
+  liveMemberIds?: string[];
+  /** A pick from the caption menu's "New task" launcher: the Sidebar opens
+   *  the inline name prompt at the top of this group. */
+  onNewTask?: (cli: string, mode: NewTaskMode) => void;
   /** Members hidden behind the caption (the Sidebar passes only the active
    *  task's row as children then, if it is one of them). */
   collapsed?: boolean;
@@ -206,6 +213,17 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
             // After the menu has closed, so the dialog takes focus. A timer, not
             // a frame: rAF never fires on an occluded window (docs/gotchas.md).
             onBroadcast={() => setTimeout(() => useUI.getState().openTasksBroadcast(memberIds), 0)}
+            newTaskItems={onNewTask && <ProjectActionsMenuItems projectId={projectId} onPick={onNewTask} />}
+            liveCount={liveMemberIds.length}
+            onStopAll={() => {
+              const st = useApp.getState();
+              for (const id of liveMemberIds) st.stopTask(id);
+              const one = liveMemberIds.length === 1 ? st.tasks.find(x => x.id === liveMemberIds[0]) : undefined;
+              useUI.getState().pushToast(
+                one ? t("stoppedOne", { name: one.name }) : t("stoppedMany", { count: liveMemberIds.length }),
+                "success",
+              );
+            }}
             ungroupLabel={t("taskGroup.ungroupTasks")}
           />
         </ContextMenuContent>

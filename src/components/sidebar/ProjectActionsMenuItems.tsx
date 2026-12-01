@@ -7,7 +7,8 @@
 // CTA, and the dashboard project card header.
 //
 // Wrap in a `<DropdownMenu>` at the call site; this component renders only
-// the items (so the caller can also customize positioning).
+// the items (so the caller can also customize positioning). Inside a
+// right-click menu, provide `CONTEXT_MENU_KIT` (ui/MenuKit.tsx) around it.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,7 +24,8 @@ import { importQuickWorktree, readNewTaskMode, writeNewTaskMode, type NewTaskMod
 import { launcherLastUsed, launcherVisibilityOf, pinnedFirst, recordLauncherUse, splitLauncher } from "@/lib/launcherUsage";
 import { taskImportableWorktrees, taskRestore, projectBranchContext, projectUpdate } from "@/lib/ipc";
 import { CliIcon, CLI_BRAND_COLOR, resolveIconId } from "@/icons/cli";
-import { DropdownItem, DropdownRoot, DropdownSeparator, DropdownSub, DropdownSubTrigger, DropdownSubContent } from "@/components/ui/Dropdown";
+import { useMenuKit } from "@/components/ui/MenuKit";
+import { DropdownRoot } from "@/components/ui/Dropdown";
 import { GitBranch, GitBranchPlus, Link2, TerminalSquare, SquareChevronRight, Settings2, FolderGit2, Flag, Check, ChevronRight, History, Zap, GitPullRequest, Layers } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Agent, BranchContext, ImportableWorktree, Project } from "@/lib/types";
@@ -82,6 +84,7 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
   projectId: string;
   onPick?: (cli: string, mode: NewTaskMode) => void;
 }) {
+  const M = useMenuKit();
   const { t } = useTranslation("sidebar");
   // Sandbox mode names live in the chrome namespace (SandboxIcon's table).
   const { t: tChrome } = useTranslation("chrome");
@@ -272,19 +275,19 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
 
   // Resume sits inside More: an occasional errand, one level further down.
   const resumeSub = archivedTasks.length > 0 && (
-          <DropdownSub>
-            <DropdownSubTrigger data-testid="resume-sub" className="w-full justify-between gap-2">
+          <M.Sub>
+            <M.SubTrigger data-testid="resume-sub" className="w-full justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2">
                 <History className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
                 <span className="truncate">{t("projectActions.resume")}</span>
               </span>
               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />
-            </DropdownSubTrigger>
-            <DropdownSubContent className="max-w-[320px]">
+            </M.SubTrigger>
+            <M.SubContent className="max-w-[320px]">
               {archivedTasks.map(task => {
                 const iconId = resolveIconId(task.cli, agents);
                 return (
-                  <DropdownItem key={task.id} onSelect={async () => {
+                  <M.Item key={task.id} onSelect={async () => {
                     try {
                       const restored = await taskRestore(task.id);
                       await loadAll();
@@ -303,16 +306,16 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
                       {relativeArchivedTime(task.archived_at ?? task.created, t("projectActions.archivedNow"))}
                     </span>
                     <span className="min-w-0 flex-1 truncate">{task.name}</span>
-                  </DropdownItem>
+                  </M.Item>
                 );
               })}
               {hasMoreArchived && (
-                <DropdownItem onSelect={() => setView("history", { projectId })}>
+                <M.Item onSelect={() => setView("history", { projectId })}>
                   {t("projectActions.more")}
-                </DropdownItem>
+                </M.Item>
               )}
-            </DropdownSubContent>
-          </DropdownSub>
+            </M.SubContent>
+          </M.Sub>
       );
 
   const renderRow = (id: string) => {
@@ -324,7 +327,7 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
       // a handle that survives a display-name change (and says which id a
       // row actually launches).
       return (
-        <DropdownItem
+        <M.Item
           key={a.id}
           data-launcher-cli={a.id}
           data-missing={missing || undefined}
@@ -350,51 +353,51 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
               {t("projectActions.defaultTag")}
             </span>
           )}
-        </DropdownItem>
+        </M.Item>
       );
     }
     if (id === CUSTOM) {
       // Custom command needs a name + a command, so it always opens the
       // dialog (which respects worktree vs main-checkout mode).
       return (
-        <DropdownItem key={id} data-launcher-cli={id} onSelect={() => {
+        <M.Item key={id} data-launcher-cli={id} onSelect={() => {
           recordLauncherUse(CUSTOM);
           if (mode === "worktree" && isMulti) { openAdvanced(); return; }
           openCustomCommand(projectId, mode);
         }}>
           <SquareChevronRight className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
           <span className="truncate">{t("projectActions.customCommand")}</span>
-        </DropdownItem>
+        </M.Item>
       );
     }
     if (id === REVIEW) {
       return (
-        <DropdownItem key={id} data-launcher-cli={id} data-testid="project-review-pr" onSelect={() => {
+        <M.Item key={id} data-launcher-cli={id} data-testid="project-review-pr" onSelect={() => {
           recordLauncherUse(REVIEW);
           requestAnimationFrame(() => openReviewPr(projectId));
         }}>
           <GitPullRequest className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
           <span className="truncate">{t("projectActions.reviewPr")}</span>
-        </DropdownItem>
+        </M.Item>
       );
     }
     // Agent Race: one prompt, several agents, each in its own worktree.
     // Defers a frame like openAdvanced so the dropdown's focus teardown
     // doesn't steal the dialog's autofocus.
     return (
-      <DropdownItem key={id} data-launcher-cli={id} onSelect={() => requestAnimationFrame(() => openRace(projectId))}>
+      <M.Item key={id} data-launcher-cli={id} onSelect={() => requestAnimationFrame(() => openRace(projectId))}>
         <Flag className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
         <span className="truncate">{t("projectActions.startRace")}</span>
-      </DropdownItem>
+      </M.Item>
     );
   };
 
   if (server?.server) {
     return (
-      <DropdownItem data-testid={`project-server-new-task-${projectId}`} onSelect={() => void openNewTaskOnServer(server.server!, server.name)}>
+      <M.Item data-testid={`project-server-new-task-${projectId}`} onSelect={() => void openNewTaskOnServer(server.server!, server.name)}>
         <TerminalSquare className="h-4 w-4" />
         {t("ctxNewTask")}
-      </DropdownItem>
+      </M.Item>
     );
   }
   return (
@@ -497,8 +500,8 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
               host has no branches of its own to pin (its members carry their
               own), so it gets the toggle above but not this row. */}
           {mode === "worktree" && !isNonGit && (
-            <DropdownSub>
-              <DropdownSubTrigger className="mt-1.5 w-full justify-between gap-2">
+            <M.Sub>
+              <M.SubTrigger className="mt-1.5 w-full justify-between gap-2">
                 <span className="flex shrink-0 items-center gap-1.5 text-[12.5px] text-[var(--color-fg-dim)]">
                   <GitBranchPlus className="h-3.5 w-3.5 shrink-0" />
                   {t("projectActions.branchFrom")}
@@ -509,21 +512,21 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
                   </span>
                   <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />
                 </span>
-              </DropdownSubTrigger>
-              <DropdownSubContent className="max-w-[280px]">
+              </M.SubTrigger>
+              <M.SubContent className="max-w-[280px]">
                 {choices.length === 0 && (
-                  <DropdownItem disabled>
+                  <M.Item disabled>
                     <span className="text-[12.5px] text-[var(--color-fg-faint)]">
                       {t("projectActions.noBranches")}
                     </span>
-                  </DropdownItem>
+                  </M.Item>
                 )}
                 {/* Pick a branch, it's remembered as this project's base. That's
                     the whole model: one list, one action. `preventDefault`
                     keeps the menu open, since picking a base is a setup step
                     and the user still has to pick an agent after. */}
                 {choices.map(b => (
-                  <DropdownItem
+                  <M.Item
                     key={b}
                     onSelect={e => { e.preventDefault(); applyBase({ base_branch: b }); }}
                   >
@@ -537,10 +540,10 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
                         {t("projectActions.currentTag")}
                       </span>
                     )}
-                  </DropdownItem>
+                  </M.Item>
                 ))}
-              </DropdownSubContent>
-            </DropdownSub>
+              </M.SubContent>
+            </M.Sub>
           )}
         </div>
       )}
@@ -551,8 +554,8 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
           errand until the agents someone actually uses were hard to find. */}
       {top.map(renderRow)}
       {(more.length > 0 || archivedTasks.length > 0) && (
-        <DropdownSub>
-          <DropdownSubTrigger data-testid="launcher-more" className="w-full justify-between gap-2">
+        <M.Sub>
+          <M.SubTrigger data-testid="launcher-more" className="w-full justify-between gap-2">
             {/* One line. Layers, not the ⋯ dots, which read as a stray
                 glyph at this size and were rejected; it sits in the same
                 icon slot as the rows above. */}
@@ -564,21 +567,21 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
               {t("projectActions.moreMenuHint")}
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
-          </DropdownSubTrigger>
-          <DropdownSubContent className="max-w-[320px]">
+          </M.SubTrigger>
+          <M.SubContent className="max-w-[320px]">
             {more.map(renderRow)}
-            {more.length > 0 && archivedTasks.length > 0 && <DropdownSeparator />}
+            {more.length > 0 && archivedTasks.length > 0 && <M.Separator />}
             {resumeSub}
-          </DropdownSubContent>
-        </DropdownSub>
+          </M.SubContent>
+        </M.Sub>
       )}
 
-      <DropdownSeparator />
+      <M.Separator />
 
       {!canWorktree ? (
         // Keep the worktree option VISIBLE but disabled + explained rather
         // than silently absent, so the user knows why it's missing.
-        <DropdownItem disabled>
+        <M.Item disabled>
           <GitBranchPlus className="h-4 w-4 text-[var(--color-fg-faint)]" />
           <div className="flex min-w-0 flex-col">
             <span className="truncate">{t("projectActions.worktreesUnavailable")}</span>
@@ -586,13 +589,13 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
               {t("projectActions.worktreesUnavailableHint")}
             </span>
           </div>
-        </DropdownItem>
+        </M.Item>
       ) : (
         // Defer one frame: this fires inside a Radix DropdownMenu close, whose
         // focus-teardown runs AFTER onSelect. Opening the dialog synchronously
         // lets that teardown steal focus from the autofocused input. rAF lets
         // the menu settle (openAdvanced wraps the rAF).
-        <DropdownItem onSelect={openAdvanced}>
+        <M.Item onSelect={openAdvanced}>
           <Settings2 className="h-4 w-4 text-[var(--color-fg-dim)]" />
           <div className="flex min-w-0 flex-col">
             <span className="truncate">{t("projectActions.advanced")}</span>
@@ -604,9 +607,9 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
                 : t("projectActions.advancedMainHint")}
             </span>
           </div>
-        </DropdownItem>
+        </M.Item>
       )}
-      {importable.length > 0 && <DropdownSeparator />}
+      {importable.length > 0 && <M.Separator />}
 
       {/* Existing worktrees, one click to adopt. Named by branch (Rust derives
           the task name + CLI), so there's nothing to fill in. Past the first
@@ -617,17 +620,17 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
           (the thing the menu is for) down the list on exactly the projects
           that have the most worktrees. Self-hides with nothing to offer. */}
       {importable.length > 0 && (
-        <DropdownSub>
-          <DropdownSubTrigger data-testid="import-worktree-sub" className="w-full justify-between gap-2">
+        <M.Sub>
+          <M.SubTrigger data-testid="import-worktree-sub" className="w-full justify-between gap-2">
             <span className="flex min-w-0 items-center gap-2">
               <FolderGit2 className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
               <span className="truncate">{t("projectActions.importWorktree")}</span>
             </span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />
-          </DropdownSubTrigger>
-          <DropdownSubContent className="max-w-[320px]">
+          </M.SubTrigger>
+          <M.SubContent className="max-w-[320px]">
             {importable.slice(0, IMPORT_LIMIT).map(wt => (
-              <DropdownItem key={wt.path} onSelect={() => {
+              <M.Item key={wt.path} onSelect={() => {
                 // Failures must be visible: this one-click path has no dialog
                 // to show them, and a silent no-op reads as a broken button
                 // (e.g. the derived-name collision error, GH #169 review).
@@ -641,17 +644,17 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
                   </div>
                   <div className="truncate text-[11px] text-[var(--color-fg-faint)]">{wt.path}</div>
                 </div>
-              </DropdownItem>
+              </M.Item>
             ))}
             {importable.length > IMPORT_LIMIT && (
-              <DropdownItem onSelect={() => {
+              <M.Item onSelect={() => {
                 requestAnimationFrame(() => openNewTask(projectId, { importMode: true }));
               }}>
                 {t("projectActions.more")}
-              </DropdownItem>
+              </M.Item>
             )}
-          </DropdownSubContent>
-        </DropdownSub>
+          </M.SubContent>
+        </M.Sub>
       )}
 
     </>

@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { placementPlan } from "./taskPlacement";
+import type { Task, TaskGroup } from "./types";
+
+const t = (id: string, group?: TaskGroup, extra: Partial<Task> = {}): Task =>
+  ({ id, name: id, project_id: "p", archived: false, group, ...extra }) as Task;
+const G = (id: string): TaskGroup => ({ id });
+
+describe("placementPlan", () => {
+  // Store order: a, g1, b, g2, new. The group is drawn as one block at g1.
+  const tasks = [t("a"), t("g1", G("g1")), t("b"), t("g2", G("g1")), t("new")];
+
+  it("puts the task above or below an ungrouped anchor, without a group", () => {
+    expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "a", side: "above" }))
+      .toEqual({ ids: ["new", "a", "g1", "g2", "b"], joinVia: null });
+    expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "b", side: "below" }))
+      .toEqual({ ids: ["a", "g1", "g2", "b", "new"], joinVia: null });
+  });
+
+  it("puts it in the anchor's group, in DISPLAY order rather than store order", () => {
+    // g2 sits after b in the store but is drawn right under g1.
+    expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "g2", side: "below" }))
+      .toEqual({ ids: ["a", "g1", "g2", "new", "b"], joinVia: "g2" });
+    expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "g1", side: "above" }))
+      .toEqual({ ids: ["a", "new", "g1", "g2", "b"], joinVia: "g1" });
+  });
+
+  it("puts it at the top of a group, joining through its first drawn member", () => {
+    expect(placementPlan(tasks, "p", "new", { kind: "groupTop", groupId: "g1" }))
+      .toEqual({ ids: ["a", "new", "g1", "g2", "b"], joinVia: "g1" });
+  });
+
+  it("ignores other projects and archived rows", () => {
+    const mixed = [t("x", undefined, { project_id: "q" }), t("old", undefined, { archived: true }), ...tasks];
+    expect(placementPlan(mixed, "p", "new", { kind: "beside", anchorId: "a", side: "below" })?.ids)
+      .toEqual(["a", "new", "g1", "g2", "b"]);
+  });
+
+  it("gives up when the anchor or the group is gone", () => {
+    expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "gone", side: "above" })).toBeNull();
+    expect(placementPlan(tasks, "p", "new", { kind: "groupTop", groupId: "gone" })).toBeNull();
+  });
+});
