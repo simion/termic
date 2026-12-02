@@ -718,6 +718,11 @@ pub(crate) trait CliHost: Send + Sync {
     /// key bypassed the window's keyboard, so the window is told, and ends
     /// the turn as it would for a watched Escape (lib/remoteInterrupt.ts).
     fn note_remote_interrupt(&self, _task_id: &str, _pty_id: &str) {}
+    /// Relaunch this agent PTY in claude's classic renderer (a phone's
+    /// `classic`). The webview owns spawns, so the host only asks it.
+    fn classic_renderer(&self, _task_id: &str, _pty_id: &str) -> Result<(), String> {
+        Err("this host cannot restart agents".into())
+    }
     /// A PTY's current size as (rows, cols): what a remote terminal view
     /// draws at (the host owns the size; docs/remote.md). None when gone.
     fn pty_size(&self, _pty_id: &str) -> Option<(u16, u16)> {
@@ -2768,13 +2773,21 @@ pub(crate) fn claude_transcript_file(host: &dyn CliHost, t: &Task) -> Result<(Pa
     // A stored per-tab session id pins the transcript (repo-root tasks);
     // otherwise the newest .jsonl of the task's cwd is the session
     // `--continue` would resume (worktree tasks).
-    let sid = t
+    // Every agent tab with an id, the default first: picking the default
+    // tab before asking for its id lost the chat when another tab (or the
+    // right split) held the only one.
+    let mut tabs: Vec<_> = t
         .persisted_tabs
         .iter()
+        .chain(&t.right_split_tabs)
         .filter(|p| p.cli == t.cli || p.cli == "claude")
-        .max_by_key(|p| p.is_default)
-        .and_then(|p| p.session_id.clone());
-    let pinned = sid.and_then(|s| dirs.iter().map(|d| d.join(format!("{s}.jsonl"))).find(|f| fs.is_file(f)));
+        .filter_map(|p| Some((p.is_default, p.session_id.as_deref()?)))
+        .collect();
+    tabs.sort_by_key(|(d, _)| !d);
+    let pinned = tabs
+        .iter()
+        .flat_map(|(_, s)| dirs.iter().map(move |d| d.join(format!("{s}.jsonl"))))
+        .find(|f| fs.is_file(f));
     // Main-checkout tasks SHARE their cwd with the user's own claude
     // sessions and any sibling main-checkout task; newest-in-dir would
     // happily serve someone else's conversation as this task's result.
@@ -2845,7 +2858,7 @@ pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String
     if matches!(t.cli.as_str(), "codex" | "agy" | "antigravity") {
         let fs = files_of(host, &t);
         if fs.is_server() {
-            let sid = t.persisted_tabs.iter().filter(|p| p.cli == t.cli).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
+            let sid = t.persisted_tabs.iter().chain(&t.right_split_tabs).filter(|p| p.cli == t.cli && p.session_id.is_some()).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
             if t.cli != "codex" {
                 // Antigravity's chat is a SQLite file: fetched whole from the
                 // box and read here. Found by the conversation id its hooks
@@ -2873,7 +2886,7 @@ pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String
         let home = host.home_dir().ok_or("no home directory")?;
         // The id the agent reported for the task's tab (agent_hooks.rs):
         // Codex's session, agy's conversation.
-        let sid = t.persisted_tabs.iter().filter(|p| p.cli == t.cli).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
+        let sid = t.persisted_tabs.iter().chain(&t.right_split_tabs).filter(|p| p.cli == t.cli && p.session_id.is_some()).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
         // Without it, the folder decides, and a shared checkout's folder
         // is also the user's own sessions' and any sibling task's.
         if sid.is_none() && t.is_main_checkout {
@@ -5134,6 +5147,10 @@ impl CliHost for TauriHost {
     fn note_remote_interrupt(&self, task_id: &str, pty_id: &str) {
         crate::emit_scoped_by_id(&self.app, task_id, "remote://interrupt", serde_json::json!({ "pty": pty_id }));
     }
+    fn classic_renderer(&self, task_id: &str, pty_id: &str) -> Result<(), String> {
+        crate::emit_scoped_by_id(&self.app, task_id, "remote://classic", serde_json::json!({ "pty": pty_id }));
+        Ok(())
+    }
     fn pty_size(&self, pty_id: &str) -> Option<(u16, u16)> {
         crate::pty_size_inner(&self.app.state::<crate::PtyManager>(), pty_id)
     }
@@ -7015,6 +7032,7 @@ pub(crate) mod test_support {
         pub(crate) pty_inputs: Mutex<Vec<(String, Vec<u8>)>>,
         /// (task, pty) for each remote interrupt the window was told about.
         pub(crate) remote_interrupts: Mutex<Vec<(String, String)>>,
+        pub(crate) classics: Mutex<Vec<(String, String)>>,
         /// Live attach tap senders per pty id, so tests can drive (and
         /// end) an attach session.
         pub(crate) taps: Mutex<HashMap<String, Vec<std::sync::mpsc::SyncSender<crate::PtyTapMsg>>>>,
@@ -7069,6 +7087,7 @@ pub(crate) mod test_support {
                 pty_rings: Mutex::new(HashMap::new()),
                 pty_inputs: Mutex::new(Vec::new()),
                 remote_interrupts: Mutex::new(Vec::new()),
+                classics: Mutex::new(Vec::new()),
                 taps: Mutex::new(HashMap::new()),
                 resizes: Mutex::new(Vec::new()),
                 home: None,
@@ -7280,6 +7299,10 @@ pub(crate) mod test_support {
         }
         fn note_remote_interrupt(&self, task_id: &str, pty_id: &str) {
             self.remote_interrupts.lock().unwrap().push((task_id.to_string(), pty_id.to_string()));
+        }
+        fn classic_renderer(&self, task_id: &str, pty_id: &str) -> Result<(), String> {
+            self.classics.lock().unwrap().push((task_id.to_string(), pty_id.to_string()));
+            Ok(())
         }
         fn pty_set_size(&self, pty_id: &str, rows: u16, cols: u16, _by: Option<(&str, &str)>) -> Result<(), String> {
             self.resizes.lock().unwrap().push((pty_id.to_string(), rows, cols));
@@ -13137,6 +13160,28 @@ mod tests {
         assert_eq!(r.text, "done, see RESULT.md");
         assert!(r.transcript.ends_with("sess42.jsonl"));
         assert_eq!(r.agent, "claude");
+    }
+
+    #[test]
+    fn a_shared_checkout_finds_its_session_on_any_tab() {
+        // The default tab has no id, the right split's does: that one is the
+        // chat, where picking the default tab first refused it.
+        let home = tempfile::tempdir().unwrap();
+        let mut host = StubHost { home: Some(home.path().to_path_buf()), ..Default::default() };
+        host.tasks[2].is_main_checkout = true;
+        host.tasks[2].persisted_tabs = vec![crate::PersistedTab { id: "a".into(), cli: "claude".into(), is_default: true, ..Default::default() }];
+        host.tasks[2].right_split_tabs = vec![crate::PersistedTab { id: "b".into(), cli: "claude".into(), session_id: Some("s7".into()), ..Default::default() }];
+        let dir = home.path().join(".claude/projects").join(claude_project_dir_name("/tasks/web/solo"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("s7.jsonl"), "").unwrap();
+        std::fs::write(dir.join("someone-else.jsonl"), "").unwrap();
+        let t = host.tasks[2].clone();
+        let (file, _) = claude_transcript_file(&host, &t).unwrap();
+        assert!(file.ends_with("s7.jsonl"), "{file:?}");
+        // and with no id anywhere it still refuses rather than guess
+        host.tasks[2].right_split_tabs.clear();
+        let t = host.tasks[2].clone();
+        assert!(claude_transcript_file(&host, &t).is_err());
     }
 
     #[test]

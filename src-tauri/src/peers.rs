@@ -4234,6 +4234,11 @@ mod tests {
         let told = host.remote_interrupts.lock().unwrap().clone();
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].1, "pty-1");
+        // A phone asking for claude's classic renderer reaches the window,
+        // which owns the respawn.
+        c.writer.send(&ClientMsg::Classic { task: "solo".into(), tab: None, id: "c1".into() }).unwrap();
+        assert_eq!(next_non_tasks(&mut c), ServerMsg::Ack { id: "c1".into(), ok: true, message: None });
+        assert_eq!(host.classics.lock().unwrap().last().unwrap().1, "pty-1");
     }
 
     #[test]

@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { listenRemoteInterrupts } from "@/lib/remoteInterrupt";
+import { listenRemoteClassic, listenRemoteInterrupts } from "@/lib/remoteInterrupt";
 import { useApp } from "@/store/app";
 import { usePr, initCommentWatcher, initPrStatusPoller } from "@/store/pr";
 import { initForgeRate } from "@/store/forgeRate";
@@ -187,6 +187,8 @@ export function App() {
     // A Stop from a phone ends the turn like a watched Escape
     // (lib/remoteInterrupt.ts).
     const unlistenRemoteInterrupt = listenRemoteInterrupts();
+    // ...and a phone's "classic renderer" restarts that claude without fullscreen.
+    const unlistenRemoteClassic = listenRemoteClassic();
     // A server's projects and tasks were mirrored into the store
     // (src-tauri/src/server_projects.rs): show them.
     const unlistenStoreReload = listen("store://reload", () => { void loadAll(); });
@@ -235,6 +237,7 @@ export function App() {
       unlistenStatus.then(u => u());
       unlistenCliRpc.then(u => u());
       unlistenRemoteInterrupt.then(u => u()).catch(() => {});
+      unlistenRemoteClassic.then(u => u()).catch(() => {});
       unlistenStoreReload.then(u => u()).catch(() => {});
       unlistenRemoteSeen.then(u => u()).catch(() => {});
       unlistenShown.then(u => u()).catch(() => {});

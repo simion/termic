@@ -174,6 +174,15 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
     },
+    /// Restart the task's claude in its classic (main-screen) renderer,
+    /// resuming its session: the fullscreen one does not scroll on a phone.
+    /// For this run of the agent only; nothing is saved.
+    Classic {
+        task: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<String>,
+        id: String,
+    },
     /// Send the open terminal's backlog again (the client knows it missed
     /// something, e.g. it was backgrounded).
     Resync {},
@@ -635,6 +644,7 @@ mod tests {
                 json!({"t":"keys","task":"x","data":"DQ==","id":"k1","question":"q9"}),
             ),
             (ClientMsg::Interrupt { task: "x".into(), tab: None, id: Some("i1".into()) }, json!({"t":"interrupt","task":"x","id":"i1"})),
+            (ClientMsg::Classic { task: "x".into(), tab: None, id: "c1".into() }, json!({"t":"classic","task":"x","id":"c1"})),
             (ClientMsg::Resync {}, json!({"t":"resync"})),
             (ClientMsg::Transcript { id: "2".into(), task: "x".into() }, json!({"t":"transcript","id":"2","task":"x"})),
             (ClientMsg::Ping {}, json!({"t":"ping"})),

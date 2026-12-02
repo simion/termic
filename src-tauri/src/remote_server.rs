@@ -378,6 +378,28 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                 (None, Ok(())) => {}
             }
         }
+        ClientMsg::Classic { task, tab, id } => {
+            if !s.client.drives() {
+                return error(s, "this computer only lets yours reply to its tasks");
+            }
+            // shortcut: desktop tasks only (the webview owns the spawn); a server task's agent is the box's, add it there when asked.
+            let r = if server_task(s, &task).is_some() {
+                Err("Switching renderers works for tasks on a computer, not a server, for now.".to_string())
+            } else {
+                resolve_pty(s, &task, tab.as_deref()).and_then(|(task_id, pty)| {
+                    let (_, tasks) = s.host.projects_tasks();
+                    let t = tasks.iter().find(|t| t.id == task_id).ok_or("no such task")?;
+                    if s.host.agent_base_and_dir(t).0 != "claude" {
+                        return Err(format!("Only Claude has a fullscreen mode to leave, and this task runs {}.", t.cli));
+                    }
+                    s.host.classic_renderer(&task_id, &pty)
+                })
+            };
+            match r {
+                Ok(()) => send(s, ServerMsg::Ack { id, ok: true, message: None }),
+                Err(e) => send(s, ServerMsg::Ack { id, ok: false, message: Some(e) }),
+            }
+        }
         ClientMsg::Resync {} => {
             s.out.resync();
         }

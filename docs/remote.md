@@ -99,7 +99,7 @@ One long-lived connection, client to host.
   Request, run through `dispatch_authenticated` like the CLI and MCP),
   `term_open` / `term_input` / `term_close` / `resync`, `term_size` (to
   a host offering `resize` only), `keys`,
-  `interrupt`, `transcript`, `ping`. Host: `welcome`, `tasks`, `reply`,
+  `interrupt`, `classic`, `transcript`, `ping`. Host: `welcome`, `tasks`, `reply`,
   `call_progress` (phones only: a `new` call's creation log, the
   worktree add, copy and setup lines the desktop shows while creating),
   `term_reset` / `term_data` / `term_resize` / `term_closed`, `ack`,
@@ -155,6 +155,17 @@ ends the turn as it would for a watched Escape
 (`src/lib/remoteInterrupt.ts`); without it a hooks agent stopped from a
 phone read "working" until its next prompt (docs/agent-hooks.md,
 "Interrupts").
+
+**Classic renderer.** Claude's fullscreen renderer (`"tui": "fullscreen"`,
+or `CLAUDE_CODE_NO_FLICKER`) redraws in place on the alternate screen and
+reads the mouse, so a phone has no scrollback to swipe through. The phone
+sees the mouse mode (the replay restores it; it never restores the
+alternate screen) and offers "Switch to classic", which sends `classic`.
+The desktop emits `remote://classic` (by PTY), and the window flags that
+tab in memory and restarts its agent the way "Restart agents" does,
+resuming the session, with `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`. The
+flag is never persisted, so a relaunch of the app is back to the user's
+own setting. Claude tasks on this computer only: a server task is refused.
 
 **Transcripts** (the phone's chat) come from each agent's own session
 log, read by `termic-remote/src/transcript.rs` into the same turns

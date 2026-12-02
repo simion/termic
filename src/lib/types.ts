@@ -1742,6 +1742,10 @@ export interface TerminalTab extends BaseTab {
     failed?: boolean;
   };
   ptyId?: string;
+  /** Run claude in its classic renderer (CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN)
+   *  on the next spawns: a phone asked (lib/remoteInterrupt). In memory only,
+   *  never persisted, so it is gone after the app relaunches. */
+  classicRenderer?: boolean;
   /** Wall-clock timestamps used for the idle heuristic. */
   lastInputAt?: number | null;
   /** Coalesced UI snapshot; query-only traffic does not rewrite it. Raw
