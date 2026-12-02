@@ -1132,24 +1132,28 @@ fn current_branch_for_status(cwd: &Path) -> Result<Option<String>, ForgeError> {
     Ok((!branch.is_empty()).then_some(branch))
 }
 
-fn branch_candidates_with_open_fallback(
+fn resolve_branch_pick<O>(
+    list: &mut Vec<serde_json::Value>,
     id_key: &str,
     is_active: fn(&serde_json::Value) -> bool,
-    mut fetch: impl FnMut(&str) -> Result<Vec<serde_json::Value>, ForgeError>,
-    all_state: &str,
-    open_state: &str,
-) -> Result<Vec<serde_json::Value>, ForgeError> {
-    let mut list = fetch(all_state)?;
-    // A branch with >=100 settled items could push an older active PR/MR past page 1.
-    if list.len() >= 100 && !list.iter().any(is_active) {
-        for item in fetch(open_state)? {
+    pick: impl Fn(&[serde_json::Value], &O) -> Option<serde_json::Value>,
+    origin: &O,
+    mut fetch_open: impl FnMut() -> Result<Vec<serde_json::Value>, ForgeError>,
+) -> Result<Option<serde_json::Value>, ForgeError> {
+    let picked = pick(list, origin);
+    // Only skip the open fallback when an eligible active PR/MR already won;
+    // an active unrelated fork or older PR on page 1 must not mask an active
+    // same-origin PR/MR past page 1.
+    if list.len() >= 100 && !picked.as_ref().is_some_and(is_active) {
+        for item in fetch_open()? {
             let id = item[id_key].as_u64();
             if id.is_some() && !list.iter().any(|existing| existing[id_key].as_u64() == id) {
                 list.push(item);
             }
         }
+        return Ok(pick(list, origin));
     }
-    Ok(list)
+    Ok(picked)
 }
 
 fn branch_old_item<'a>(
@@ -1254,9 +1258,12 @@ fn pick_github_branch_pr(
                 !v_cross
             }
         });
-    } else if eligible.iter().any(|(_, v)| !v["isCrossRepository"].as_bool().unwrap_or(false)) {
-        // Without a known prior PR, prefer same-repo PRs when fork PRs also match the branch name.
-        eligible.retain(|(_, v)| !v["isCrossRepository"].as_bool().unwrap_or(false));
+    } else {
+        // Without a known prior PR/origin, only match same-repo PRs so a fork PR
+        // merely sharing the branch name cannot attach (returns None when none exist).
+        eligible.retain(|(n, v)| {
+            old_number == Some(*n) || !v["isCrossRepository"].as_bool().unwrap_or(false)
+        });
     }
 
     pick_active_or_newest(&eligible, github_pr_is_active).map(|(_, v)| v.clone())
@@ -1332,13 +1339,7 @@ fn github_pr_status(bin: &str, cwd: &Path, number: Option<u64>, old_number: Opti
     let Some(branch) = current_branch_for_status(cwd)? else {
         return Ok(None);
     };
-    let list = branch_candidates_with_open_fallback(
-        "number",
-        github_pr_is_active,
-        |state| fetch_github_branch_prs(bin, cwd, &branch, state),
-        "all",
-        "open",
-    )?;
+    let mut list = fetch_github_branch_prs(bin, cwd, &branch, "all")?;
     let expected_origin = match old_number {
         Some(old) => match branch_old_item(&list, "number", "headRefName", &branch, old) {
             (Some(v), _) => v["isCrossRepository"].is_boolean().then(|| github_pr_origin(v)),
@@ -1347,8 +1348,15 @@ fn github_pr_status(bin: &str, cwd: &Path, number: Option<u64>, old_number: Opti
         },
         None => None,
     };
-    Ok(pick_github_branch_pr(&list, Some(&branch), old_number, expected_origin)
-        .map(|v| github_pr_status_from(&v)))
+    let chosen = resolve_branch_pick(
+        &mut list,
+        "number",
+        github_pr_is_active,
+        |items, exp| pick_github_branch_pr(items, Some(&branch), old_number, exp.clone()),
+        &expected_origin,
+        || fetch_github_branch_prs(bin, cwd, &branch, "open"),
+    )?;
+    Ok(chosen.as_ref().map(github_pr_status_from))
 }
 
 /// A PR in `gh pr view --json` shape to a `PrStatus`. The batched GraphQL
@@ -2022,12 +2030,12 @@ fn gitlab_mr_is_active(m: &serde_json::Value) -> bool {
     !matches!(m["state"].as_str(), Some("merged") | Some("closed"))
 }
 
-fn pick_gitlab_branch_mr_iid(
+fn pick_gitlab_branch_mr(
     list: &[serde_json::Value],
     branch: Option<&str>,
     old_number: Option<u64>,
     expected_source_project: Option<u64>,
-) -> Option<u64> {
+) -> Option<serde_json::Value> {
     let matches_branch = |m: &&serde_json::Value| -> bool {
         branch.is_none_or(|b| m["source_branch"].as_str().is_none_or(|s| s == b))
     };
@@ -2046,11 +2054,27 @@ fn pick_gitlab_branch_mr_iid(
         .collect();
     if let Some(src) = expected_src {
         eligible.retain(|(_, m)| m["source_project_id"].as_u64() == Some(src));
-    } else if eligible.iter().any(|(_, m)| m["source_project_id"].is_u64() && m["source_project_id"] == m["target_project_id"]) {
-        // Without a known prior MR, prefer upstream same-repo MRs when fork MRs also match the branch name.
-        eligible.retain(|(_, m)| m["source_project_id"].is_u64() && m["source_project_id"] == m["target_project_id"]);
+    } else {
+        // Without a known prior MR, only match same-repo MRs so an unrelated fork MR
+        // merely sharing the branch name cannot attach (returns None when none exist).
+        eligible.retain(|(iid, m)| {
+            old_number == Some(*iid)
+                || !m["target_project_id"].is_u64()
+                || (m["source_project_id"].is_u64() && m["source_project_id"] == m["target_project_id"])
+        });
     }
-    pick_active_or_newest(&eligible, gitlab_mr_is_active).map(|(iid, _)| iid)
+    pick_active_or_newest(&eligible, gitlab_mr_is_active).map(|(_, m)| m.clone())
+}
+
+#[cfg(test)]
+fn pick_gitlab_branch_mr_iid(
+    list: &[serde_json::Value],
+    branch: Option<&str>,
+    old_number: Option<u64>,
+    expected_source_project: Option<u64>,
+) -> Option<u64> {
+    pick_gitlab_branch_mr(list, branch, old_number, expected_source_project)
+        .and_then(|m| m["iid"].as_u64())
 }
 
 fn fetch_gitlab_branch_mrs(
@@ -2081,13 +2105,7 @@ fn gitlab_branch_mr_iid(
     server_repo: Option<&str>,
     old_number: Option<u64>,
 ) -> Result<Option<u64>, ForgeError> {
-    let list = branch_candidates_with_open_fallback(
-        "iid",
-        gitlab_mr_is_active,
-        |state| fetch_gitlab_branch_mrs(bin, cwd, branch, server_repo, state),
-        "all",
-        "opened",
-    )?;
+    let mut list = fetch_gitlab_branch_mrs(bin, cwd, branch, server_repo, "all")?;
     let expected_src = match old_number {
         Some(old) => match branch_old_item(&list, "iid", "source_branch", branch, old) {
             (Some(m), _) => m["source_project_id"].as_u64(),
@@ -2096,7 +2114,15 @@ fn gitlab_branch_mr_iid(
         },
         None => None,
     };
-    Ok(pick_gitlab_branch_mr_iid(&list, Some(branch), old_number, expected_src))
+    let chosen = resolve_branch_pick(
+        &mut list,
+        "iid",
+        gitlab_mr_is_active,
+        |items, &exp| pick_gitlab_branch_mr(items, Some(branch), old_number, exp),
+        &expected_src,
+        || fetch_gitlab_branch_mrs(bin, cwd, branch, server_repo, "opened"),
+    )?;
+    Ok(chosen.and_then(|m| m["iid"].as_u64()))
 }
 
 fn gitlab_mr_status(bin: &str, cwd: &Path, number: Option<u64>, old_number: Option<u64>) -> Result<Option<PrStatus>, ForgeError> {
@@ -5163,6 +5189,16 @@ code.internal.acme.com configured to use ssh protocol.\n";
         assert_eq!(pick_gitlab_branch_mr_iid(&list, Some("feat/a"), Some(10), Some(99)), Some(14));
         // No old number known: prefers upstream same-repo MR !12 over fork MR !14.
         assert_eq!(pick_gitlab_branch_mr_iid(&list, Some("feat/a"), None, None), Some(12));
+        // No old number known and no same-repo MR on branch: rejects fork and deleted-fork MRs.
+        let fork_only = vec![
+            serde_json::json!({"iid": 14, "source_project_id": 99, "target_project_id": 7, "state": "opened", "source_branch": "feat/a"}),
+        ];
+        assert_eq!(pick_gitlab_branch_mr_iid(&fork_only, Some("feat/a"), None, None), None);
+        assert_eq!(pick_gitlab_branch_mr_iid(&fork_only, Some("feat/a"), Some(10), None), None);
+        let deleted_fork_only = vec![
+            serde_json::json!({"iid": 15, "source_project_id": null, "target_project_id": 7, "state": "opened", "source_branch": "feat/a"}),
+        ];
+        assert_eq!(pick_gitlab_branch_mr_iid(&deleted_fork_only, Some("feat/a"), None, None), None);
 
         // Open-after-merged rollover: !12 (opened) replaces !10 (merged).
         let open_after_merged = vec![
@@ -5268,12 +5304,13 @@ if args and args[0] == "api":
     qs = urllib.parse.parse_qs(parsed.query)
     want_state = qs.get("state", ["opened"])[0]
     want_branch = qs.get("source_branch", [None])[0]
+    limit = int(qs.get("per_page", ["100"])[0])
     out = [
         m for m in mrs
         if (want_branch is None or m["source_branch"] == want_branch)
         and (want_state == "all" or m["state"] == want_state)
     ]
-    sys.stdout.write(json.dumps(out))
+    sys.stdout.write(json.dumps(out[:limit]))
     sys.exit(0)
 
 sys.stderr.write(f"unexpected args: {{args}}\n")
@@ -5337,7 +5374,25 @@ sys.exit(1)
         ]).unwrap()).unwrap();
         assert_eq!(gitlab_mr_status(&bin, &repo, None, Some(10)).unwrap(), None);
 
-        // 5. Detached HEAD returns Ok(None) without invoking glab.
+        // 5. No old_number and only a fork MR on the branch returns Ok(None).
+        std::fs::write(&state_file, serde_json::to_string(&vec![
+            mk_mr(12, "opened", 99),
+        ]).unwrap()).unwrap();
+        assert_eq!(gitlab_mr_status(&bin, &repo, None, None).unwrap(), None);
+
+        // 6. Active fork MR !110 on page 1 alongside 99 settled upstream MRs (!11..=!109) does not
+        // suppress the opened fallback to eligible upstream MR !10 when tracking upstream !5.
+        let mut overflow_mrs = vec![mk_mr(110, "opened", 99)];
+        for iid in (11..=109).rev() {
+            overflow_mrs.push(mk_mr(iid, "merged", 7));
+        }
+        overflow_mrs.push(mk_mr(10, "opened", 7));
+        overflow_mrs.push(mk_mr(5, "merged", 7));
+        std::fs::write(&state_file, serde_json::to_string(&overflow_mrs).unwrap()).unwrap();
+        let overflow_roll = gitlab_mr_status(&bin, &repo, None, Some(5)).unwrap().unwrap();
+        assert_eq!((overflow_roll.number, overflow_roll.state.as_str()), (10, "open"));
+
+        // 7. Detached HEAD returns Ok(None) without invoking glab.
         let log_before = std::fs::read_to_string(&log_file).unwrap();
         run_git(&["checkout", "--detach"]);
         assert_eq!(gitlab_mr_status(&bin, &repo, None, None).unwrap(), None);
@@ -5414,6 +5469,13 @@ sys.exit(1)
             pr(10, "MERGED", "feat", true, "bob"),
         ];
         assert_eq!(pick_github_branch_pr(&fork_rollover, Some("feat"), Some(10), None).unwrap()["number"], 15);
+
+        // No old number known (or missing old number without an inferred origin) rejects fork-only PRs.
+        let fork_only = vec![
+            pr(15, "OPEN", "feat", true, "bob"),
+        ];
+        assert!(pick_github_branch_pr(&fork_only, Some("feat"), None, None).is_none());
+        assert!(pick_github_branch_pr(&fork_only, Some("feat"), Some(10), None).is_none());
     }
 
     #[test]
@@ -5435,10 +5497,14 @@ sys.exit(1)
         run_git(&["commit", "--allow-empty", "-m", "init"]);
 
         let state_file = dir.path().join("prs.json");
+        let log_file = dir.path().join("gh.log");
         let fake_gh = dir.path().join("gh");
         let script = format!(
             r#"#!/usr/bin/env python3
 import json, sys
+
+with open({log:?}, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
 
 with open({state:?}) as f:
     prs = json.load(f)
@@ -5447,12 +5513,13 @@ args = sys.argv[1:]
 if args[:2] == ["pr", "list"]:
     head = args[args.index("--head") + 1] if "--head" in args else None
     want_state = args[args.index("--state") + 1] if "--state" in args else "open"
+    limit = int(args[args.index("--limit") + 1]) if "--limit" in args else 30
     out = [
         p for p in prs
         if (head is None or p["headRefName"] == head)
         and (want_state == "all" or p["state"].lower() == want_state.lower())
     ]
-    sys.stdout.write(json.dumps(out))
+    sys.stdout.write(json.dumps(out[:limit]))
     sys.exit(0)
 
 if args[:2] == ["pr", "view"]:
@@ -5471,6 +5538,7 @@ if args[:2] == ["pr", "view"]:
 sys.stderr.write(f"unexpected args: {{args}}\n")
 sys.exit(1)
 "#,
+            log = log_file.to_string_lossy(),
             state = state_file.to_string_lossy(),
         );
         std::fs::write(&fake_gh, script).unwrap();
@@ -5519,7 +5587,32 @@ sys.exit(1)
         ]).unwrap()).unwrap();
         assert_eq!(github_pr_status(&bin, &repo, None, Some(10)).unwrap(), None);
 
-        // 4. Detached HEAD returns Ok(None).
+        // 4. No old_number and only a fork PR on the branch returns Ok(None).
+        std::fs::write(&state_file, serde_json::to_string(&vec![
+            mk_pr(12, "OPEN", "feat/topic", true, "bob"),
+        ]).unwrap()).unwrap();
+        assert_eq!(github_pr_status(&bin, &repo, None, None).unwrap(), None);
+
+        // 5. Active fork PR #110 on page 1 alongside 99 settled upstream PRs (#11..=#109) does not
+        // suppress the `--state open` fallback to eligible upstream PR #10 when tracking upstream #5.
+        let mut overflow_prs = vec![mk_pr(110, "OPEN", "feat/topic", true, "bob")];
+        for n in (11..=109).rev() {
+            overflow_prs.push(mk_pr(n, "MERGED", "feat/topic", false, "acme"));
+        }
+        overflow_prs.push(mk_pr(10, "OPEN", "feat/topic", false, "acme"));
+        overflow_prs.push(mk_pr(5, "MERGED", "feat/topic", false, "acme"));
+        std::fs::write(&state_file, serde_json::to_string(&overflow_prs).unwrap()).unwrap();
+        std::fs::write(&log_file, "").unwrap();
+        let overflow_roll = github_pr_status(&bin, &repo, None, Some(5)).unwrap().unwrap();
+        assert_eq!((overflow_roll.number, overflow_roll.state.as_str()), (10, "open"));
+        let gh_log = std::fs::read_to_string(&log_file).unwrap();
+        assert!(gh_log.lines().any(|l| {
+            let argv: Vec<String> = serde_json::from_str(l).unwrap();
+            argv.starts_with(&["pr".into(), "list".into()])
+                && argv.windows(2).any(|w| w == ["--state", "open"])
+        }), "expected --state open fallback query, got:\n{gh_log}");
+
+        // 6. Detached HEAD returns Ok(None).
         run_git(&["checkout", "--detach"]);
         assert_eq!(github_pr_status(&bin, &repo, None, None).unwrap(), None);
     }
