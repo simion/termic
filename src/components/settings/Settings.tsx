@@ -2,7 +2,7 @@
 // with sections + a per-repo list, a right content pane that swaps based on
 // the selected section. Reached via the gear icon in the sidebar or ⌘,.
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
@@ -25,6 +25,11 @@ import { AgentsSection } from "./AgentsSection";
 import { PromptLibrarySection } from "./PromptLibrarySection";
 import { DockerSection } from "./DockerSection";
 import { RemoteSection, ServersSection } from "./RemoteSection";
+import { SettingsSearchInput, SettingsSearchResults, useSearchHighlight, useSettingsIndex, type SearchTarget } from "./SettingsSearch";
+import { search, type SearchEntry, type SettingsTab } from "./searchIndex";
+
+// Rail order, which is also the order search hits are listed in.
+const ORDER: SettingsTab[] = ["general", "appearance", "agents", "cli", "mcp", "remote", "servers", "tasks", "notifications", "prompts", "shortcuts", "profiles", "sync", "sandbox", "secrets", "docker", "repositories"];
 
 // Lazy: it pulls in the prefs registry and the sync module, neither of which
 // belongs on the app-start path (Settings itself is imported by App).
@@ -51,6 +56,34 @@ export function Settings() {
   const tab = view.settingsTab ?? "general";
   const repoId = view.settingsRepoId;
   const isRepoSelected = tab === "repositories" && !!repoId;
+
+  // Search: the box sits above General; while it has text the rail lists
+  // hits instead of pages, and the open page marks every occurrence.
+  const [query, setQuery] = useState("");
+  const [target, setTarget] = useState<SearchTarget | null>(null);
+  const paneRef = useRef<HTMLElement>(null);
+  // Project settings are per project: their hits open the first one.
+  const firstProject = projects[0];
+  const labels = useMemo(() => {
+    const l: Partial<Record<SettingsTab, string>> = {
+      general: t("rail.general"), appearance: t("rail.appearance"), agents: t("rail.agents"), cli: t("rail.cli"),
+      remote: tr("rail.label"), servers: tr("rail.servers"), tasks: t("rail.tasks"), notifications: t("rail.notifications"),
+      prompts: t("rail.prompts"), shortcuts: t("rail.shortcuts"), profiles: t("rail.profiles"), sync: t("rail.sync"),
+      sandbox: t("rail.sandbox"), secrets: t("rail.secrets"), docker: t("rail.docker"),
+    };
+    if (firstProject) l.repositories = firstProject.name;
+    return l;
+  }, [t, tr, firstProject]);
+  const fullIndex = useSettingsIndex(labels);
+  // mcp shares the cli page's rail row; hits for a page you can't open drop
+  const index = useMemo(() => fullIndex.filter(e => e.tab === "mcp" || labels[e.tab]), [fullIndex, labels]);
+  const resultLabels = useMemo(() => ({ ...labels, mcp: labels.cli }), [labels]);
+  function pick(e: SearchEntry) {
+    setTarget(prev => ({ entry: e, n: (prev?.n ?? 0) + 1 }));
+    if (e.tab === "repositories") openSettings("repositories", firstProject?.id);
+    else openSettings(e.tab);
+  }
+  useSearchHighlight(paneRef, query, target, `${tab}:${repoId ?? ""}`);
 
   // Two-step Esc to close: the first press "arms" (the Close button relabels to
   // a confirmation), a second press within 2s closes. Guards against an Esc
@@ -95,11 +128,21 @@ export function Settings() {
           </Button>
         </div>
 
+        <SettingsSearchInput
+          query={query}
+          onQuery={q => { setQuery(q); setTarget(null); }}
+          onEnter={() => { const first = search(index, query, ORDER)[0]; if (first) pick(first); }}
+        />
+
         {/* The rail scrolls, the version footer does not. Without this the
             footer is the first thing pushed off the bottom, and a machine with
             a dozen projects is exactly where you want to read a version
             number off the screen. */}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {query ? (
+          <SettingsSearchResults index={index} query={query} order={ORDER} labels={resultLabels}
+            picked={target?.entry ?? null} onPick={pick} />
+        ) : (<>
         {/* Rail order is: the pages you open by choice, then the ones you set
             once, then the perimeter. Hairlines mark the three bands; they get
             no uppercase labels (PROJECTS earns one only because it is a
@@ -194,13 +237,14 @@ export function Settings() {
             ))}
           </div>
         ))}
+        </>)}
         </div>
 
         <RailFooterVersion />
       </aside>
 
       {/* Right pane */}
-      <section data-testid="settings-pane" className="min-h-0 overflow-auto">
+      <section ref={paneRef} data-testid="settings-pane" className="min-h-0 overflow-auto">
         <div className="max-w-6xl p-8">
           {tab === "general"     && <GeneralSection />}
           {tab === "tasks"       && <TasksSection />}

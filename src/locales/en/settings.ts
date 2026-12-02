@@ -35,6 +35,10 @@ export default {
     updateAvailable: "Update available",
     updateCheckFailed: "Update check failed",
     upToDate: "You're up to date",
+    search: "Search settings",
+    searchClear: "Clear search",
+    searchShort: "Type at least two characters.",
+    searchNone: "No settings match.",
   },
 
   general: {

@@ -77,7 +77,7 @@ export interface ClosedTabEntry {
 
 const MAX_CLOSED_TABS = 6;
 
-interface View {
+export interface View {
   /** Underlying page — dashboard / history / board / scheduled / empty. NOT "settings":
    *  Settings is a separate overlay flag (`settingsOpen`), so closing it
    *  returns to whatever this page was. */

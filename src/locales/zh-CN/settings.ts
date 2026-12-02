@@ -34,6 +34,10 @@ export default {
     updateAvailable: "有可用更新",
     updateCheckFailed: "检查更新失败",
     upToDate: "已是最新版本",
+    search: "搜索设置",
+    searchClear: "清除搜索",
+    searchShort: "请至少输入两个字符。",
+    searchNone: "没有匹配的设置。",
   },
 
   general: {

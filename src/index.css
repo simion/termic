@@ -1681,3 +1681,14 @@ html.termic-mod-held .xterm .xterm-cursor-pointer { cursor: pointer; }
   color: var(--color-err);
   white-space: pre-wrap;
 }
+
+/* Settings search: every hit in the open page, and the one the rail picked
+   (CSS Custom Highlight API, see searchIndex.ts). */
+::highlight(settings-search) {
+  background-color: color-mix(in srgb, var(--color-warn) 30%, transparent);
+  color: inherit;
+}
+::highlight(settings-search-current) {
+  background-color: var(--color-accent);
+  color: var(--color-accent-fg);
+}
