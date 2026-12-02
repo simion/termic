@@ -127,9 +127,10 @@ not get the whole limit, so it budgets itself (`src-tauri/src/forge_rate.rs`):
   look for, and so is a failed batch that retries item by item:
   - the PR batch skips the host on a limit; on a missing CLI or a signed-out
     `gh` it answers each task with that hint; any other failure is left out
-    for a pass, and only a host that keeps failing falls back to
-    `gh pr view`;
-  - every per-task `gh pr view` a batched pass starts (that fallback, a
+    for a pass, and only a host that keeps failing falls back to the
+    per-task lookup (`gh pr view <n>` by number, `gh pr list --head` by
+    branch);
+  - every per-task lookup a batched pass starts (that fallback, a
     closed or missing PR, a moved branch, a url the query cannot hold)
     spends from one budget of eight a pass (`BATCH_FALLBACK_MAX`), and each
     task gets one at most every three minutes (`RECHECK_SECS`). A deleted

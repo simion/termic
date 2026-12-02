@@ -1132,6 +1132,19 @@ fn current_branch_for_status(cwd: &Path) -> Result<Option<String>, ForgeError> {
     Ok((!branch.is_empty()).then_some(branch))
 }
 
+/// The repo `branch` pushes to, as `(host, path)`, picked the way `git push`
+/// picks its remote: `branch.<b>.pushRemote`, `remote.pushDefault`,
+/// `branch.<b>.remote`, else `origin`. In a fork checkout that is the fork
+/// whatever `origin` names, and it is the head repo `gh pr view` matches a
+/// branch's PR against. None when that remote has no parseable URL.
+fn branch_push_repo(cwd: &Path, branch: &str) -> Option<(String, String)> {
+    let refname = format!("refs/heads/{branch}");
+    let named = crate::git(&["for-each-ref", "--format=%(push:remotename)", &refname], cwd).ok()?;
+    let remote = named.lines().next().map(str::trim).filter(|r| !r.is_empty()).unwrap_or("origin");
+    let url = crate::git(&["remote", "get-url", remote], cwd).ok()?;
+    Some((host_of_remote(&url)?, path_of_remote(&url)?))
+}
+
 fn resolve_branch_pick<O>(
     list: &mut Vec<serde_json::Value>,
     id_key: &str,
@@ -1194,11 +1207,15 @@ const GH_PR_STATUS_JSON_FIELDS: &str =
 const GH_PR_BRANCH_LIST_JSON_FIELDS: &str =
     "number,url,title,state,isDraft,reviewDecision,latestReviews,statusCheckRollup,baseRefName,headRefName,isCrossRepository,headRepositoryOwner";
 
+/// `err` (lowercased) says the PR itself does not exist: no PR for the
+/// branch, or a number GitHub does not have. Deliberately not a bare
+/// "could not resolve" or "not found": a repo that is gone or out of reach
+/// fails "Could not resolve to a Repository", and that is an error for the
+/// card to show, not "no PR".
 fn github_missing_pr(err: &str) -> bool {
     err.contains("no pull requests found")
         || err.contains("no default branch")
-        || err.contains("could not resolve")
-        || err.contains("not found")
+        || err.contains("could not resolve to a pullrequest")
 }
 
 fn github_pr_is_active(v: &serde_json::Value) -> bool {
@@ -1215,11 +1232,14 @@ fn github_pr_origin(v: &serde_json::Value) -> (bool, Option<String>) {
     )
 }
 
+/// `push_owner`: the owner of the repo the branch pushes to
+/// (`branch_push_repo`), consulted only when no tracked PR gives the origin.
 fn pick_github_branch_pr(
     list: &[serde_json::Value],
     branch: Option<&str>,
     old_number: Option<u64>,
     expected_origin: Option<(bool, Option<String>)>,
+    push_owner: Option<&str>,
 ) -> Option<serde_json::Value> {
     let matches_branch = |v: &&serde_json::Value| -> bool {
         branch.is_none_or(|b| v["headRefName"].as_str().is_none_or(|h| h == b))
@@ -1259,10 +1279,18 @@ fn pick_github_branch_pr(
             }
         });
     } else {
-        // Without a known prior PR/origin, only match same-repo PRs so a fork PR
-        // merely sharing the branch name cannot attach (returns None when none exist).
+        // Without a known prior PR/origin: same-repo PRs, plus a fork PR whose
+        // head owner owns the repo this branch pushes to (the contributor's own,
+        // as `gh pr view` matches it). A stranger's fork PR that merely shares
+        // the branch name never attaches.
         eligible.retain(|(n, v)| {
-            old_number == Some(*n) || !v["isCrossRepository"].as_bool().unwrap_or(false)
+            old_number == Some(*n)
+                || !v["isCrossRepository"].as_bool().unwrap_or(false)
+                || push_owner.is_some_and(|own| {
+                    v["headRepositoryOwner"]["login"]
+                        .as_str()
+                        .is_some_and(|act| act.eq_ignore_ascii_case(own))
+                })
         });
     }
 
@@ -1348,11 +1376,25 @@ fn github_pr_status(bin: &str, cwd: &Path, number: Option<u64>, old_number: Opti
         },
         None => None,
     };
+    // Git is read for the push remote only when no tracked PR gives the
+    // origin and a fork PR is actually on the list.
+    let push_owner: std::cell::OnceCell<Option<String>> = std::cell::OnceCell::new();
     let chosen = resolve_branch_pick(
         &mut list,
         "number",
         github_pr_is_active,
-        |items, exp| pick_github_branch_pr(items, Some(&branch), old_number, exp.clone()),
+        |items, exp| {
+            let owner = if exp.is_none() && items.iter().any(|v| v["isCrossRepository"].as_bool() == Some(true)) {
+                push_owner
+                    .get_or_init(|| {
+                        branch_push_repo(cwd, &branch).and_then(|(_, path)| path.split('/').next().map(str::to_string))
+                    })
+                    .as_deref()
+            } else {
+                None
+            };
+            pick_github_branch_pr(items, Some(&branch), old_number, exp.clone(), owner)
+        },
         &expected_origin,
         || fetch_github_branch_prs(bin, cwd, &branch, "open"),
     )?;
@@ -2030,11 +2072,15 @@ fn gitlab_mr_is_active(m: &serde_json::Value) -> bool {
     !matches!(m["state"].as_str(), Some("merged") | Some("closed"))
 }
 
+/// `push_source_project`: the project id of the fork the branch pushes to
+/// (`gitlab_push_project_id`), consulted only when no tracked MR gives the
+/// source project.
 fn pick_gitlab_branch_mr(
     list: &[serde_json::Value],
     branch: Option<&str>,
     old_number: Option<u64>,
     expected_source_project: Option<u64>,
+    push_source_project: Option<u64>,
 ) -> Option<serde_json::Value> {
     let matches_branch = |m: &&serde_json::Value| -> bool {
         branch.is_none_or(|b| m["source_branch"].as_str().is_none_or(|s| s == b))
@@ -2055,12 +2101,14 @@ fn pick_gitlab_branch_mr(
     if let Some(src) = expected_src {
         eligible.retain(|(_, m)| m["source_project_id"].as_u64() == Some(src));
     } else {
-        // Without a known prior MR, only match same-repo MRs so an unrelated fork MR
-        // merely sharing the branch name cannot attach (returns None when none exist).
+        // Without a known prior MR: same-project MRs, plus MRs from the fork this
+        // branch pushes to (the contributor's own). A stranger's fork MR that
+        // merely shares the branch name never attaches.
         eligible.retain(|(iid, m)| {
             old_number == Some(*iid)
                 || !m["target_project_id"].is_u64()
                 || (m["source_project_id"].is_u64() && m["source_project_id"] == m["target_project_id"])
+                || push_source_project.is_some_and(|p| m["source_project_id"].as_u64() == Some(p))
         });
     }
     pick_active_or_newest(&eligible, gitlab_mr_is_active).map(|(_, m)| m.clone())
@@ -2073,8 +2121,53 @@ fn pick_gitlab_branch_mr_iid(
     old_number: Option<u64>,
     expected_source_project: Option<u64>,
 ) -> Option<u64> {
-    pick_gitlab_branch_mr(list, branch, old_number, expected_source_project)
+    pick_gitlab_branch_mr(list, branch, old_number, expected_source_project, None)
         .and_then(|m| m["iid"].as_u64())
+}
+
+fn gitlab_mr_is_fork(m: &serde_json::Value) -> bool {
+    m["source_project_id"].is_u64() && m["target_project_id"].is_u64() && m["source_project_id"] != m["target_project_id"]
+}
+
+/// `(host, project path)` of the project an MR targets, from its `web_url`
+/// (`https://host/group/sub/app/-/merge_requests/12`).
+fn gitlab_mr_target(m: &serde_json::Value) -> Option<(String, String)> {
+    let url = m["web_url"].as_str()?;
+    let (project_url, _) = url.split_once("/-/")?;
+    Some((host_of_remote(project_url)?, path_of_remote(project_url)?))
+}
+
+/// The project id of the fork `branch` pushes to, so the contributor's own
+/// fork MR can be told from a stranger's: an MR list names its source
+/// project only by id. None when the branch pushes to the target project
+/// itself (no fork MR is its own, and no lookup is spent finding that out),
+/// or when the fork cannot be resolved. A project's id never changes, so a
+/// resolved one is remembered for the session.
+fn gitlab_push_project_id(
+    bin: &str,
+    cwd: &Path,
+    branch: &str,
+    server_repo: Option<&str>,
+    list: &[serde_json::Value],
+) -> Option<u64> {
+    static CACHE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    let (_, push_path) = branch_push_repo(cwd, branch)?;
+    let (target_host, target_path) = list.iter().find_map(gitlab_mr_target)?;
+    if push_path.eq_ignore_ascii_case(&target_path) {
+        return None;
+    }
+    let key = format!("{target_host}/{}", push_path.to_lowercase());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(id) = cache.lock().unwrap().get(&key) {
+        return Some(*id);
+    }
+    let host = server_repo.and_then(host_of_remote);
+    let enc: String = percent_encoding::utf8_percent_encode(&push_path, percent_encoding::NON_ALPHANUMERIC).collect();
+    let path = format!("projects/{enc}");
+    let o = run(bin, &gitlab_api_args(host.as_deref(), &path), Some(cwd)).ok().filter(|o| o.status.success())?;
+    let id = serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()?["id"].as_u64()?;
+    cache.lock().unwrap().insert(key, id);
+    Some(id)
 }
 
 fn fetch_gitlab_branch_mrs(
@@ -2114,11 +2207,21 @@ fn gitlab_branch_mr_iid(
         },
         None => None,
     };
+    // The fork's project id is resolved only when no tracked MR gives the
+    // source project and a fork MR is actually on the list.
+    let push_src: std::cell::OnceCell<Option<u64>> = std::cell::OnceCell::new();
     let chosen = resolve_branch_pick(
         &mut list,
         "iid",
         gitlab_mr_is_active,
-        |items, &exp| pick_gitlab_branch_mr(items, Some(branch), old_number, exp),
+        |items, &exp| {
+            let push = if exp.is_none() && items.iter().any(gitlab_mr_is_fork) {
+                *push_src.get_or_init(|| gitlab_push_project_id(bin, cwd, branch, server_repo, items))
+            } else {
+                None
+            };
+            pick_gitlab_branch_mr(items, Some(branch), old_number, exp, push)
+        },
         &expected_src,
         || fetch_gitlab_branch_mrs(bin, cwd, branch, server_repo, "opened"),
     )?;
@@ -5199,6 +5302,24 @@ code.internal.acme.com configured to use ssh protocol.\n";
             serde_json::json!({"iid": 15, "source_project_id": null, "target_project_id": 7, "state": "opened", "source_branch": "feat/a"}),
         ];
         assert_eq!(pick_gitlab_branch_mr_iid(&deleted_fork_only, Some("feat/a"), None, None), None);
+        // ...unless the branch pushes to that fork (project 99): the contributor's own MR
+        // attaches, a different push fork still rejects it, and a deleted fork never matches.
+        let own = |list: &[serde_json::Value], push: Option<u64>| {
+            pick_gitlab_branch_mr(list, Some("feat/a"), None, None, push).and_then(|m| m["iid"].as_u64())
+        };
+        assert_eq!(own(&fork_only, Some(99)), Some(14));
+        assert_eq!(own(&fork_only, Some(55)), None);
+        assert_eq!(own(&deleted_fork_only, Some(99)), None);
+        // A known prior MR's source project outranks the push fork.
+        assert_eq!(
+            pick_gitlab_branch_mr(&list, Some("feat/a"), Some(10), Some(7), Some(99)).and_then(|m| m["iid"].as_u64()),
+            Some(12)
+        );
+        assert_eq!(
+            gitlab_mr_target(&serde_json::json!({"web_url": "https://gitlab.example.io/group/sub/app/-/merge_requests/12"})),
+            Some(("gitlab.example.io".to_string(), "group/sub/app".to_string()))
+        );
+        assert_eq!(gitlab_mr_target(&serde_json::json!({"web_url": null})), None);
 
         // Open-after-merged rollover: !12 (opened) replaces !10 (merged).
         let open_after_merged = vec![
@@ -5301,6 +5422,15 @@ if args and args[0] == "api":
         sys.stdout.write('{{"approved_by":[]}}')
         sys.exit(0)
     parsed = urllib.parse.urlparse(target)
+    segs = parsed.path.split("/")
+    if len(segs) == 2 and segs[0] == "projects":
+        projects = {{"acme/app": 7, "bob/app": 99}}
+        path = urllib.parse.unquote(segs[1])
+        if path in projects:
+            sys.stdout.write(json.dumps({{"id": projects[path], "path_with_namespace": path}}))
+            sys.exit(0)
+        sys.stderr.write("404 Project Not Found\n")
+        sys.exit(1)
     qs = urllib.parse.parse_qs(parsed.query)
     want_state = qs.get("state", ["opened"])[0]
     want_branch = qs.get("source_branch", [None])[0]
@@ -5392,7 +5522,39 @@ sys.exit(1)
         let overflow_roll = gitlab_mr_status(&bin, &repo, None, Some(5)).unwrap().unwrap();
         assert_eq!((overflow_roll.number, overflow_roll.state.as_str()), (10, "open"));
 
-        // 7. Detached HEAD returns Ok(None) without invoking glab.
+        // 7. No prior MR, fork checkout: `origin` is the target project acme/app and the
+        // branch pushes to bob's fork (project 99). Bob's own fork MR !12 attaches;
+        // stranger's fork MR !14 on the same branch name never does. While the branch
+        // pushes to the target project itself, no fork MR is its own, and finding that
+        // out costs no project lookup.
+        std::fs::write(&state_file, serde_json::to_string(&vec![
+            mk_mr(14, "opened", 55),
+            mk_mr(12, "opened", 99),
+        ]).unwrap()).unwrap();
+        let project_lookups = || std::fs::read_to_string(&log_file).unwrap()
+            .lines()
+            .filter(|l| l.contains("projects/bob%2Fapp\""))
+            .count();
+        run_git(&["remote", "add", "origin", "https://gitlab.example.io/acme/app.git"]);
+        assert_eq!(gitlab_mr_status(&bin, &repo, None, None).unwrap(), None);
+        assert_eq!(project_lookups(), 0);
+        run_git(&["remote", "add", "fork", "git@gitlab.example.io:bob/app.git"]);
+        run_git(&["config", "branch.feat/topic.remote", "fork"]);
+        let own_fork = gitlab_mr_status(&bin, &repo, None, None).unwrap().unwrap();
+        assert_eq!((own_fork.number, own_fork.state.as_str()), (12, "open"));
+        // The fork's project id is asked once and remembered.
+        assert_eq!(gitlab_mr_status(&bin, &repo, None, None).unwrap().unwrap().number, 12);
+        assert_eq!(project_lookups(), 1);
+        // Classic fork layout: `origin` IS bob's fork, `upstream` is acme/app, and the
+        // branch carries no remote config at all, so it pushes to `origin`.
+        run_git(&["config", "--unset", "branch.feat/topic.remote"]);
+        run_git(&["remote", "rename", "fork", "upstream"]);
+        run_git(&["remote", "set-url", "upstream", "https://gitlab.example.io/acme/app.git"]);
+        run_git(&["remote", "set-url", "origin", "git@gitlab.example.io:bob/app.git"]);
+        assert_eq!(gitlab_mr_status(&bin, &repo, None, None).unwrap().unwrap().number, 12);
+        assert_eq!(project_lookups(), 1);
+
+        // 8. Detached HEAD returns Ok(None) without invoking glab.
         let log_before = std::fs::read_to_string(&log_file).unwrap();
         run_git(&["checkout", "--detach"]);
         assert_eq!(gitlab_mr_status(&bin, &repo, None, None).unwrap(), None);
@@ -5409,7 +5571,7 @@ sys.exit(1)
             }
         }
 
-        // 6. Confirm our simulator reproduces glab 1.123.0's non-interactive ambiguity error
+        // 9. Confirm our simulator reproduces glab 1.123.0's non-interactive ambiguity error
         // when `mr view` is called without an IID (what broke #471 before REST-first resolution).
         let ambig = run(&bin, &["mr", "view", "--output", "json"], Some(&repo)).unwrap();
         assert!(!ambig.status.success());
@@ -5436,7 +5598,7 @@ sys.exit(1)
             pr(5, "OPEN", "feat", false, "acme"),
             pr(88, "OPEN", "other", false, "acme"),
         ];
-        assert_eq!(pick_github_branch_pr(&list, Some("feat"), Some(10), None).unwrap()["number"], 12);
+        assert_eq!(pick_github_branch_pr(&list, Some("feat"), Some(10), None, None).unwrap()["number"], 12);
 
         // Merged-to-merged: #14 wins over #11 and #10 when all are settled.
         let merged = vec![
@@ -5444,22 +5606,22 @@ sys.exit(1)
             pr(11, "MERGED", "feat", false, "acme"),
             pr(10, "MERGED", "feat", false, "acme"),
         ];
-        assert_eq!(pick_github_branch_pr(&merged, Some("feat"), Some(10), None).unwrap()["number"], 14);
-        assert_eq!(pick_github_branch_pr(&merged, Some("feat"), None, None).unwrap()["number"], 14);
+        assert_eq!(pick_github_branch_pr(&merged, Some("feat"), Some(10), None, None).unwrap()["number"], 14);
+        assert_eq!(pick_github_branch_pr(&merged, Some("feat"), None, None, None).unwrap()["number"], 14);
 
         // Open #10 stays selected over a newer merged #12 targeting another base.
         let open_then_merged = vec![
             pr(12, "MERGED", "feat", false, "acme"),
             pr(10, "OPEN", "feat", false, "acme"),
         ];
-        assert_eq!(pick_github_branch_pr(&open_then_merged, Some("feat"), Some(10), None).unwrap()["number"], 10);
+        assert_eq!(pick_github_branch_pr(&open_then_merged, Some("feat"), Some(10), None, None).unwrap()["number"], 10);
 
         // Older open #5 never replaces settled #10.
         let older_open = vec![
             pr(10, "MERGED", "feat", false, "acme"),
             pr(5, "OPEN", "feat", false, "acme"),
         ];
-        assert_eq!(pick_github_branch_pr(&older_open, Some("feat"), Some(10), None).unwrap()["number"], 10);
+        assert_eq!(pick_github_branch_pr(&older_open, Some("feat"), Some(10), None, None).unwrap()["number"], 10);
 
         // Fork PR #10 rolls over only to same fork owner's PR #15 (case-insensitive), ignoring upstream #12 and stranger #14.
         let fork_rollover = vec![
@@ -5468,14 +5630,35 @@ sys.exit(1)
             pr(12, "OPEN", "feat", false, "acme"),
             pr(10, "MERGED", "feat", true, "bob"),
         ];
-        assert_eq!(pick_github_branch_pr(&fork_rollover, Some("feat"), Some(10), None).unwrap()["number"], 15);
+        assert_eq!(pick_github_branch_pr(&fork_rollover, Some("feat"), Some(10), None, None).unwrap()["number"], 15);
 
         // No old number known (or missing old number without an inferred origin) rejects fork-only PRs.
         let fork_only = vec![
             pr(15, "OPEN", "feat", true, "bob"),
         ];
-        assert!(pick_github_branch_pr(&fork_only, Some("feat"), None, None).is_none());
-        assert!(pick_github_branch_pr(&fork_only, Some("feat"), Some(10), None).is_none());
+        assert!(pick_github_branch_pr(&fork_only, Some("feat"), None, None, None).is_none());
+        assert!(pick_github_branch_pr(&fork_only, Some("feat"), Some(10), None, None).is_none());
+        // ...unless the branch pushes to that fork: the contributor's own PR attaches
+        // (owner compared case-insensitively), a stranger's push owner still rejects it.
+        assert_eq!(pick_github_branch_pr(&fork_only, Some("feat"), None, None, Some("Bob")).unwrap()["number"], 15);
+        assert!(pick_github_branch_pr(&fork_only, Some("feat"), None, None, Some("stranger")).is_none());
+        // A known prior PR's origin outranks the push remote: tracked same-repo #10
+        // never adopts the push owner's fork PR #15.
+        let tracked_upstream = vec![
+            pr(15, "OPEN", "feat", true, "bob"),
+            pr(10, "MERGED", "feat", false, "acme"),
+        ];
+        assert_eq!(pick_github_branch_pr(&tracked_upstream, Some("feat"), Some(10), None, Some("bob")).unwrap()["number"], 10);
+    }
+
+    #[test]
+    fn github_missing_pr_is_the_pr_not_the_repo() {
+        // A number GitHub does not have, and the branch form gh used to print.
+        assert!(github_missing_pr(&"GraphQL: Could not resolve to a PullRequest with the number of 999. (repository.pullRequest)".to_lowercase()));
+        assert!(github_missing_pr("no pull requests found for branch \"feat\""));
+        // A repo that is gone or out of reach is an error to show, not "no PR".
+        assert!(!github_missing_pr(&"GraphQL: Could not resolve to a Repository with the name 'acme/app'. (repository)".to_lowercase()));
+        assert!(!github_missing_pr(&"HTTP 404: Not Found (https://api.github.com/graphql)".to_lowercase()));
     }
 
     #[test]
@@ -5612,7 +5795,33 @@ sys.exit(1)
                 && argv.windows(2).any(|w| w == ["--state", "open"])
         }), "expected --state open fallback query, got:\n{gh_log}");
 
-        // 6. Detached HEAD returns Ok(None).
+        // 6. No prior PR, fork checkout: `origin` is upstream acme/app and the branch
+        // pushes to bob's fork, the layout `gh pr view` resolves through the push
+        // remote. Bob's own fork PR #12 attaches; stranger's #14 on the same branch
+        // name never does, and neither does bob's PR while the branch pushes to origin.
+        std::fs::write(&state_file, serde_json::to_string(&vec![
+            mk_pr(14, "OPEN", "feat/topic", true, "stranger"),
+            mk_pr(12, "OPEN", "feat/topic", true, "Bob"),
+        ]).unwrap()).unwrap();
+        run_git(&["remote", "add", "origin", "https://github.com/acme/app.git"]);
+        assert_eq!(github_pr_status(&bin, &repo, None, None).unwrap(), None);
+        run_git(&["remote", "add", "fork", "git@github.com:bob/app.git"]);
+        run_git(&["config", "branch.feat/topic.remote", "fork"]);
+        let own_fork = github_pr_status(&bin, &repo, None, None).unwrap().unwrap();
+        assert_eq!((own_fork.number, own_fork.state.as_str()), (12, "open"));
+        // A push remote that differs from the tracking remote wins, as it does for git push.
+        run_git(&["config", "branch.feat/topic.pushRemote", "origin"]);
+        assert_eq!(github_pr_status(&bin, &repo, None, None).unwrap(), None);
+        run_git(&["config", "--unset", "branch.feat/topic.pushRemote"]);
+        // Classic fork layout: `origin` IS bob's fork, `upstream` is acme/app, and the
+        // branch carries no remote config at all, so it pushes to `origin`.
+        run_git(&["config", "--unset", "branch.feat/topic.remote"]);
+        run_git(&["remote", "rename", "fork", "upstream"]);
+        run_git(&["remote", "set-url", "upstream", "https://github.com/acme/app.git"]);
+        run_git(&["remote", "set-url", "origin", "git@github.com:bob/app.git"]);
+        assert_eq!(github_pr_status(&bin, &repo, None, None).unwrap().unwrap().number, 12);
+
+        // 7. Detached HEAD returns Ok(None).
         run_git(&["checkout", "--detach"]);
         assert_eq!(github_pr_status(&bin, &repo, None, None).unwrap(), None);
     }
