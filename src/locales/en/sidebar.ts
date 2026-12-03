@@ -166,6 +166,8 @@ export default {
   stopTask: "Stop task",
   archiveTask: "Archive task",
   closeTab: "Close tab",
+  taskMenuNewTaskAbove: "New task above",
+  taskMenuNewTaskBelow: "New task below",
   tabMenuNewAbove: "New above",
   tabMenuNewBelow: "New below",
   tabMenuMarkUnread: "Mark as unread",

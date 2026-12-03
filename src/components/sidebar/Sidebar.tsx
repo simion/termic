@@ -4,7 +4,7 @@
 import { claimTerminal } from "@/lib/claimTerminal";
 import { ThemePicker } from "@/components/ThemePicker";
 import { CaffeinateControl } from "./CaffeinateControl";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type FocusEvent as ReactFocusEvent } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type FocusEvent as ReactFocusEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { logWorkState } from "@/lib/workStateLog";
@@ -39,6 +39,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { copyAgentBriefing } from "@/lib/agentBriefing";
 import { groupOf, projectSections } from "@/lib/projectGroups";
 import { createQuickTask, derivedBranch, type NewTaskMode } from "@/lib/quickTask";
+import { placementGroupId, type TaskPlacement } from "@/lib/taskPlacement";
 import { withCreateLock } from "@/lib/createLock";
 import { confirmAndArchive } from "@/lib/archiveTask";
 import { startSpotlight, stopSpotlight } from "@/lib/spotlight";
@@ -366,7 +367,34 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       value: string;
       branch: string;
       branchEdited: boolean;
+      /** Asked for from a task row or a group caption: the prompt draws in
+       *  that slot and the task is created there. */
+      place?: TaskPlacement;
     } | null>(null);
+  // The task row's "New task above/below" and the group caption's "New task"
+  // open the same inline prompt as the project's `+`. Rows are memoized and
+  // live outside this component, so they reach it through a context holding
+  // one stable function.
+  const startInlineNewTaskRef = useRef<StartInlineNewTask>(() => {});
+  startInlineNewTaskRef.current = (projectId, cli, mode, place) => {
+    setTreeFold("project", projectId, false, compact);
+    // The prompt draws inside the group, so a folded one has to open first.
+    // Not a stray's raw group: that caption lives in another project.
+    const groupId = place ? placementGroupId(tasks, place) : undefined;
+    if (groupId) setTreeFold("taskGroup", groupId, false, compact);
+    const value = defaultTaskName(cli, tasks.filter(w => w.project_id === projectId && !w.archived));
+    setPendingRepoRoot({
+      projectId,
+      cli,
+      mode,
+      value,
+      branch: mode === "worktree" ? derivedBranch(value, branchPrefix) : "",
+      branchEdited: false,
+      place,
+    });
+  };
+  const startInlineNewTask = useCallback<StartInlineNewTask>(
+    (...args) => startInlineNewTaskRef.current(...args), []);
   // Guards the inline commit against a double Enter while the (multi-second)
   // create IPC is in flight — otherwise two tasks / a swallowed error.
   const inlineCreatingRef = useRef(false);
@@ -1241,6 +1269,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     // The wrapper is the grid cell now; it does not clip, and the 5px that
     // overhang the sidebar land on the main area, a sibling.
     <div className="relative flex h-full min-w-0">
+    <InlineNewTaskContext.Provider value={startInlineNewTask}>
     <aside
       ref={asideRef}
       data-profile-wash={sidebarWash ? "" : undefined}
@@ -1575,6 +1604,80 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
               ? taskList.filter(w => queryMatchIds.has(w.id) || w.id === activeTask || w.pinned)
               : taskList;
             const visibleTasks = filterOn ? filterTasks(queryTasks, filter, tabFacts, agents, activeTask) : queryTasks;
+            // The inline new-task prompt. Drawn in the slot it was asked for
+            // from (a row's above/below, a group's top) while that slot is
+            // on screen, else at the bottom where a plain create lands.
+            const place = pendingRepoRoot?.projectId === p.id ? pendingRepoRoot.place : undefined;
+            const inlinePromptPlaced = !!place && (place.kind === "beside"
+              ? visibleTasks.some(w => w.id === place.anchorId)
+              : visibleTasks.some(w => w.group?.id === place.groupId));
+            const inlinePrompt = pendingRepoRoot?.projectId === p.id ? (
+              <PendingRepoRootRow
+                mode={pendingRepoRoot.mode}
+                cli={pendingRepoRoot.cli}
+                value={pendingRepoRoot.value}
+                branch={pendingRepoRoot.branch}
+                onChange={(v) => setPendingRepoRoot(prev => {
+                  if (!prev) return prev;
+                  // Keep the branch in lock-step with the name until the
+                  // user takes over the branch field.
+                  const branch = prev.branchEdited ? prev.branch : derivedBranch(v, branchPrefix);
+                  return { ...prev, value: v, branch };
+                })}
+                onBranchChange={(b) => setPendingRepoRoot(prev => prev && { ...prev, branch: b, branchEdited: true })}
+                onCancel={() => setPendingRepoRoot(null)}
+                onCommit={async () => {
+                  if (inlineCreatingRef.current) return; // double-Enter guard
+                  const pr = pendingRepoRoot;
+                  const name = pr.value.trim();
+                  // Empty name: keep the row open (don't silently cancel);
+                  // the user can type or press Esc.
+                  if (!name) return;
+                  const ui = useUI.getState();
+                  inlineCreatingRef.current = true;
+                  if (pr.mode === "worktree") {
+                    // Same non-blocking shape as NewTaskDialog (GH #242):
+                    // pre-generate the id, subscribe to its progress
+                    // channel, register the pending row, THEN close the
+                    // inline row and fire the create in the background —
+                    // no modal, no locked window while worktree add +
+                    // copy runs.
+                    const id = crypto.randomUUID();
+                    const uOut = await listen<{ line: string }>(`setup-output://${id}`, ev => {
+                      usePendingTasks.getState().appendLine(id, ev.payload.line);
+                    });
+                    usePendingTasks.getState().add({
+                      id, projectId: pr.projectId, name, cli: pr.cli,
+                    });
+                    setActive(id);
+                    setPendingRepoRoot(null);
+                    try {
+                      await createQuickTask({
+                        id, projectId: pr.projectId, mode: "worktree", cli: pr.cli,
+                        name, branch: pr.branch.trim(), place: pr.place,
+                      });
+                      usePendingTasks.getState().remove(id);
+                    } catch (err) {
+                      usePendingTasks.getState().fail(id, String(err));
+                    } finally {
+                      uOut();
+                      inlineCreatingRef.current = false;
+                    }
+                  } else {
+                    // Main checkout is instant. On failure, toast and KEEP the
+                    // row open so the user can fix the name and retry.
+                    try {
+                      await createQuickTask({ projectId: pr.projectId, mode: "repo_root", cli: pr.cli, name, place: pr.place });
+                      setPendingRepoRoot(null);
+                    } catch (err) {
+                      ui.pushToast(String(err), "error");
+                    } finally {
+                      inlineCreatingRef.current = false;
+                    }
+                  }
+                }}
+              />
+            ) : null;
             // "No matching tasks" only when the filter left the list EMPTY. The
             // active task is kept on screen even when it does not match, and a
             // hint saying nothing matched under a visible row contradicts it.
@@ -2067,7 +2170,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                     extra sort here would fight the drag. */}
                 <Expand open={!collapsed}>
                 {layoutTaskList(visibleTasks, groupFor).map(seg => {
-                  const row = (w: Task) => (
+                  const slot = (w: Task) => (
                     <TaskRowSlot
                       key={w.id}
                       w={w}
@@ -2080,6 +2183,15 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       clickSuppressed={taskClickSuppressed}
                     />
                   );
+                  const row = (w: Task) => (inlinePromptPlaced && place?.kind === "beside" && place.anchorId === w.id
+                    ? (
+                      <Fragment key={w.id}>
+                        {place.side === "above" && inlinePrompt}
+                        {slot(w)}
+                        {place.side === "below" && inlinePrompt}
+                      </Fragment>
+                    )
+                    : slot(w));
                   // Task groups (src/lib/taskGroups.ts): a drawn group is one
                   // contiguous block at its first member's position.
                   if (seg.kind === "task") return row(seg.task);
@@ -2117,6 +2229,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       compact={compact}
                       count={seg.tasks.length}
                       memberIds={seg.tasks.map(t => t.id)}
+                      liveMemberIds={seg.tasks.filter(t => mountedTasks.has(t.id)).map(t => t.id)}
+                      onNewTask={(cli, mode) => startInlineNewTask(p.id, cli, mode, { kind: "groupTop", groupId: seg.group.id })}
                       collapsed={groupCollapsed}
                       summarized={rowsHidden}
                       onToggleCollapsed={() => {
@@ -2128,6 +2242,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       dragTy={dragBlockTy}
                       onDragPointerDown={onBlockDragPointerDown}
                     >
+                      {inlinePromptPlaced && place?.kind === "groupTop" && place.groupId === seg.group.id && inlinePrompt}
                       {seg.tasks.map(w => <Expand key={w.id} open={shown.includes(w)}>{row(w)}</Expand>)}
                     </TaskGroupBlock>
                   );
@@ -2162,74 +2277,9 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                 {/* Inline name prompt renders at the BOTTOM — that's
                     where a newly-created repo-root task lands in
                     the sort order, so the row physically appears in
-                    the spot it'll occupy after Enter. */}
-                {pendingRepoRoot?.projectId === p.id && (
-                  <PendingRepoRootRow
-                    mode={pendingRepoRoot.mode}
-                    cli={pendingRepoRoot.cli}
-                    value={pendingRepoRoot.value}
-                    branch={pendingRepoRoot.branch}
-                    onChange={(v) => setPendingRepoRoot(prev => {
-                      if (!prev) return prev;
-                      // Keep the branch in lock-step with the name until the
-                      // user takes over the branch field.
-                      const branch = prev.branchEdited ? prev.branch : derivedBranch(v, branchPrefix);
-                      return { ...prev, value: v, branch };
-                    })}
-                    onBranchChange={(b) => setPendingRepoRoot(prev => prev && { ...prev, branch: b, branchEdited: true })}
-                    onCancel={() => setPendingRepoRoot(null)}
-                    onCommit={async () => {
-                      if (inlineCreatingRef.current) return; // double-Enter guard
-                      const pr = pendingRepoRoot;
-                      const name = pr.value.trim();
-                      // Empty name: keep the row open (don't silently cancel);
-                      // the user can type or press Esc.
-                      if (!name) return;
-                      const ui = useUI.getState();
-                      inlineCreatingRef.current = true;
-                      if (pr.mode === "worktree") {
-                        // Same non-blocking shape as NewTaskDialog (GH #242):
-                        // pre-generate the id, subscribe to its progress
-                        // channel, register the pending row, THEN close the
-                        // inline row and fire the create in the background —
-                        // no modal, no locked window while worktree add +
-                        // copy runs.
-                        const id = crypto.randomUUID();
-                        const uOut = await listen<{ line: string }>(`setup-output://${id}`, ev => {
-                          usePendingTasks.getState().appendLine(id, ev.payload.line);
-                        });
-                        usePendingTasks.getState().add({
-                          id, projectId: pr.projectId, name, cli: pr.cli,
-                        });
-                        setActive(id);
-                        setPendingRepoRoot(null);
-                        try {
-                          await createQuickTask({
-                            id, projectId: pr.projectId, mode: "worktree", cli: pr.cli,
-                            name, branch: pr.branch.trim(),
-                          });
-                          usePendingTasks.getState().remove(id);
-                        } catch (err) {
-                          usePendingTasks.getState().fail(id, String(err));
-                        } finally {
-                          uOut();
-                          inlineCreatingRef.current = false;
-                        }
-                      } else {
-                        // Main checkout is instant. On failure, toast and KEEP the
-                        // row open so the user can fix the name and retry.
-                        try {
-                          await createQuickTask({ projectId: pr.projectId, mode: "repo_root", cli: pr.cli, name });
-                          setPendingRepoRoot(null);
-                        } catch (err) {
-                          ui.pushToast(String(err), "error");
-                        } finally {
-                          inlineCreatingRef.current = false;
-                        }
-                      }
-                    }}
-                  />
-                )}
+                    the spot it'll occupy after Enter. Unless it was asked
+                    for beside a row or at a group's top (`inlinePrompt`). */}
+                {inlinePrompt && !inlinePromptPlaced && inlinePrompt}
                 </Expand>
                 {/* "New task" under the project's tasks: the SAME dropdown
                     as the row's `+` icon, at the bottom where the new task
@@ -2695,6 +2745,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       </div>
 
       </aside>
+    </InlineNewTaskContext.Provider>
 
       {/* Drag handle on the sidebar's right edge — disabled in compact mode
           (compact has a fixed 56px width that's the whole point of the mode). */}
@@ -2987,6 +3038,10 @@ const COLLAPSED_RUN_BUTTON_CAP = 3;
 // (isolated re-renders). Handles expand/collapse, task rename, tab rename, and
 // shows all terminal tabs as indented children.
 
+/** Opens the inline new-task prompt (Sidebar owns it) from a memoized row. */
+type StartInlineNewTask = (projectId: string, cli: string, mode: NewTaskMode, place?: TaskPlacement) => void;
+const InlineNewTaskContext = createContext<StartInlineNewTask>(() => {});
+
 function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, clickSuppressed }: {
   w: Task;
   compact: boolean;
@@ -2998,6 +3053,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
    *  activate the task the user was only moving. Read + cleared here. */
   clickSuppressed?: React.RefObject<boolean>;
 }) {
+  const startInlineNewTask = useContext(InlineNewTaskContext);
   const { t } = useTranslation("sidebar");
   // Sandbox mode names live in the chrome namespace (SandboxIcon's table).
   const { t: tChrome } = useTranslation("chrome");
@@ -3706,6 +3762,33 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                 </DropdownSubContent>
               </DropdownSub>
               <DropdownSeparator />
+              {/* A new task beside this one: the project `+`'s launcher,
+                  whose pick opens the inline name prompt in the slot above
+                  or below this row, in this row's group. Not on a server
+                  task: that launcher creates on the box, which has no
+                  say in where the row lands here. */}
+              {!serverId && (
+                <>
+                  {(["above", "below"] as const).map(side => (
+                    <DropdownSub key={side}>
+                      <DropdownSubTrigger className="justify-between" data-testid={`task-menu-new-task-${side}`}>
+                        <span className="flex items-center gap-2">
+                          <Plus className="h-4 w-4" />
+                          <span>{t(side === "above" ? "taskMenuNewTaskAbove" : "taskMenuNewTaskBelow")}</span>
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--color-fg-faint)]" />
+                      </DropdownSubTrigger>
+                      <DropdownSubContent className="w-[276px]">
+                        <ProjectActionsMenuItems
+                          projectId={w.project_id}
+                          onPick={(cli, mode) => startInlineNewTask(w.project_id, cli, mode, { kind: "beside", anchorId: w.id, side })}
+                        />
+                      </DropdownSubContent>
+                    </DropdownSub>
+                  ))}
+                  <DropdownSeparator />
+                </>
+              )}
               {spotlightAvailable && !serverId && (
                 <DropdownItem
                   className="items-center [&>svg]:mt-0"
