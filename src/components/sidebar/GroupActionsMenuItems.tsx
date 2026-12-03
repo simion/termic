@@ -17,9 +17,9 @@ import { useTranslation } from "react-i18next";
 import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator } from "@/components/ui/ContextMenu";
 import { ACCENTS } from "@/lib/accents";
 import { cn } from "@/lib/utils";
-import { FolderMinus, Pencil } from "lucide-react";
+import { FolderMinus, Megaphone, Pencil } from "lucide-react";
 
-export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, ungroupLabel = "Ungroup projects", noDefaultColour = false }: {
+export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, broadcastCount = 0, onBroadcast, ungroupLabel = "Ungroup projects", noDefaultColour = false }: {
   name: string;
   /** The group's resolved accent CSS (`accentCss(groupColors[name])`), or
    *  undefined for an uncoloured folder. */
@@ -27,6 +27,11 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
   onSetColor: (key: string | null) => void;
   onUngroup: () => void;
   onRename?: () => void;
+  /** Task groups: broadcast one message to the members' main agents.
+   *  `broadcastCount` is how many have one running; like the project menu's
+   *  item it is disabled at 0 or 1, where a single-task broadcast does it. */
+  broadcastCount?: number;
+  onBroadcast?: () => void;
   /** Task groups reuse this menu; the word is theirs to pick. */
   ungroupLabel?: string;
   /** No "default colour" swatch: a paired computer's `group` verb takes an
@@ -78,6 +83,15 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
         ))}
       </div>
       <ContextMenuSeparator />
+      {onBroadcast && (
+        <>
+          <ContextMenuItem data-testid="group-menu-broadcast" disabled={broadcastCount <= 1} onSelect={onBroadcast}>
+            <Megaphone />
+            {t("broadcast", { count: broadcastCount })}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      )}
       {onRename && (
         <ContextMenuItem onSelect={onRename}>
           <Pencil />

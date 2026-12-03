@@ -650,8 +650,9 @@ creator's block but sorts to the bottom of the project as its newest
 task, so walking the store went from the creator to the row below the
 block and reached the new task last.
 
-Editing: right-click the caption for the swatch row, Rename group and
-Ungroup tasks (the project-folder menu body, `GroupActionsMenuItems`).
+Editing: right-click the caption for the swatch row, Broadcast message
+(see below), Rename group and Ungroup tasks (the project-folder menu body,
+`GroupActionsMenuItems`).
 A task row's menu has Move to group, the project row's submenu for tasks:
 the project's groups (a check on the current one), New group (a group of
 just this task, whose caption opens its rename straight away) and Remove
@@ -697,6 +698,38 @@ Dragging the CAPTION moves the whole block within its project, the task
 twin of the project-folder drag: it hit-tests only top-level items (loose
 rows and other blocks), moves the members through the store as one run,
 and writes the display order through `task_reorder` on drop.
+
+**Selecting several tasks.** ⌘-click toggles a row into a multi-selection
+(`src/store/taskSelection.ts`, a store of its own so a click re-renders
+only the rows whose answer changed), starting with the task you are on;
+⇧-click takes the range from the anchor in display order. Neither opens a
+task. A plain click, Esc, or a right-click on an unselected row ends it.
+An archived or deleted task drops out of it (`prune`), and fewer than two
+rows left ends it too.
+One project at a time, since a task never leaves its project; a server
+task's row does not join. Right-click on a selected row opens the
+selection's menu: Mark as unread (each task's active terminal tab, through
+`markTaskUnread`, counting only tasks with a tab left to mark), Broadcast
+message and Stop tasks (the running ones). Grabbing a selected row drags the whole
+selection as one run, which joins or leaves a group together: the rows
+move at once and the joins land one after the other behind them. The
+selected tint has no colour transition: WKWebView left rows parked part
+way through the fade, so a selected row looked unselected.
+
+**Broadcast to a group, a selection or one task.** The group caption's
+menu and the selection's menu have Broadcast message: both open the
+project broadcast's dialog for a list of task ids (`openTasksBroadcast`)
+and reach the same target, the main agent of each task (its default
+main-pane terminal with a live PTY). One rule, `src/lib/broadcastTargets.ts`,
+feeds the dialog and the sidebar's `liveDefault` fact the menu counts
+with, so the count and the list cannot disagree. Like the project's item,
+both are disabled at 0 or 1 such agent, where the single task's own
+broadcast does the job. A task row's menu has Broadcast message too: the
+task's own broadcast (every live terminal tab of it, the same dialog as
+the tab bar's megaphone and ⇧⌘B), disabled with none running. All three
+open the dialog on a `setTimeout`, not a frame: rAF never fires on an
+occluded window (docs/gotchas.md), and in the e2e run the menu closed and
+the dialog never came.
 
 ## What a folded header shows
 

@@ -103,3 +103,36 @@ describe("confirm modal", () => {
     await expect(p).resolves.toBe(true);
   });
 });
+
+describe("broadcast dialog modes", () => {
+  beforeEach(() => {
+    useUI.setState({ broadcastForTaskId: null, broadcastForProjectId: null, broadcastForTaskIds: null });
+  });
+
+  it("opening for a task list clears the other two modes, and the reverse", () => {
+    useUI.getState().openProjectBroadcast("p1");
+    useUI.getState().openTasksBroadcast(["a", "b"]);
+    expect(useUI.getState()).toMatchObject({ broadcastForProjectId: null, broadcastForTaskId: null, broadcastForTaskIds: ["a", "b"] });
+    useUI.getState().openBroadcast("a");
+    expect(useUI.getState()).toMatchObject({ broadcastForTaskId: "a", broadcastForTaskIds: null });
+  });
+
+  it("does not write when the same task list is opened again, or when closing a closed dialog", () => {
+    useUI.getState().openTasksBroadcast(["a", "b"]);
+    let writes = 0;
+    const off = useUI.subscribe(() => { writes++; });
+    useUI.getState().openTasksBroadcast(["a", "b"]);
+    useUI.getState().closeBroadcast();
+    useUI.getState().closeBroadcast();
+    off();
+    expect(writes).toBe(1);
+    expect(useUI.getState().broadcastForTaskIds).toBeNull();
+  });
+
+  it("keeps its own copy of the list", () => {
+    const ids = ["a"];
+    useUI.getState().openTasksBroadcast(ids);
+    ids.push("b");
+    expect(useUI.getState().broadcastForTaskIds).toEqual(["a"]);
+  });
+});
