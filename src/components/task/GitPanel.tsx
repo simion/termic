@@ -40,7 +40,9 @@ import { bindingMatches, bindingGlyphs, bindingText } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { ResizeHandle } from "@/components/ui/ResizeHandle";
 import { Button } from "@/components/ui/Button";
-import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel } from "@/components/ui/Dropdown";
+import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel, DropdownSearch } from "@/components/ui/Dropdown";
+import { filterNames } from "@/lib/nameMatch";
+import { Highlighted } from "@/lib/fuzzy";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/ContextMenu";
 import { Tip } from "@/components/ui/Tooltip";
 import { CopyPathItems } from "./CopyPathItems";
@@ -883,6 +885,7 @@ function BranchBar({ task, branch, dir, multi, right }: {
   const { t } = useTranslation("panels");
   const pushToast = useUI(s => s.pushToast);
   const [branches, setBranches] = useState<string[] | null>(null);
+  const [branchQuery, setBranchQuery] = useState("");
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -1003,7 +1006,7 @@ function BranchBar({ task, branch, dir, multi, right }: {
           mouse the trigger never receives the click and the load never ran
           ("No local branches." forever). A programmatic .click() bypasses
           hit-testing, which is why tests missed it. */}
-      <DropdownRoot onOpenChange={o => { if (o) loadBranches(); }}>
+      <DropdownRoot onOpenChange={o => { if (o) { setBranchQuery(""); loadBranches(); } }}>
         <DropdownTrigger asChild>
           <button
             disabled={switching || updating}
@@ -1036,7 +1039,10 @@ function BranchBar({ task, branch, dir, multi, right }: {
             </div>
           ) : (
             <>
-              {(() => {
+              <DropdownSearch value={branchQuery} onChange={setBranchQuery} placeholder={t("gitPanel.filterBranches")} testId="branch-search" />
+              {/* While a query is typed the update actions step aside, so
+                  the matches sit right under the field. */}
+              {!branchQuery.trim() && (() => {
                 // Pull needs an upstream (task branches are cut --no-track, so
                 // it appears only after a first push). Merge / rebase need a
                 // base that isn't the branch itself (repo-root and adopted
@@ -1075,7 +1081,7 @@ function BranchBar({ task, branch, dir, multi, right }: {
                   </>
                 );
               })()}
-              {multi && (
+              {multi && !branchQuery.trim() && (
                 <>
                   <DropdownLabel>{t("gitPanel.allRepos")}</DropdownLabel>
                   <DropdownItem onSelect={() => runUpdateAll("pull")} className="items-center">
@@ -1095,14 +1101,16 @@ function BranchBar({ task, branch, dir, multi, right }: {
               )}
               {!branches || branches.length === 0 ? (
                 <div className="px-2 py-1.5 text-[12px] text-[var(--color-fg-faint)]">{t("gitPanel.noBranches")}</div>
-              ) : (
-                branches.map(b => (
-                  <DropdownItem key={b} onSelect={() => switchTo(b)} className="items-center">
-                    <Check className={cn("h-3.5 w-3.5", b !== branch && "opacity-0")} />
-                    <span className="truncate font-mono text-[12px]">{b}</span>
+              ) : (() => {
+                const shown = filterNames(branches, branchQuery);
+                if (!shown.length) return <div data-testid="branch-search-empty" className="px-2 py-1.5 text-[12px] text-[var(--color-fg-faint)]">{t("gitPanel.noMatchingBranches")}</div>;
+                return shown.map(b => (
+                  <DropdownItem key={b.name} onSelect={() => switchTo(b.name)} className="items-center" data-testid="branch-item" data-branch={b.name}>
+                    <Check className={cn("h-3.5 w-3.5", b.name !== branch && "opacity-0")} />
+                    <span className="truncate font-mono text-[12px]"><Highlighted text={b.name} matches={b.matches} /></span>
                   </DropdownItem>
-                ))
-              )}
+                ));
+              })()}
             </>
           )}
         </DropdownMenu>
