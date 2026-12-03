@@ -393,13 +393,16 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
       // Unsaved edits survive the rebuild (mode, theme, a re-read): the view
       // is rebuilt from THEM, and the read only decides whether the file
       // moved underneath, which is the stale banner's job, not a reason to
-      // throw the edits away.
-      const carried = dirtyRef.current && editable && bufRef.current?.path === tab.path
+      // throw the edits away. That holds when the side can no longer be
+      // written too (the file was deleted, or the writable check failed):
+      // the edits stay, read-only under the stale banner, as the editor
+      // keeps a dirty buffer, and Refresh is the one way to drop them.
+      const carried = dirtyRef.current && bufRef.current?.path === tab.path
         ? bufRef.current.doc.toString() : null;
       if (carried === null) {
         if (dirtyRef.current) setDirty(false);
         diskTextRef.current = normalizeEol(sides.modified);
-      } else if (normalizeEol(sides.modified) !== diskTextRef.current) {
+      } else if (!editable || normalizeEol(sides.modified) !== diskTextRef.current) {
         setStale(true);
       }
       const modifiedDoc = carried ?? sides.modified;

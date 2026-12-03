@@ -2489,7 +2489,9 @@ as it stands). Typing re-diffs live in both modes, because MergeView and
 - **Unified ⇄ Side keeps the edits.** Switching modes, the theme or the font
   size rebuilds the view from a fresh read; the pane rebuilds it from the
   unsaved buffer instead (`bufRef`), and a disk that moved meanwhile raises
-  the stale banner rather than replacing the text. Undo history does not
+  the stale banner rather than replacing the text. That holds when the
+  file is gone or no longer writable, too: the edits stay, read-only under
+  the banner, as the editor keeps a dirty buffer. Undo history does not
   survive the rebuild. Re-opening a dirty diff from the Git panel does not
   bump `reloadNonce` (`openPreviewTab`), and the banner's Refresh asks before
   discarding.
