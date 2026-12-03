@@ -1878,6 +1878,15 @@ describe("resume picker", () => {
     expect(args.join(" ")).not.toMatch(/--session-id|--continue/);
   });
 
+  it("the relaunch after a pick resumes by id, named only under a locked title", () => {
+    // A right pick keeps the name the session already had: the next spawn
+    // resumes it by id, and only a locked tab title puts termic's name on.
+    const relaunch = { yolo: false, resume: false, isPrimary: true, task, sessionUuid: "abc-123", resumeKnown: true };
+    expect(spawnArgsForCli("claude", relaunch)).toEqual(["--resume", "abc-123"]);
+    expect(spawnArgsForCli("claude", { ...relaunch, lockedTitle: "Mine" }))
+      .toEqual(["--resume", "abc-123", "--name", "Mine"]);
+  });
+
   it("an agent with no picker offers none, so the fresh fallback stays", () => {
     mockAgents.push({
       id: "codex", display_name: "codex", command: "codex", args: [], builtin: true,

@@ -1444,7 +1444,8 @@ export function spawnArgsForCli(
     // sibling tasks included, and claude applies `--name` to whichever one is
     // picked: a wrong pick renamed the sibling's conversation to this task,
     // which then read as this task's in every later picker. A right pick
-    // gets the name back on the next relaunch, which resumes it by id.
+    // keeps its own name: the next relaunch resumes it by id and names it
+    // only while the tab title is locked (nameBlock).
     resumeBlock = opts.picker;
   } else if (hasIdResume && opts.sessionUuid) {
     if (opts.resumeKnown) {
