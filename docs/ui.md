@@ -2402,7 +2402,8 @@ as it stands). Typing re-diffs live in both modes, because MergeView and
   unsaved buffer instead (`bufRef`), and a disk that moved meanwhile raises
   the stale banner rather than replacing the text. That holds when the
   file is gone or no longer writable, too: the edits stay, read-only under
-  the banner, as the editor keeps a dirty buffer. Undo history does not
+  the banner, as the editor keeps a dirty buffer, and the banner loses its
+  dismiss button, since its Refresh is then the only way out. Undo history does not
   survive the rebuild. Re-opening a dirty diff from the Git panel does not
   bump `reloadNonce` (`openPreviewTab`), and the banner's Refresh asks before
   discarding.

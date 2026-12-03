@@ -722,14 +722,20 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
           >
             {tr("refresh", { ns: "common" })}
           </button>
-          <button
-            type="button"
-            aria-label={tr("dismiss", { ns: "common" })}
-            onClick={() => setStale(false)}
-            className="shrink-0 rounded p-0.5 text-[var(--color-fg-faint)] hover:text-[var(--color-fg)]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          {/* No dismiss while the pane holds edits it can no longer save
+              (file gone or unwritable): Refresh is then the only way out,
+              and hiding the banner would hide it. */}
+          {!(tab.dirty && !canEdit) && (
+            <button
+              type="button"
+              data-testid="diff-stale-dismiss"
+              aria-label={tr("dismiss", { ns: "common" })}
+              onClick={() => setStale(false)}
+              className="shrink-0 rounded p-0.5 text-[var(--color-fg-faint)] hover:text-[var(--color-fg)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--color-border-soft)] bg-[var(--color-bg-1)] px-3">
