@@ -169,6 +169,12 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [hasTaskSelection]);
+  // An archived or deleted task leaves the selection, or a right-click on
+  // the last row still selected would open the selection menu for one.
+  useEffect(() => {
+    if (!hasTaskSelection) return;
+    useTaskSelection.getState().prune(new Set(tasks.filter(t => !t.archived).map(t => t.id)));
+  }, [tasks, hasTaskSelection]);
   const currentView = useApp(s => s.view.page);
   // NOT the `tabs` map: that re-rendered the whole sidebar, every row with
   // it, on each `lastOutputAt` stamp of each streaming terminal. The body

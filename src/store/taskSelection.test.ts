@@ -55,4 +55,22 @@ describe("task selection", () => {
     expect(selectionWith("a")).toEqual(["a", "b"]);
     expect(selectionWith("z")).toBeNull();
   });
+
+  it("prunes tasks that are gone, and ends at fewer than two", () => {
+    s().toggle("p", "b", "a");
+    s().toggle("p", "c", "a");
+    s().prune(new Set(["a", "c"]));
+    expect(s()).toMatchObject({ projectId: "p", ids: ["a", "c"], anchorId: "c" });
+    expect(selectionWith("c")).toEqual(["a", "c"]);
+    s().prune(new Set(["c"]));
+    expect(s()).toMatchObject({ projectId: null, ids: [], anchorId: null });
+    expect(selectionWith("c")).toBeNull();
+  });
+
+  it("prune keeps the same state when every id is still live", () => {
+    s().toggle("p", "b", "a");
+    const before = s();
+    s().prune(new Set(["a", "b", "x"]));
+    expect(s()).toBe(before);
+  });
 });

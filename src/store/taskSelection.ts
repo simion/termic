@@ -23,6 +23,9 @@ interface Store {
   /** ⇧-click. `ordered` is the project's rows in display order. */
   range: (projectId: string, id: string, ordered: string[], seedId?: string | null) => void;
   clear: () => void;
+  /** Drops ids that are no longer live tasks (archived or deleted).
+   *  Fewer than two left ends the selection, as a ⌘-click out does. */
+  prune: (liveIds: ReadonlySet<string>) => void;
 }
 
 const EMPTY = { projectId: null, ids: [], anchorId: null };
@@ -55,6 +58,13 @@ export const useTaskSelection = create<Store>((set, get) => ({
     set({ projectId, ids: span, anchorId: anchor });
   },
   clear: () => { if (get().ids.length > 0) set(EMPTY); },
+  prune: (liveIds) => {
+    const s = get();
+    if (s.ids.every(id => liveIds.has(id))) return;
+    const ids = s.ids.filter(id => liveIds.has(id));
+    if (ids.length < 2) { set(EMPTY); return; }
+    set({ ids, anchorId: s.anchorId && liveIds.has(s.anchorId) ? s.anchorId : null });
+  },
 }));
 
 /** The selection when `id` is part of one of two or more tasks, else null:

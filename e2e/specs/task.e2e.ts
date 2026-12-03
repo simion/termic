@@ -4145,6 +4145,27 @@ describe("task multi-selection", () => {
     await dismissOverlays();
   });
 
+  it("archiving a selected task drops it, so the last row left gets its own menu", async () => {
+    const d = await openTask("multi-d", false);
+    await waitVisible(row(d));
+    await ensureActiveTask(a);
+    await click(d, { metaKey: true });
+    await browser.waitUntil(async () => (await selected()).sort().join() === [a, d].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⌘-click did not select the two tasks",
+    });
+    await archiveTask(d);
+    // One row left is no selection: a stays unmarked, and its right-click
+    // opens its own menu rather than the selection's for one.
+    await browser.waitUntil(async () => (await selected()).length === 0, {
+      timeout: 5_000, timeoutMsg: "the archived task's id kept the selection alive",
+    });
+    await rightClick(a);
+    await waitVisible('[data-testid="task-menu-mark-unread"]');
+    expect(await menuText()).toBeNull();
+    await browser.keys("Escape");
+    await dismissOverlays();
+  });
+
   it("dragging a selected row carries the whole selection into a group, in order", async () => {
     await ensureActiveTask(a);
     await click(c, { metaKey: true });

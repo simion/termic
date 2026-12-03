@@ -704,6 +704,8 @@ and writes the display order through `task_reorder` on drop.
 only the rows whose answer changed), starting with the task you are on;
 ⇧-click takes the range from the anchor in display order. Neither opens a
 task. A plain click, Esc, or a right-click on an unselected row ends it.
+An archived or deleted task drops out of it (`prune`), and fewer than two
+rows left ends it too.
 One project at a time, since a task never leaves its project; a server
 task's row does not join. Right-click on a selected row opens the
 selection's menu: Mark as unread (each task's active terminal tab, through
