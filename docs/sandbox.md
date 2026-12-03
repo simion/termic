@@ -484,12 +484,23 @@ as complete:
   cache, spotlight is rare) and blanks each filter it finds, except one
   set exactly as `git lfs install` writes it, so LFS still checks out
   (`git lfs install --skip-smudge` values are blanked, LFS files then
-  check out as pointers). A filter name holding `=` cannot be blanked
-  with `-c`, so spotlight refuses to run. Residual: a filter added in
-  the few ms between that read and the checkout still runs. On the
-  first click the agent has to race the user; while spotlight stays
-  on, its resync is triggered by the agent's own changes, so the agent
-  can time and retry that race.
+  check out as pointers). It fails closed: any failure to read the
+  listing other than "no match", a filter name that is not UTF-8, or
+  one `-c` cannot express (holding `=`), and spotlight refuses to run.
+  Every spotlight call also sets `submodule.recurse=false`, and its
+  checkouts pass `--no-recurse-submodules`, so a submodule's own config
+  (whose filters are not read) is never consulted.
+
+  Residual: a filter added in the few ms between that read and the
+  call still runs, but at most once. The listing is read again after
+  every spotlight call and compared with the one the session started
+  with (checked again before each resync touches anything); if it
+  differs, spotlight turns itself off for that task, runs no more git
+  in the repo root (not even the revert), and says so in the task's
+  spotlight log. The agent can win the race once, not retry it. The
+  structural fix, denying the cage writes to the parent repo's
+  `.git/config` and `.git/info/`, is still the maintainer's open
+  decision (below).
 
   Still open: hooks and fsmonitor for git the USER runs in an
   AuxTerminal or their own terminal, hooks on termic's commit / merge /

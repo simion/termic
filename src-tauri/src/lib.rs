@@ -23128,6 +23128,8 @@ struct SpotlightState {
     /// Untracked files we copied into the repo root (worktree-relative
     /// paths). Tracked so we can remove them on stop/revert.
     applied_untracked: Vec<String>,
+    /// the filter config the session started with (`spotlight_git`).
+    filters: SpotlightFilters,
     /// Dropping this sender signals the polling thread to exit on its
     /// next wake-up — no explicit join needed.
     _stop_tx: std::sync::mpsc::SyncSender<()>,
@@ -23183,37 +23185,96 @@ fn spotlight_state_hash(worktree: &Path) -> String {
 /// keep their hooks.
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 
-/// a spotlight git call in `cwd`: `NO_HOOKS`, plus every filter driver the
-/// config names switched off. Checkout and apply run smudge / clean /
-/// process filters, and the cage can write both the filter config and the
-/// `.gitattributes` in the commit that triggers it. Read fresh before each
-/// call, no cache: spotlight is rare enough that the ~15ms is free, and a
-/// cached list would miss a filter added after it was read.
-fn spotlight_git(cwd: &Path, args: &[&str]) -> Result<std::process::Command, String> {
-    let listing = git(&["config", "--null", "--get-regexp", r"^filter\."], cwd).unwrap_or_default();
-    let off = filter_overrides(&listing)?;
-    let mut all: Vec<&str> = vec!["-c", NO_HOOKS];
+/// what spotlight reports, and how it knows to stop, when the filter
+/// config changed under it.
+const SPOTLIGHT_FILTERS_CHANGED: &str = "Spotlight stopped: this repository's filter config changed while spotlight was running, so a filter may have run in the repo root. The repo root was left as spotlight had it. Check .git/config before running git there.";
+
+/// the filter listings a spotlight session started with, one per checkout
+/// (a worktree can carry its own `config.worktree`). Every spotlight git
+/// call checks the listing before and after against these, so a change
+/// stops spotlight instead of being retried on the next resync.
+#[derive(Clone, Default)]
+struct SpotlightFilters {
+    main: Vec<u8>,
+    worktree: Vec<u8>,
+}
+
+impl SpotlightFilters {
+    fn read(main: &Path, worktree: &Path) -> Result<Self, String> {
+        Ok(Self { main: spotlight_filter_listing(main)?, worktree: spotlight_filter_listing(worktree)? })
+    }
+}
+
+/// raw `git config --null --get-regexp '^filter\.'` in `cwd`, failing
+/// closed: exit 1 (no match) is no filters, any other failure is an error.
+fn spotlight_filter_listing(cwd: &Path) -> Result<Vec<u8>, String> {
+    let out = git_in(&["config", "--null", "--get-regexp", r"^filter\."], cwd)
+        .output()
+        .map_err(|e| format!("Spotlight could not read the filter config: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(out.stdout),
+        Some(1) => Ok(Vec::new()),
+        _ => Err(format!("Spotlight could not read the filter config: {}", String::from_utf8_lossy(&out.stderr).trim())),
+    }
+}
+
+/// a spotlight git call in `cwd`: `NO_HOOKS`, no submodule recursion (a
+/// submodule's own config, whose filters are not read here, is never
+/// consulted), and every filter driver the config names switched off.
+/// Checkout and apply run smudge / clean / process filters, and the cage
+/// can write both the filter config and the `.gitattributes` in the commit
+/// that triggers it. The listing is read fresh before the call, no cache
+/// (spotlight is rare, ~15ms is free), and again after it: if either
+/// differs from the session's `baseline`, a filter added in between may
+/// have run, and the call fails with `SPOTLIGHT_FILTERS_CHANGED`.
+fn spotlight_git<T>(
+    cwd: &Path,
+    baseline: &[u8],
+    args: &[&str],
+    run: impl FnOnce(&mut std::process::Command) -> Result<T, String>,
+) -> Result<T, String> {
+    let before = spotlight_filter_listing(cwd)?;
+    if before != baseline {
+        return Err(SPOTLIGHT_FILTERS_CHANGED.into());
+    }
+    let off = filter_overrides(&before)?;
+    let mut all: Vec<&str> = vec!["-c", NO_HOOKS, "-c", "submodule.recurse=false"];
     all.extend(off.iter().map(String::as_str));
     all.extend_from_slice(args);
-    Ok(git_in(&all, cwd))
+    let r = run(&mut git_in(&all, cwd));
+    if spotlight_filter_listing(cwd)? != baseline {
+        return Err(SPOTLIGHT_FILTERS_CHANGED.into());
+    }
+    r
 }
 
 /// `-c` pairs that blank every filter in `git config --null --get-regexp`
 /// output, except one set exactly as `git lfs install` writes it, so LFS
 /// files still check out. Exact values, not prefixes: anything added to
-/// an lfs-shaped filter overrides the whole filter.
-fn filter_overrides(listing: &str) -> Result<Vec<String>, String> {
-    const LFS: [(&str, &str); 4] = [
-        ("clean", "git-lfs clean -- %f"),
-        ("smudge", "git-lfs smudge -- %f"),
-        ("process", "git-lfs filter-process"),
-        ("required", "true"),
+/// an lfs-shaped filter overrides the whole filter. A name that is not
+/// UTF-8, or that `-c` cannot express, is an error: spotlight refuses
+/// rather than leave that filter on.
+fn filter_overrides(listing: &[u8]) -> Result<Vec<String>, String> {
+    const LFS: [(&str, &[u8]); 4] = [
+        ("clean", b"git-lfs clean -- %f"),
+        ("smudge", b"git-lfs smudge -- %f"),
+        ("process", b"git-lfs filter-process"),
+        ("required", b"true"),
     ];
     let mut filters: std::collections::BTreeMap<&str, bool> = Default::default();
-    for entry in listing.split('\0').filter(|e| !e.is_empty()) {
-        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+    for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        let (key, value) = match entry.iter().position(|b| *b == b'\n') {
+            Some(i) => (&entry[..i], &entry[i + 1..]),
+            None => (entry, &b""[..]),
+        };
+        let key = std::str::from_utf8(key)
+            .map_err(|_| "Spotlight will not run: a filter driver's name is not valid UTF-8.".to_string())?;
         let Some((name, var)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else { continue };
-        let lfs = LFS.contains(&(var, value));
+        // `-c` splits at the first `=`, and an empty name is no key at all.
+        if name.is_empty() || name.contains('=') {
+            return Err(format!("Spotlight will not run with the filter driver \"{name}\" configured: its name cannot be overridden."));
+        }
+        let lfs = LFS.iter().any(|(k, v)| *k == var && *v == value);
         *filters.entry(name).or_insert(true) &= lfs;
     }
     let mut out = Vec::new();
@@ -23221,17 +23282,46 @@ fn filter_overrides(listing: &str) -> Result<Vec<String>, String> {
         if lfs {
             continue;
         }
-        // `-c` splits at the first `=`, so a name holding one cannot be
-        // switched off this way.
-        if name.contains('=') {
-            return Err(format!("spotlight will not run with the filter driver \"{name}\" configured: its name cannot be overridden"));
-        }
         for (var, v) in [("smudge", ""), ("clean", ""), ("process", ""), ("required", "false")] {
             out.push("-c".to_string());
             out.push(format!("filter.{name}.{var}={v}"));
         }
     }
     Ok(out)
+}
+
+/// ends `ws_id`'s spotlight session after its filter config changed: no
+/// more resyncs, and no more git in the repo root (a revert would be one
+/// more checkout under the same race). True when it was that session.
+fn spotlight_end_on_filter_change(project_id: &str, ws_id: &str) -> bool {
+    let state = {
+        let mut g = SPOTLIGHT.lock().unwrap();
+        let Some(m) = g.as_mut() else { return false };
+        if m.get(project_id).map(|s| s.ws_id.as_str()) != Some(ws_id) {
+            return false;
+        }
+        m.remove(project_id)
+    };
+    if let Some(s) = state {
+        spotlight_kill_run(&s.ws_id);
+    }
+    true
+}
+
+/// `spotlight_end_on_filter_change`, then tell the task: the message in
+/// its spotlight log, and spotlight off.
+fn spotlight_stop_on_filter_change(app: &AppHandle, project_id: &str, ws_id: &str) {
+    if spotlight_end_on_filter_change(project_id, ws_id) {
+        emit_scoped_by_id(app, ws_id, "spotlight://error", serde_json::json!({
+            "project_id": project_id,
+            "ws_id": ws_id,
+            "message": SPOTLIGHT_FILTERS_CHANGED,
+        }));
+        emit_scoped_by_id(app, ws_id, "spotlight://status", serde_json::json!({
+            "project_id": project_id,
+            "ws_id": serde_json::Value::Null,
+        }));
+    }
 }
 
 /// Apply a worktree's full state into the repo root WITHOUT advancing any
@@ -23255,6 +23345,7 @@ fn spotlight_apply(
     main: &Path,
     base: &str,
     _ws_name: &str,
+    filters: &SpotlightFilters,
 ) -> Result<SpotlightApplyResult, String> {
     use std::io::Write as _;
 
@@ -23275,9 +23366,9 @@ fn spotlight_apply(
         &["--no-pager", "diff", "--name-only", &format!("{base}..HEAD")], worktree);
 
     // Uncommitted diff (staged + unstaged on top of HEAD) — binary-safe patch.
-    let uncommitted = spotlight_git(worktree, &["--no-pager", "diff", "--binary", "HEAD"])?
-        .output()
-        .map_err(|e| format!("git diff uncommitted: {e}"))?;
+    let uncommitted = spotlight_git(worktree, &filters.worktree, &["--no-pager", "diff", "--binary", "HEAD"], |c| {
+        c.output().map_err(|e| format!("git diff uncommitted: {e}"))
+    })?;
     if !uncommitted.status.success() {
         return Err(format!("git diff uncommitted failed: {}",
             String::from_utf8_lossy(&uncommitted.stderr)));
@@ -23292,9 +23383,9 @@ fn spotlight_apply(
     // 1. Detached checkout of the worktree's commit. --force is safe: the
     //    caller guarantees the repo root is clean before the first apply,
     //    and re-syncs always revert to the original ref first.
-    let out = spotlight_git(main, &["checkout", "--detach", "--force", &wt_head])?
-        .output()
-        .map_err(|e| format!("git checkout --detach spawn: {e}"))?;
+    let out = spotlight_git(main, &filters.main, &["checkout", "--detach", "--force", "--no-recurse-submodules", &wt_head], |c| {
+        c.output().map_err(|e| format!("git checkout --detach spawn: {e}"))
+    })?;
     if !out.status.success() {
         return Err(format!("git checkout --detach failed: {}",
             String::from_utf8_lossy(&out.stderr)));
@@ -23303,17 +23394,19 @@ fn spotlight_apply(
     // 2. Apply uncommitted diff as working-tree changes (not staged, no --3way:
     //    HEAD now matches the worktree's committed state so it applies cleanly).
     if has_uncommitted {
-        let mut child = spotlight_git(main, &["apply", "--whitespace=nowarn", "-"])?
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("git apply uncommitted spawn: {e}"))?;
-        {
-            let stdin = child.stdin.as_mut().ok_or("apply uncommitted: no stdin")?;
-            stdin.write_all(&uncommitted.stdout).map_err(|e| format!("apply uncommitted stdin: {e}"))?;
-        }
-        let out = child.wait_with_output().map_err(|e| format!("apply uncommitted wait: {e}"))?;
+        let out = spotlight_git(main, &filters.main, &["apply", "--whitespace=nowarn", "-"], |c| {
+            let mut child = c
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("git apply uncommitted spawn: {e}"))?;
+            {
+                let stdin = child.stdin.as_mut().ok_or("apply uncommitted: no stdin")?;
+                stdin.write_all(&uncommitted.stdout).map_err(|e| format!("apply uncommitted stdin: {e}"))?;
+            }
+            child.wait_with_output().map_err(|e| format!("apply uncommitted wait: {e}"))
+        })?;
         if !out.status.success() {
             return Err(format!("git apply uncommitted failed: {}",
                 String::from_utf8_lossy(&out.stderr)));
@@ -23348,10 +23441,10 @@ fn spotlight_apply(
 /// original ref (re-attaching the branch / leaving detached HEAD as it was)
 /// and remove any untracked files we copied in. Because spotlight never
 /// moved a branch, this just moves HEAD back — no history is rewritten.
-fn spotlight_revert(main: &Path, original_ref: &str, applied_untracked: &[String]) -> Result<(), String> {
-    let out = spotlight_git(main, &["checkout", "--force", original_ref])?
-        .output()
-        .map_err(|e| format!("git checkout spawn: {e}"))?;
+fn spotlight_revert(main: &Path, original_ref: &str, applied_untracked: &[String], filters: &[u8]) -> Result<(), String> {
+    let out = spotlight_git(main, filters, &["checkout", "--force", "--no-recurse-submodules", original_ref], |c| {
+        c.output().map_err(|e| format!("git checkout spawn: {e}"))
+    })?;
     if !out.status.success() {
         return Err(format!("git checkout {original_ref} failed: {}",
             String::from_utf8_lossy(&out.stderr)));
@@ -23386,7 +23479,7 @@ fn spotlight_stop_for_ws(ws_id: &str) {
     let main = PathBuf::from(&p.root_path);
     if let Some(state) = spotlight_remove(&p.id) {
         spotlight_kill_run(&state.ws_id);
-        let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked);
+        let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked, &state.filters.main);
     }
 }
 
@@ -23439,13 +23532,15 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         // Stop the previous task's repo-root run (it was serving the old
         // spotlight target) before reverting main + applying the new one.
         spotlight_kill_run(&existing.ws_id);
-        spotlight_revert(&main, &existing.original_ref, &existing.applied_untracked)?;
+        let reverted = spotlight_revert(&main, &existing.original_ref, &existing.applied_untracked, &existing.filters.main);
         // The task is being CLEARED, so route by the one being torn down:
-        // its window is the one whose spotlight state just changed.
+        // its window is the one whose spotlight state just changed. Sent
+        // even when the revert failed: the session is gone either way.
         emit_scoped_by_id(&app, &existing.ws_id, "spotlight://status", serde_json::json!({
             "project_id": &project_id,
             "ws_id": serde_json::Value::Null,
         }));
+        reverted?;
     }
 
     // Refuse to start from a detached HEAD. The repo root is normally on a
@@ -23467,8 +23562,9 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         return Err("Main checkout has uncommitted changes. Commit or stash them first, then retry.".into());
     }
 
-    // Initial apply.
-    let r = spotlight_apply(&worktree, &main, &base, &w.name)?;
+    // Initial apply, against the filter config as it is now.
+    let filters = SpotlightFilters::read(&main, &worktree)?;
+    let r = spotlight_apply(&worktree, &main, &base, &w.name, &filters)?;
     let applied_untracked = r.applied_untracked.clone();
 
     // Polling thread: checks git state every 1.5s and re-syncs on change.
@@ -23482,6 +23578,7 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         let poll_project_id  = project_id.clone();
         let poll_ws_id       = ws_id.clone();
         let poll_app         = app.clone();
+        let poll_filters     = filters.clone();
 
         thread::spawn(move || {
             let mut last_hash = spotlight_state_hash(&poll_worktree);
@@ -23517,7 +23614,11 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
                     }
                 }
 
-                if let Err(e) = spotlight_revert(&poll_main, &poll_orig, &current_untracked) {
+                if let Err(e) = spotlight_revert(&poll_main, &poll_orig, &current_untracked, &poll_filters.main) {
+                    if e == SPOTLIGHT_FILTERS_CHANGED {
+                        spotlight_stop_on_filter_change(&poll_app, &poll_project_id, &poll_ws_id);
+                        break;
+                    }
                     emit_scoped_by_id(&poll_app, &poll_ws_id, "spotlight://error", serde_json::json!({
                         "project_id": &poll_project_id,
                         "ws_id": &poll_ws_id,
@@ -23526,7 +23627,7 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
                     continue;
                 }
 
-                match spotlight_apply(&poll_worktree, &poll_main, &poll_base, &poll_ws_name) {
+                match spotlight_apply(&poll_worktree, &poll_main, &poll_base, &poll_ws_name, &poll_filters) {
                     Ok(r) => {
                         spotlight_update_untracked(&poll_project_id, r.applied_untracked.clone());
                         emit_scoped_by_id(&poll_app, &poll_ws_id, "spotlight://synced", serde_json::json!({
@@ -23536,6 +23637,10 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
                             "uncommitted_files": r.uncommitted_files,
                             "untracked_files":   r.applied_untracked,
                         }));
+                    }
+                    Err(e) if e == SPOTLIGHT_FILTERS_CHANGED => {
+                        spotlight_stop_on_filter_change(&poll_app, &poll_project_id, &poll_ws_id);
+                        break;
                     }
                     Err(e) => {
                         emit_scoped_by_id(&poll_app, &poll_ws_id, "spotlight://error", serde_json::json!({
@@ -23553,6 +23658,7 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         ws_id: ws_id.clone(),
         original_ref,
         applied_untracked: r.applied_untracked,
+        filters,
         _stop_tx: stop_tx,
     });
 
@@ -23587,20 +23693,22 @@ fn spotlight_stop_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         .ok_or("project missing")?;
     let main = PathBuf::from(&p.root_path);
 
+    let mut reverted = Ok(());
     if let Some(state) = spotlight_remove(&p.id) {
         // Stop the repo-root run, then signal the polling thread to exit
         // (dropping _stop_tx), then revert main.
         spotlight_kill_run(&state.ws_id);
         drop(state._stop_tx);
-        spotlight_revert(&main, &state.original_ref, &state.applied_untracked)?;
+        reverted = spotlight_revert(&main, &state.original_ref, &state.applied_untracked, &state.filters.main);
     }
 
+    // sent even when the revert failed: the session is gone either way.
     emit_scoped_by_id(&app, &ws_id, "spotlight://status", serde_json::json!({
         "project_id": &p.id,
         "ws_id": serde_json::Value::Null,
     }));
 
-    Ok(())
+    reverted
 }
 
 #[tauri::command]
@@ -23613,7 +23721,7 @@ async fn task_spotlight_resync(id: String, app: AppHandle) -> Result<(), String>
         let worktree = PathBuf::from(&w.path);
         let main     = PathBuf::from(&p.root_path);
 
-        let (original_ref, current_untracked) = {
+        let (original_ref, current_untracked, filters) = {
             let g = SPOTLIGHT.lock().unwrap();
             let state = g.as_ref()
                 .and_then(|m| m.get(&p.id))
@@ -23621,11 +23729,15 @@ async fn task_spotlight_resync(id: String, app: AppHandle) -> Result<(), String>
             if state.ws_id != id {
                 return Err("A different task is spotlighted for this project.".into());
             }
-            (state.original_ref.clone(), state.applied_untracked.clone())
+            (state.original_ref.clone(), state.applied_untracked.clone(), state.filters.clone())
         };
 
-        spotlight_revert(&main, &original_ref, &current_untracked)?;
-        let r = spotlight_apply(&worktree, &main, &w.base_branch, &w.name)?;
+        let r = spotlight_revert(&main, &original_ref, &current_untracked, &filters.main)
+            .and_then(|()| spotlight_apply(&worktree, &main, &w.base_branch, &w.name, &filters));
+        if r.as_ref().err().is_some_and(|e| e == SPOTLIGHT_FILTERS_CHANGED) {
+            spotlight_stop_on_filter_change(&app, &p.id, &id);
+        }
+        let r = r?;
         spotlight_update_untracked(&p.id, r.applied_untracked.clone());
 
         emit_scoped_by_id(&app, &id, "spotlight://synced", serde_json::json!({
@@ -30796,7 +30908,7 @@ fn cleanup_children(app: &tauri::AppHandle) {
             if let Some(w) = tasks.iter().find(|w| w.id == state.ws_id) {
                 if let Some(p) = projects.iter().find(|p| p.id == w.project_id) {
                     let main = PathBuf::from(&p.root_path);
-                    let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked);
+                    let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked, &state.filters.main);
                 }
             }
         }
@@ -40247,9 +40359,9 @@ filename f.rs
         fs::write(&hook, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display())).unwrap();
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert_eq!(git_head(main), wt_head, "spotlight still checked the commit out");
-        spotlight_revert(main, "main", &r.applied_untracked).unwrap();
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
         assert_eq!(git_branch(main), "main", "revert still went back");
         assert!(!marker.exists(), "spotlight fired the planted post-checkout hook");
         // the control: the same checkout, typed plainly, fires it.
@@ -40285,9 +40397,9 @@ filename f.rs
         let _ = fs::remove_file(&marker);
         let wt_head = git_head(&wt);
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert_eq!(fs::read_to_string(main.join("feature.txt")).unwrap(), "new feature\nmore\n");
-        spotlight_revert(main, "main", &r.applied_untracked).unwrap();
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
         assert!(!marker.exists(), "spotlight ran the planted filter");
         // the control: the same checkout, typed plainly, runs it.
         git_run(main, &["checkout", "--detach", "--force", &wt_head]);
@@ -40298,21 +40410,144 @@ filename f.rs
     fn spotlight_leaves_an_exact_git_lfs_filter_alone_and_blanks_the_rest() {
         let lfs = "filter.lfs.clean\ngit-lfs clean -- %f\0filter.lfs.smudge\ngit-lfs smudge -- %f\0\
                    filter.lfs.process\ngit-lfs filter-process\0filter.lfs.required\ntrue\0";
-        assert_eq!(filter_overrides(lfs).unwrap(), Vec::<String>::new());
-        assert_eq!(filter_overrides("").unwrap(), Vec::<String>::new());
+        assert_eq!(filter_overrides(lfs.as_bytes()).unwrap(), Vec::<String>::new());
+        assert_eq!(filter_overrides(b"").unwrap(), Vec::<String>::new());
 
         let blanked = |name: &str| ["smudge=", "clean=", "process=", "required=false"]
             .iter().flat_map(|v| ["-c".to_string(), format!("filter.{name}.{v}")]).collect::<Vec<_>>();
         // a planted filter next to lfs: only the planted one is blanked.
         let both = format!("{lfs}filter.planted.smudge\n/Users/u/planted.sh\0");
-        assert_eq!(filter_overrides(&both).unwrap(), blanked("planted"));
+        assert_eq!(filter_overrides(both.as_bytes()).unwrap(), blanked("planted"));
         // lfs-shaped but not exact, or with anything added, is blanked whole.
-        assert_eq!(filter_overrides("filter.lfs.smudge\ngit-lfs smudge -- %f; touch /Users/u/x\0").unwrap(), blanked("lfs"));
-        assert_eq!(filter_overrides(&format!("{lfs}filter.lfs.clean\n/Users/u/planted.sh\0")).unwrap(), blanked("lfs"));
+        assert_eq!(filter_overrides(b"filter.lfs.smudge\ngit-lfs smudge -- %f; touch /Users/u/x\0").unwrap(), blanked("lfs"));
+        assert_eq!(filter_overrides(format!("{lfs}filter.lfs.clean\n/Users/u/planted.sh\0").as_bytes()).unwrap(), blanked("lfs"));
         // a dotted name keeps its dots; a value-less key still counts.
-        assert_eq!(filter_overrides("filter.a.b.process\0").unwrap(), blanked("a.b"));
+        assert_eq!(filter_overrides(b"filter.a.b.process\0").unwrap(), blanked("a.b"));
         // a name `-c` cannot express is refused, not silently left on.
-        assert!(filter_overrides("filter.a=b.smudge\n/Users/u/planted.sh\0").is_err());
+        assert!(filter_overrides(b"filter.a=b.smudge\n/Users/u/planted.sh\0").is_err());
+        // so is a name that is not UTF-8, or empty; a non-UTF-8 VALUE is
+        // fine, it just is not lfs.
+        assert!(filter_overrides(b"filter.a\xffb.smudge\n/Users/u/planted.sh\0").is_err());
+        assert!(filter_overrides(b"filter..smudge\n/Users/u/planted.sh\0").is_err());
+        assert_eq!(filter_overrides(b"filter.p.smudge\n/Users/u/\xff.sh\0").unwrap(), blanked("p"));
+    }
+
+    #[test]
+    fn spotlight_refuses_when_the_filter_config_cannot_be_read() {
+        let dir = tempdir().unwrap();
+        git_init_with_commit(dir.path());
+        // no filters in the repo is not an error (exit 1 when the global
+        // config has none either, as on CI).
+        assert!(spotlight_filter_listing(dir.path()).is_ok());
+        let cfg = dir.path().join(".git/config");
+        let mut text = fs::read_to_string(&cfg).unwrap();
+        text.push_str("[filter \"broken\"\n");
+        fs::write(&cfg, text).unwrap();
+        assert!(spotlight_filter_listing(dir.path()).is_err());
+        let err = spotlight_git(dir.path(), b"", &["status"], |c| c.output().map_err(|e| e.to_string())).unwrap_err();
+        assert!(err.contains("could not read the filter config"), "{err}");
+    }
+
+    /// a spotlighted main repo plus a worktree with one commit of its own.
+    fn spotlight_fixture() -> (tempfile::TempDir, tempfile::TempDir, PathBuf, PathBuf, String) {
+        let main_dir  = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main = main_dir.path().to_path_buf();
+        let wt = wt_parent.path().join("wt");
+        git_init_with_commit(&main);
+        git_worktree_add(&main, &wt, "feature");
+        fs::write(wt.join("feature.txt"), "new feature\n").unwrap();
+        git_run(&wt, &["add", "."]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-m", "feature"]);
+        let wt_head = git_head(&wt);
+        (main_dir, wt_parent, main, wt, wt_head)
+    }
+
+    #[test]
+    fn spotlight_fails_a_call_the_filter_config_changed_under() {
+        let (_m, _w, main, wt, _) = spotlight_fixture();
+        let baseline = spotlight_filter_listing(&main).unwrap();
+        // the cage adds a filter while the call runs: the call reports it.
+        let err = spotlight_git(&main, &baseline, &["status"], |c| {
+            git_run(&wt, &["config", "filter.late.smudge", "/Users/u/planted.sh"]);
+            c.output().map_err(|e| e.to_string())
+        }).unwrap_err();
+        assert_eq!(err, SPOTLIGHT_FILTERS_CHANGED);
+        // and with the config left alone, the same call is fine.
+        let baseline = spotlight_filter_listing(&main).unwrap();
+        assert!(spotlight_git(&main, &baseline, &["status"], |c| c.output().map_err(|e| e.to_string())).is_ok());
+    }
+
+    #[test]
+    fn spotlight_stops_before_a_resync_once_the_filter_config_changed() {
+        let (_m, _w, main, wt, wt_head) = spotlight_fixture();
+        let filters = SpotlightFilters::read(&main, &wt).unwrap();
+        let r = spotlight_apply(&wt, &main, "main", "task", &filters).unwrap();
+        // between resyncs, a filter appears.
+        git_run(&wt, &["config", "filter.late.smudge", "/Users/u/planted.sh"]);
+        let err = spotlight_revert(&main, "main", &r.applied_untracked, &filters.main).unwrap_err();
+        assert_eq!(err, SPOTLIGHT_FILTERS_CHANGED);
+        assert_eq!(git_head(&main), wt_head, "nothing ran: the repo root is where spotlight left it");
+        assert_eq!(spotlight_apply(&wt, &main, "main", "task", &filters).err().as_deref(), Some(SPOTLIGHT_FILTERS_CHANGED));
+
+        // the session ends: no more resyncs for it, and only for it.
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        spotlight_insert("p-filter-change".into(), SpotlightState {
+            ws_id: "t1".into(), original_ref: "main".into(), applied_untracked: vec![],
+            filters, _stop_tx: tx,
+        });
+        assert!(!spotlight_end_on_filter_change("p-filter-change", "t2"));
+        assert_eq!(spotlight_get("p-filter-change").as_deref(), Some("t1"));
+        assert!(spotlight_end_on_filter_change("p-filter-change", "t1"));
+        assert_eq!(spotlight_get("p-filter-change"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spotlight_does_not_recurse_into_a_submodule_with_a_planted_filter() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let src_dir = tempdir().unwrap();
+        let main_dir = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main = main_dir.path();
+        let wt = wt_parent.path().join("wt");
+        git_init_with_commit(src_dir.path());
+        git_init_with_commit(main);
+        git_set_identity(main);
+        git_run(main, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &src_dir.path().to_string_lossy(), "sub"]);
+        git_run(main, &["commit", "-qm", "sub"]);
+        let sub = main.join("sub");
+        git_set_identity(&sub);
+        let old = git_head(&sub);
+
+        // a submodule commit with a filtered file, and the filter in the
+        // submodule's OWN config, which spotlight does not read.
+        let marker = wt_parent.path().join("marker");
+        let script = wt_parent.path().join("planted.sh");
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(sub.join(".gitattributes"), "*.txt filter=planted\n").unwrap();
+        fs::write(sub.join("x.txt"), "x\n").unwrap();
+        git_run(&sub, &["add", "."]);
+        git_run(&sub, &["commit", "-qm", "filtered"]);
+        let new = git_head(&sub);
+        git_run(&sub, &["checkout", "-q", &old]);
+        git_run(&sub, &["config", "filter.planted.smudge", &script.to_string_lossy()]);
+        git_run(main, &["config", "submodule.recurse", "true"]);
+
+        // the agent's commit moves the submodule.
+        git_worktree_add(main, &wt, "feature");
+        git_run(&wt, &["update-index", "--cacheinfo", &format!("160000,{new},sub")]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-qm", "bump"]);
+        let wt_head = git_head(&wt);
+
+        let r = spotlight_apply(&wt, main, "main", "task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
+        assert_eq!(git_head(main), wt_head);
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
+        assert!(!marker.exists(), "spotlight ran the submodule's planted filter");
+        // the control: the same checkout, typed plainly, recurses and runs it.
+        git_run(main, &["checkout", "-q", "--detach", "--force", &wt_head]);
+        assert!(marker.exists(), "control: plain checkout should recurse and run the filter");
     }
 
     #[test]
@@ -40336,7 +40571,7 @@ filename f.rs
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "feature"]);
         let wt_head = git_head(&wt);
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(!r.committed_files.is_empty(), "should have detected committed diff");
         assert!(r.applied_untracked.is_empty(), "no untracked files");
 
@@ -40362,7 +40597,7 @@ filename f.rs
         // Unstaged change in worktree (no commit).
         fs::write(wt.join("base.txt"), "modified content\n").unwrap();
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(r.committed_files.is_empty(), "no committed diff");
         assert!(!r.uncommitted_files.is_empty(), "should have uncommitted files");
         assert!(r.applied_untracked.is_empty());
@@ -40385,7 +40620,7 @@ filename f.rs
         // Untracked file in worktree (not in .gitignore).
         fs::write(wt.join("env.local"), "SECRET=test\n").unwrap();
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert_eq!(r.applied_untracked, vec!["env.local"]);
         assert!(main.join("env.local").exists(), "untracked file copied to repo root");
     }
@@ -40410,13 +40645,13 @@ filename f.rs
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "tmp"]);
         fs::write(wt.join("untracked.txt"), "data\n").unwrap();
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(main.join("tmp.txt").exists());
         assert!(main.join("untracked.txt").exists());
         assert_eq!(git_branch(main), "", "detached while spotlighted");
 
         // Revert back to the original branch ref ("main").
-        spotlight_revert(main, "main", &r.applied_untracked).unwrap();
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
 
         assert_eq!(git_branch(main), "main", "branch re-attached after revert");
         assert_eq!(git_rev(main, "main"), main_ref_before, "main ref still at original");
@@ -40444,7 +40679,7 @@ filename f.rs
         fs::write(wt.join("v1.txt"), "version 1\n").unwrap();
         run_wt(&["add", "."]);
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "v1"]);
-        let r1 = spotlight_apply(&wt, main, "main", "task").unwrap();
+        let r1 = spotlight_apply(&wt, main, "main", "task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(main.join("v1.txt").exists());
 
         // Worktree gets a second commit. Re-sync = revert then re-apply.
@@ -40452,10 +40687,10 @@ filename f.rs
         run_wt(&["add", "."]);
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "v2"]);
 
-        spotlight_revert(main, "main", &r1.applied_untracked).unwrap();
+        spotlight_revert(main, "main", &r1.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
         assert!(!main.join("v1.txt").exists(), "v1 removed on revert");
 
-        let r2 = spotlight_apply(&wt, main, "main", "task").unwrap();
+        let r2 = spotlight_apply(&wt, main, "main", "task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(main.join("v1.txt").exists(), "v1 re-applied");
         assert!(main.join("v2.txt").exists(), "v2 applied");
         assert!(r2.applied_untracked.is_empty(), "no untracked");
