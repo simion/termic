@@ -28681,23 +28681,24 @@ fn draw_digit(rgba: &mut [u8], w: usize, cx: i32, cy: i32, digit: usize, scale: 
     }
 }
 
-/// 32×32 colored app mark (accent "T", icons/icon.svg's #d97757, no
+/// 32×32 colored app mark (the t_ in icons/icon.svg's copper #d98752, no
 /// squircle backing so it sits directly on the menu bar like the plain
-/// template icon does) with a small numeral badge in the bottom-right
-/// corner. Used instead of the plain template icon whenever something
+/// template icon does) with a small numeral badge in the top-right
+/// corner, the one spot the t_ leaves empty: bottom-right would cover the
+/// underscore cursor and leave a bare "t". Used instead of the plain template icon whenever something
 /// needs attention, so the count reads as a badge over the logo rather
 /// than menu-bar text next to it. Counts above 9 still show "9" — a
 /// two-digit badge doesn't fit legibly at this size.
 fn tray_icon_image_badge(count: usize) -> tauri::image::Image<'static> {
     const W: usize = 32;
-    const ACCENT: [u8; 4] = [217, 119, 87, 255]; // #d97757
+    const ACCENT: [u8; 4] = [217, 135, 82, 255]; // #d98752
     const BADGE: [u8; 4] = [255, 59, 48, 255]; // alert red
     const WHITE: [u8; 4] = [255, 255, 255, 255];
 
     let mut rgba = vec![0u8; W * W * 4];
     paint_t_mark(&mut rgba, W, ACCENT);
 
-    let (bcx, bcy, br) = (W as i32 - 9, W as i32 - 9, 9);
+    let (bcx, bcy, br) = (W as i32 - 8, 8, 8);
     fill_circle(&mut rgba, W, bcx, bcy, br, BADGE);
     draw_digit(&mut rgba, W, bcx, bcy, count, 2, WHITE);
 
