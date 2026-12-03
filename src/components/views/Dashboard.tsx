@@ -23,7 +23,7 @@ import { taskWorkBadge, taskDelegatedWork } from "@/lib/taskWorkState";
 import { groupOf, projectSections, sortSectionsActiveFirst } from "@/lib/projectGroups";
 import { accentCss } from "@/lib/accents";
 import { projectSetGroup } from "@/lib/ipc";
-import { TermicBlockmark } from "@/icons/TermicLogo";
+import { TermicTypedWordmark } from "@/icons/TermicLogo";
 import type { Agent, Project, Task } from "@/lib/types";
 import type { WorkStatePrefs } from "@/lib/taskWorkState";
 
@@ -103,7 +103,7 @@ export function Dashboard() {
             // Capture before render so this mount animates if it's first.
             const shouldAnimate = !logoHasAnimated;
             logoHasAnimated = true;
-            return <TermicBlockmark cellSize={10} gap={2} animate={shouldAnimate} />;
+            return <TermicTypedWordmark height={64} animate={shouldAnimate} />;
           })()}
           <div className="text-[11.5px] uppercase tracking-[0.3em] text-[var(--color-fg-faint)]">
             {t("dashboard.tagline")}

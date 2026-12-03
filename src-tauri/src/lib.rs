@@ -28544,35 +28544,25 @@ static CLOSE_PROMPT_ACKED: AtomicBool = AtomicBool::new(false);
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const CLOSE_PROMPT_ACK_GRACE: Duration = Duration::from_secs(5);
 
-/// Paints the pixelated "T" mark (from icons/icon.svg, minus the squircle)
-/// into a W×W RGBA buffer, in the given color. Shared geometry between the
-/// plain template icon and the colored badge variant below, so the two
+/// The "t_" app mark (icons/tray.svg → icons/tray/tray.png, rendered by
+/// scripts/gen-icon.sh) painted into a W×W RGBA buffer in the given color.
+/// Only the PNG's alpha is used, so the mark stays anti-aliased. Shared by
+/// the plain template icon and the colored badge variant below, so the two
 /// can't silently drift apart.
 ///
-/// Master geometry: crossbar 6 cells × 2, stem 2 cells × 5, stem centered.
-/// Each cell leaves a 1px gap on its right/bottom edge so the mark reads as
-/// the same dotted/segmented grid as icons/icon.svg, not a solid block.
-///
-/// CELL=4 puts the 6×7 grid at 24×28 inside 32×32 (4px side / 2px top-bottom
-/// padding, ~34% ink). That is deliberately heavier than icons/icon.svg's
-/// ~25% padding and heavier than the inset system items next to it, and it
-/// was CHECKED in a real menu bar and preferred. Don't "fix" it to 3 on
-/// theory alone: 3 renders the same mark at 18×21 and reads thinner than
-/// intended. Verify in an actual menu bar before changing it.
+/// The glyph is 30px wide inside 32×32 (1px side padding), close to the old
+/// pixel "T" (24×28, ~34% ink) that was checked in a real menu bar. Verify
+/// in an actual menu bar before changing its size.
 fn paint_t_mark(rgba: &mut [u8], w: usize, color: [u8; 4]) {
-    const CELL: usize = 4;
-    let x0 = (w - 6 * CELL) / 2;
-    let y0 = (w - 7 * CELL) / 2;
-    let mut fill = |cx: usize, cy: usize| {
-        for y in y0 + cy * CELL..y0 + (cy + 1) * CELL - 1 {
-            for x in x0 + cx * CELL..x0 + (cx + 1) * CELL - 1 {
-                let i = (y * w + x) * 4;
-                rgba[i..i + 4].copy_from_slice(&color);
-            }
+    const TRAY_PNG: &[u8] = include_bytes!("../icons/tray/tray.png");
+    let Ok(mark) = tauri::image::Image::from_bytes(TRAY_PNG) else { return };
+    if mark.width() as usize != w || mark.height() as usize != w { return }
+    for (dst, src) in rgba.chunks_exact_mut(4).zip(mark.rgba().chunks_exact(4)) {
+        let a = (src[3] as u16 * color[3] as u16 / 255) as u8;
+        if a > 0 {
+            dst.copy_from_slice(&[color[0], color[1], color[2], a]);
         }
-    };
-    for cx in 0..6 { fill(cx, 0); fill(cx, 1); }        // crossbar
-    for cy in 2..7 { fill(2, cy); fill(3, cy); }        // stem
+    }
 }
 
 /// 32×32 image of the app mark. On macOS a template image: the menu bar
