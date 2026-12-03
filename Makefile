@@ -408,6 +408,7 @@ BETA_BUNDLES := app
 endif
 
 build: ## Build a release bundle (.app + .dmg on macOS, NSIS installer on Windows). Output in src-tauri/target/release/bundle/.
+	@node scripts/prune-target.mjs
 	@# The updater artifacts need the release signing key. Without it (any
 	@# machine but the release one) skip them rather than fail the build.
 	@if [ -n "$${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then \
@@ -465,6 +466,7 @@ beta: ## Build the CURRENT BRANCH as Termic Beta (parallel install, shared data 
 	@# TS2307 "Cannot find module"). npm install is a ~1s no-op when
 	@# node_modules is already in sync, so always run it first.
 	@npm install --no-fund --no-audit
+	@node scripts/prune-target.mjs
 	@BRANCH="$$(git rev-parse --abbrev-ref HEAD)"; \
 	SHA="$$(git rev-parse --short HEAD)"; \
 	DIRTY=""; \
@@ -627,7 +629,7 @@ reset_dev: ## DESTRUCTIVE (dev profile only): wipe the dev data dir + ~/termic_d
 endif
 .PHONY: reset_dev
 
-prune: ## Drop Rust incremental caches over 8 GB (TERMIC_INCREMENTAL_CAP_GB). Runs on its own before dev and e2e.
+prune: ## Drop Rust build outputs unused for 14 days (TERMIC_TARGET_STALE_DAYS) and incremental caches over 8 GB (TERMIC_INCREMENTAL_CAP_GB). Runs on its own before dev, e2e, build and beta.
 	@node scripts/prune-target.mjs
 .PHONY: prune
 
