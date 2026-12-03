@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placementPlan } from "./taskPlacement";
+import { placementGroupId, placementPlan } from "./taskPlacement";
 import type { Task, TaskGroup } from "./types";
 
 const t = (id: string, group?: TaskGroup, extra: Partial<Task> = {}): Task =>
@@ -50,5 +50,20 @@ describe("placementPlan", () => {
   it("gives up when the anchor or the group is gone", () => {
     expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "gone", side: "above" })).toBeNull();
     expect(placementPlan(tasks, "p", "new", { kind: "groupTop", groupId: "gone" })).toBeNull();
+  });
+});
+
+describe("placementGroupId", () => {
+  const tasks = [t("a"), t("g1", G("g1")), t("g2", G("g1")),
+    t("s", G("x")), t("x1", G("x"), { project_id: "q" }), t("x2", G("x"), { project_id: "q" })];
+
+  it("is the group a prompt draws inside", () => {
+    expect(placementGroupId(tasks, { kind: "groupTop", groupId: "g1" })).toBe("g1");
+    expect(placementGroupId(tasks, { kind: "beside", anchorId: "g2", side: "below" })).toBe("g1");
+    expect(placementGroupId(tasks, { kind: "beside", anchorId: "a", side: "above" })).toBeUndefined();
+  });
+
+  it("is none for a cross-project stray, whose group is a caption in another project", () => {
+    expect(placementGroupId(tasks, { kind: "beside", anchorId: "s", side: "below" })).toBeUndefined();
   });
 });

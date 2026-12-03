@@ -39,7 +39,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { copyAgentBriefing } from "@/lib/agentBriefing";
 import { groupOf, projectSections } from "@/lib/projectGroups";
 import { createQuickTask, derivedBranch, type NewTaskMode } from "@/lib/quickTask";
-import type { TaskPlacement } from "@/lib/taskPlacement";
+import { placementGroupId, type TaskPlacement } from "@/lib/taskPlacement";
 import { withCreateLock } from "@/lib/createLock";
 import { confirmAndArchive } from "@/lib/archiveTask";
 import { startSpotlight, stopSpotlight } from "@/lib/spotlight";
@@ -379,8 +379,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
   startInlineNewTaskRef.current = (projectId, cli, mode, place) => {
     setTreeFold("project", projectId, false, compact);
     // The prompt draws inside the group, so a folded one has to open first.
-    const groupId = place?.kind === "groupTop" ? place.groupId
-      : place ? tasks.find(w => w.id === place.anchorId)?.group?.id : undefined;
+    // Not a stray's raw group: that caption lives in another project.
+    const groupId = place ? placementGroupId(tasks, place) : undefined;
     if (groupId) setTreeFold("taskGroup", groupId, false, compact);
     const value = defaultTaskName(cli, tasks.filter(w => w.project_id === projectId && !w.archived));
     setPendingRepoRoot({
