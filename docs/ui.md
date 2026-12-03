@@ -1899,7 +1899,11 @@ click does depends on the tab:
 - an agent tab resumes its own `closedTabs` entry, bound by tab id when the
   toast is pushed, so an older toast never reopens a newer close;
 - a close that emptied the main strip slept the task, so the undo wakes it
-  (`setActiveTask` + `ensureDefaultTab`), which restores the main agent;
+  (`ensureDefaultTab`), which restores the main agent. It switches to the
+  task (`setActiveTask`) only if the user is still where the close left
+  them: on that task, or on the empty view after closing it there. Someone
+  who has moved on stays put, and the task wakes in the background
+  (`mountTasks`);
 - a shell has no session, so the undo opens a fresh shell in its slot;
 - file, diff, folder and outside-file tabs come back as they were (a dirty
   buffer was discarded on purpose and comes back as the file on disk).

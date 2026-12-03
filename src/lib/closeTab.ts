@@ -222,13 +222,15 @@ function toastClosedPaneTab(tab: Tab) {
 const UNDO_TTL_MS = 5000;
 
 /** What a closed main-strip tab needs to come back where it was: the tab
- *  itself and its neighbours, read BEFORE the close. */
-interface ClosedSnapshot { tab: Tab; prevId?: string; nextId?: string }
+ *  itself, its neighbours, and whether its task was the one on screen, all
+ *  read BEFORE the close. */
+interface ClosedSnapshot { tab: Tab; prevId?: string; nextId?: string; wasActive: boolean }
 
 function snapshotForUndo(taskId: string, tab: Tab): ClosedSnapshot {
-  const main = (useApp.getState().tabs[taskId] ?? []).filter(t => !(t as { paneId?: string }).paneId);
+  const st = useApp.getState();
+  const main = (st.tabs[taskId] ?? []).filter(t => !(t as { paneId?: string }).paneId);
   const i = main.findIndex(t => t.id === tab.id);
-  return { tab, prevId: main[i - 1]?.id, nextId: main[i + 1]?.id };
+  return { tab, prevId: main[i - 1]?.id, nextId: main[i + 1]?.id, wasActive: st.activeTaskId === taskId };
 }
 
 /** Bottom-left "Closed "X". Undo" for every single main-strip close. It
@@ -269,8 +271,14 @@ export function undoClose(taskId: string, snap: ClosedSnapshot, entryId: string 
   if (list.some(t => t.id === snap.tab.id)) return;
   // A close that emptied the main strip put the task to sleep. Waking it
   // restores the durable main agent, which for a closed main tab IS the undo.
+  // It goes back on screen only if the user is still where the close left
+  // them (on it, or on the empty view it left behind); someone who has moved
+  // on to another task stays there and the task wakes in the background.
   if (!list.some(t => !(t as { paneId?: string }).paneId)) {
-    st.setActiveTask(taskId);
+    const stillHere = st.activeTaskId === taskId
+      || (snap.wasActive && st.activeTaskId === null && st.view.page === "dashboard");
+    if (stillHere) st.setActiveTask(taskId);
+    else st.mountTasks([taskId]);
     st.ensureDefaultTab(taskId, task.cli || "claude");
   }
   const now = useApp.getState().tabs[taskId] ?? [];
