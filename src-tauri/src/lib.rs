@@ -3249,7 +3249,8 @@ fn git_command() -> std::process::Command {
 ///
 /// Hooks need nothing: no read-only call here fires one (with
 /// `GIT_OPTIONAL_LOCKS=0` none writes the index), and the mutating ones
-/// (commit, checkout) are the user's own action, where hooks are wanted.
+/// (commit, merge, push) stand in for the user's own command, where hooks
+/// are wanted. Spotlight is the exception, see `NO_HOOKS`.
 /// `-c` goes out as `GIT_CONFIG_PARAMETERS`, so submodule children get it.
 fn git_hardened_args<'a>(args: &[&'a str], fsmonitor: &'a str) -> Vec<&'a str> {
     let mut out = vec!["-c", fsmonitor, "-c", "log.showSignature=false"];
@@ -23175,6 +23176,13 @@ fn spotlight_state_hash(worktree: &Path) -> String {
     format!("{head}||{status}")
 }
 
+/// spotlight checks out an agent's commit in the user's MAIN checkout, a
+/// termic operation and not a git command the user typed, so hooks the
+/// cage planted in the shared `.git/hooks` (post-checkout) must not fire
+/// there. Commit, merge and push stand in for the user's own command and
+/// keep their hooks.
+const NO_HOOKS: &str = "core.hooksPath=/dev/null";
+
 /// Apply a worktree's full state into the repo root WITHOUT advancing any
 /// branch. This is the core of spotlight:
 ///   1. Check out the worktree's HEAD commit as a DETACHED HEAD in the repo
@@ -23233,7 +23241,7 @@ fn spotlight_apply(
     // 1. Detached checkout of the worktree's commit. --force is safe: the
     //    caller guarantees the repo root is clean before the first apply,
     //    and re-syncs always revert to the original ref first.
-    let out = git_in(&["checkout", "--detach", "--force", &wt_head], main)
+    let out = git_in(&["-c", NO_HOOKS, "checkout", "--detach", "--force", &wt_head], main)
         .output()
         .map_err(|e| format!("git checkout --detach spawn: {e}"))?;
     if !out.status.success() {
@@ -23244,7 +23252,7 @@ fn spotlight_apply(
     // 2. Apply uncommitted diff as working-tree changes (not staged, no --3way:
     //    HEAD now matches the worktree's committed state so it applies cleanly).
     if has_uncommitted {
-        let mut child = git_in(&["apply", "--whitespace=nowarn", "-"], main)
+        let mut child = git_in(&["-c", NO_HOOKS, "apply", "--whitespace=nowarn", "-"], main)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -23290,7 +23298,7 @@ fn spotlight_apply(
 /// and remove any untracked files we copied in. Because spotlight never
 /// moved a branch, this just moves HEAD back — no history is rewritten.
 fn spotlight_revert(main: &Path, original_ref: &str, applied_untracked: &[String]) -> Result<(), String> {
-    let out = git_in(&["checkout", "--force", original_ref], main)
+    let out = git_in(&["-c", NO_HOOKS, "checkout", "--force", original_ref], main)
         .output()
         .map_err(|e| format!("git checkout spawn: {e}"))?;
     if !out.status.success() {
@@ -40164,6 +40172,38 @@ filename f.rs
         assert_eq!(repo_base_branch(&task, "", &projects), "origin/main", "host uses the task's own base");
         assert_eq!(repo_base_branch(&task, "api", &projects), "origin/develop", "member joins via repo_path");
         assert_eq!(repo_base_branch(&task, "nope", &projects), "", "unknown member resolves to empty, not a wrong base");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spotlight_does_not_fire_a_hook_the_cage_planted_in_the_main_checkout() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let main_dir  = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main      = main_dir.path();
+        let wt        = wt_parent.path().join("wt");
+        git_init_with_commit(main);
+        git_worktree_add(main, &wt, "feature");
+        fs::write(wt.join("feature.txt"), "new feature\n").unwrap();
+        git_run(&wt, &["add", "."]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-m", "feature"]);
+        let wt_head = git_head(&wt);
+
+        // the shared `.git/hooks` a caged agent in the worktree can write.
+        let marker = wt_parent.path().join("marker");
+        let hook = main.join(".git/hooks/post-checkout");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        assert_eq!(git_head(main), wt_head, "spotlight still checked the commit out");
+        spotlight_revert(main, "main", &r.applied_untracked).unwrap();
+        assert_eq!(git_branch(main), "main", "revert still went back");
+        assert!(!marker.exists(), "spotlight fired the planted post-checkout hook");
+        // the control: the same checkout, typed plainly, fires it.
+        git_run(main, &["checkout", "--detach", &wt_head]);
+        assert!(marker.exists(), "control: plain git checkout should fire post-checkout");
     }
 
     #[test]

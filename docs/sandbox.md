@@ -470,15 +470,34 @@ as complete:
   `--no-ext-diff --no-textconv` to diff, show and log (`--no-textconv`
   to blame) so a planted `diff.<x>.textconv` / `diff.external` plus a
   `.gitattributes` does not run. No read-only call fires a hook (with
-  `GIT_OPTIONAL_LOCKS=0` none writes the index), so `core.hooksPath` is
-  left alone. Still open: hooks and fsmonitor for git the USER runs in
-  an AuxTerminal or their own terminal, hooks on termic's own commit /
-  checkout / merge / push (wanted there, and a user action), the setup
-  / run scripts, the git that `gh` / `glab` run themselves, and
-  `filter.<x>.clean` via `.gitattributes`: termic's `git diff` still
-  runs a planted clean filter, and there is no flag that turns filters
-  off without naming each one (turning them off would also break
-  git-lfs repos).
+  `GIT_OPTIONAL_LOCKS=0` none writes the index), so those leave
+  `core.hooksPath` alone. Spotlight's checkout, apply and revert in the
+  MAIN checkout do set `core.hooksPath=/dev/null`: they put an agent's
+  commit in the user's checkout as a termic operation, not a command
+  the user typed, so a planted `post-checkout` must not fire. Commit,
+  merge and push stand in for the user's own command and keep hooks.
+
+  Still open: hooks and fsmonitor for git the USER runs in an
+  AuxTerminal or their own terminal, hooks on termic's commit / merge /
+  push (wanted there), the setup / run scripts, the git that `gh` /
+  `glab` run themselves, and `filter.<x>.clean` / `smudge` / `process`
+  via attributes: termic's `git diff` still runs a planted clean
+  filter. The obvious fixes do not hold:
+  - `--attr-source <empty tree>` or `core.attributesFile=/dev/null`
+    still leave `$GIT_DIR/info/attributes`, which the cage can write.
+  - listing `filter.*.(clean|smudge|process)` and blanking each one
+    races the per-repo cache: a key added after the cached read is
+    never overridden. fsmonitor escapes this only because its value is
+    always forced, whatever the cache says.
+  - reading the list fresh on every call costs about 15ms per
+    background git call.
+
+  The structural fix is denying the cage writes to the parent repo's
+  `.git/config` and `.git/info/attributes`. That breaks `git push -u`
+  from the agent, because upstream tracking is written to the common
+  config. **Open decision for the maintainer**: take that breakage, or
+  keep the filter route open. Turning filters off outright is not an
+  option either, it would break git-lfs repos.
 
 **SecurityServer is not denied.** It was, until 2026-10-23, and that
 broke Secure Transport everywhere in a blocked cage: system curl with
