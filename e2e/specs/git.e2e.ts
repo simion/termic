@@ -485,6 +485,7 @@ describe("diff: edit the working side", () => {
       // changed lines of the right side, in either mode
       changed: right?.querySelectorAll(".cm-changedLine, .cm-insertedLine").length ?? 0,
       stale: !!p?.querySelector('[data-testid="diff-stale-banner"]'),
+      dismissable: !!p?.querySelector('[data-testid="diff-stale-dismiss"]'),
     };
   });
   /** An edit on the visible diff's right side, as a user's input would make
@@ -702,6 +703,8 @@ describe("diff: edit the working side", () => {
     rmSync(path.join(dir, "README.md"));
     await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
     await browser.waitUntil(async () => (await pane()).stale, { timeout: 8_000, timeoutMsg: "no stale banner after the delete" });
+    // Still editable until the rebuild, so the banner can still be dismissed.
+    expect((await pane()).dismissable).toBe(true);
 
     // A mode switch rebuilds the view from a fresh read, which now finds no file.
     await browser.execute(() => (document.querySelector('[data-testid="diff-mode-side"]') as HTMLElement).click());
@@ -710,6 +713,8 @@ describe("diff: edit the working side", () => {
     const s = await pane();
     expect(s.right).toContain("kept through the delete");
     expect(s.stale).toBe(true);
+    // Refresh is the only way out now, so the banner cannot be dismissed.
+    expect(s.dismissable).toBe(false);
     expect(await dirtyDot(tab.id)).toBe(true);
 
     // Refresh is the one way to drop them, and it asks.
