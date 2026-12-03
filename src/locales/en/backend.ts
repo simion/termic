@@ -90,9 +90,7 @@ export default {
     bulkLiveOther: "termic ends {{count}} agent sessions.",
     bulkScheduled: "It deletes {{phrase}}.",
     closedToast: "Closed \"{{label}}\".",
-    closedSleptToast: "Closed \"{{label}}\". It resumes automatically when you reopen this task.",
-    closedResumeToast: "Closed \"{{label}}\". Resume it from the + menu.",
-    resume: "Resume",
+    undo: "Undo",
   },
 
   sendComments: {

@@ -7,9 +7,12 @@
 // Cards slide in from the right and slide back out on dismiss. Only transform
 // and opacity animate (compositor-only, nothing repaints), and the stack keeps
 // a dismissed card mounted just long enough to play its exit.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+//
+// A toast with `corner: "undo"` (the tab-close undo) is not in the stack: it
+// draws as one clickable line in the bottom-left corner (`UndoToasts`).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, Info, CircleAlert, XCircle, MoreHorizontal, BellOff } from "lucide-react";
+import { CheckCircle2, Info, CircleAlert, XCircle, MoreHorizontal, BellOff, Undo2 } from "lucide-react";
 import { useUI, type Toast } from "@/store/ui";
 import { usePrefs } from "@/store/prefs";
 import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem } from "@/components/ui/Dropdown";
@@ -47,7 +50,18 @@ const WIDTH = "w-[min(380px,calc(100vw-2rem))]";
 type Rendered = Toast & { leaving?: boolean };
 
 export function Toaster() {
-  const toasts = useUI(s => s.toasts);
+  const all = useUI(s => s.toasts);
+  const toasts = useMemo(() => all.filter(t => !t.corner), [all]);
+  const undo = useMemo(() => all.filter(t => t.corner === "undo"), [all]);
+  return (
+    <>
+      <ToastStack toasts={toasts} />
+      {undo.length > 0 && <UndoToasts toasts={undo} />}
+    </>
+  );
+}
+
+function ToastStack({ toasts }: { toasts: Toast[] }) {
   const dismiss = useUI(s => s.dismissToast);
   const { t: tr } = useTranslation();
   // The store drops a toast the moment it is dismissed; keep it here a beat
@@ -221,6 +235,63 @@ function ToastCard({ t, index, lift, expanded, frontHeight, paused, onMeasure, o
         onMenuOpenChange={onMenuOpenChange}
       />
     </div>
+  );
+}
+
+/** Gap between the main column's left edge and the undo lines. */
+const UNDO_INSET_PX = 20;
+
+/** The bottom-left undo lines, newest at the bottom. One line each, and the
+ *  whole line is the button: `Closed "X". Undo` already says what a click
+ *  does, so there is no Dismiss column and no countdown fill. Hovering one
+ *  holds its timer, as the stack does.
+ *
+ *  Bottom-left of the MAIN column, not of the window: the window's corner is
+ *  the sidebar's footer, where the update card and the footer buttons sit,
+ *  and a line there covered them. Measured once, before the first paint, so
+ *  it never lands in the window corner for a frame first. */
+function UndoToasts({ toasts }: { toasts: Toast[] }) {
+  const [left, setLeft] = useState(UNDO_INSET_PX);
+  useLayoutEffect(() => {
+    const main = document.querySelector('[data-testid="main-column"]');
+    setLeft((main?.getBoundingClientRect().left ?? 0) + UNDO_INSET_PX);
+  }, []);
+  return (
+    <div
+      className="pointer-events-none fixed bottom-8 z-[10000] flex flex-col items-start gap-2"
+      style={{ left }}
+      data-testid="undo-toast-stack"
+    >
+      {toasts.map(t => <UndoToast key={t.id} t={t} />)}
+    </div>
+  );
+}
+
+function UndoToast({ t }: { t: Toast }) {
+  const dismiss = useUI(s => s.dismissToast);
+  const [hovered, setHovered] = useState(false);
+  const remaining = useRef(t.ttlMs ?? DEFAULT_TTL_MS);
+  useEffect(() => {
+    if (t.sticky || hovered) return;
+    const started = Date.now();
+    const h = setTimeout(() => dismiss(t.id), remaining.current);
+    return () => { clearTimeout(h); remaining.current -= Date.now() - started; };
+  }, [t.id, t.sticky, hovered, dismiss]);
+  const action = t.actions[0];
+  return (
+    <button
+      type="button"
+      role="status"
+      data-testid="undo-toast"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onClick={() => { action?.onClick(); dismiss(t.id); }}
+      className="pointer-events-auto flex max-w-[min(420px,calc(100vw-2rem))] items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-1)] py-1.5 pl-2.5 pr-3 text-[12.5px] leading-snug shadow-[0_10px_30px_-8px_rgba(0,0,0,0.55)] hover:bg-[var(--color-hover)]"
+    >
+      <Undo2 className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
+      <span className="min-w-0 truncate text-[var(--color-fg)]">{t.msg}</span>
+      {action && <span className="shrink-0 font-medium text-[var(--color-accent)]">{action.label}</span>}
+    </button>
   );
 }
 

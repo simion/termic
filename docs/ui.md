@@ -1881,8 +1881,39 @@ Two flows use it, both writing a Settings › Tasks toggle:
 `confirmBeforeArchiveTask` (`src/lib/archiveTask.ts`) and
 `confirmBeforeCloseAgentTab` (`src/lib/closeTab.ts`). When the confirm is off,
 the action still reports itself with a toast that names the way back (History
-for an archive, the `+` menu's Resume submenu for a closed tab), because the
-dialog was the only other feedback that anything happened.
+for an archive), because the dialog was the only other feedback that anything
+happened. A pane agent tab gets a plain "Closed" toast, since nothing brings
+it back.
+
+**Undo a tab close.** Every single close of a main-strip tab through
+`requestCloseTab` (the pill's X, a middle click, Cmd+W, the sidebar row's
+Close), with or without the confirm, leaves a bottom-left toast
+(`corner: "undo"` in `Toaster`, the one toast not in the bottom-right stack)
+reading `Closed "<title>". Undo` for 5 seconds. The whole toast is the button.
+It is the ONLY report of that close: the stack's old fast-path notices for a
+main-strip agent tab ("Resume it from the + menu", "It resumes automatically
+when you reopen this task") are gone, since the undo does both jobs.
+The title is what the sidebar shows (the live title unless renamed). What the
+click does depends on the tab:
+
+- an agent tab resumes its own `closedTabs` entry, bound by tab id when the
+  toast is pushed, so an older toast never reopens a newer close;
+- a close that emptied the main strip slept the task, so the undo wakes it
+  (`ensureDefaultTab`), which restores the main agent. It switches to the
+  task (`setActiveTask`) only if the user is still where the close left
+  them: on that task, or on the empty view after closing it there and never
+  off it since. A store subscription marks the first change of the active
+  task or the view, because the view at click time cannot tell that empty
+  view from coming back to the dashboard from task B. Someone who has moved
+  on stays put, and the task wakes in the background (`mountTasks`);
+- a shell has no session, so the undo opens a fresh shell in its slot;
+- file, diff, folder and outside-file tabs come back as they were (a dirty
+  buffer was discarded on purpose and comes back as the file on disk).
+
+The tab returns in its old place (before its old right neighbour, else after
+its left one). Not offered for a scratchpad (its close already asked Save or
+Discard), the shown tab (it returns by itself when an agent next shows
+something), a pane tab, or a bulk close ("Close others").
 
 Copy follows what is actually recoverable, and only a genuinely one-way action
 gets `destructive: true` (the red button). An archive keeps the task in History
@@ -3115,3 +3146,15 @@ slide in from the right and back out: a dismissed card stays mounted for the
 which hovers with synthetic `mouseover`/`mouseout` and opens the menu with a
 synthetic `pointerdown`, because the macOS e2e window is hidden and a real
 pointer never reaches it.
+
+**The undo corner.** `opts.corner: "undo"` keeps a toast OUT of the stack:
+`Toaster` draws it as one line in the bottom-left corner of the main column
+(`[data-testid="undo-toast"]`, left of `<main data-testid="main-column">`
+measured once before its first paint), newest at the bottom, whose whole
+body is its first action. Not the window's corner: that is the sidebar's
+footer, and a line there covered the update card and the footer buttons. No Dismiss column, no countdown fill, no Clear all; hovering
+the line holds its timer as the stack does. Only the tab-close undo uses it
+(see "Undo a tab close"). It sits apart because an undo has to be where the
+eye lands after the close and has to be one click: in the stack it would
+tuck behind whatever notice arrived next, and a second close would bury the
+first one's undo under a peek.
