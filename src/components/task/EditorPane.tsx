@@ -47,6 +47,7 @@ import { forceParsing } from "@codemirror/language";
 import { navHint } from "@/lib/lsp/navHint";
 import { gotoLocation as revealLine } from "@/lib/gotoLocation";
 import { isPureCrlf, normalizeEol } from "@/lib/lineEndings";
+import { noAutocorrectOnPanelInputs } from "@/lib/cmPanelInputs";
 
 /** How long after the last keystroke a scratchpad's buffer is flushed to the
  *  scratch store and its title re-derived. Both ride the TYPING path, so both
@@ -83,34 +84,6 @@ async function resolveSyntax(
   const id = sniffed ?? (tab.syntaxAuto ? normalizeLanguageId(tab.syntaxAuto) : PLAIN_TEXT);
   return { id, ext: await langForId(id), auto: sniffed };
 }
-
-// CodeMirror's search/replace panel inputs (plus any future panel that
-// renders text inputs) inherit WKWebView's spellcheck + autocorrect.
-// They squiggle every regex, identifier, and non-English token the
-// user types. A MutationObserver on the view's DOM strips the attrs
-// off any input that appears, including inputs added later when the
-// search panel opens. Cheap: one observer per editor instance.
-const noAutocorrectOnPanelInputs = ViewPlugin.define(view => {
-  const strip = (root: ParentNode) => {
-    root.querySelectorAll("input, textarea").forEach(el => {
-      const i = el as HTMLInputElement | HTMLTextAreaElement;
-      i.spellcheck = false;
-      i.setAttribute("autocorrect", "off");
-      i.setAttribute("autocapitalize", "off");
-      i.setAttribute("autocomplete", "off");
-    });
-  };
-  strip(view.dom);
-  const mo = new MutationObserver(muts => {
-    for (const m of muts) {
-      m.addedNodes.forEach(n => {
-        if (n instanceof HTMLElement) strip(n);
-      });
-    }
-  });
-  mo.observe(view.dom, { childList: true, subtree: true });
-  return { destroy() { mo.disconnect(); } };
-});
 
 /** CodeMirror's two halves of "how wide is a level": what pressing Tab
  *  inserts, and how wide an existing tab character renders. */

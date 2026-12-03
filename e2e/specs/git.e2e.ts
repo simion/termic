@@ -208,6 +208,75 @@ describe("git dirty tree", () => {
     );
   });
 
+  it("finds text in the diff with the editor's find bar, in either mode", async () => {
+    const MOD = process.platform === "darwin" ? "Meta" : "Control";
+    /** The query in the VISIBLE diff pane's find bar, scoped to one side. */
+    const bar = (side: string) => browser.execute((sd) => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const host = sd ? pane?.querySelector<HTMLElement>(sd) : pane;
+      const panel = host?.querySelector<HTMLElement>(".cm-search");
+      return {
+        open: !!panel,
+        focused: !!panel && panel.contains(document.activeElement),
+        matches: host?.querySelectorAll(".cm-searchMatch").length ?? 0,
+      };
+    }, side);
+    const focusSide = (sel: string) => browser.execute((q) => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const el = pane?.querySelector<HTMLElement>(q);
+      if (!el) throw new Error(`no ${q} in the diff pane`);
+      el.focus();
+    }, sel);
+    const pressFind = () => browser.keys([MOD, "f"]);
+    await browser.waitUntil(async () => browser.execute(() =>
+      document.querySelector('[data-testid="diff-pane"]')?.getAttribute("data-diff-loaded") === "1"),
+      { timeoutMsg: "the diff never finished loading" });
+    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-unified"]') as HTMLElement).click());
+
+    // One plain word: browser.keys types through the keyboard layout, and a
+    // space or a y/z did not arrive as typed on a non-US one.
+    // Unified: one editor. ⌘F opens the bar with its field focused, the query
+    // marks the edited line, Esc closes it again.
+    await focusSide(".cm-content");
+    await pressFind();
+    await browser.waitUntil(async () => (await bar("")).focused,
+      { timeout: 5_000, timeoutMsg: "⌘F did not open the find bar in the unified diff" });
+    await browser.keys("edited".split(""));
+    await browser.waitUntil(async () => (await bar("")).matches > 0,
+      { timeout: 5_000, timeoutMsg: "the query never marked a match in the diff" });
+    await snap("git-diff-find-unified.png");
+    await browser.keys("Escape");
+    await browser.waitUntil(async () => !(await bar("")).open,
+      { timeout: 5_000, timeoutMsg: "Esc did not close the find bar" });
+
+    // Side by side: each side has its own bar, opened where the focus is.
+    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-side"]') as HTMLElement).click());
+    await browser.waitUntil(async () => browser.execute(() =>
+      !![...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null)?.querySelector(".cm-merge-b")),
+      { timeout: 8_000, timeoutMsg: "the side-by-side view never mounted" });
+    await focusSide(".cm-merge-b .cm-content");
+    await pressFind();
+    await browser.waitUntil(async () => (await bar(".cm-merge-b")).focused,
+      { timeout: 5_000, timeoutMsg: "⌘F did not open the find bar on the new side" });
+    expect((await bar(".cm-merge-a")).open).toBe(false);
+    await browser.keys("edited".split(""));
+    await browser.waitUntil(async () => (await bar(".cm-merge-b")).matches > 0,
+      { timeout: 5_000, timeoutMsg: "the new side never marked the added line" });
+    await snap("git-diff-find-side.png");
+    await browser.keys("Escape");
+    await browser.waitUntil(async () => !(await bar(".cm-merge-b")).open,
+      { timeout: 5_000, timeoutMsg: "Esc did not close the side's find bar" });
+    // The old side never had the line: its own bar finds nothing.
+    await focusSide(".cm-merge-a .cm-content");
+    await pressFind();
+    await browser.waitUntil(async () => (await bar(".cm-merge-a")).focused,
+      { timeout: 5_000, timeoutMsg: "⌘F did not open the find bar on the old side" });
+    await browser.keys("edited".split(""));
+    expect((await bar(".cm-merge-a")).matches).toBe(0);
+    await browser.keys("Escape");
+    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-unified"]') as HTMLElement).click());
+  });
+
   // GH #266: a diff tab must not keep showing content the agent has since
   // rewritten. It deliberately does NOT live-update - the content moving
   // under a reader mid-review is worse than it being old - so the contract
@@ -1687,17 +1756,20 @@ describe("review comment alignment", () => {
    * selection is what makes the "Comment on line N" tooltip appear.
    */
   async function addCommentOnLine(lineText: string, body: string) {
+    // Through CodeMirror's own state, not a DOM selection: the diff is an
+    // editable (readOnly) content DOM now so ⌘F can bind, and CodeMirror
+    // adopts a DOM selection only in a focused editor, which the occluded
+    // e2e window never is.
     await browser.execute((text) => {
       const ed = [...document.querySelectorAll(".cm-editor")]
         .find((e) => e.getBoundingClientRect().height > 0);
-      const line = [...(ed?.querySelector(".cm-content")?.children ?? [])]
-        .find((el) => el.classList.contains("cm-line") && el.textContent?.trim() === text);
-      if (!line) throw new Error(`no rendered diff line reading: ${text}`);
-      const range = document.createRange();
-      range.selectNodeContents(line);
-      const sel = window.getSelection()!;
-      sel.removeAllRanges();
-      sel.addRange(range);
+      const view = (ed?.querySelector(".cm-content") as any)?.cmTile?.root?.view;
+      if (!view) throw new Error("no CodeMirror view in the diff");
+      const doc = view.state.doc;
+      let hit = 0;
+      for (let n = 1; n <= doc.lines; n++) if (doc.line(n).text.trim() === text) { hit = n; break; }
+      if (!hit) throw new Error(`no diff line reading: ${text}`);
+      view.dispatch({ selection: { anchor: doc.line(hit).from, head: doc.line(hit).to } });
     }, lineText);
 
     await waitVisible(".tc-add-comment-btn");
