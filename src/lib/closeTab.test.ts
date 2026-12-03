@@ -10,6 +10,9 @@ const h = vi.hoisted(() => ({
   addTab: vi.fn(),
   setActiveTask: vi.fn(),
   ensureDefaultTab: vi.fn(),
+  mountTasks: vi.fn(),
+  activeTaskId: "t1" as string | null,
+  page: "dashboard",
   setConfirmBeforeCloseAgentTab: vi.fn(),
   tabs: [] as any[],
   closedTabs: {} as Record<string, any[]>,
@@ -23,12 +26,15 @@ vi.mock("@/store/app", () => ({
       agents: [],
       closedTabs: h.closedTabs,
       tasks: [{ id: "t1", cli: "claude" }],
+      activeTaskId: h.activeTaskId,
+      view: { page: h.page },
       closeTab: h.closeTab,
       closePaneTab: h.closePaneTab,
       resumeClosedTab: h.resumeClosedTab,
       addTab: h.addTab,
       setActiveTask: h.setActiveTask,
       ensureDefaultTab: h.ensureDefaultTab,
+      mountTasks: h.mountTasks,
     }),
   },
 }));
@@ -67,12 +73,18 @@ beforeEach(() => {
   // Closing really removes the tab, so the undo sees the strip as it is.
   h.closeTab.mockReset().mockImplementation((_task: string, id: string) => {
     h.tabs = h.tabs.filter(t => t.id !== id);
+    // Like the store: emptying the active task's strip sleeps it and leaves
+    // no task active.
+    if (!h.tabs.some(t => !t.paneId) && h.activeTaskId === _task) h.activeTaskId = null;
   });
   h.closePaneTab.mockReset();
   h.resumeClosedTab.mockReset();
   h.addTab.mockReset();
   h.setActiveTask.mockReset();
   h.ensureDefaultTab.mockReset();
+  h.mountTasks.mockReset();
+  h.activeTaskId = "t1";
+  h.page = "dashboard";
   h.setConfirmBeforeCloseAgentTab.mockReset();
   h.closedTabs = {};
   h.prefs.confirmBeforeCloseAgentTab = true;
@@ -211,6 +223,25 @@ describe("undo toast after a close", () => {
     expect(h.setActiveTask).toHaveBeenCalledWith("t1");
     expect(h.ensureDefaultTab).toHaveBeenCalledWith("t1", "claude");
     expect(h.resumeClosedTab).not.toHaveBeenCalled();
+  });
+
+  it("wakes a slept task in the background once the user has moved on", async () => {
+    await requestCloseTab("t1", "tab1");
+    // Another task picked between the close and the click: stay on it.
+    h.activeTaskId = "t2";
+    clickUndo();
+    expect(h.setActiveTask).not.toHaveBeenCalled();
+    expect(h.mountTasks).toHaveBeenCalledWith(["t1"]);
+    expect(h.ensureDefaultTab).toHaveBeenCalledWith("t1", "claude");
+  });
+
+  it("does not pull a slept task on screen that was not on screen at the close", async () => {
+    // Closed from the sidebar while another task was showing.
+    h.activeTaskId = "t2";
+    await requestCloseTab("t1", "tab1");
+    clickUndo();
+    expect(h.setActiveTask).not.toHaveBeenCalled();
+    expect(h.mountTasks).toHaveBeenCalledWith(["t1"]);
   });
 
   it("opens a fresh shell where a closed shell was", async () => {
