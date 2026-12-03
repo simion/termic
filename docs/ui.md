@@ -674,7 +674,9 @@ BEFORE its reload (`placementPlan` in `src/lib/taskPlacement.ts`, which
 works in display order, not store order), so the row never shows at the
 bottom first. A slot that is no longer on screen (filtered out) draws the
 prompt at the bottom instead, and a placement that fails leaves the task
-where every create puts it. Not on a server task's row: that launcher
+where every create puts it. A pre-link cross-project stray (drawn as a
+plain row, `crossProjectStrays`) counts as one here too, so a task placed
+beside it joins no group. Not on a server task's row: that launcher
 creates on the box. The caption's launcher sits inside a RIGHT-CLICK menu,
 and Radix's dropdown items throw outside a dropdown, so the launcher body
 takes its primitives from `src/components/ui/MenuKit.tsx` and the caption

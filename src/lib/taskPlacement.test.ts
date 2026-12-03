@@ -36,6 +36,17 @@ describe("placementPlan", () => {
       .toEqual(["a", "new", "g1", "g2", "b"]);
   });
 
+  it("treats a cross-project stray as the plain row the sidebar draws", () => {
+    // Pre-link data: s is the only member of group "x" in project p, the
+    // rest of the group lives in project q, so the sidebar draws s loose.
+    const withStray = [...tasks, t("s", G("x")), t("x1", G("x"), { project_id: "q" }), t("x2", G("x"), { project_id: "q" })];
+    expect(placementPlan(withStray, "p", "new", { kind: "beside", anchorId: "s", side: "below" }))
+      .toEqual({ ids: ["a", "g1", "g2", "b", "s", "new"], joinVia: null });
+    expect(placementPlan(withStray, "p", "new", { kind: "beside", anchorId: "s", side: "above" }))
+      .toEqual({ ids: ["a", "g1", "g2", "b", "new", "s"], joinVia: null });
+    expect(placementPlan(withStray, "p", "new", { kind: "groupTop", groupId: "x" })).toBeNull();
+  });
+
   it("gives up when the anchor or the group is gone", () => {
     expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "gone", side: "above" })).toBeNull();
     expect(placementPlan(tasks, "p", "new", { kind: "groupTop", groupId: "gone" })).toBeNull();
