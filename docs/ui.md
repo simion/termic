@@ -665,6 +665,16 @@ row does not snap back to its old group for the IPC round-trip. No drag
 gesture creates a group (dropping on a row already means reorder); New
 group does.
 
+The project menu and the caption menu have Expand all and Collapse all: the
+view menu's two actions narrowed to that project or group
+(`setTasksCollapsed` for the task rows, one store write that bails when
+nothing changes, and `setTreeFold` for the groups, so under a sidebar query
+they fold the throwaway way like every other fold). Expand also opens the
+project or group itself; Collapse leaves it open, or it would only repeat
+the chevron and hide what it tidied. Every fold they flip goes through the
+same `Expand` wrapper as a chevron click, so the rows open and shut with the
+usual animation, all at once.
+
 A click anywhere on the caption COLLAPSES / expands the group (it hovers like
 a task row), and a double-click renames. A double-click arrives as click(1),
 click(2), dblclick: the second click is ignored and the dblclick undoes the

@@ -2207,3 +2207,20 @@ describe("forcing a queued message out", () => {
     expect(tab().queue!.map(q => q.id)).toEqual(["q1", "q2", "q3"]);
   });
 });
+
+describe("setTasksCollapsed", () => {
+  it("folds or opens only the tasks it is given, in one write", () => {
+    useApp.setState({ collapsedTasks: { a: false, b: true, c: false } });
+    useApp.getState().setTasksCollapsed(["a", "b"], true);
+    expect(useApp.getState().collapsedTasks).toEqual({ a: true, b: true, c: false });
+    useApp.getState().setTasksCollapsed(["a", "d"], false);
+    expect(useApp.getState().collapsedTasks).toEqual({ a: false, b: true, c: false, d: false });
+  });
+
+  it("leaves the state untouched when nothing changes (bear trap 8)", () => {
+    useApp.setState({ collapsedTasks: { a: true, b: true } });
+    const before = useApp.getState();
+    useApp.getState().setTasksCollapsed(["a", "b"], true);
+    expect(useApp.getState()).toBe(before);
+  });
+});
