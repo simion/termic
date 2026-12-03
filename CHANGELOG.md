@@ -4,6 +4,25 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.10] - 2026-12-03
+
+Chat on your phone for every built-in agent, and phone questions for all of them.
+
+### Features
+- Your phone's Chat tab now works for pi, omp, OpenCode, Copilot, Grok, Cursor, Devin and Muse tasks on this computer, not only Claude, Codex and Antigravity.
+- Your phone shows questions and permission prompts as buttons for every built-in agent: Copilot, Cursor, Grok, Devin, pi, OpenCode and Muse prompts now get a card, and Codex and Claude cards name the command or file they ask about.
+- Settings search: type in the box above General to find any setting and jump to it.
+- Notifications for paired phones: each kind has its own switch and delay, they appear right after pairing, and an agent that tells you it is blocked stands in for its "work done" push.
+- "Manage credentials" in the account switcher opens the agent's credentials in Settings.
+
+### Bug fixes
+- Answering a question from your phone clears the task's "Needs you", also when you deny it.
+- Codex approvals, edits and plan questions now ring as "Needs you", and Cursor no longer says "Needs you" after every finished turn.
+- Antigravity file edits and questions, Copilot questions and Grok's "Action required" read as "Needs you" instead of "working".
+- A new task's first prompt is no longer typed into a trust or folder-access dialog, where Codex took it as "go back" and the prompt was lost.
+- A restarted OpenCode task resumes its own conversation, not another task's from the same repo.
+- A Muse turn that fails (a billing error, for one) no longer leaves its task on "working".
+
 ## [2.5.9] - 2026-12-01
 
 Noise encryption for remote connections, agents that can notify you, and a contrast theme.
