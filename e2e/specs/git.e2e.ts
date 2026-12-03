@@ -693,6 +693,36 @@ describe("diff: edit the working side", () => {
     await activate(diffId);
   });
 
+  it("keeps unsaved edits, read-only under the banner, when the file is deleted and the view rebuilds", async () => {
+    const tab = await diffTab("unstaged");
+    await browser.waitUntil(async () => (await pane()).readOnly === false, { timeout: 5_000 });
+    await edit("end", "kept through the delete\n");
+    await browser.waitUntil(() => dirtyDot(tab.id), { timeout: 5_000, timeoutMsg: "no dirty dot after an edit" });
+    const onDisk = readme();
+    rmSync(path.join(dir, "README.md"));
+    await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
+    await browser.waitUntil(async () => (await pane()).stale, { timeout: 8_000, timeoutMsg: "no stale banner after the delete" });
+
+    // A mode switch rebuilds the view from a fresh read, which now finds no file.
+    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-side"]') as HTMLElement).click());
+    await browser.waitUntil(async () => { const s = await pane(); return s.loaded && s.readOnly === true; },
+      { timeout: 8_000, timeoutMsg: "the diff did not go read-only once the file was gone" });
+    const s = await pane();
+    expect(s.right).toContain("kept through the delete");
+    expect(s.stale).toBe(true);
+    expect(await dirtyDot(tab.id)).toBe(true);
+
+    // Refresh is the one way to drop them, and it asks.
+    writeFileSync(path.join(dir, "README.md"), onDisk);
+    await browser.execute(() => (document.querySelector('[data-testid="diff-stale-refresh"]') as HTMLElement).click());
+    await browser.waitUntil(() => dialog("Discard unsaved changes?"), { timeout: 5_000, timeoutMsg: "Refresh did not ask before discarding" });
+    await clickInDialog("Discard unsaved changes?", "confirm-ok");
+    await browser.waitUntil(async () => { const p = await pane(); return !p.stale && p.readOnly === false && !p.right.includes("kept through the delete"); },
+      { timeout: 8_000, timeoutMsg: "Refresh did not reload the file" });
+    expect(await dirtyDot(tab.id)).toBe(false);
+    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-unified"]') as HTMLElement).click());
+  });
+
   it("keeps a staged diff and a historical one read-only, and says why", async () => {
     execGit(`git -C "${dir}" add README.md`);
     writeFileSync(path.join(dir, "README.md"), readme() + "\nunstaged on top\n");
