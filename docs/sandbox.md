@@ -460,6 +460,26 @@ as complete:
   claims an agent cannot see a Keychain secret has to close these
   first, or say "cannot read it directly".
 
+  termic's own background git (status refreshes, diffs, log, blame,
+  grep, spotlight) is no longer one of these handoffs. Everything it
+  runs on a task repo goes through `git_in` / `git_bytes` in `lib.rs`,
+  which force `core.fsmonitor` (to `false`, or to `true` when the repo
+  already uses git's builtin daemon, so a config the cage rewrites in
+  between is never read), set `log.showSignature=false` (a planted
+  `gpg.program` ran on `git log` of a signed commit), and pass
+  `--no-ext-diff --no-textconv` to diff, show and log (`--no-textconv`
+  to blame) so a planted `diff.<x>.textconv` / `diff.external` plus a
+  `.gitattributes` does not run. No read-only call fires a hook (with
+  `GIT_OPTIONAL_LOCKS=0` none writes the index), so `core.hooksPath` is
+  left alone. Still open: hooks and fsmonitor for git the USER runs in
+  an AuxTerminal or their own terminal, hooks on termic's own commit /
+  checkout / merge / push (wanted there, and a user action), the setup
+  / run scripts, the git that `gh` / `glab` run themselves, and
+  `filter.<x>.clean` via `.gitattributes`: termic's `git diff` still
+  runs a planted clean filter, and there is no flag that turns filters
+  off without naming each one (turning them off would also break
+  git-lfs repos).
+
 **SecurityServer is not denied.** It was, until 2026-10-23, and that
 broke Secure Transport everywhere in a blocked cage: system curl with
 `CURL_SSL_BACKEND=secure-transport` (or its default; Apple's curl lists

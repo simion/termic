@@ -3233,12 +3233,96 @@ fn git_command() -> std::process::Command {
     cmd
 }
 
+/// the args termic's own git runs a task repo with, so nothing an agent can
+/// write into the repo's config runs a command OUTSIDE the cage. A caged
+/// agent can write the parent repo's `.git/` (worktrees need it), and the
+/// app runs `git status` / `diff` / `log` / `blame` on that repo in the
+/// background all day, with no user action. Three routes close here:
+/// - `core.fsmonitor` set to a command runs on anything that reads the
+///   index. Forced per call; see `fsmonitor_override`.
+/// - `log.showSignature` plus `gpg.program` runs on `log` / `show` of a
+///   signed commit.
+/// - a diff driver (`diff.<x>.textconv` or `diff.external`, picked by a
+///   `.gitattributes` in the worktree) runs on diff, show, log -p and
+///   blame. `--no-textconv` also keeps `diff --binary` patches raw, which
+///   applying them needs anyway.
+///
+/// Hooks need nothing: no read-only call here fires one (with
+/// `GIT_OPTIONAL_LOCKS=0` none writes the index), and the mutating ones
+/// (commit, checkout) are the user's own action, where hooks are wanted.
+/// `-c` goes out as `GIT_CONFIG_PARAMETERS`, so submodule children get it.
+fn git_hardened_args<'a>(args: &[&'a str], fsmonitor: &'a str) -> Vec<&'a str> {
+    let mut out = vec!["-c", fsmonitor, "-c", "log.showSignature=false"];
+    // the subcommand is the first arg that is not a global option (`-c k=v`
+    // and `-C dir` take a value).
+    let mut i = 0;
+    while i < args.len() && args[i].starts_with('-') {
+        i += if matches!(args[i], "-c" | "-C") { 2 } else { 1 };
+    }
+    out.extend_from_slice(&args[..i.min(args.len())]);
+    if let Some(sub) = args.get(i) {
+        out.push(sub);
+        match *sub {
+            "diff" | "show" | "log" => out.extend(["--no-ext-diff", "--no-textconv"]),
+            "blame" => out.push("--no-textconv"),
+            _ => {}
+        }
+        out.extend_from_slice(&args[i + 1..]);
+    }
+    out
+}
+
+/// the `-c core.fsmonitor=...` for a call in `cwd`. Always explicit, never left
+/// to the repo's config: `false`, unless the config says the boolean `true`
+/// (git's builtin daemon, which runs no command and is worth keeping on a
+/// large repo), and then `true`. Since both are forced, a stale cache can
+/// cost a slow status or start the builtin daemon, but never runs what the
+/// cage wrote: the config can change between our read and git's, so a
+/// decision to leave the value alone would be a race the cage could win.
+/// ponytail: per-cwd cache with a 60s TTL, one `git config` (~10ms) per
+/// repo per minute. A user turning fsmonitor on or off waits a minute.
+fn fsmonitor_override(cwd: &Path) -> &'static str {
+    const TTL: Duration = Duration::from_secs(60);
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<PathBuf, (Instant, bool)>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let hit = cache.lock().get(cwd).filter(|(at, _)| at.elapsed() < TTL).map(|(_, b)| *b);
+    let builtin = hit.unwrap_or_else(|| {
+        // `git config` reads no index, so this call cannot run the monitor.
+        let v = git_command()
+            .args(["config", "--get", "core.fsmonitor"])
+            .current_dir(cwd)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let b = v.as_deref().is_some_and(fsmonitor_is_builtin);
+        cache.lock().insert(cwd.to_path_buf(), (Instant::now(), b));
+        b
+    });
+    if builtin { "core.fsmonitor=true" } else { "core.fsmonitor=false" }
+}
+
+/// git's own reading of `core.fsmonitor`: a boolean that parses true means
+/// the builtin daemon; anything else that is not false is a hook command.
+fn fsmonitor_is_builtin(v: &str) -> bool {
+    matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "on") || v.parse::<i64>().is_ok_and(|n| n != 0)
+}
+
+/// a `git_command` for a call on a task's repo, hardened (`git_hardened_args`)
+/// and with `cwd` set. Every background call on a repo an agent can write
+/// goes through here.
+fn git_in(args: &[&str], cwd: &Path) -> std::process::Command {
+    let mut cmd = git_command();
+    cmd.args(git_hardened_args(args, fsmonitor_override(cwd))).current_dir(cwd);
+    cmd
+}
+
 fn git_bytes(args: &[&str], cwd: &Path) -> Result<Vec<u8>> {
     // A server project's folder: git runs on the box, through termic-server's
     // `exec` (docs/remote.md, Servers).
     if let Some(server) = server_projects::server_for_path(cwd) {
         let mut argv = vec!["git"];
-        argv.extend_from_slice(args);
+        argv.extend(git_hardened_args(args, "core.fsmonitor=false"));
         let (code, out, err) = server_projects::exec_on(&server, cwd, &argv, &[("GIT_OPTIONAL_LOCKS", "0")]).map_err(|e| anyhow!(e))?;
         if code != 0 {
             return Err(anyhow!("git {} failed: {err}", args.join(" ")));
@@ -3253,7 +3337,7 @@ fn git_bytes(args: &[&str], cwd: &Path) -> Result<Vec<u8>> {
     if cfg!(windows) {
         cmd.args(["-c", "core.longpaths=true"]);
     }
-    cmd.args(args).current_dir(cwd);
+    cmd.args(git_hardened_args(args, fsmonitor_override(cwd))).current_dir(cwd);
     // Run with the user's login-shell environment, same as the PTY (see
     // pty_spawn). A GUI-launched .app gets a bare launchd PATH; without this,
     // git hooks (pre-commit, etc.) can't find node/bun/python/etc. and exported
@@ -3285,10 +3369,10 @@ fn git_bytes(args: &[&str], cwd: &Path) -> Result<Vec<u8>> {
 fn git_raw(args: &[&str], cwd: &Path) -> Option<(bool, Vec<u8>)> {
     if let Some(server) = server_projects::server_for_path(cwd) {
         let mut argv = vec!["git"];
-        argv.extend_from_slice(args);
+        argv.extend(git_hardened_args(args, "core.fsmonitor=false"));
         return server_projects::exec_on(&server, cwd, &argv, &[("GIT_OPTIONAL_LOCKS", "0")]).ok().map(|(code, out, _)| (code == 0, out));
     }
-    let out = git_command().args(args).current_dir(cwd).env("PATH", shell_env::resolved_path()).output().ok()?;
+    let out = git_in(args, cwd).env("PATH", shell_env::resolved_path()).output().ok()?;
     Some((out.status.success(), out.stdout))
 }
 
@@ -14350,9 +14434,7 @@ pub(crate) fn task_send_diff_to_main_inner(id: &str) -> Result<SendDiffResult, S
         // The stored base as a ref that exists ("origin/main" in a repo with
         // no remote is its local "main"), as creation resolved it.
         let base = resolve_base_ref(&worktree, &w.base_branch);
-        let patch_out = git_command()
-            .args(["--no-pager", "diff", "--binary", &base])
-            .current_dir(&worktree)
+        let patch_out = git_in(&["--no-pager", "diff", "--binary", &base], &worktree)
             .output()
             .map_err(|e| other(format!("git diff failed to start: {e}")))?;
         if !patch_out.status.success() {
@@ -14376,10 +14458,8 @@ pub(crate) fn task_send_diff_to_main_inner(id: &str) -> Result<SendDiffResult, S
             // LC_ALL=C: git's messages are gettext-translated and the
             // conflict detection below string-matches stderr; without
             // the pin a de_DE user gets exit 1 instead of the pinned 10.
-            let mut child = git_command()
-                .args(["apply", "--3way", "--whitespace=nowarn", "-"])
+            let mut child = git_in(&["apply", "--3way", "--whitespace=nowarn", "-"], &main)
                 .env("LC_ALL", "C")
-                .current_dir(&main)
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -20316,9 +20396,7 @@ async fn task_match_ignored_files(id: String, clicked: String) -> Result<Vec<Str
         }
         let mut matches: Vec<String> = Vec::new();
         let mut scan = |dir: &str, prefix: &str, patterns: &[glob::Pattern]| {
-            if let Ok(o) = git_command()
-                .args(["ls-files", "--cached", "--others"])
-                .current_dir(dir)
+            if let Ok(o) = git_in(&["ls-files", "--cached", "--others"], Path::new(dir))
                 .output()
             {
                 if o.status.success() {
@@ -23086,15 +23164,11 @@ fn spotlight_update_untracked(project_id: &str, untracked: Vec<String>) {
 /// changes (committed or uncommitted). Used by the polling thread to
 /// detect when a re-sync is needed.
 fn spotlight_state_hash(worktree: &Path) -> String {
-    let head = git_command()
-        .args(["rev-parse", "HEAD"])
-        .current_dir(worktree)
+    let head = git_in(&["rev-parse", "HEAD"], worktree)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let status = git_command()
-        .args(["status", "--porcelain"])
-        .current_dir(worktree)
+    let status = git_in(&["status", "--porcelain"], worktree)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
@@ -23133,7 +23207,7 @@ fn spotlight_apply(
 
     // Names of files that differ vs the base branch (for the log only).
     let name_list = |args: &[&str], cwd: &Path| -> Vec<String> {
-        git_command().args(args).current_dir(cwd).output().ok()
+        git_in(args, cwd).output().ok()
             .map(|o| String::from_utf8_lossy(&o.stdout)
                 .lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
             .unwrap_or_default()
@@ -23142,9 +23216,7 @@ fn spotlight_apply(
         &["--no-pager", "diff", "--name-only", &format!("{base}..HEAD")], worktree);
 
     // Uncommitted diff (staged + unstaged on top of HEAD) — binary-safe patch.
-    let uncommitted = git_command()
-        .args(["--no-pager", "diff", "--binary", "HEAD"])
-        .current_dir(worktree)
+    let uncommitted = git_in(&["--no-pager", "diff", "--binary", "HEAD"], worktree)
         .output()
         .map_err(|e| format!("git diff uncommitted: {e}"))?;
     if !uncommitted.status.success() {
@@ -23161,9 +23233,7 @@ fn spotlight_apply(
     // 1. Detached checkout of the worktree's commit. --force is safe: the
     //    caller guarantees the repo root is clean before the first apply,
     //    and re-syncs always revert to the original ref first.
-    let out = git_command()
-        .args(["checkout", "--detach", "--force", &wt_head])
-        .current_dir(main)
+    let out = git_in(&["checkout", "--detach", "--force", &wt_head], main)
         .output()
         .map_err(|e| format!("git checkout --detach spawn: {e}"))?;
     if !out.status.success() {
@@ -23174,9 +23244,7 @@ fn spotlight_apply(
     // 2. Apply uncommitted diff as working-tree changes (not staged, no --3way:
     //    HEAD now matches the worktree's committed state so it applies cleanly).
     if has_uncommitted {
-        let mut child = git_command()
-            .args(["apply", "--whitespace=nowarn", "-"])
-            .current_dir(main)
+        let mut child = git_in(&["apply", "--whitespace=nowarn", "-"], main)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -23222,9 +23290,7 @@ fn spotlight_apply(
 /// and remove any untracked files we copied in. Because spotlight never
 /// moved a branch, this just moves HEAD back — no history is rewritten.
 fn spotlight_revert(main: &Path, original_ref: &str, applied_untracked: &[String]) -> Result<(), String> {
-    let out = git_command()
-        .args(["checkout", "--force", original_ref])
-        .current_dir(main)
+    let out = git_in(&["checkout", "--force", original_ref], main)
         .output()
         .map_err(|e| format!("git checkout spawn: {e}"))?;
     if !out.status.success() {
@@ -24058,8 +24124,7 @@ fn task_grep_start(
             // --untracked --exclude-standard include new files but
             // respect .gitignore.
             FindBackend::GitGrep => {
-                let mut c = git_command();
-                c.args([
+                git_in(&[
                     "grep",
                     "-n", "--column", "-I",
                     if opts.regex { "-E" } else { "-F" },
@@ -24067,8 +24132,7 @@ fn task_grep_start(
                     "--untracked", "--exclude-standard",
                     "--no-color",
                     "-e", &query,
-                ]);
-                c
+                ], rcwd)
             }
         };
         cmd.current_dir(rcwd)
@@ -29268,7 +29332,7 @@ fn file_web_links_blocking(path: &str, lines: Option<(u32, u32)>) -> Result<File
     let target = std::path::Path::new(path);
     let dir = if target.is_dir() { target } else { target.parent().ok_or("no folder")? };
     let git = |args: &[&str]| -> Option<String> {
-        let out = git_command().args(args).current_dir(dir).output().ok()?;
+        let out = git_in(args, dir).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
     };
     let top = git(&["rev-parse", "--show-toplevel"]).ok_or("not in a git repository")?;
@@ -38894,6 +38958,118 @@ mod tests {
             k == "GIT_OPTIONAL_LOCKS" && v == Some(std::ffi::OsStr::new("0"))
         });
         assert!(set);
+    }
+
+    #[test]
+    fn app_git_args_disable_what_an_agent_can_point_at_a_command() {
+        let fsm = "core.fsmonitor=false";
+        let h = |args: &[&'static str]| git_hardened_args(args, fsm);
+        let pre = ["-c", fsm, "-c", "log.showSignature=false"];
+        let with = |rest: &[&'static str]| [&pre[..], rest].concat();
+        // diff family: drivers off, right after the subcommand.
+        assert_eq!(h(&["--no-pager", "diff", "--binary", "HEAD"]),
+            with(&["--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"]));
+        assert_eq!(h(&["show", "HEAD:./a.txt"]), with(&["show", "--no-ext-diff", "--no-textconv", "HEAD:./a.txt"]));
+        assert_eq!(h(&["log", "-1", "--pretty=%B"]), with(&["log", "--no-ext-diff", "--no-textconv", "-1", "--pretty=%B"]));
+        assert_eq!(h(&["--no-optional-locks", "blame", "--root", "--", "a"]),
+            with(&["--no-optional-locks", "blame", "--no-textconv", "--root", "--", "a"]));
+        // a global `-c k=v` is skipped as a pair, not read as the subcommand.
+        assert_eq!(h(&["-c", "user.name=alice", "commit", "-m", "diff"]),
+            with(&["-c", "user.name=alice", "commit", "-m", "diff"]));
+        // everything else only gets the `-c` prefix.
+        assert_eq!(h(&["status", "--porcelain"]), with(&["status", "--porcelain"]));
+        assert_eq!(h(&[]), with(&[]));
+        assert_eq!(git_hardened_args(&["status"], "core.fsmonitor=true")[1], "core.fsmonitor=true");
+
+        // git's own boolean spellings are the builtin daemon; a path is a hook.
+        for v in ["true", "TRUE", "yes", "on", "1"] {
+            assert!(fsmonitor_is_builtin(v), "{v}");
+        }
+        for v in ["false", "0", "", "/Users/u/fsmonitor.sh", ".git/hooks/fsmonitor-watchman"] {
+            assert!(!fsmonitor_is_builtin(v), "{v}");
+        }
+    }
+
+    /// a repo whose config points `key` at a script that appends to the
+    /// returned marker, the way a caged agent with `.git/` write would.
+    #[cfg(unix)]
+    fn repo_with_planted_command(dir: &Path, key: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        git_init_with_commit(dir);
+        let marker = dir.join("marker");
+        let script = dir.join("planted.sh");
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat \"$1\" 2>/dev/null\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        git_run(dir, &["config", key, &script.to_string_lossy()]);
+        marker
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_status_does_not_run_an_agent_written_fsmonitor() {
+        let dir = tempdir().unwrap();
+        let marker = repo_with_planted_command(dir.path(), "core.fsmonitor");
+        fs::write(dir.path().join("base.txt"), "changed\n").unwrap();
+
+        let repo = git_repo_status("r".into(), String::new(), "host", dir.path());
+        assert!(repo.unstaged.iter().any(|f| f.path == "base.txt"), "status still reads the change");
+        assert!(!marker.exists(), "termic's status ran the planted fsmonitor");
+        // the control: the same status, unhardened, runs it.
+        std::process::Command::new("git").args(["status", "--porcelain"]).current_dir(dir.path()).output().unwrap();
+        assert!(marker.exists(), "control: plain git status should run the fsmonitor");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_diff_does_not_run_an_agent_written_diff_driver() {
+        for key in ["diff.planted.textconv", "diff.external"] {
+            let dir = tempdir().unwrap();
+            let marker = repo_with_planted_command(dir.path(), key);
+            fs::write(dir.path().join(".gitattributes"), "* diff=planted\n").unwrap();
+            fs::write(dir.path().join("base.txt"), "changed\n").unwrap();
+
+            let diff = task_file_diff_for_task(&task_at(dir.path()), "base.txt").unwrap();
+            assert!(diff.contains("+changed"), "{key}: the patch is git's own: {diff}");
+            git_compare(dir.path(), "HEAD", false).unwrap();
+            assert!(!marker.exists(), "{key}: termic's diff ran the planted driver");
+            std::process::Command::new("git").args(["diff", "HEAD"]).current_dir(dir.path()).output().unwrap();
+            assert!(marker.exists(), "{key}: control: plain git diff should run the driver");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_log_does_not_run_an_agent_written_gpg_program() {
+        let dir = tempdir().unwrap();
+        let marker = repo_with_planted_command(dir.path(), "gpg.program");
+        git_run(dir.path(), &["config", "log.showSignature", "true"]);
+        // a commit carrying a (junk) signature, so log has one to verify.
+        let tree = git(&["write-tree"], dir.path()).unwrap();
+        let obj = format!(
+            "tree {}\nparent {}\nauthor alice <user@example.com> 1 +0000\ncommitter alice <user@example.com> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsigned\n",
+            tree.trim(), git_head(dir.path()));
+        let mut child = std::process::Command::new("git").args(["hash-object", "-t", "commit", "-w", "--stdin"])
+            .current_dir(dir.path()).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(obj.as_bytes()).unwrap();
+        let sha = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+        git_run(dir.path(), &["update-ref", "HEAD", sha.trim()]);
+
+        assert_eq!(git(&["log", "-1", "--pretty=%s"], dir.path()).unwrap().trim(), "signed");
+        assert!(!marker.exists(), "termic's log ran the planted gpg.program");
+        std::process::Command::new("git").args(["log", "-1"]).current_dir(dir.path()).output().unwrap();
+        assert!(marker.exists(), "control: plain git log should run gpg.program");
+    }
+
+    #[test]
+    fn a_builtin_fsmonitor_stays_on_and_a_command_does_not() {
+        let dir = tempdir().unwrap();
+        git_init_with_commit(dir.path());
+        git_run(dir.path(), &["config", "core.fsmonitor", "true"]);
+        assert_eq!(fsmonitor_override(dir.path()), "core.fsmonitor=true");
+        let other = tempdir().unwrap();
+        git_init_with_commit(other.path());
+        git_run(other.path(), &["config", "core.fsmonitor", "/Users/u/fsmonitor.sh"]);
+        assert_eq!(fsmonitor_override(other.path()), "core.fsmonitor=false");
     }
 
     #[test]
