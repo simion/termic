@@ -35,6 +35,7 @@ import { Tip } from "@/components/ui/Tooltip";
 import { Spinner } from "@/components/ui/Spinner";
 import { AuxTerminal } from "./AuxTerminal";
 import { FileTree } from "./FileTree";
+import { FileSearch } from "./FileSearch";
 import { ScratchpadPanel } from "./ScratchpadPanel";
 import { GitPanel } from "./GitPanel";
 import { ResizeHandle } from "@/components/ui/ResizeHandle";
@@ -583,9 +584,9 @@ export function RightPanel() {
           Files & Scratchpad scroll inside their wrappers; Git manages its own panes +
           scrolling so it gets the bare flex-1 height with no overflow. */}
       {view === "files" ? (
-        <div className="min-h-0 flex-1 overflow-auto py-1">
+        <FileSearch taskId={task.id} reloadToken={fileTreeReload + fileTreeNonce + fsRevision + focusReload}>
           <FileTree taskId={task.id} reloadToken={fileTreeReload + fileTreeNonce + fsRevision + focusReload} refreshToken={fileTreeReload} />
-        </div>
+        </FileSearch>
       ) : view === "scratchpad" ? (
         <div className="min-h-0 flex-1 overflow-auto py-1">
           <ScratchpadPanel taskId={task.id} projectId={task.project_id} reloadToken={fileTreeReload + fileTreeNonce + fsRevision + focusReload} />
