@@ -36355,6 +36355,15 @@ mod tests {
         });
         assert_eq!(step2.unwrap().unwrap().number, 8);
 
+        let gh_merged_roll = resolve_pr_with(Some("feat"), known(7, Some("merged"), Some("feat")), |num, hint| match num {
+            None => {
+                assert_eq!(hint, Some(7));
+                Ok(Some(mk(9, "merged", "feat")))
+            }
+            Some(_) => unreachable!(),
+        });
+        assert_eq!(gh_merged_roll.unwrap().unwrap().number, 9);
+
         // Cached state was open #7, offline #7 merged while an older #5 against `release` is open -> keeps #7.
         let r_older = resolve_pr_with(Some("feat"), known(7, Some("open"), Some("feat")), |num, _| match num {
             None => Ok(Some(mk(5, "open", "feat"))),
@@ -36362,6 +36371,49 @@ mod tests {
             _ => unreachable!(),
         });
         assert_eq!(r_older.unwrap().unwrap().number, 7);
+
+        // GitLab open-after-merged and merged-to-merged rollover (including legacy records missing pr_head).
+        let mk_gl = |n: u64, state: &str, head: &str| forge::PrStatus {
+            provider: forge::GITLAB.into(),
+            number: n,
+            url: format!("https://gitlab.example.io/acme/app/-/merge_requests/{n}"),
+            title: format!("MR {n}"),
+            state: state.into(),
+            checks: "none".into(),
+            review: "none".into(),
+            base: "main".into(),
+            head: head.into(),
+        };
+        let known_gl = |number: u64, state: Option<&'static str>, head: Option<&'static str>| {
+            Some(KnownPr { number, provider: Some(forge::GITLAB), state, head })
+        };
+        let gl_open_roll = resolve_pr_with(Some("feat/topic"), known_gl(10, Some("merged"), Some("feat/topic")), |num, hint| match num {
+            None => {
+                assert_eq!(hint, Some(10));
+                Ok(Some(mk_gl(12, "open", "feat/topic")))
+            }
+            Some(_) => unreachable!(),
+        });
+        assert_eq!(gl_open_roll.unwrap().unwrap().number, 12);
+
+        let gl_merged_roll = resolve_pr_with(Some("feat/topic"), known_gl(10, Some("merged"), Some("feat/topic")), |num, hint| match num {
+            None => {
+                assert_eq!(hint, Some(10));
+                Ok(Some(mk_gl(14, "merged", "feat/topic")))
+            }
+            Some(_) => unreachable!(),
+        });
+        assert_eq!(gl_merged_roll.unwrap().unwrap().number, 14);
+
+        let gl_legacy_merged_roll = resolve_pr_with(Some("feat/topic"), known_gl(10, Some("merged"), None), |num, hint| match num {
+            Some(10) => Ok(Some(mk_gl(10, "merged", "feat/topic"))),
+            None => {
+                assert_eq!(hint, Some(10));
+                Ok(Some(mk_gl(14, "merged", "feat/topic")))
+            }
+            _ => unreachable!(),
+        });
+        assert_eq!(gl_legacy_merged_roll.unwrap().unwrap().number, 14);
     }
 
     #[test]
