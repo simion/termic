@@ -12,7 +12,8 @@ const h = vi.hoisted(() => ({
   ensureDefaultTab: vi.fn(),
   mountTasks: vi.fn(),
   activeTaskId: "t1" as string | null,
-  page: "dashboard",
+  view: { page: "dashboard" } as { page: string },
+  listeners: [] as ((s: any, prev: any) => void)[],
   setConfirmBeforeCloseAgentTab: vi.fn(),
   tabs: [] as any[],
   closedTabs: {} as Record<string, any[]>,
@@ -21,13 +22,17 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/store/app", () => ({
   useApp: {
+    subscribe: (fn: (s: any, prev: any) => void) => {
+      h.listeners.push(fn);
+      return () => { h.listeners = h.listeners.filter(l => l !== fn); };
+    },
     getState: () => ({
       tabs: { t1: h.tabs },
       agents: [],
       closedTabs: h.closedTabs,
       tasks: [{ id: "t1", cli: "claude" }],
       activeTaskId: h.activeTaskId,
-      view: { page: h.page },
+      view: h.view,
       closeTab: h.closeTab,
       closePaneTab: h.closePaneTab,
       resumeClosedTab: h.resumeClosedTab,
@@ -62,6 +67,15 @@ vi.mock("@/lib/agents", () => ({
 import { requestCloseTab, requestClosePaneTab } from "@/lib/closeTab";
 import type { Tab } from "@/lib/types";
 
+/** Move the user the way the store does: a new activeTaskId and/or a new
+ *  view object, reported to every subscriber. */
+function navigate(activeTaskId: string | null, page = "dashboard") {
+  const prev = { activeTaskId: h.activeTaskId, view: h.view };
+  h.activeTaskId = activeTaskId;
+  h.view = { page };
+  for (const l of [...h.listeners]) l({ activeTaskId: h.activeTaskId, view: h.view }, prev);
+}
+
 /** A terminal tab shaped enough for the confirm gate. */
 const agentTab = (over: Partial<Tab> = {}): any => ({
   id: "tab1", type: "terminal", cli: "claude", ptyId: 7, is_default: true, ...over,
@@ -84,7 +98,8 @@ beforeEach(() => {
   h.ensureDefaultTab.mockReset();
   h.mountTasks.mockReset();
   h.activeTaskId = "t1";
-  h.page = "dashboard";
+  h.view = { page: "dashboard" };
+  h.listeners = [];
   h.setConfirmBeforeCloseAgentTab.mockReset();
   h.closedTabs = {};
   h.prefs.confirmBeforeCloseAgentTab = true;
@@ -228,11 +243,30 @@ describe("undo toast after a close", () => {
   it("wakes a slept task in the background once the user has moved on", async () => {
     await requestCloseTab("t1", "tab1");
     // Another task picked between the close and the click: stay on it.
-    h.activeTaskId = "t2";
+    navigate("t2");
     clickUndo();
     expect(h.setActiveTask).not.toHaveBeenCalled();
     expect(h.mountTasks).toHaveBeenCalledWith(["t1"]);
     expect(h.ensureDefaultTab).toHaveBeenCalledWith("t1", "claude");
+  });
+
+  it("does not switch back after a trip elsewhere ends on the dashboard again", async () => {
+    await requestCloseTab("t1", "tab1");
+    // Away to task B and back to the dashboard within the toast's life: the
+    // view reads exactly like the empty one the close left, but it is not.
+    navigate("t2");
+    navigate(null, "dashboard");
+    clickUndo();
+    expect(h.setActiveTask).not.toHaveBeenCalled();
+    expect(h.mountTasks).toHaveBeenCalledWith(["t1"]);
+    expect(h.ensureDefaultTab).toHaveBeenCalledWith("t1", "claude");
+  });
+
+  it("stops watching the user's moves once Undo is clicked", async () => {
+    await requestCloseTab("t1", "tab1");
+    expect(h.listeners).toHaveLength(1);
+    clickUndo();
+    expect(h.listeners).toHaveLength(0);
   });
 
   it("does not pull a slept task on screen that was not on screen at the close", async () => {

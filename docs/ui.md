@@ -1963,9 +1963,11 @@ click does depends on the tab:
 - a close that emptied the main strip slept the task, so the undo wakes it
   (`ensureDefaultTab`), which restores the main agent. It switches to the
   task (`setActiveTask`) only if the user is still where the close left
-  them: on that task, or on the empty view after closing it there. Someone
-  who has moved on stays put, and the task wakes in the background
-  (`mountTasks`);
+  them: on that task, or on the empty view after closing it there and never
+  off it since. A store subscription marks the first change of the active
+  task or the view, because the view at click time cannot tell that empty
+  view from coming back to the dashboard from task B. Someone who has moved
+  on stays put, and the task wakes in the background (`mountTasks`);
 - a shell has no session, so the undo opens a fresh shell in its slot;
 - file, diff, folder and outside-file tabs come back as they were (a dirty
   buffer was discarded on purpose and comes back as the file on disk).

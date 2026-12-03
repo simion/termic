@@ -223,8 +223,9 @@ const UNDO_TTL_MS = 5000;
 
 /** What a closed main-strip tab needs to come back where it was: the tab
  *  itself, its neighbours, and whether its task was the one on screen, all
- *  read BEFORE the close. */
-interface ClosedSnapshot { tab: Tab; prevId?: string; nextId?: string; wasActive: boolean }
+ *  read BEFORE the close. `stayed` is true while the user has not left the
+ *  empty view that closing the on-screen task left behind (`watchStay`). */
+interface ClosedSnapshot { tab: Tab; prevId?: string; nextId?: string; wasActive: boolean; stayed?: boolean }
 
 function snapshotForUndo(taskId: string, tab: Tab): ClosedSnapshot {
   const st = useApp.getState();
@@ -255,11 +256,33 @@ function toastUndoClose(taskId: string, snap: ClosedSnapshot) {
   const label = tab.type === "terminal" && !tab.customTitle
     ? formatTerminalTitle(tab.liveTitle || tab.title || "", resolveIconId(tab.cli, useApp.getState().agents), usePrefs.getState().workingIndicator)
     : tab.title;
+  const stopWatching = watchStay(snap);
   useUI.getState().pushToast(i18n.t("backend:closeTab.closedToast", { label }), "info", {
     corner: "undo",
     ttlMs: UNDO_TTL_MS,
-    action: { label: i18n.t("backend:closeTab.undo"), onClick: () => undoClose(taskId, snap, entryId) },
+    action: {
+      label: i18n.t("backend:closeTab.undo"),
+      onClick: () => { stopWatching(); undoClose(taskId, snap, entryId); },
+    },
   });
+}
+
+/** Mark `snap.stayed` while the user stays on the empty view a close of the
+ *  on-screen task left, and clear it for good on the first change of the
+ *  active task or the view. Comparing the view at click time cannot tell
+ *  that empty view from coming back to it (away to task B and back to the
+ *  dashboard reads the same), so the first move is what counts. The
+ *  listener drops itself on that move or on the click; one whose toast
+ *  expired untouched goes at the user's next move. */
+function watchStay(snap: ClosedSnapshot): () => void {
+  if (!snap.wasActive) return () => {};
+  snap.stayed = true;
+  const stop = useApp.subscribe((s, prev) => {
+    if (s.activeTaskId === prev.activeTaskId && s.view === prev.view) return;
+    snap.stayed = false;
+    stop();
+  });
+  return stop;
 }
 
 export function undoClose(taskId: string, snap: ClosedSnapshot, entryId: string | undefined) {
@@ -271,12 +294,11 @@ export function undoClose(taskId: string, snap: ClosedSnapshot, entryId: string 
   if (list.some(t => t.id === snap.tab.id)) return;
   // A close that emptied the main strip put the task to sleep. Waking it
   // restores the durable main agent, which for a closed main tab IS the undo.
-  // It goes back on screen only if the user is still where the close left
-  // them (on it, or on the empty view it left behind); someone who has moved
-  // on to another task stays there and the task wakes in the background.
+  // It goes back on screen only if the user is on it, or has not moved off
+  // the empty view its close left behind (`watchStay`); someone who went
+  // elsewhere stays where they are and the task wakes in the background.
   if (!list.some(t => !(t as { paneId?: string }).paneId)) {
-    const stillHere = st.activeTaskId === taskId
-      || (snap.wasActive && st.activeTaskId === null && st.view.page === "dashboard");
+    const stillHere = st.activeTaskId === taskId || snap.stayed === true;
     if (stillHere) st.setActiveTask(taskId);
     else st.mountTasks([taskId]);
     st.ensureDefaultTab(taskId, task.cli || "claude");
