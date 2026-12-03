@@ -1149,7 +1149,11 @@ script's (it closes itself).
 
 **A tile borrows the real terminal.** It does not render one: it moves the
 TerminalPane's host element (the div xterm opened into) into itself and puts
-it back on unmount (`src/lib/matrixHosts.ts`). One PTY, one xterm, one input
+it back on unmount (`src/lib/matrixHosts.ts`). The host is the only child of
+a wrapper that stays in the pane, because React inserts the pane's banners
+(exited, sudo, shell rc) before that wrapper: when the host itself was the
+anchor, an agent exiting in a tile threw NotFoundError from that
+insertBefore and took down MainArea. One PTY, one xterm, one input
 path, so typing, paste, drop, links and the context menu behave as in the
 task, and TerminalPane's own ResizeObserver refits the terminal and the PTY
 to the tile. Two consequences to know:
