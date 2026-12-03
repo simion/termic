@@ -68,7 +68,7 @@ describe("spawnArgsForCli", () => {
     expect(args).toContain("abc-123");
   });
 
-  it("includes name_args on every primary-tab spawn (mint and resume)", () => {
+  it("names the session only on the spawn that creates it, so an agent-side rename survives", () => {
     const fakeTask = { id: "ws1", name: "Improve Tests", branch: "main", port: 1420 } as any;
     // Mint (first id-based spawn): name is present.
     const first = spawnArgsForCli("claude", {
@@ -76,18 +76,53 @@ describe("spawnArgsForCli", () => {
       sessionUuid: "abc-123", resumeKnown: false,
       task: fakeTask,
     });
-    expect(first).toContain("--name");
-    expect(first).toContain("improve-tests");
+    expect(first).toEqual(["--session-id", "abc-123", "--name", "improve-tests"]);
 
-    // Resume (subsequent id-based spawn): name is STILL present — claude
-    // should show the task name in its prompt header on resume too.
+    // Resume: no name. A `--name` here put the task slug back over a
+    // `/rename` done inside claude on every relaunch.
     const second = spawnArgsForCli("claude", {
       yolo: false, resume: false, isPrimary: true,
       sessionUuid: "abc-123", resumeKnown: true,
       task: fakeTask,
     });
-    expect(second).toContain("--name");
-    expect(second).toContain("improve-tests");
+    expect(second).toEqual(["--resume", "abc-123"]);
+
+    // The worktree resume (`--continue`) is not a new session either.
+    expect(spawnArgsForCli("claude", { yolo: false, resume: true, isPrimary: true, task: fakeTask }))
+      .not.toContain("--name");
+  });
+
+  describe("a locked tab title", () => {
+    const fakeTask = { id: "ws1", name: "Improve Tests", branch: "main", port: 1420 } as any;
+    const base = { yolo: false, resume: false, isPrimary: true, task: fakeTask, lockedTitle: "Folder inheritance (SU-1)" };
+
+    it("names every spawn with the title as written, a resume included", () => {
+      expect(spawnArgsForCli("claude", { ...base, sessionUuid: "abc-123", resumeKnown: true }))
+        .toEqual(["--resume", "abc-123", "--name", "Folder inheritance (SU-1)"]);
+      expect(spawnArgsForCli("claude", { ...base, sessionUuid: "abc-123", resumeKnown: false }))
+        .toEqual(["--session-id", "abc-123", "--name", "Folder inheritance (SU-1)"]);
+      expect(spawnArgsForCli("claude", { ...base, resume: true }))
+        .toEqual(["--continue", "--name", "Folder inheritance (SU-1)"]);
+    });
+
+    it("keeps a title with braces literal instead of expanding it", () => {
+      expect(spawnArgsForCli("claude", { ...base, sessionUuid: "abc-123", resumeKnown: true, lockedTitle: "fix {UUID} {BRANCH}" }))
+        .toEqual(["--resume", "abc-123", "--name", "fix {UUID} {BRANCH}"]);
+    });
+
+    it("is ignored where no name goes at all: a + tab, an override, the picker", () => {
+      expect(spawnArgsForCli("claude", { ...base, isPrimary: false, sessionUuid: "abc-123", resumeKnown: true }))
+        .not.toContain("--name");
+      expect(spawnArgsForCli("claude", { ...base, resumeOverride: "--resume {WORKSPACE_NAME}" }))
+        .not.toContain("--name");
+      expect(spawnArgsForCli("claude", { ...base, picker: ["--resume"] }))
+        .toEqual(["--resume"]);
+    });
+
+    it("a blank title counts as unlocked", () => {
+      expect(spawnArgsForCli("claude", { ...base, lockedTitle: "  ", sessionUuid: "abc-123", resumeKnown: true }))
+        .toEqual(["--resume", "abc-123"]);
+    });
   });
 
   // copilot refuses `--name` on any resume and exits 1, which termic read as
@@ -115,6 +150,9 @@ describe("spawnArgsForCli", () => {
     expect(spawnArgsForCli("copilot", { ...base, resume: true })).toEqual(["--continue"]);
     // A fresh worktree spawn with nothing to resume is a new session.
     expect(spawnArgsForCli("copilot", { ...base, resume: false })).toEqual(["--name", "improve-tests"]);
+    // A locked tab title does not override the refusal.
+    expect(spawnArgsForCli("copilot", { ...base, resume: false, sessionUuid: "u1", resumeKnown: true, lockedTitle: "Mine" }))
+      .toEqual(["--session-id", "u1"]);
   });
 
   it("omits name_args when a resumeOverride is active", () => {
@@ -1043,13 +1081,15 @@ describe("attaching an externally-started session", () => {
     expect(d).toEqual({ kind: "resume-id" });
   });
 
-  it("composes --resume <id> and KEEPS --name (unlike resume_override)", () => {
+  it("composes --resume <id> and leaves the session's own name alone", () => {
+    // An adopted session keeps the name it had; locking the tab title names
+    // it after the tab instead (see "a locked tab title").
     const task = { id: "w1", name: "poll linear", branch: "b", port: 1 } as never;
     const args = spawnArgsForCli("claude", {
       yolo: false, resume: false, task, isPrimary: true,
       sessionUuid: "ext-session-uuid", resumeKnown: true,
     });
-    expect(args).toEqual(["--resume", "ext-session-uuid", "--name", "poll-linear"]);
+    expect(args).toEqual(["--resume", "ext-session-uuid"]);
   });
 });
 
@@ -1836,6 +1876,15 @@ describe("resume picker", () => {
     });
     expect(args).toEqual(["--resume"]);
     expect(args.join(" ")).not.toMatch(/--session-id|--continue/);
+  });
+
+  it("the relaunch after a pick resumes by id, named only under a locked title", () => {
+    // A right pick keeps the name the session already had: the next spawn
+    // resumes it by id, and only a locked tab title puts termic's name on.
+    const relaunch = { yolo: false, resume: false, isPrimary: true, task, sessionUuid: "abc-123", resumeKnown: true };
+    expect(spawnArgsForCli("claude", relaunch)).toEqual(["--resume", "abc-123"]);
+    expect(spawnArgsForCli("claude", { ...relaunch, lockedTitle: "Mine" }))
+      .toEqual(["--resume", "abc-123", "--name", "Mine"]);
   });
 
   it("an agent with no picker offers none, so the fresh fallback stays", () => {

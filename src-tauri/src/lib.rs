@@ -26201,8 +26201,9 @@ fn default_agents() -> Vec<Agent> {
                 // the READY hook reports; Esc exits 1 with no SessionStart.
                 resume_picker_args: vec!["--resume".into()],
                 // Surface termic's task name in claude's /resume
-                // picker + prompt box + terminal title. Stamped on the mint
-                // spawn only (gated to the first id spawn in spawnArgsForCli).
+                // picker + prompt box + terminal title. Stamped on the spawn
+                // that creates the session, or on every spawn of a tab whose
+                // title is locked (`nameBlock` in src/lib/agents.ts).
                 name_args: vec!["--name".into(), "{WORKSPACE_SLUG}".into()],
                 signals: AgentSignals::default(),
                 match_output: false,
