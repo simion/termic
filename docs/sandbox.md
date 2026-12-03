@@ -476,6 +476,20 @@ as complete:
   commit in the user's checkout as a termic operation, not a command
   the user typed, so a planted `post-checkout` must not fire. Commit,
   merge and push stand in for the user's own command and keep hooks.
+  The same calls (and spotlight's `diff --binary` of the worktree) also
+  switch off every filter driver: checkout and apply run smudge / clean
+  / process, and the cage writes both the filter config and the
+  `.gitattributes` in the commit. `spotlight_git` reads
+  `git config --get-regexp '^filter\.'` fresh before each call (no
+  cache, spotlight is rare) and blanks each filter it finds, except one
+  set exactly as `git lfs install` writes it, so LFS still checks out
+  (`git lfs install --skip-smudge` values are blanked, LFS files then
+  check out as pointers). A filter name holding `=` cannot be blanked
+  with `-c`, so spotlight refuses to run. Residual: a filter added in
+  the few ms between that read and the checkout still runs. On the
+  first click the agent has to race the user; while spotlight stays
+  on, its resync is triggered by the agent's own changes, so the agent
+  can time and retry that race.
 
   Still open: hooks and fsmonitor for git the USER runs in an
   AuxTerminal or their own terminal, hooks on termic's commit / merge /

@@ -23183,6 +23183,57 @@ fn spotlight_state_hash(worktree: &Path) -> String {
 /// keep their hooks.
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 
+/// a spotlight git call in `cwd`: `NO_HOOKS`, plus every filter driver the
+/// config names switched off. Checkout and apply run smudge / clean /
+/// process filters, and the cage can write both the filter config and the
+/// `.gitattributes` in the commit that triggers it. Read fresh before each
+/// call, no cache: spotlight is rare enough that the ~15ms is free, and a
+/// cached list would miss a filter added after it was read.
+fn spotlight_git(cwd: &Path, args: &[&str]) -> Result<std::process::Command, String> {
+    let listing = git(&["config", "--null", "--get-regexp", r"^filter\."], cwd).unwrap_or_default();
+    let off = filter_overrides(&listing)?;
+    let mut all: Vec<&str> = vec!["-c", NO_HOOKS];
+    all.extend(off.iter().map(String::as_str));
+    all.extend_from_slice(args);
+    Ok(git_in(&all, cwd))
+}
+
+/// `-c` pairs that blank every filter in `git config --null --get-regexp`
+/// output, except one set exactly as `git lfs install` writes it, so LFS
+/// files still check out. Exact values, not prefixes: anything added to
+/// an lfs-shaped filter overrides the whole filter.
+fn filter_overrides(listing: &str) -> Result<Vec<String>, String> {
+    const LFS: [(&str, &str); 4] = [
+        ("clean", "git-lfs clean -- %f"),
+        ("smudge", "git-lfs smudge -- %f"),
+        ("process", "git-lfs filter-process"),
+        ("required", "true"),
+    ];
+    let mut filters: std::collections::BTreeMap<&str, bool> = Default::default();
+    for entry in listing.split('\0').filter(|e| !e.is_empty()) {
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        let Some((name, var)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else { continue };
+        let lfs = LFS.contains(&(var, value));
+        *filters.entry(name).or_insert(true) &= lfs;
+    }
+    let mut out = Vec::new();
+    for (name, lfs) in filters {
+        if lfs {
+            continue;
+        }
+        // `-c` splits at the first `=`, so a name holding one cannot be
+        // switched off this way.
+        if name.contains('=') {
+            return Err(format!("spotlight will not run with the filter driver \"{name}\" configured: its name cannot be overridden"));
+        }
+        for (var, v) in [("smudge", ""), ("clean", ""), ("process", ""), ("required", "false")] {
+            out.push("-c".to_string());
+            out.push(format!("filter.{name}.{var}={v}"));
+        }
+    }
+    Ok(out)
+}
+
 /// Apply a worktree's full state into the repo root WITHOUT advancing any
 /// branch. This is the core of spotlight:
 ///   1. Check out the worktree's HEAD commit as a DETACHED HEAD in the repo
@@ -23224,7 +23275,7 @@ fn spotlight_apply(
         &["--no-pager", "diff", "--name-only", &format!("{base}..HEAD")], worktree);
 
     // Uncommitted diff (staged + unstaged on top of HEAD) — binary-safe patch.
-    let uncommitted = git_in(&["--no-pager", "diff", "--binary", "HEAD"], worktree)
+    let uncommitted = spotlight_git(worktree, &["--no-pager", "diff", "--binary", "HEAD"])?
         .output()
         .map_err(|e| format!("git diff uncommitted: {e}"))?;
     if !uncommitted.status.success() {
@@ -23241,7 +23292,7 @@ fn spotlight_apply(
     // 1. Detached checkout of the worktree's commit. --force is safe: the
     //    caller guarantees the repo root is clean before the first apply,
     //    and re-syncs always revert to the original ref first.
-    let out = git_in(&["-c", NO_HOOKS, "checkout", "--detach", "--force", &wt_head], main)
+    let out = spotlight_git(main, &["checkout", "--detach", "--force", &wt_head])?
         .output()
         .map_err(|e| format!("git checkout --detach spawn: {e}"))?;
     if !out.status.success() {
@@ -23252,7 +23303,7 @@ fn spotlight_apply(
     // 2. Apply uncommitted diff as working-tree changes (not staged, no --3way:
     //    HEAD now matches the worktree's committed state so it applies cleanly).
     if has_uncommitted {
-        let mut child = git_in(&["-c", NO_HOOKS, "apply", "--whitespace=nowarn", "-"], main)
+        let mut child = spotlight_git(main, &["apply", "--whitespace=nowarn", "-"])?
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -23298,7 +23349,7 @@ fn spotlight_apply(
 /// and remove any untracked files we copied in. Because spotlight never
 /// moved a branch, this just moves HEAD back — no history is rewritten.
 fn spotlight_revert(main: &Path, original_ref: &str, applied_untracked: &[String]) -> Result<(), String> {
-    let out = git_in(&["-c", NO_HOOKS, "checkout", "--force", original_ref], main)
+    let out = spotlight_git(main, &["checkout", "--force", original_ref])?
         .output()
         .map_err(|e| format!("git checkout spawn: {e}"))?;
     if !out.status.success() {
@@ -40204,6 +40255,64 @@ filename f.rs
         // the control: the same checkout, typed plainly, fires it.
         git_run(main, &["checkout", "--detach", &wt_head]);
         assert!(marker.exists(), "control: plain git checkout should fire post-checkout");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spotlight_does_not_run_a_filter_the_cage_planted() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let main_dir  = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main      = main_dir.path();
+        let wt        = wt_parent.path().join("wt");
+        git_init_with_commit(main);
+        git_worktree_add(main, &wt, "feature");
+
+        // filter config in the shared `.git/config`, the attribute that
+        // triggers it in the agent's own commit.
+        let marker = wt_parent.path().join("marker");
+        let script = wt_parent.path().join("planted.sh");
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        git_run(main, &["config", "filter.planted.smudge", &script.to_string_lossy()]);
+        git_run(main, &["config", "filter.planted.clean", &script.to_string_lossy()]);
+        fs::write(wt.join(".gitattributes"), "*.txt filter=planted\n").unwrap();
+        fs::write(wt.join("feature.txt"), "new feature\n").unwrap();
+        git_run(&wt, &["add", "."]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-m", "feature"]);
+        // an uncommitted change too, so apply has a filtered file to write.
+        fs::write(wt.join("feature.txt"), "new feature\nmore\n").unwrap();
+        let _ = fs::remove_file(&marker);
+        let wt_head = git_head(&wt);
+
+        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        assert_eq!(fs::read_to_string(main.join("feature.txt")).unwrap(), "new feature\nmore\n");
+        spotlight_revert(main, "main", &r.applied_untracked).unwrap();
+        assert!(!marker.exists(), "spotlight ran the planted filter");
+        // the control: the same checkout, typed plainly, runs it.
+        git_run(main, &["checkout", "--detach", "--force", &wt_head]);
+        assert!(marker.exists(), "control: plain git checkout should run the smudge filter");
+    }
+
+    #[test]
+    fn spotlight_leaves_an_exact_git_lfs_filter_alone_and_blanks_the_rest() {
+        let lfs = "filter.lfs.clean\ngit-lfs clean -- %f\0filter.lfs.smudge\ngit-lfs smudge -- %f\0\
+                   filter.lfs.process\ngit-lfs filter-process\0filter.lfs.required\ntrue\0";
+        assert_eq!(filter_overrides(lfs).unwrap(), Vec::<String>::new());
+        assert_eq!(filter_overrides("").unwrap(), Vec::<String>::new());
+
+        let blanked = |name: &str| ["smudge=", "clean=", "process=", "required=false"]
+            .iter().flat_map(|v| ["-c".to_string(), format!("filter.{name}.{v}")]).collect::<Vec<_>>();
+        // a planted filter next to lfs: only the planted one is blanked.
+        let both = format!("{lfs}filter.planted.smudge\n/Users/u/planted.sh\0");
+        assert_eq!(filter_overrides(&both).unwrap(), blanked("planted"));
+        // lfs-shaped but not exact, or with anything added, is blanked whole.
+        assert_eq!(filter_overrides("filter.lfs.smudge\ngit-lfs smudge -- %f; touch /Users/u/x\0").unwrap(), blanked("lfs"));
+        assert_eq!(filter_overrides(&format!("{lfs}filter.lfs.clean\n/Users/u/planted.sh\0")).unwrap(), blanked("lfs"));
+        // a dotted name keeps its dots; a value-less key still counts.
+        assert_eq!(filter_overrides("filter.a.b.process\0").unwrap(), blanked("a.b"));
+        // a name `-c` cannot express is refused, not silently left on.
+        assert!(filter_overrides("filter.a=b.smudge\n/Users/u/planted.sh\0").is_err());
     }
 
     #[test]
