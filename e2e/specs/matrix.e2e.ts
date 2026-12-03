@@ -9,6 +9,8 @@
 //   - typing in a tile reaches that session's PTY;
 //   - an agent that exits while borrowed gets its exited banner, MainArea
 //     stays up and the terminal stays in the tile; Restart works from there;
+//   - a borrowed terminal another screen took shows its overlay under the
+//     tile's header, over the terminal area only;
 //   - Create matrix from a task's menu builds a board of its sessions;
 //   - tiles reorder by drag, are removed, the board emptied and deleted;
 //   - a tile's corner grips (all four) make it cover more fields (outline
@@ -612,6 +614,41 @@ describe("matrix view", () => {
       { timeout: 10_000, timeoutMsg: "Restart never cleared the exited banner" });
     await waitForAgentReady(b);
     expect(await hostIsIn(bTab)).toBe("tile");
+  });
+
+  // The "terminal elsewhere" overlay is `absolute inset-0` inside the host.
+  // In the task the pane is its containing block; in a tile it has to be the
+  // slot the host sits in, or the overlay covers the tile's header too.
+  it("a borrowed terminal another screen took shows its overlay over the terminal, not the tile's header", async () => {
+    expect(await hostIsIn(bTab)).toBe("tile");
+    // SETUP: the event Rust sends when another viewer sizes the PTY.
+    await browser.execute(async (id, tab) => {
+      const t = window.__termic!;
+      const live = t.useApp.getState().tabs[id].find((x: any) => x.id === tab);
+      await t.invoke("plugin:event|emit_to", {
+        target: { kind: "Webview", label: "main" },
+        event: "termic://pty-resized",
+        payload: { ptyId: live.ptyId, cols: 40, rows: 12, by: "My iPhone", byKind: "phone" },
+      });
+    }, b, bTab);
+    const OVERLAY = `${TILE(bTab)} [data-testid="terminal-elsewhere"]`;
+    await waitVisible(OVERLAY);
+    const geo = await browser.execute((tile, overlay) => {
+      const r = (el: Element) => { const b = el.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right) }; };
+      const o = document.querySelector(overlay)!;
+      return {
+        overlay: r(o),
+        header: r(document.querySelector(`${tile} [data-testid="matrix-tile-header"]`)!),
+        slot: r(o.closest("[data-terminal-host]")!.parentElement!),
+      };
+    }, TILE(bTab), OVERLAY);
+    expect(geo.overlay.top).toBeGreaterThanOrEqual(geo.header.bottom);
+    expect(geo.overlay).toEqual(geo.slot);
+    await snap("matrix-elsewhere-borrowed.png");
+
+    // Continue here takes the size back and lifts it.
+    await click(`${OVERLAY} [data-testid="terminal-continue-here"]`);
+    await waitGone(OVERLAY, 15_000);
   });
 
   it("Create matrix on a task builds a board of its sessions", async () => {
