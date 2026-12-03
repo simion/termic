@@ -6,8 +6,12 @@
 // not render terminals, it BORROWS them: a tile moves the pane's host element
 // (the div xterm opened into) into itself, and puts it back when it unmounts.
 //
-// Moving a React-managed node is safe here because the host is never
-// conditionally rendered (React only ever removes its ancestor), and React's
+// Moving a React-managed node is safe here because the host is the only
+// child of a wrapper that stays put: React never inserts a sibling next to
+// the host, it inserts the pane's banners (exited, sudo, shell rc) before the
+// WRAPPER, which never leaves the pane. When the host itself was that
+// anchor, the insert threw NotFoundError as a borrowed agent exited, and
+// took down MainArea. React only ever removes the host's ancestors. React's
 // synthetic events find their handlers through the fiber stored ON the node,
 // so the terminal's context menu, paste, drop and link handlers keep working
 // from inside a tile. TerminalPane's own ResizeObserver watches the host, so

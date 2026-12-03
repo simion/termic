@@ -4164,7 +4164,14 @@ const captureArmedRef = useRef(false);
       {/* data-* hooks: the terminal renders to a WebGL canvas, so e2e has no
           text to select this pane by (see the drop spec in files.e2e.ts). */}
       <TerminalContextMenu termRef={termRef}>
-        <div ref={hostRef} data-terminal-host={tab.id} className="min-h-0 flex-1 bg-[var(--color-bg)]" />
+        {/* Two nodes, not one: a Matrix tile borrows the inner one (the
+            node xterm opens into, lib/matrixHosts.ts), and the outer one
+            stays put as the anchor React inserts the banners above before.
+            When the host itself was the anchor, that insertBefore threw
+            NotFoundError as a borrowed agent exited and took down MainArea. */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div ref={hostRef} data-terminal-host={tab.id} className="min-h-0 flex-1 bg-[var(--color-bg)]" />
+        </div>
       </TerminalContextMenu>
       {pathMenu && (
         <TerminalPathMenu

@@ -7,6 +7,8 @@
 //   - a tile carries the session's REAL terminal (the pane's host element is
 //     borrowed, not copied) and gives it back on the way out;
 //   - typing in a tile reaches that session's PTY;
+//   - an agent that exits while borrowed gets its exited banner, MainArea
+//     stays up and the terminal stays in the tile; Restart works from there;
 //   - Create matrix from a task's menu builds a board of its sessions;
 //   - tiles reorder by drag, are removed, the board emptied and deleted;
 //   - a tile's corner grips (all four) make it cover more fields (outline
@@ -574,6 +576,42 @@ describe("matrix view", () => {
     await browser.waitUntil(async () => (await hostIsIn(bTab)) === "tile",
       { timeout: 20_000, timeoutMsg: "Start never put a live terminal back in the tile" });
     await waitForAgentReady(b);
+  });
+
+  // TerminalPane renders the exited banner (and the sudo and shell rc ones)
+  // as a sibling BEFORE the terminal, so React inserts it with
+  // insertBefore(banner, <the terminal's slot>). When that slot was the very
+  // node a tile borrows, the insert threw NotFoundError and took MainArea
+  // down with it. The tile now borrows an inner node.
+  it("an agent that exits while its terminal sits in a tile shows the exited banner, and MainArea stays up", async () => {
+    expect(await hostIsIn(bTab)).toBe("tile");
+    // SETUP: the app's own kill IPC, the one closing a tab uses.
+    await browser.execute(async (id, tab) => {
+      const t = window.__termic!;
+      const live = t.useApp.getState().tabs[id].find((x: any) => x.id === tab);
+      await t.invoke("pty_kill", { ptyId: live.ptyId });
+    }, b, bTab);
+    const banner = (id: string) => browser.execute((tab) =>
+      [...document.querySelectorAll(`[data-tab-id="${tab}"] span`)].some(s => /exited\.$/.test(s.textContent ?? "")), id);
+    await browser.waitUntil(() => banner(bTab),
+      { timeout: 10_000, timeoutMsg: "the exited banner never appeared on the borrowed session's pane" });
+    // MainArea is still there (its error boundary would have replaced the
+    // whole view, grid included) and the terminal is still in its tile.
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="matrix-grid"]'))).toBe(true);
+    expect(await browser.execute((id) => !!document.querySelector(`[data-task-id="${id}"]`), b)).toBe(true);
+    expect(await hostIsIn(bTab)).toBe("tile");
+    await snap("matrix-exited-borrowed.png");
+
+    // The banner's Restart brings the agent back in the tile.
+    await browser.execute((tab) => {
+      const btn = [...document.querySelectorAll<HTMLButtonElement>(`[data-tab-id="${tab}"] button`)]
+        .find(x => /^Restart /.test((x.textContent ?? "").trim()));
+      btn!.click();
+    }, bTab);
+    await browser.waitUntil(async () => !(await banner(bTab)),
+      { timeout: 10_000, timeoutMsg: "Restart never cleared the exited banner" });
+    await waitForAgentReady(b);
+    expect(await hostIsIn(bTab)).toBe("tile");
   });
 
   it("Create matrix on a task builds a board of its sessions", async () => {
