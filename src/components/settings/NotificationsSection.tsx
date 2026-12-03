@@ -16,7 +16,8 @@ import { taskLabel } from "@/lib/taskLabel";
 import { COMPLETION_SOUND_OPTIONS, COMPLETION_SOUND_SUPPORTED } from "@/lib/notificationSounds";
 import { TaskWorkBadge } from "@/components/TaskWorkBadge";
 import type { DelegatedWork } from "@/lib/delegatedWork";
-import { Archive, ExternalLink, GitMerge, GitPullRequest } from "lucide-react";
+import { Archive, Check, ChevronDown, ExternalLink, GitMerge, GitPullRequest } from "lucide-react";
+import { DropdownItem, DropdownMenu, DropdownRoot, DropdownTrigger } from "@/components/ui/Dropdown";
 import { ToastFrame } from "@/components/ui/Toaster";
 import { NOTICES, type NoticeKey } from "@/lib/notices";
 import type { Toast } from "@/store/ui";
@@ -270,12 +271,18 @@ function NoticesBlock() {
   );
 }
 
-const PHONE_DELAYS = [0, 30, 60, 120, 300, 900, -1] as const;
+/** The delays a kind can wait for, in seconds; off is its own switch. */
+const PHONE_DELAYS = [0, 30, 60, 120, 300, 900] as const;
+/** What a switch turned back on starts at: Rust's NOTIFY_DEFAULTS (peers.rs). */
+const PHONE_DEFAULTS: [number, number] = [30, 120];
 
-/** "Notify paired phones": two delays, for a needs-you and for a finished
- *  turn, kept by the Rust side (peers.json) so a paired phone can read and
- *  change them too. Shown here and under the phones in Settings > Remote
- *  control; each placement passes its own test id prefix. */
+/** "Notify paired phones": per kind (needs-you, finished turn) a switch and,
+ *  while on, how long this computer must go unused first. Stored as one delay
+ *  per kind by the Rust side (peers.json, -1 = off) so a paired phone reads
+ *  and changes the same values; the phone draws the same two rows
+ *  (termic-mobile NotifyControls). Shown here, under the phones in Settings >
+ *  Remote control, and right after pairing; each placement passes its own
+ *  test id prefix. */
 export function PhonePushSetting({ testId }: { testId: string }) {
   const { t } = useTranslation("settings");
   const [prefs, setPrefs] = useState<[number, number] | null>(null);
@@ -287,34 +294,55 @@ export function PhonePushSetting({ testId }: { testId: string }) {
     const off = listen("peer://changed", load);
     return () => { live = false; void off.then(f => f()); };
   }, []);
-  const label = (s: number) => s === 0 ? t("notifications.phones.now") : s < 0 ? t("notifications.phones.never")
-    : s < 60 ? t("notifications.phones.afterSeconds", { count: s }) : t("notifications.phones.after", { count: s / 60 });
+  const label = (s: number) => s === 0 ? t("notifications.phones.now") : s < 60 ? t("notifications.phones.seconds", { count: s }) : t("notifications.phones.minutes", { count: s / 60 });
   const pick = (which: 0 | 1, v: number) => {
     if (!prefs) return;
     const next: [number, number] = which === 0 ? [v, prefs[1]] : [prefs[0], v];
     setPrefs(next);
     void phonesSetNotifyPrefs(next[0], next[1]).catch(() => {});
   };
-  const select = (which: 0 | 1, id: string) => (
-    <select
-      data-testid={id}
-      value={prefs?.[which] ?? ""}
-      disabled={!prefs}
-      onChange={(e) => pick(which, Number(e.target.value))}
-      className="h-9 w-full max-w-sm rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] pl-3 pr-8 text-[13px] text-[var(--color-fg)] outline-none transition-colors focus:border-[var(--color-accent)] focus:ring-[3px] focus:ring-[var(--color-accent-soft)]"
-    >
-      {PHONE_DELAYS.map(s => <option key={s} value={s}>{label(s)}</option>)}
-    </select>
-  );
+  const row = (which: 0 | 1, kind: "attention" | "done") => {
+    const v = prefs?.[which] ?? -1;
+    const on = v >= 0;
+    return (
+      <div data-testid={`${testId}-${kind}`} data-value={prefs ? v : ""} className="flex flex-col gap-2.5">
+        <div data-testid={`${testId}-${kind}-switch`}>
+          <Toggle label={t(`notifications.phones.${kind}`)} hint={t(`notifications.phones.${kind}Hint`)} value={on} disabled={!prefs}
+            onChange={o => pick(which, o ? PHONE_DEFAULTS[which] : -1)} />
+        </div>
+        {on && (
+          // A selector, as on the phone: the choice reads at a glance.
+          <div className="flex items-center gap-2">
+            <span className="text-[12.5px] text-[var(--color-fg-dim)]">{t("notifications.phones.when")}</span>
+            <DropdownRoot>
+              <DropdownTrigger asChild>
+                <button type="button" data-testid={`${testId}-${kind}-when`} data-value={v}
+                  className="flex h-7 items-center gap-1 rounded-md border border-[var(--color-border)] px-2 text-[12.5px] text-[var(--color-fg)] hover:bg-[var(--color-hover)] data-[state=open]:bg-[var(--color-hover)]">
+                  {label(v)}
+                  <ChevronDown className="h-3.5 w-3.5 text-[var(--color-fg-faint)]" />
+                </button>
+              </DropdownTrigger>
+              <DropdownMenu align="start" className="w-[180px]">
+                {PHONE_DELAYS.map(s => (
+                  <DropdownItem key={s} data-testid={`${testId}-${kind}-${s}`} data-value={s} onSelect={() => pick(which, s)}>
+                    <Check className={cn("h-4 w-4 shrink-0 text-[var(--color-accent)]", s === v ? "opacity-100" : "opacity-0")} />
+                    <span>{label(s)}</span>
+                  </DropdownItem>
+                ))}
+              </DropdownMenu>
+            </DropdownRoot>
+          </div>
+        )}
+      </div>
+    );
+  };
   return (
     <div>
       <div className="text-[14px] font-medium">{t("notifications.phones.label")}</div>
       <div className="mt-0.5 text-[12.5px] text-[var(--color-fg-dim)]">{t("notifications.phones.hint")}</div>
-      <div className="mt-3 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
-        <span className="text-[13px] text-[var(--color-fg-dim)]">{t("notifications.phones.attention")}</span>
-        {select(0, `${testId}-attention`)}
-        <span className="text-[13px] text-[var(--color-fg-dim)]">{t("notifications.phones.done")}</span>
-        {select(1, `${testId}-done`)}
+      <div className="mt-4 flex flex-col gap-5">
+        {row(0, "attention")}
+        {row(1, "done")}
       </div>
     </div>
   );

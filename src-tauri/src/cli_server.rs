@@ -718,11 +718,10 @@ pub(crate) trait CliHost: Send + Sync {
     /// key bypassed the window's keyboard, so the window is told, and ends
     /// the turn as it would for a watched Escape (lib/remoteInterrupt.ts).
     fn note_remote_interrupt(&self, _task_id: &str, _pty_id: &str) {}
-    /// Relaunch this agent PTY in claude's classic renderer (a phone's
-    /// `classic`). The webview owns spawns, so the host only asks it.
-    fn classic_renderer(&self, _task_id: &str, _pty_id: &str) -> Result<(), String> {
-        Err("this host cannot restart agents".into())
-    }
+    /// A phone or another computer answered the question on this PTY's
+    /// screen. Those keys bypassed the window, whose typing is what clears a
+    /// tab's "Needs you"; after a deny the agent never works again to clear it.
+    fn note_remote_answer(&self, _task_id: &str, _pty_id: &str) {}
     /// A PTY's current size as (rows, cols): what a remote terminal view
     /// draws at (the host owns the size; docs/remote.md). None when gone.
     fn pty_size(&self, _pty_id: &str) -> Option<(u16, u16)> {
@@ -2837,9 +2836,13 @@ fn codex_rollout_on_box(fs: &crate::task_host::Host, cwd: &str, sid: Option<&str
 /// Whether `transcript_turns` can read a task's conversation: the agents
 /// whose session logs it parses, on this computer or a server. Everything
 /// else is driven from its terminal, which every agent has.
-pub(crate) fn chat_supported(cli: &str, _on_server: bool) -> bool {
-    matches!(cli, "claude" | "codex" | "agy" | "antigravity")
+pub(crate) fn chat_supported(cli: &str, on_server: bool) -> bool {
+    matches!(cli, "claude" | "codex" | "agy" | "antigravity") || (!on_server && LOCAL_CHAT_AGENTS.contains(&cli))
 }
+
+/// Agents whose conversations are read from this computer's own files only
+/// (termic_remote::transcript_<agent>.rs); a server task's are on its box.
+const LOCAL_CHAT_AGENTS: &[&str] = &["pi", "omp", "opencode", "copilot", "grok", "cursor", "devin", "muse"];
 
 /// Why a task in the project's own checkout shows no chat (phones, the
 /// transcript view): its folder is shared with other sessions.
@@ -2855,7 +2858,10 @@ pub(crate) fn claude_quiz(host: &dyn CliHost, t: &Task) -> Option<Vec<termic_rem
 pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String, Vec<termic_remote::wire::Turn>), String> {
     let (projects, tasks) = host.projects_tasks();
     let t = resolve_by_name(&projects, &tasks, task, None).map_err(|e| e.message)?.clone();
-    if matches!(t.cli.as_str(), "codex" | "agy" | "antigravity") {
+    if LOCAL_CHAT_AGENTS.contains(&t.cli.as_str()) && files_of(host, &t).is_server() {
+        return Err("This agent's chat shows for tasks on this computer. The Terminal tab shows it.".into());
+    }
+    if matches!(t.cli.as_str(), "codex" | "agy" | "antigravity") || LOCAL_CHAT_AGENTS.contains(&t.cli.as_str()) {
         let fs = files_of(host, &t);
         if fs.is_server() {
             let sid = t.persisted_tabs.iter().chain(&t.right_split_tabs).filter(|p| p.cli == t.cli && p.session_id.is_some()).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
@@ -2885,7 +2891,7 @@ pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String
         }
         let home = host.home_dir().ok_or("no home directory")?;
         // The id the agent reported for the task's tab (agent_hooks.rs):
-        // Codex's session, agy's conversation.
+        // Codex's session, agy's conversation, and the others' that report one.
         let sid = t.persisted_tabs.iter().chain(&t.right_split_tabs).filter(|p| p.cli == t.cli && p.session_id.is_some()).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
         // Without it, the folder decides, and a shared checkout's folder
         // is also the user's own sessions' and any sibling task's.
@@ -3723,7 +3729,7 @@ fn notify_note(needs: i32, done: i32) -> String {
         s => format!("once this computer has gone {s}s unused"),
     };
     format!(
-        "Termic already tells the user by itself: phones hear that an agent needs them (a question, a permission) {}, and that a turn ended {}. Do not notify for those.",
+        "Termic already tells the user by itself: phones hear that an agent needs them (a question, a permission) {}, and that a turn ended {}. Do not notify for those; do notify, once, when you stop blocked on the user.",
         when(needs), when(done)
     )
 }
@@ -5147,9 +5153,8 @@ impl CliHost for TauriHost {
     fn note_remote_interrupt(&self, task_id: &str, pty_id: &str) {
         crate::emit_scoped_by_id(&self.app, task_id, "remote://interrupt", serde_json::json!({ "pty": pty_id }));
     }
-    fn classic_renderer(&self, task_id: &str, pty_id: &str) -> Result<(), String> {
-        crate::emit_scoped_by_id(&self.app, task_id, "remote://classic", serde_json::json!({ "pty": pty_id }));
-        Ok(())
+    fn note_remote_answer(&self, task_id: &str, pty_id: &str) {
+        crate::emit_scoped_by_id(&self.app, task_id, "remote://answered", serde_json::json!({ "taskId": task_id, "pty": pty_id }));
     }
     fn pty_size(&self, pty_id: &str) -> Option<(u16, u16)> {
         crate::pty_size_inner(&self.app.state::<crate::PtyManager>(), pty_id)
@@ -7032,7 +7037,7 @@ pub(crate) mod test_support {
         pub(crate) pty_inputs: Mutex<Vec<(String, Vec<u8>)>>,
         /// (task, pty) for each remote interrupt the window was told about.
         pub(crate) remote_interrupts: Mutex<Vec<(String, String)>>,
-        pub(crate) classics: Mutex<Vec<(String, String)>>,
+        pub(crate) remote_answers: Mutex<Vec<(String, String)>>,
         /// Live attach tap senders per pty id, so tests can drive (and
         /// end) an attach session.
         pub(crate) taps: Mutex<HashMap<String, Vec<std::sync::mpsc::SyncSender<crate::PtyTapMsg>>>>,
@@ -7087,7 +7092,7 @@ pub(crate) mod test_support {
                 pty_rings: Mutex::new(HashMap::new()),
                 pty_inputs: Mutex::new(Vec::new()),
                 remote_interrupts: Mutex::new(Vec::new()),
-                classics: Mutex::new(Vec::new()),
+                remote_answers: Mutex::new(Vec::new()),
                 taps: Mutex::new(HashMap::new()),
                 resizes: Mutex::new(Vec::new()),
                 home: None,
@@ -7300,9 +7305,8 @@ pub(crate) mod test_support {
         fn note_remote_interrupt(&self, task_id: &str, pty_id: &str) {
             self.remote_interrupts.lock().unwrap().push((task_id.to_string(), pty_id.to_string()));
         }
-        fn classic_renderer(&self, task_id: &str, pty_id: &str) -> Result<(), String> {
-            self.classics.lock().unwrap().push((task_id.to_string(), pty_id.to_string()));
-            Ok(())
+        fn note_remote_answer(&self, task_id: &str, pty_id: &str) {
+            self.remote_answers.lock().unwrap().push((task_id.to_string(), pty_id.to_string()));
         }
         fn pty_set_size(&self, pty_id: &str, rows: u16, cols: u16, _by: Option<(&str, &str)>) -> Result<(), String> {
             self.resizes.lock().unwrap().push((pty_id.to_string(), rows, cols));
@@ -13496,7 +13500,10 @@ mod chat_supported_tests {
         assert!(chat_supported("claude", false) && chat_supported("claude", true));
         assert!(chat_supported("codex", true));
         assert!(chat_supported("agy", false) && chat_supported("agy", true), "its SQLite file is fetched from a box");
-        for other in ["copilot", "grok", "pi", "opencode", "muse", "my-custom", "shell"] {
+        for local in ["copilot", "grok", "pi", "omp", "opencode", "muse", "cursor", "devin"] {
+            assert!(chat_supported(local, false) && !chat_supported(local, true), "{local}: read on this computer only");
+        }
+        for other in ["my-custom", "shell"] {
             assert!(!chat_supported(other, false), "{other}");
         }
     }

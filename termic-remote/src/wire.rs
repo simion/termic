@@ -174,15 +174,6 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
     },
-    /// Restart the task's claude in its classic (main-screen) renderer,
-    /// resuming its session: the fullscreen one does not scroll on a phone.
-    /// For this run of the agent only; nothing is saved.
-    Classic {
-        task: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tab: Option<String>,
-        id: String,
-    },
     /// Send the open terminal's backlog again (the client knows it missed
     /// something, e.g. it was backgrounded).
     Resync {},
@@ -398,6 +389,10 @@ pub struct TaskRow {
     /// Its project is folded shut in the host's sidebar.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub project_collapsed: bool,
+    /// The host's sidebar marks where it runs (main checkout or worktree),
+    /// as its taskLocationIcon setting says. Absent from older hosts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location_icon: Option<bool>,
     /// The host profile its project belongs to. Absent on a host with no
     /// profiles (and on termic-server): one unnamed profile, nothing to pick.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -547,6 +542,11 @@ pub struct TabRow {
     /// waiting ring, not a spinner, while its subagents run. Absent: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegated: Option<serde_json::Value>,
+    /// The built-in agent a custom one is a copy of ("claude" for a Claude
+    /// clone), when it differs from `agent`: a client that treats an agent
+    /// specially (the phone's wheel pacing) knows the copy. Absent: `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -644,7 +644,6 @@ mod tests {
                 json!({"t":"keys","task":"x","data":"DQ==","id":"k1","question":"q9"}),
             ),
             (ClientMsg::Interrupt { task: "x".into(), tab: None, id: Some("i1".into()) }, json!({"t":"interrupt","task":"x","id":"i1"})),
-            (ClientMsg::Classic { task: "x".into(), tab: None, id: "c1".into() }, json!({"t":"classic","task":"x","id":"c1"})),
             (ClientMsg::Resync {}, json!({"t":"resync"})),
             (ClientMsg::Transcript { id: "2".into(), task: "x".into() }, json!({"t":"transcript","id":"2","task":"x"})),
             (ClientMsg::Ping {}, json!({"t":"ping"})),
@@ -747,7 +746,7 @@ mod tests {
             project: "api".into(),
             agent: "claude".into(),
             state: "idle".into(),
-            tabs: vec![TabRow { id: "t".into(), title: "claude".into(), agent: "claude".into(), state: "idle".into(), is_default: true, kind: "agent".into(), live: Some(true), viewable: None, props: vec![RowProp { key: "ticket".into(), value: "ABC-1".into() }], delegated: None }],
+            tabs: vec![TabRow { id: "t".into(), title: "claude".into(), agent: "claude".into(), state: "idle".into(), is_default: true, kind: "agent".into(), live: Some(true), viewable: None, props: vec![RowProp { key: "ticket".into(), value: "ABC-1".into() }], delegated: None, base_agent: None }],
             group: Some(RowGroup { id: "g".into(), name: "Auth".into(), color: Some("teal".into()), ..Default::default() }),
             project_group: Some(RowGroup { id: "Backend".into(), name: "Backend".into(), color: None, ..Default::default() }),
             pinned: true,

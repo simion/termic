@@ -4225,6 +4225,9 @@ mod tests {
         c.writer.send(&ClientMsg::Keys { task: "solo".into(), tab: None, data: yes, id: Some("k2".into()), question: Some(q.id.clone()) }).unwrap();
         assert_eq!(next_non_tasks(&mut c), ServerMsg::Ack { id: "k2".into(), ok: true, message: None });
         assert_eq!(host.pty_inputs.lock().unwrap().as_slice(), &[("pty-1".to_string(), b"\r".to_vec())]);
+        // The answer is announced, so the window clears "Needs you" (after a
+        // deny the agent never works again to clear it); the stale one was not.
+        assert_eq!(host.remote_answers.lock().unwrap().iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), ["pty-1"]);
         // Interrupt picks the agent's own key (claude: Esc).
         c.writer.send(&ClientMsg::Interrupt { task: "solo".into(), tab: None, id: Some("i1".into()) }).unwrap();
         assert_eq!(next_non_tasks(&mut c), ServerMsg::Ack { id: "i1".into(), ok: true, message: None });
@@ -4234,11 +4237,6 @@ mod tests {
         let told = host.remote_interrupts.lock().unwrap().clone();
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].1, "pty-1");
-        // A phone asking for claude's classic renderer reaches the window,
-        // which owns the respawn.
-        c.writer.send(&ClientMsg::Classic { task: "solo".into(), tab: None, id: "c1".into() }).unwrap();
-        assert_eq!(next_non_tasks(&mut c), ServerMsg::Ack { id: "c1".into(), ok: true, message: None });
-        assert_eq!(host.classics.lock().unwrap().last().unwrap().1, "pty-1");
     }
 
     #[test]

@@ -182,6 +182,7 @@ export default {
     isDefault: "{{name}} is the default. New tasks, and tasks that never picked an account, use it.",
     afterRestart: "after restart",
     inUseTip: "This task uses {{name}}. Click another name to switch only this task.",
+    manage: "Manage credentials",
     autoSwitch: "Switch automatically at limit reached",
     autoSwitchHint: "Switching restarts the agent. The session continues.",
   },

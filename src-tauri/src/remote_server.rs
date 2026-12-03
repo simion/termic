@@ -342,7 +342,8 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             };
             let Some(bytes) = termic_remote::unb64(&data) else { return ack(false, Some("bad keys".into())) };
             match resolve_pty(s, &task, tab.as_deref()) {
-                Ok((_, pty)) => {
+                Ok((task_id, pty)) => {
+                    let answers = question.is_some();
                     // An answer is bound to the question it answers: if the
                     // screen moved on (answered at the desk, a new prompt),
                     // typing it now would answer something else.
@@ -353,7 +354,12 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                         }
                     }
                     match s.host.pty_input(&pty, &bytes) {
-                        Ok(()) => ack(true, None),
+                        Ok(()) => {
+                            if answers {
+                                s.host.note_remote_answer(&task_id, &pty);
+                            }
+                            ack(true, None)
+                        }
                         Err(e) => ack(false, Some(e)),
                     }
                 }
@@ -376,28 +382,6 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                 (Some(id), Err(e)) => send(s, ServerMsg::Ack { id, ok: false, message: Some(e) }),
                 (None, Err(e)) => error(s, e),
                 (None, Ok(())) => {}
-            }
-        }
-        ClientMsg::Classic { task, tab, id } => {
-            if !s.client.drives() {
-                return error(s, "this computer only lets yours reply to its tasks");
-            }
-            // shortcut: desktop tasks only (the webview owns the spawn); a server task's agent is the box's, add it there when asked.
-            let r = if server_task(s, &task).is_some() {
-                Err("Switching renderers works for tasks on a computer, not a server, for now.".to_string())
-            } else {
-                resolve_pty(s, &task, tab.as_deref()).and_then(|(task_id, pty)| {
-                    let (_, tasks) = s.host.projects_tasks();
-                    let t = tasks.iter().find(|t| t.id == task_id).ok_or("no such task")?;
-                    if s.host.agent_base_and_dir(t).0 != "claude" {
-                        return Err(format!("Only Claude has a fullscreen mode to leave, and this task runs {}.", t.cli));
-                    }
-                    s.host.classic_renderer(&task_id, &pty)
-                })
-            };
-            match r {
-                Ok(()) => send(s, ServerMsg::Ack { id, ok: true, message: None }),
-                Err(e) => send(s, ServerMsg::Ack { id, ok: false, message: Some(e) }),
             }
         }
         ClientMsg::Resync {} => {
@@ -720,6 +704,9 @@ pub(crate) struct Folds {
     pub projects: Vec<String>,
     pub folders: Vec<String>,
     pub task_groups: Vec<String>,
+    /// Which tasks its rows mark with where they run: the taskLocationIcon
+    /// pref ("both", "main", "worktree", "none").
+    pub location_icon: Option<String>,
 }
 
 static FOLDS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Folds>>> = std::sync::LazyLock::new(Default::default);
@@ -735,6 +722,9 @@ fn sidebar_folds() -> Folds {
         all.projects.extend(f.projects.iter().cloned());
         all.folders.extend(f.folders.iter().cloned());
         all.task_groups.extend(f.task_groups.iter().cloned());
+        if f.location_icon.is_some() {
+            all.location_icon = f.location_icon.clone();
+        }
     }
     all
 }
@@ -790,6 +780,7 @@ fn sidebar_fields(t: &crate::Task, projects: &[crate::Project], tasks: &[crate::
         project_id: t.project_id.clone(),
         server,
         project_collapsed: folds.projects.contains(&t.project_id),
+        location_icon: folds.location_icon.as_deref().map(|m| m == "both" || m == if t.is_main_checkout { "main" } else { "worktree" }),
         pinned: t.pinned,
         project_order: project_pos.map(|i| i as u32),
         order: order.map(|i| i as u32),
@@ -873,6 +864,7 @@ fn state_loop(s: &Session) {
                         viewable: (!tab_viewable(&tab.kind)).then_some(false),
                         kind: tab.kind,
                         live: Some(tab.live),
+                        base_agent: (claude_clones.contains(t.id.as_str()) && tab.agent == t.cli).then(|| "claude".to_string()),
                         id: tab.id,
                         title: tab.title,
                         agent: tab.agent,
@@ -1069,12 +1061,14 @@ mod sidebar_tests {
 
     #[test]
     fn rows_say_what_the_sidebar_has_folded() {
-        set_sidebar_folds("w1", Folds { projects: vec!["p1".into()], folders: vec![], task_groups: vec!["g1".into()] });
-        set_sidebar_folds("w2", Folds { projects: vec![], folders: vec!["BACKEND".into()], task_groups: vec![] });
+        set_sidebar_folds("w1", Folds { projects: vec!["p1".into()], folders: vec![], task_groups: vec!["g1".into()], location_icon: None });
+        set_sidebar_folds("w2", Folds { projects: vec![], folders: vec!["BACKEND".into()], task_groups: vec![], location_icon: None });
         let f = sidebar_folds();
         assert_eq!((f.projects, f.folders, f.task_groups), (vec!["p1".to_string()], vec!["BACKEND".to_string()], vec!["g1".to_string()]), "every window's folds, merged");
         set_sidebar_folds("w2", Folds::default());
         assert!(sidebar_folds().folders.is_empty(), "a window's push replaces its own earlier one");
+        set_sidebar_folds("w2", Folds { location_icon: Some("main".into()), ..Folds::default() });
+        assert_eq!(sidebar_folds().location_icon.as_deref(), Some("main"), "the sidebar's location-icon pref rides along");
         FOLDS.lock().unwrap().clear();
     }
 }

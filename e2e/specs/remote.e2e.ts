@@ -221,6 +221,8 @@ describe("Phones and servers", () => {
     expect(p.welcome.grant).toBe("drive");
     await waitVisible('[data-testid="phone-paired"]');
     await setInputValue('[data-testid="phone-paired-name"]', "My iPhone");
+    // The new phone's notification switches sit right under its name.
+    await waitVisible('[data-testid="phone-paired-push-attention-switch"]');
     await snap("remote-phone-paired.png");
     await clickPresent('[data-testid="phone-paired-done"]');
     await waitGone('[data-testid="phone-paired"]');
@@ -237,13 +239,13 @@ describe("Phones and servers", () => {
   // too: the same values as Settings > Notifications, kept by Rust.
   it("offers when paired phones are told under the phones", async () => {
     await waitVisible('[data-testid="remote-phone-push-after-attention"]');
-    await browser.waitUntil(() => browser.execute(() => (document.querySelector('[data-testid="remote-phone-push-after-done"]') as HTMLSelectElement).value === "120"),
+    await browser.waitUntil(() => browser.execute(() => document.querySelector('[data-testid="remote-phone-push-after-done"]')?.getAttribute("data-value") === "120"),
       { timeout: 5_000, timeoutMsg: "the Remote placement never showed the default" });
-    await browser.execute(() => {
-      const el = document.querySelector('[data-testid="remote-phone-push-after-done"]') as HTMLSelectElement;
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, "900");
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    // Radix opens the selector on pointerdown.
+    await browser.execute(() => (document.querySelector('[data-testid="remote-phone-push-after-done-when"]') as HTMLElement)
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0 })));
+    await waitVisible('[data-testid="remote-phone-push-after-done-900"]');
+    await browser.execute(() => (document.querySelector('[data-testid="remote-phone-push-after-done-900"]') as HTMLElement).click());
     await browser.waitUntil(async () => JSON.stringify(await browser.execute(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("phones_notify_prefs"))) === "[30,900]",
       { timeout: 5_000, timeoutMsg: "the Remote placement did not reach Rust" });
     await snap("remote-phone-push.png");

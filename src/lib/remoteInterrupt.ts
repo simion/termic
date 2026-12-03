@@ -6,9 +6,6 @@
 // against a stale, unrelated keypress, and a remote Stop is a deliberate
 // interrupt of that agent, right now.
 import { listen } from "@tauri-apps/api/event";
-import { useApp } from "@/store/app";
-import { useUI } from "@/store/ui";
-import { ptyKill } from "@/lib/ipc";
 
 export const REMOTE_INTERRUPT_EVENT = "remote://interrupt";
 
@@ -31,29 +28,4 @@ export function clearRemoteInterrupt(pty: string | null | undefined) {
 /** Started once by App. */
 export function listenRemoteInterrupts() {
   return listen<{ pty: string }>(REMOTE_INTERRUPT_EVENT, (e) => noteRemoteInterrupt(e.payload.pty));
-}
-
-// A phone asking for claude's classic renderer (remote_server.rs `classic`):
-// its fullscreen one does not scroll on a phone. The tab is flagged in memory
-// only, so the next spawn after this restart, and every one after a relaunch
-// of the app, is back to the user's own setting; then the agent is restarted
-// the way "Restart agents" does it, resuming its session.
-export const REMOTE_CLASSIC_EVENT = "remote://classic";
-
-export function restartClassic(pty: string): boolean {
-  const app = useApp.getState();
-  for (const [taskId, tabs] of Object.entries(app.tabs)) {
-    const tab = tabs?.find(t => t.type === "terminal" && t.ptyId === pty);
-    if (!tab) continue;
-    app.patchTab(taskId, tab.id, { classicRenderer: true });
-    useUI.getState().markPendingPtyRestart(taskId);
-    void ptyKill(pty).catch(() => {});
-    return true;
-  }
-  return false;
-}
-
-/** Started once by App. */
-export function listenRemoteClassic() {
-  return listen<{ pty: string }>(REMOTE_CLASSIC_EVENT, (e) => { restartClassic(e.payload.pty); });
 }

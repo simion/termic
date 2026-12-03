@@ -13,7 +13,7 @@ const libRs = readFileSync(resolve(here, "../../src-tauri/src/lib.rs"), "utf8");
 
 describe("opencode session capture", () => {
   it("is the Rust default, character for character", () => {
-    const m = libRs.match(/^const OPENCODE_CAPTURE: &str = "(.*)";$/m);
+    const m = libRs.match(/^const OPENCODE_CAPTURE: &str = r#"(.*)"#;$/m);
     expect(m, "OPENCODE_CAPTURE not found in lib.rs").not.toBeNull();
     expect(postLaunchCaptureForCli("opencode")?.command).toBe(m![1]);
   });

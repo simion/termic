@@ -12,6 +12,7 @@ import { Check, ChevronDown, ChevronRight, RefreshCw, Wifi, Globe, Network, Shie
 import { AppDialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { PhonePushSetting } from "@/components/settings/NotificationsSection";
 import { openExternalUrl, settingsLoad, settingsSave } from "@/lib/ipc";
 import { writeClipboardText } from "@/lib/clipboard";
 import { useUI } from "@/store/ui";
@@ -149,6 +150,10 @@ function ConnectPhoneBody({ onClose }: { onClose: () => void }) {
               onKeyDown={e => { if (e.key === "Enter") void finish(); }}
             />
           </label>
+          {/* Right after pairing is when people decide what the phone should hear. */}
+          <div className="rounded-lg border border-[var(--color-border)] p-4">
+            <PhonePushSetting testId="phone-paired-push" />
+          </div>
           <div className="flex justify-end">
             <Button variant="primary" data-testid="phone-paired-done" onClick={() => void finish()}>{t("qr.done")}</Button>
           </div>

@@ -1342,9 +1342,11 @@ disabled, 6 refused, 8 connection lost."
 
     /// Notify the user: a desktop banner, and their paired phones.
     #[command(
-        after_help = "For when the user asked to be told about something (--asked), or for news they \
-would want now and would not otherwise get. Not for the end of a turn or a \
-question: Termic already notifies for both, as the user's settings say.\n\n\
+        after_help = "For when you stop blocked on the user (a decision, credentials, access): once, \
+right before ending your turn, saying exactly what you need. Also when the user \
+asked to be told about something (--asked), or for news they would want now. Not \
+for finished work, progress or a question asked through your question tool: \
+Termic already notifies for those, as the user's settings say.\n\n\
 At the computer, the user gets the desktop banner; their phones are told once \
 it has gone unused for the delay they set, or at once with --asked. Nothing \
 gets past a notification they turned off. --status sends nothing and reports \

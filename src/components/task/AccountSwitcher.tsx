@@ -12,7 +12,7 @@
 // There is one copy now.
 
 import { useTranslation, Trans } from "react-i18next";
-import { ArrowRightLeft, Plus, Star } from "lucide-react";
+import { ArrowRightLeft, KeyRound, Plus, Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/Tooltip";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -158,6 +158,22 @@ export function AccountSwitcher({ agentId, view, sw, onNavigate }: {
         >
           <Plus className="h-3.5 w-3.5 shrink-0 opacity-70" />
           {t("accounts.addAnother")}
+        </button>
+      )}
+      {/* With two or more there is no "add another" row: this is the way to
+          the card where they are named, signed in again or removed. */}
+      {view.accounts.length >= 2 && (
+        <button
+          type="button"
+          data-testid="account-manage"
+          onClick={() => {
+            onNavigate();
+            useApp.getState().openSettings("agents", undefined, `${agentId}:credentials`);
+          }}
+          className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-[var(--color-border-soft)] px-2 pb-1 pt-2 text-left text-[12.5px] text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"
+        >
+          <KeyRound className="h-3.5 w-3.5 shrink-0 opacity-70" />
+          {t("accounts.manage")}
         </button>
       )}
       {/* The opt-in, in the menu the user is already in when they switch by

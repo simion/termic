@@ -129,7 +129,10 @@ use std::path::{Path, PathBuf};
 // v20 keeps a NESTED agent quiet: one another agent runs inherits this tab's
 // environment, and its hooks reported into this tab. Stale-and-harmful: a codex
 // run by claude ended claude's turn and replaced its session id.
-pub const SCHEMA_VERSION: u32 = 21;
+// v22 reports opencode 1's question tool as needs-you and ends a muse turn on
+// `StopFailure`. Stale-and-harmful: a v21 muse spins "working" after a failed
+// turn, and an opencode question never rings.
+pub const SCHEMA_VERSION: u32 = 22;
 
 /// Directory we create inside the agent's config dir. Also the prefix that
 /// identifies our entries for removal, which is why it must never be renamed
@@ -729,6 +732,9 @@ pub fn hooks_for(agent: &str) -> &'static [(&'static str, Signal)] {
             ("PostToolUse", Signal::Working),
             ("PermissionRequest", Signal::Attention),
             ("Stop", Signal::Done),
+            // 1.4.25: a turn the model fails (API 402) fires no Stop; the tab
+            // read "working" indefinitely. Event name read out of the binary.
+            ("StopFailure", Signal::Done),
         ],
         "copilot" => &[
             ("userPromptSubmitted", Signal::Working),
@@ -770,6 +776,11 @@ pub fn hooks_for(agent: &str) -> &'static [(&'static str, Signal)] {
             ("chat.message", Signal::Working),
             ("permission.asked", Signal::Attention),
             ("permission.replied", Signal::Working),
+            // The question tool blocks the turn the same way (1.18.32, measured:
+            // the tab read "working" for the whole wait).
+            ("question.asked", Signal::Attention),
+            ("question.replied", Signal::Working),
+            ("question.rejected", Signal::Working),
             ("session.idle", Signal::Done),
         ],
         // Working is registered even though the title already reports it,
@@ -1959,6 +1970,9 @@ const TermicStatus = async ({{ client }} = {{}}) => ({{
         // attention here can be cleared exactly rather than inferred.
         case "permission.asked":   send(ATTENTION); break;
         case "permission.replied": send(WORKING);   break;
+        case "question.asked":     send(ATTENTION); break;
+        case "question.replied":
+        case "question.rejected":  send(WORKING);   break;
         case "session.idle":       send(DONE);      break;
       }}
     }} catch {{ /* never throw into opencode */ }}
@@ -5249,7 +5263,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // dialogs, v4 holds a tab on `working` for the rest of the session,
         // v14 says nothing at all when a done is held and spins until the
         // ceiling, v16 is refused outright by opencode 2's plugin loader.
-        assert_eq!(SCHEMA_VERSION, 21, "bump me with the hook set, or installs go stale silently");
+        assert_eq!(SCHEMA_VERSION, 22, "bump me with the hook set, or installs go stale silently");
     }
 
     #[test]
@@ -6570,10 +6584,12 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         for agent in SUPPORTED {
             for sig in [Signal::Done, Signal::Attention] {
                 let n = hooks_for(agent).iter().filter(|(_, s)| *s == sig).count();
-                // grok is the one agent with two done events, and they are
-                // mutually exclusive outcomes of one turn (Stop, StopCancelled),
-                // not a repeat of the same one.
-                let cap = if *agent == "grok" && sig == Signal::Done { 2 } else { 1 };
+                // Two events where they are mutually exclusive outcomes, not a
+                // repeat of one: grok's and muse's turn ends (Stop and
+                // StopCancelled / StopFailure), and opencode's two kinds of
+                // prompt (a permission, its question tool).
+                let pair = matches!((*agent, sig), ("grok" | "muse", Signal::Done) | ("opencode", Signal::Attention));
+                let cap = if pair { 2 } else { 1 };
                 assert!(n <= cap, "{agent} {sig:?} registered {n} times");
             }
         }

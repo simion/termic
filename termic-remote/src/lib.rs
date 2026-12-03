@@ -33,6 +33,13 @@ mod pb;
 pub mod screen;
 pub mod seal;
 pub mod transcript;
+pub mod transcript_copilot;
+pub mod transcript_cursor;
+pub mod transcript_devin;
+pub mod transcript_grok;
+pub mod transcript_muse;
+pub mod transcript_opencode;
+pub mod transcript_pi;
 pub mod wire;
 pub mod ws;
 

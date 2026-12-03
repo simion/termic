@@ -89,32 +89,44 @@ describe("settings", () => {
     await requireTermicApi();
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("notifications"));
     await waitForText("Notify paired phones");
-    await browser.waitUntil(() => browser.execute(() => !(document.querySelector('[data-testid="phone-push-after-attention"]') as HTMLSelectElement)?.disabled),
-      { timeout: 5_000, timeoutMsg: "the delays never loaded" });
-    const read = () => browser.execute(() => ["attention", "done"].map(k => (document.querySelector(`[data-testid="phone-push-after-${k}"]`) as HTMLSelectElement).value));
+    const read = () => browser.execute(() => ["attention", "done"].map(k => document.querySelector(`[data-testid="phone-push-after-${k}"]`)?.getAttribute("data-value")));
+    await browser.waitUntil(async () => (await read())[0] !== "", { timeout: 5_000, timeoutMsg: "the delays never loaded" });
     expect(await read()).toEqual(["30", "120"]);
-    const labels = await browser.execute(() => [...(document.querySelector('[data-testid="phone-push-after-done"]') as HTMLSelectElement).options].map(o => o.text));
-    expect(labels).toEqual([
-      "Right away, even while I am here", "After 30 seconds away", "After 1 minute away", "After 2 minutes away",
-      "After 5 minutes away", "After 15 minutes away", "Never",
-    ]);
+    const click = (sel: string) => browser.execute((q) => (document.querySelector(q) as HTMLElement).click(), sel);
+    // Each delay is a selector: Radix opens it on pointerdown, so a bare .click() isn't enough.
+    const choose = async (kind: string, s: number) => {
+      await browser.execute((q) => {
+        const el = document.querySelector(q) as HTMLElement;
+        const opts = { bubbles: true, pointerType: "mouse", button: 0 } as PointerEventInit;
+        el.dispatchEvent(new PointerEvent("pointerdown", opts));
+        el.dispatchEvent(new PointerEvent("pointerup", opts));
+        el.click();
+      }, `[data-testid="phone-push-after-${kind}-when"]`);
+      await waitVisible(`[data-testid="phone-push-after-${kind}-${s}"]`);
+      await click(`[data-testid="phone-push-after-${kind}-${s}"]`);
+      await browser.waitUntil(() => browser.execute(() => !document.querySelector('[role="menu"]')), { timeout: 3_000, timeoutMsg: "the delay menu stayed open" });
+    };
+    expect(await browser.execute(() => document.querySelector('[data-testid="phone-push-after-done-when"]')?.textContent)).toBe("2m away");
+    await browser.execute(() => {
+      const el = document.querySelector('[data-testid="phone-push-after-done-when"]') as HTMLElement;
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0 }));
+    });
+    await waitVisible('[role="menu"]');
+    const labels = await browser.execute(() => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(e => (e as HTMLElement).innerText.trim()));
+    expect(labels).toEqual(["Right away", "30s away", "1m away", "2m away", "5m away", "15m away"]);
     await snap("settings-phone-push.png");
-    // A native <select> in WKWebView ignores WebDriver's option click: set
-    // the value through React's setter and fire change, as credentials.e2e does.
-    const choose = (k: string, v: string) => browser.execute((key, val) => {
-      const el = document.querySelector(`[data-testid="phone-push-after-${key}"]`) as HTMLSelectElement;
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, val);
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    }, k, v);
-    await choose("attention", "0");
-    await choose("done", "-1");
-    // Kept by Rust: a reload reads the same values back.
-    await browser.waitUntil(async () => JSON.stringify(await browser.execute(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("phones_notify_prefs"))) === "[0,-1]",
-      { timeout: 5_000, timeoutMsg: "the delays never reached Rust" });
-    await choose("attention", "30");
-    await choose("done", "120");
-    await browser.waitUntil(async () => JSON.stringify(await browser.execute(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("phones_notify_prefs"))) === "[30,120]",
-      { timeout: 5_000, timeoutMsg: "the delays were not put back" });
+    await browser.keys("Escape");
+    await browser.waitUntil(() => browser.execute(() => !document.querySelector('[role="menu"]')), { timeout: 3_000, timeoutMsg: "the delay menu stayed open" });
+    const rust = () => browser.execute(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("phones_notify_prefs")).then(v => JSON.stringify(v));
+    await choose("attention", 0);
+    // Off is the switch: the delay selector goes with it, and Rust keeps -1.
+    await click('[data-testid="phone-push-after-done-switch"] [role="switch"]');
+    await browser.waitUntil(async () => await rust() === "[0,-1]", { timeout: 5_000, timeoutMsg: "the delays never reached Rust" });
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="phone-push-after-done-when"]'))).toBe(false);
+    // Back on: the default delay, not the last one.
+    await click('[data-testid="phone-push-after-done-switch"] [role="switch"]');
+    await choose("attention", 30);
+    await browser.waitUntil(async () => await rust() === "[30,120]", { timeout: 5_000, timeoutMsg: "the delays were not put back" });
   });
 
   it("toggles a preference and it lands in the prefs store", async () => {

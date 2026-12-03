@@ -26148,7 +26148,13 @@ pub struct AgentCapabilities {
 /// CREATES a session it does not know, so the relaunch opened an empty one
 /// instead of resuming. awk's default field split is any run of blanks.
 /// KEEP IN SYNC with the fallback in `lib/agents.ts`.
-const OPENCODE_CAPTURE: &str = "opencode session list | awk '/^ses_/ { print $1; exit }'";
+/// The newest session whose directory is this folder. `session list` lists the
+/// whole repo, so the first row of the plain list was often a sibling
+/// worktree's session and a relaunch resumed another task's conversation.
+const OPENCODE_CAPTURE: &str = r#"opencode session list --format json | awk -v d="\"$(pwd -P)\"" '/"id":/ { id = $2 } /"directory":/ && $2 == d { gsub(/[",]/, "", id); print id; exit }'"#;
+
+/// The opencode 2 capture, which took the repo's newest session.
+const OPENCODE_CAPTURE_V2: &str = "opencode session list | awk '/^ses_/ { print $1; exit }'";
 
 /// What `OPENCODE_CAPTURE` shipped as before opencode 2. A built-in opencode
 /// whose capture still equals it was never edited, so it is upgraded on load.
@@ -27089,7 +27095,7 @@ pub(crate) fn load_settings_in(id: &ProfileId) -> Settings {
     // the shipped one is replaced; one the user wrote is theirs.
     for a in s.agents.iter_mut().filter(|a| a.builtin && a.id == "opencode") {
         if let Some(cap) = a.post_launch_capture.as_mut() {
-            if cap.command == OPENCODE_CAPTURE_V1 {
+            if cap.command == OPENCODE_CAPTURE_V1 || cap.command == OPENCODE_CAPTURE_V2 {
                 cap.command = OPENCODE_CAPTURE.into();
                 migrated = true;
             }
@@ -34565,15 +34571,35 @@ mod tests {
             run_capture_command_blocking(&cmd.replace("opencode session list", &format!("cat {file}")), &cwd, None, false)
                 .unwrap()
         };
-        assert_eq!(run(OPENCODE_CAPTURE, "v1"), "ses_1a2b3c4d");
-        assert_eq!(run(OPENCODE_CAPTURE, "v2"), "ses_9z8y7x6w");
+        assert_eq!(run(OPENCODE_CAPTURE_V2, "v1"), "ses_1a2b3c4d");
+        assert_eq!(run(OPENCODE_CAPTURE_V2, "v2"), "ses_9z8y7x6w");
         // The control: the command this replaced, on opencode 2's output,
         // captured the id glued to the title's first word.
         assert_eq!(run(OPENCODE_CAPTURE_V1, "v1"), "ses_1a2b3c4d");
         assert_eq!(run(OPENCODE_CAPTURE_V1, "v2"), "ses_9z8y7x6w\tFix");
         // No session yet: nothing, not a header word.
         fs::write(dir.path().join("none"), "").unwrap();
+        assert_eq!(run(OPENCODE_CAPTURE_V2, "none"), "");
         assert_eq!(run(OPENCODE_CAPTURE, "none"), "");
+    }
+
+    /// `session list` lists the whole repo, newest first: a sibling
+    /// worktree's newer session must not be taken for this folder's.
+    #[cfg(unix)]
+    #[test]
+    fn the_opencode_capture_takes_this_folders_session_only() {
+        let dir = tempdir().unwrap();
+        let cwd = dir.path().to_string_lossy().into_owned();
+        // opencode records the resolved folder (/private/var on macOS).
+        let real = dir.path().canonicalize().unwrap().to_string_lossy().into_owned();
+        let row = |id: &str, d: &str| format!("  {{\n    \"id\": \"{id}\",\n    \"title\": \"t\",\n    \"directory\": \"{d}\"\n  }}");
+        fs::write(dir.path().join("list"), format!("[\n{},\n{},\n{}\n]\n",
+            row("ses_sibling", "/elsewhere/other-task"), row("ses_mine", &real), row("ses_older", &real))).unwrap();
+        fs::write(dir.path().join("theirs"), format!("[\n{}\n]\n", row("ses_sibling", "/elsewhere/other-task"))).unwrap();
+        let run = |file: &str| run_capture_command_blocking(
+            &OPENCODE_CAPTURE.replace("opencode session list --format json", &format!("cat {file}")), &cwd, None, false).unwrap();
+        assert_eq!(run("list"), "ses_mine");
+        assert_eq!(run("theirs"), "");
     }
 
     #[test]
@@ -34591,6 +34617,8 @@ mod tests {
                     .post_launch_capture.unwrap().command
             };
             set(OPENCODE_CAPTURE_V1);
+            assert_eq!(get(), OPENCODE_CAPTURE);
+            set(OPENCODE_CAPTURE_V2);
             assert_eq!(get(), OPENCODE_CAPTURE);
             // A command the user wrote is theirs.
             set("opencode session list --format json | jq -r '.[0].id'");

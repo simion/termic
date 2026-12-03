@@ -215,8 +215,8 @@ const BUILTIN_FALLBACK: Record<string, Pick<Agent, "command" | "args" | "post_la
       //   - opencode 2 with hooks: the TUI plugin reports the session a turn
       //     starts in (`session <id>`), which is stored on the tab.
       //   - otherwise, after first message: post_launch_capture fires,
-      //     captures the newest session ID from `opencode session list`,
-      //     stores it on the tab. Wrong when two tasks share a folder.
+      //     captures the newest session ID of THIS folder from `opencode
+      //     session list` (which lists the whole repo), stores it on the tab.
       //   - subsequent spawns: `--session <stored-id>` via resume_id_args.
       resume_args: ["--continue"],
       resume_id_args: ["--session", "{UUID}"],
@@ -226,9 +226,8 @@ const BUILTIN_FALLBACK: Record<string, Pick<Agent, "command" | "args" | "post_la
     post_launch_capture: {
       // Run on first PTY exit when no session ID is stored yet. stdout
       // (trimmed) becomes the tab's resume session ID for subsequent spawns.
-      // awk, not `cut -d' '`: opencode 2 separates the columns with tabs.
       // KEEP IN SYNC with `OPENCODE_CAPTURE` in lib.rs.
-      command: "opencode session list | awk '/^ses_/ { print $1; exit }'",
+      command: `opencode session list --format json | awk -v d="\\"$(pwd -P)\\"" '/"id":/ { id = $2 } /"directory":/ && $2 == d { gsub(/[",]/, "", id); print id; exit }'`,
     },
   },
   // Muse Code (Meta). Mirrors the Rust seeded default in lib.rs; the two
@@ -470,7 +469,11 @@ export const BUILTIN_TITLE_SIGNALS: Record<string, Required<SignalPatterns>> = {
     //                  otherwise indistinguishable from working.
     // The second is why `Running: Plan: Exit` is an attention pattern: without
     // it a plan awaiting approval reads as busy forever.
-    attention: ["⚠\\s*Action Required", "Running:\\s*Plan:\\s*Exit"],
+    // 1.0.100 writes "⚠ Action required" (lower-case r) at a command or
+    // edit approval, and "⠙ - Waiting for answers: <question>… - grok" at
+    // its ask_user_question menu, with NO hook for that one (measured): the
+    // spinner kept it busy for as long as it waited.
+    attention: ["⚠\\s*Action [Rr]equired", "Running:\\s*Plan:\\s*Exit", "^\\s*[\\u2800-\\u28FF]\\s*-\\s*Waiting for answers:"],
     // NOTE the trap: grok's busy title says "Waiting for response…", meaning
     // waiting on the MODEL. Reusing codex's `\bWaiting\b` here would badge
     // needs-you on every single turn.
@@ -679,7 +682,7 @@ export const PERMISSION_PROMPT_SIGNALS: Record<string, string[]> = {
   claude: ["^Do you want to ", "^(❯|>)?\\s*1\\.\\s+Yes\\b"],
   // The same lines BUILTIN_OUTPUT_SIGNALS.agy reads attention from (that
   // table is declared below this one, so it cannot be referenced here).
-  agy: ["Requesting permission for:", "Do you want to proceed\\?"],
+  agy: ["Requesting permission for:", "Do you want to proceed\\?", "^Question \\d+/\\d+: ", "^Accept this file edit\\?$"],
 };
 
 /** Agents whose hook says "working" only while no prompt of theirs is open
@@ -754,7 +757,11 @@ export function permissionPromptShown(
  *      > 1. Yes ... 4. No
  */
 export const BUILTIN_OUTPUT_SIGNALS: Record<string, Partial<SignalPatterns>> = {
-  agy: { attention: ["Requesting permission for:", "Do you want to proceed\\?"] },
+  // agy 1.5.23's ask_question and file-edit prompts: no hook, no OSC, so
+  // without these the tab (and the phone) read "working" while they wait.
+  agy: { attention: ["Requesting permission for:", "Do you want to proceed\\?", "^Question \\d+/\\d+: ", "^Accept this file edit\\?$"] },
+  // copilot 1.0.119's ask_user fires no hook (its approvals do).
+  copilot: { attention: ["^Copilot needs information\\.$"] },
 };
 
 export const BUILTIN_NOTIFY_IGNORE: Record<string, string[]> = {
@@ -778,6 +785,9 @@ export const BUILTIN_NOTIFY_IGNORE: Record<string, string[]> = {
   // shape as grok's — a done, not a request. NOT ignored: `omp: Stopped with
   // error`, its other body, means the turn died, and that one SHOULD ring.
   omp: ["^omp: Complete$"],
+  // cursor-agent's OSC 9 at the end of every turn, sitting at its idle
+  // "Add a follow-up" prompt (2026.10.01): a done, not a request.
+  cursor: ["^Cursor is waiting for you$"],
 };
 
 /** Built-in ALLOW-LIST of notification bodies, per agent. When an agent has
@@ -811,6 +821,9 @@ export const BUILTIN_NOTIFY_IGNORE: Record<string, string[]> = {
  *  LATER is silent by default instead of ringing, which is how this arrived. */
 export const BUILTIN_NOTIFY_ATTENTION: Record<string, string[]> = {
   claude: ["needs your", "needs permission"],
+  // codex 0.173 notifies its prompts with bodies of their own (measured in
+  // agent-lab); every other body is its final message, which stays silent.
+  codex: ["^Approval requested: ", "^Codex wants to ", "^Plan mode prompt: "],
 };
 
 /** Agents whose notifications are ANNOUNCEMENTS, never requests for the user.
@@ -839,7 +852,7 @@ export const BUILTIN_NOTIFY_ATTENTION: Record<string, string[]> = {
  *  the same turn), so the tab is already `done` when the notification arrives
  *  and the guard that used to swallow it no longer applies. Wiring codex hooks
  *  is what exposed it. */
-export const NOTIFY_NEVER_ATTENTION: string[] = ["codex"];
+export const NOTIFY_NEVER_ATTENTION: string[] = [];
 
 /** Whether a notification body should raise attention. Defaults to `true` for
  *  unknown agents and unknown bodies: an agent that explicitly asked the
@@ -1348,6 +1361,11 @@ export const UNATTENDED_SPAWN_ARGS: Record<string, string[]> = {
   // (the same dir prompts again without it), so it cannot permanently trust
   // a directory behind the user's back. Measured on a live 3000.10.21.
   devin: ["--respect-workspace-trust", "false"],
+  // pi's "Trust project folder?" picker, which every worktree task meets
+  // because termic writes .agents/skills there (project-local resources),
+  // and which ate the first prompt (measured, 0.85.1). `--approve` trusts
+  // for this run only: ~/.pi/agent/trust.json is not written (verified).
+  pi: ["--approve"],
   // Not an update prompt (omp's startup update check is notify-only, measured
   // 18.6.0) and not unattended-only in spirit, but this is the table that
   // composes per-spawn fixes: omp REFUSES to start in $HOME and silently

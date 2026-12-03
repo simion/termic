@@ -247,6 +247,8 @@ fn tool_summary(input: Option<&serde_json::Value>) -> String {
     ]
         .iter()
         .find_map(|k| input.get(*k).and_then(|v| v.as_str()))
+        // agy's ask_question: {"questions":[{"question":"Which colour: ...?", ...}]}
+        .or_else(|| input.pointer("/questions/0/question").and_then(|v| v.as_str()))
         .unwrap_or("");
     let one_line: String = pick.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.chars().count() > TOOL_SUMMARY_CHARS {
@@ -330,7 +332,7 @@ fn codex_output(text: &str) -> String {
 const DETAIL_CHARS: usize = 4000;
 
 /// `s` cut to `DETAIL_CHARS`, blank lines around it trimmed; None when empty.
-fn bounded(s: &str) -> Option<String> {
+pub(crate) fn bounded(s: &str) -> Option<String> {
     let s = s.trim_end().trim_start_matches(['\n', '\r']);
     if s.trim().is_empty() {
         return None;
@@ -656,7 +658,7 @@ pub fn antigravity_conversation(dir: &std::path::Path, conversation: Option<&str
 }
 
 /// One line, cut to `TOOL_SUMMARY_CHARS`.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > TOOL_SUMMARY_CHARS {
         format!("{}...", one.chars().take(TOOL_SUMMARY_CHARS).collect::<String>())
@@ -666,8 +668,9 @@ fn one_line(s: &str) -> String {
 }
 
 /// A task's conversation for an agent other than Claude, from `home`:
-/// Codex's rollouts and agy's conversation files, found by the session id
-/// the tab recorded or, without one, by the task's folder.
+/// each agent's own session store (Codex's rollouts, agy's conversation
+/// files, the rest in transcript_<agent>.rs), found by the session id the
+/// tab recorded or, without one, by the task's folder.
 pub fn other_agent(agent: &str, home: &std::path::Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
     match agent {
         "codex" => {
@@ -681,7 +684,15 @@ pub fn other_agent(agent: &str, home: &std::path::Path, cwd: &str, session_id: O
             let f = antigravity_conversation(&dir, session_id, cwd).ok_or("no Antigravity conversation for this task yet (has the agent replied?)")?;
             read_antigravity(&f)
         }
-        other => Err(format!("transcripts are available for Claude, Codex and Antigravity tasks, and this one runs \"{other}\"")),
+        "pi" => crate::transcript_pi::read_pi(home, cwd, session_id),
+        "omp" => crate::transcript_pi::read_omp(home, cwd, session_id),
+        "opencode" => crate::transcript_opencode::read_opencode(home, cwd, session_id),
+        "copilot" => crate::transcript_copilot::read_copilot(home, cwd, session_id),
+        "grok" => crate::transcript_grok::read_grok(home, cwd, session_id),
+        "cursor" => crate::transcript_cursor::read_cursor(home, cwd, session_id),
+        "devin" => crate::transcript_devin::read_devin(home, cwd, session_id),
+        "muse" => crate::transcript_muse::read_muse(home, cwd, session_id),
+        other => Err(format!("this task runs \"{other}\", whose conversations Termic does not read")),
     }
 }
 

@@ -1,10 +1,11 @@
-import { requireTermicApi, snap, waitForAppShell, waitForText } from "../helpers";
+import { requireTermicApi, setInputValue, snap, waitForAppShell, waitForText, waitVisible } from "../helpers";
 
 // Settings search (Settings.tsx rail, SettingsSearch.tsx): the box above
 // General lists every settings string that matches, a pick opens its page,
 // scrolls to it and marks the hits, and clearing the box brings the rail back.
 describe("settings search", () => {
-  const box = () => $('[data-testid="settings-search"]');
+  const BOX = '[data-testid="settings-search"]';
+  const type = (text: string) => setInputValue(BOX, text);
   const hits = () => browser.execute(() =>
     [...document.querySelectorAll<HTMLElement>("[data-search-hit]")].map(b => ({ tab: b.dataset.searchHit, text: b.textContent })),
   );
@@ -21,7 +22,7 @@ describe("settings search", () => {
     await waitForAppShell();
     await requireTermicApi();
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
-    await (await box()).waitForDisplayed();
+    await waitVisible(BOX);
   });
 
   after(async () => {
@@ -36,13 +37,13 @@ describe("settings search", () => {
       return input.compareDocumentPosition(general) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    await (await box()).setValue("f");
+    await type("f");
     await waitForText("Type at least two characters.");
-    expect(await $('[data-rail-item="general"]').isExisting()).toBe(false);
+    expect(await browser.execute(() => !!document.querySelector('[data-rail-item="general"]'))).toBe(false);
   });
 
   it("finds text on a page that is not open, and a pick opens it with the hit marked", async () => {
-    await (await box()).setValue("font size");
+    await type("font size");
     await browser.waitUntil(async () => (await hits()).some(h => h.tab === "appearance"), { timeout: 5000 });
     const list = await hits();
     expect(list.every(h => h.text!.toLowerCase().includes("font size"))).toBe(true);
@@ -79,7 +80,7 @@ describe("settings search", () => {
 
   it("opens the sub-tab a pick lives on", async () => {
     // Appearance opens on Terminal; editor settings live on the Editor tab
-    await (await box()).setValue("Editor font size");
+    await type("Editor font size");
     await browser.waitUntil(async () => (await hits()).some(h => h.text === "Editor font size"), { timeout: 5000 });
     await browser.execute(() => {
       [...document.querySelectorAll<HTMLElement>('[data-search-hit="appearance"]')].find(x => x.textContent === "Editor font size")!.click();
@@ -91,14 +92,14 @@ describe("settings search", () => {
   });
 
   it("finds a page by its own name and by text from another namespace", async () => {
-    await (await box()).setValue("remote control");
+    await type("remote control");
     await browser.waitUntil(async () => (await hits()).some(h => h.tab === "remote"), { timeout: 5000 });
-    await (await box()).setValue("zzqx no such setting");
-    await (await $('[data-testid="settings-search-empty"]')).waitForDisplayed();
+    await type("zzqx no such setting");
+    await waitVisible('[data-testid="settings-search-empty"]');
   });
 
   it("Enter opens the first hit; Esc clears the box first and leaves Settings open", async () => {
-    await (await box()).setValue("Show tips");
+    await type("Show tips");
     await browser.waitUntil(async () => (await hits()).length > 0, { timeout: 5000 });
     await browser.keys("Enter");
     await browser.waitUntil(
@@ -106,9 +107,9 @@ describe("settings search", () => {
       { timeout: 5000 },
     );
     await browser.keys("Escape");
-    await browser.waitUntil(async () => (await (await box()).getValue()) === "", { timeout: 3000 });
+    await browser.waitUntil(() => browser.execute((sel) => document.querySelector<HTMLInputElement>(sel)!.value === "", BOX), { timeout: 3000 });
     expect(await browser.execute(() => !!window.__termic!.useApp.getState().view.settingsOpen)).toBe(true);
-    await (await $('[data-rail-item="general"]')).waitForDisplayed();
+    await waitVisible('[data-rail-item="general"]');
     const m = await marked();
     expect(m.all).toBeNull();
   });

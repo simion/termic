@@ -82,6 +82,10 @@ pub(crate) fn phones_push(title: String, body: String, task: Option<String>, att
     let idle = system_idle_ms().or(app_idle_ms).unwrap_or(u64::MAX);
     let Some(node) = crate::peers::node() else { return };
     let (a, d) = node.notify_prefs();
+    if !attention && task.as_deref().is_some_and(|t| agent_spoke(t, std::time::Instant::now())) {
+        crate::dlog("[push] finished turn held: its agent already notified");
+        return;
+    }
     if !due(if attention { a } else { d }, idle) {
         crate::dlog(&format!("[push] not yet: input {}s ago", idle / 1000));
         return;
@@ -143,10 +147,21 @@ pub(crate) fn idle_ms(app_idle_ms: Option<u64>) -> Option<u64> {
     system_idle_ms().or(app_idle_ms)
 }
 
+/// Tasks whose agent notified lately: a blocked agent's own line says more
+/// than "finished", so that task's finished-turn push is held back.
+static AGENT_SPOKE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+const AGENT_SPOKE_HOLD: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn agent_spoke(task: &str, now: std::time::Instant) -> bool {
+    let mut m = AGENT_SPOKE.lock().unwrap();
+    m.retain(|_, t| now.duration_since(*t) < AGENT_SPOKE_HOLD);
+    m.contains_key(task)
+}
+
 /// `termic notify`'s phones: what reached each, or (no `message`) what would.
 pub(crate) fn agent_notify(node: &std::sync::Arc<crate::peers::Node>, message: Option<(&str, &str)>, task: &str, asked: bool, idle: Option<u64>) -> Vec<termic_proto::NotifyPhone> {
     let after = node.notify_prefs().0;
-    node.notify_phones()
+    let phones: Vec<termic_proto::NotifyPhone> = node.notify_phones()
         .into_iter()
         .map(|p| {
             let mut reach = p.reach;
@@ -170,7 +185,12 @@ pub(crate) fn agent_notify(node: &std::sync::Arc<crate::peers::Node>, message: O
             });
             termic_proto::NotifyPhone { name: p.name, reach, result: result.map(String::from) }
         })
-        .collect()
+        .collect();
+    // Only a line that reached a phone stands in for the finished-turn push.
+    if !task.is_empty() && phones.iter().any(|p| p.result.as_deref() == Some("sent")) {
+        AGENT_SPOKE.lock().unwrap().insert(task.to_string(), std::time::Instant::now());
+    }
+    phones
 }
 
 /// Whether phones are told now: the delay for this kind against how long
@@ -246,6 +266,16 @@ mod tests {
         for reach in ["never", "off", "denied", "no_pro", "unavailable"] {
             assert_eq!(verdict(reach, true, 30, u64::MAX), "skipped", "{reach}");
         }
+    }
+
+    #[test]
+    fn a_task_whose_agent_notified_holds_back_its_finished_push_for_two_minutes() {
+        let t0 = std::time::Instant::now();
+        assert!(!agent_spoke("spoke-test", t0));
+        AGENT_SPOKE.lock().unwrap().insert("spoke-test".into(), t0);
+        assert!(agent_spoke("spoke-test", t0 + std::time::Duration::from_secs(119)));
+        assert!(!agent_spoke("other-task", t0));
+        assert!(!agent_spoke("spoke-test", t0 + AGENT_SPOKE_HOLD), "and then it is forgotten");
     }
 
     #[test]

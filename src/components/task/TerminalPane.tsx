@@ -2910,10 +2910,6 @@ const captureArmedRef = useRef(false);
             // Registry entries (agents AND terminal-kind) carry a
             // user-configured env block; sentinel shell/custom tabs don't.
             ...(isAgent || isRegistryTerminal ? envForCli(tab.cli) : {}),
-            // A phone asked for claude's classic renderer (lib/remoteInterrupt).
-            // Read from the store: the flag lands just before this respawn.
-            ...((useApp.getState().tabs[task.id]?.find(t => t.id === tab.id) as TerminalTab | undefined)?.classicRenderer
-              ? { CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: "1" } : {}),
           },
           // Sandbox gating: ad-hoc TERMINALS the user drives spawn UNCAGED —
           // a plain shell (`cli: "shell"`) and registry "custom terminal"

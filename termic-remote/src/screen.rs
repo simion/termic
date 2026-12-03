@@ -23,7 +23,9 @@ pub fn render(bytes: &[u8], rows: u16, cols: u16) -> Vec<String> {
     p.screen().rows(0, cols.max(10)).map(|r| r.trim_end().to_string()).collect()
 }
 
-const MARKERS: [char; 4] = ['❯', '›', '>', '▶'];
+// '⟩': Muse. '→': cursor-agent's approval menu ("→ Run (once) (y)").
+// '❭' is Devin's cursor, '→' pi's.
+const MARKERS: [char; 7] = ['❯', '›', '>', '▶', '⟩', '→', '❭'];
 const BOX: &[char] = &['│', '┃', '║', '╭', '╮', '╰', '╯', '┌', '┐', '└', '┘', '|'];
 
 /// A line with box-drawing borders removed.
@@ -51,29 +53,45 @@ fn is_dashed_rule(line: &str) -> bool {
 /// numbered, its label, and its indentation.
 struct OptRow {
     selected: bool,
+    /// Grok's "(○)" rows, numbered or not, are one list.
+    radio: bool,
     number: Option<u32>,
     label: String,
 }
 
 fn parse_opt(line: &str) -> Option<OptRow> {
     let t = unbox(line);
-    let (selected, rest) = match t.chars().next() {
+    let (mut selected, mut rest) = match t.chars().next() {
         Some(c) if MARKERS.contains(&c) => (true, t[c.len_utf8()..].trim_start()),
         _ => (false, t.as_str()),
     };
-    // "1. Yes" / "2) No"
+    // "1. Yes" / "2) No", Muse's "⟩ 1  Trust and continue", Grok's
+    // "2 (●) Yes", Devin's "❭ 1 red". One space only before a word or a
+    // radio: "1 +  # lab" is a line of a diff.
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let mut number = None;
     if !digits.is_empty() && digits.len() <= 2 {
         let after = &rest[digits.len()..];
-        if let Some(label) = after.strip_prefix(". ").or_else(|| after.strip_prefix(") ")) {
-            let label = label.trim();
-            if !label.is_empty() {
-                return Some(OptRow { selected, number: digits.parse().ok(), label: label.to_string() });
-            }
+        let label = after.strip_prefix(". ").or_else(|| after.strip_prefix(") ")).or_else(|| after.strip_prefix("  ")).or_else(|| {
+            after.strip_prefix(' ').filter(|l| l.starts_with(|c: char| c.is_alphanumeric() || c == '('))
+        });
+        if let Some(label) = label {
+            number = digits.parse().ok();
+            rest = label.trim_start();
         }
     }
-    if selected && !rest.is_empty() {
-        return Some(OptRow { selected, number: None, label: rest.to_string() });
+    // Grok's radio buttons: "(●) Yes" is the highlighted one.
+    let radio = rest.starts_with("(●) ") || rest.starts_with("(○) ");
+    if radio {
+        selected |= rest.starts_with("(●)");
+        rest = rest["(●) ".len()..].trim_start();
+    }
+    // What follows a wide gap is another column: a description (Codex's
+    // "1. Red                Choose red."), a key ("Yes, proceed   y"), a
+    // scope picker (Devin's "Allow   ← ◼◼◼◼ → Once").
+    let label = rest.split("  ").next().unwrap_or_default().trim();
+    if !label.is_empty() && (number.is_some() || selected || radio) {
+        return Some(OptRow { selected, radio, number, label: label.to_string() });
     }
     None
 }
@@ -88,6 +106,16 @@ fn is_confirm_footer(line: &str) -> bool {
         || l.contains("enter to select")
         // Antigravity: "↑/↓ Navigate · enter Confirm".
         || l.contains("enter confirm")
+        // OpenCode's question tool: "↑↓ select  enter submit  esc dismiss".
+        || l.contains("enter submit")
+        // Copilot's ask_user: "↑/↓ select · enter accept · ctrl+d decline · esc cancel".
+        || l.contains("enter accept")
+        // Devin "↵ confirm", pi "enter select", Grok "Enter:submit" and
+        // "2/4:select │ Tab:next option".
+        || l.contains("↵ confirm")
+        || l.contains("enter select")
+        || l.contains("enter:submit")
+        || l.contains("tab:next option")
 }
 
 /// A label without a trailing key hint: Codex's "Yes, proceed (y)" and
@@ -97,12 +125,36 @@ fn strip_key_hint(label: &str) -> String {
     if let Some(open) = label.rfind(" (") {
         let hint = &label[open + 2..];
         if let Some(inner) = hint.strip_suffix(')') {
-            if !inner.is_empty() && inner.len() <= 5 && inner.chars().all(|c| c.is_ascii_alphanumeric()) {
+            if !inner.is_empty() && inner.len() <= 5 && inner.chars().all(|c| c.is_ascii_alphanumeric()) || named_key_hint(inner).is_some() {
                 return label[..open].trim_end().to_string();
             }
         }
     }
     label.to_string()
+}
+
+/// A hint naming keys, as cursor-agent writes them after each option:
+/// "(tab)", "(shift+tab)", "(esc or n)". The bytes of the key it names that
+/// answers, preferring a letter: cursor-agent takes one key per read, so the
+/// arrows-then-Enter a phone types for other menus moved its cursor once and
+/// never confirmed.
+fn named_key_hint(inner: &str) -> Option<&'static [u8]> {
+    let words: Vec<&str> = inner.split(" or ").map(str::trim).collect();
+    let key = |w: &str| -> Option<&'static [u8]> {
+        Some(match w.to_ascii_lowercase().as_str() {
+            "tab" => b"\t",
+            "shift+tab" => b"\x1b[Z",
+            "esc" => b"\x1b",
+            "enter" => b"\r",
+            "y" => b"y",
+            "n" => b"n",
+            "p" => b"p",
+            "a" => b"a",
+            _ => return None,
+        })
+    };
+    let keys: Vec<&'static [u8]> = words.iter().map(|w| key(w)).collect::<Option<_>>()?;
+    keys.iter().rev().find(|k| k.len() == 1 && k[0].is_ascii_alphabetic()).or(keys.first()).copied()
 }
 
 /// "Reason: May I create the file?" is a field of the dialog, not its
@@ -129,9 +181,13 @@ pub fn question(lines: &[String]) -> Option<Question> {
         Some(found) => found,
         None => {
             let mut start = end;
+            // Numbered rows over an unnumbered list are something else, such
+            // as the diff Devin shows above its edit prompt; Grok mixes the
+            // two in one radio list.
+            let same_list = |o: &OptRow, of: &str| parse_opt(of).is_some_and(|c| o.number.is_none() == c.number.is_none() || o.radio && c.radio);
             while start > 0 {
                 let prev = &lines[start - 1];
-                if parse_opt(prev).is_some() {
+                if parse_opt(prev).is_some_and(|o| same_list(&o, &lines[start])) {
                     start -= 1;
                     continue;
                 }
@@ -145,13 +201,13 @@ pub fn question(lines: &[String]) -> Option<Question> {
             }
             // Unmarked siblings BELOW the last parsed row (a ❯ on the first option).
             let mut stop = end;
-            while stop + 1 < lines.len() && unmarked_sibling(&lines[stop + 1], &lines[stop]) {
+            while stop + 1 < lines.len() && unmarked_sibling(&lines[stop + 1], &lines[end]) {
                 stop += 1;
             }
             let rows: Vec<(usize, OptRow)> = (start..=stop)
                 .filter_map(|i| parse_opt(&lines[i]).map(|o| (i, o)).or_else(|| {
                     let t = unbox(&lines[i]);
-                    (!t.is_empty()).then_some((i, OptRow { selected: false, number: None, label: t }))
+                    (!t.is_empty()).then_some((i, OptRow { selected: false, radio: false, number: None, label: t }))
                 }))
                 .collect();
             (start, stop, rows)
@@ -163,7 +219,11 @@ pub fn question(lines: &[String]) -> Option<Question> {
     let numbered = rows.iter().all(|(_, o)| o.number.is_some())
         && rows.iter().enumerate().all(|(k, (_, o))| o.number == Some(k as u32 + 1));
     let footer = lines[stop + 1..].iter().take(4).any(|l| is_confirm_footer(l));
-    if !numbered && !footer {
+    // cursor-agent's approval has no footer and no numbers: every option ends
+    // in the key that picks it, and that key is what a phone types.
+    let hint_of = |label: &str| label.rfind(" (").and_then(|i| named_key_hint(label[i + 2..].strip_suffix(')')?));
+    let hinted = !numbered && rows.iter().all(|(_, o)| hint_of(&o.label).is_some());
+    if !numbered && !footer && !hinted {
         return None;
     }
     // Exactly one highlighted option, or none known (then the first is).
@@ -174,7 +234,7 @@ pub fn question(lines: &[String]) -> Option<Question> {
     // A live menu has a cursor on a choice or a confirm footer. A numbered
     // list with neither is text the agent wrote (steps in a reply), and
     // reading it as a question left a finished task on "Needs you".
-    if marked.is_empty() && !footer {
+    if marked.is_empty() && !footer && !hinted {
         return None;
     }
     let current = marked.first().copied().unwrap_or(0);
@@ -183,31 +243,60 @@ pub fn question(lines: &[String]) -> Option<Question> {
     // lines. Its last line ending in '?' is the title; the rest the body.
     let mut top = start;
     let mut blanks = 0;
+    // Blank rows right above the options (Codex 0.173 leaves two) are not
+    // the gap that ends the dialog: only a gap after some of its text is.
+    let mut text = false;
+    // A dialog drawn with a bar down its left side (Grok's ┃) ends with it.
+    let bar = lines[start].trim_start().chars().next().filter(|c| matches!(c, '┃' | '│' | '║'));
     while top > 0 {
         let l = &lines[top - 1];
-        if is_solid_rule(l) || l.trim_start().starts_with('╭') || l.trim_start().starts_with('┌') {
+        // "── Colour ───": a rule with a caption (Devin).
+        if l.trim_start().starts_with("──") || bar.is_some_and(|b| !l.trim_start().starts_with(b)) {
             break;
         }
-        if unbox(l).is_empty() {
+        // A box drawn INSIDE the dialog (Copilot frames the command so) is
+        // its content, not its edge.
+        let inner_edge = l.trim_start().strip_prefix(|c| BOX.contains(&c)).is_some_and(|r| r.trim_start().starts_with(['╭', '╰', '┌', '└']));
+        if !inner_edge && (is_solid_rule(l) || l.trim_start().starts_with('╭') || l.trim_start().starts_with('┌')) {
+            break;
+        }
+        // Blank rows inside a box are spacing (cursor-agent's trust dialog
+        // leaves two above its options); the box's top ends the dialog.
+        let boxed = l.trim_start().starts_with(|c| BOX.contains(&c));
+        if unbox(l).is_empty() && !boxed {
             blanks += 1;
-            if blanks >= 2 {
+            if blanks >= 2 && text {
                 break;
             }
         } else {
             blanks = 0;
+            text = true;
         }
         top -= 1;
-        if start - top > 24 {
+        // Devin asks right under the call it is about: "⏺ Running command".
+        if start - top > 24 || unbox(l).starts_with('⏺') {
             break;
         }
     }
-    let region: Vec<String> = lines[top..start].iter().map(|l| unbox(l)).collect();
+    // Without a cursor, tool glyph or inner border in front ("›  Allow Edit
+    // to calc.py?", "⏺ Running command", Grok's "│ rm -f x").
+    let clean = |l: String| l.trim_start_matches(|c: char| MARKERS.contains(&c) || BOX.contains(&c) || c == '⏺' || c.is_whitespace()).to_string();
+    let region: Vec<String> = lines[top..start].iter().map(|l| clean(unbox(l))).collect();
     // The title: the last line that is a question (not a "Reason: ...?"
     // field), else a question that ends mid-line, where a dialog runs its
     // explanation on after it (Codex's folder trust), else the first line.
-    let title_idx = region
-        .iter()
-        .rposition(|l| l.ends_with('?') && !is_field(l))
+    // A field wrapped onto a second line ("Reason: May I ... so it can" /
+    // "create lab-ok.txt?") ends in '?' on a line that is no field itself.
+    let in_field = |i: usize| {
+        let mut j = i;
+        while j > 0 && !region[j - 1].is_empty() {
+            j -= 1;
+        }
+        is_field(&region[j])
+    };
+    let title_idx = (0..region.len())
+        .rev()
+        .find(|&i| region[i].ends_with('?') && !in_field(i))
         .or_else(|| region.iter().rposition(|l| l.ends_with('?')));
     // A field-shaped line ("Quick safety check: Is this ...? (Like ...") is
     // the question after its label, when no other line is one.
@@ -217,8 +306,29 @@ pub fn question(lines: &[String]) -> Option<Question> {
             region.iter().filter(|l| is_field(l)).find_map(|l| mid(l).map(|q| q.split_once(": ").map_or(q.clone(), |(_, rest)| rest.to_string())))
         })
     };
+    // A question wrapped over two rows ("Do you want to update /long/pa" +
+    // "th/calc.py?"): the row above is part of it when it is not blank, a
+    // field, or a sentence of its own.
+    let title_from = title_idx.map(|i| {
+        let prev = i.checked_sub(1).map(|p| &region[p]);
+        match prev {
+            Some(p) if !p.is_empty() && !is_field(p) && !p.ends_with(['.', '?', ':', '!']) && !is_rule(p) && !region[i].starts_with(char::is_uppercase) => i - 1,
+            _ => i,
+        }
+    });
     let title = title_idx
-        .map(|i| region[i].clone())
+        .map(|i| {
+            let from = title_from.unwrap_or(i);
+            let mut t = region[from].clone();
+            if from < i {
+                let next = &region[i];
+                if !(t.ends_with('/') || next.starts_with('/')) {
+                    t.push(' ');
+                }
+                t.push_str(next);
+            }
+            t
+        })
         .or_else(inline_q)
         .or_else(|| region.iter().find(|l| !l.is_empty() && !is_rule(l)).cloned())
         .unwrap_or_default();
@@ -231,15 +341,19 @@ pub fn question(lines: &[String]) -> Option<Question> {
         _ => region
             .iter()
             .enumerate()
-            .filter(|(i, l)| Some(*i) != title_idx && !l.is_empty() && !is_rule(l) && (title_idx.is_some() || **l != title))
+            .filter(|(i, l)| !title_idx.is_some_and(|t| (title_from.unwrap_or(t)..=t).contains(i)) && !l.is_empty() && !is_rule(l) && (title_idx.is_some() || **l != title))
             .map(|(_, l)| l)
             .collect(),
     };
     let body = body_lines.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n");
     let all = region.join("\n").to_lowercase();
-    let kind = if all.contains("bash command") || all.contains("run this command") || all.contains("command") && all.contains("run") {
+    let kind = if all.contains("trust the") || all.contains("trust this") {
+        "menu"
+    } else if all.contains("bash command") || all.contains("run this command") || all.contains("run the following command") || all.starts_with("running command") {
         "command"
-    } else if all.contains("edit file") || all.contains("create file") || all.contains("write") && all.contains("file") || all.contains("make this edit") {
+    } else if all.contains("edit file") || all.contains("create file") || all.contains("write") && all.contains("file") || all.contains("make this edit") || all.contains("the following edits")
+        // Grok: "Allow Edit to calc.py?"; Devin: "⏺ Editing ./calc.py".
+        || all.contains("allow edit") || all.starts_with("editing ") || all.contains("file edit") || all.contains("want to update") {
         "edit"
     // Asked to FETCH, not merely showing a link: Codex's update menu
     // carries its release notes' URL and is a menu.
@@ -258,6 +372,9 @@ pub fn question(lines: &[String]) -> Option<Question> {
                 keys.extend_from_slice(step);
             }
             keys.push(b'\r');
+            if hinted {
+                keys = hint_of(&o.label).unwrap().to_vec();
+            }
             QuestionOption { label: strip_key_hint(&o.label), keys: crate::b64(&keys), selected: k == current }
         })
         .collect();
@@ -393,7 +510,15 @@ fn unmarked_sibling(b: &str, a: &str) -> bool {
 /// What a working agent says it is doing: the status line that offers
 /// "esc to interrupt", without its spinner glyph and running counters.
 pub fn activity(lines: &[String]) -> Option<String> {
-    let line = lines.iter().rev().find(|l| l.to_lowercase().contains("esc to interrupt"))?;
+    // Claude 2.1.33x put "esc to interrupt" in its mode footer; its spinner
+    // line (`✻ Frolicking… (…)`) says what it is doing.
+    let spinner = lines.iter().rev().find(|l| {
+        let mut c = l.chars();
+        c.next().is_some_and(|g| !g.is_alphanumeric() && !g.is_whitespace() && !"●⏺❯>│⎿•›".contains(g))
+            && c.next() == Some(' ')
+            && l.contains("… (")
+    });
+    let line = spinner.or_else(|| lines.iter().rev().find(|l| l.to_lowercase().contains("esc to interrupt")))?;
     let t = unbox(line);
     let t = t.split('(').next().unwrap_or(&t);
     let t = t.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();

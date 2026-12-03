@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { listenRemoteClassic, listenRemoteInterrupts } from "@/lib/remoteInterrupt";
+import { listenRemoteInterrupts } from "@/lib/remoteInterrupt";
 import { useApp } from "@/store/app";
 import { usePr, initCommentWatcher, initPrStatusPoller } from "@/store/pr";
 import { initForgeRate } from "@/store/forgeRate";
@@ -187,14 +187,19 @@ export function App() {
     // A Stop from a phone ends the turn like a watched Escape
     // (lib/remoteInterrupt.ts).
     const unlistenRemoteInterrupt = listenRemoteInterrupts();
-    // ...and a phone's "classic renderer" restarts that claude without fullscreen.
-    const unlistenRemoteClassic = listenRemoteClassic();
     // A server's projects and tasks were mirrored into the store
     // (src-tauri/src/server_projects.rs): show them.
     const unlistenStoreReload = listen("store://reload", () => { void loadAll(); });
     // A phone opened a task's chat or terminal (remote_server.rs
     // seen_by_phone): what it finished is read, as a visit here reads it.
     const unlistenRemoteSeen = listen<string>("remote://seen", (e) => useApp.getState().markSeenRemotely(e.payload));
+    // A phone answered the question on a tab's screen: clear its "Needs you"
+    // as typing here would (after a deny the agent never works again to).
+    const unlistenRemoteAnswered = listen<{ taskId: string; pty: string }>("remote://answered", (e) => {
+      const s = useApp.getState();
+      const tab = (s.tabs[e.payload.taskId] ?? []).find((t) => t.type === "terminal" && t.ptyId === e.payload.pty);
+      if (tab?.type === "terminal" && tab.unread?.reason === "attention") s.clearAttention(e.payload.taskId, tab.id);
+    });
     // An agent showed the user a file (shown.rs): its task's Shown tab.
     const unlistenShown = listen<string>("shown://changed", (e) => { void onShownChanged(e.payload); });
     // Push per-task agent state down to the Rust cache the CLI's
@@ -237,7 +242,7 @@ export function App() {
       unlistenStatus.then(u => u());
       unlistenCliRpc.then(u => u());
       unlistenRemoteInterrupt.then(u => u()).catch(() => {});
-      unlistenRemoteClassic.then(u => u()).catch(() => {});
+      unlistenRemoteAnswered.then(u => u()).catch(() => {});
       unlistenStoreReload.then(u => u()).catch(() => {});
       unlistenRemoteSeen.then(u => u()).catch(() => {});
       unlistenShown.then(u => u()).catch(() => {});

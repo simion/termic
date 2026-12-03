@@ -922,6 +922,18 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
     setAddingAccount(true);
     clearHighlight();
   }, [accountHighlight, agent.id, clearHighlight]);
+  // From the footer's "Manage credentials": scroll to this agent's credentials
+  // and flash them once, as the hooks block does for its own link.
+  const [credentialsFlash, setCredentialsFlash] = useState(false);
+  useEffect(() => {
+    if (accountHighlight !== `${agent.id}:credentials`) return;
+    clearHighlight();
+    const raf = window.requestAnimationFrame(() =>
+      document.getElementById(`agent-credentials-${agent.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    setCredentialsFlash(true);
+    const th = window.setTimeout(() => setCredentialsFlash(false), 1600);
+    return () => { window.clearTimeout(th); window.cancelAnimationFrame(raf); };
+  }, [accountHighlight, agent.id, clearHighlight]);
   // The args fields are string[] edited as space-separated text. ArgsInput
   // owns the local draft so spaces survive (#19); it splits + bubbles up the
   // parsed array on each change.
@@ -1174,13 +1186,16 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
       {/* Credentials first (GH #278): "who is this signed in as" reads before
           "how does it run", and this is the only place a user with one login
           discovers a second is possible. */}
-      <AgentAccountsRow
-        agentId={agent.id}
-        nonce={accountsNonce}
-        adding={addingAccount}
-        onDoneAdding={() => { setAddingAccount(false); setAccountsNonce(n => n + 1); }}
-        onEmptied={() => setAccountsNonce(n => n + 1)}
-      />
+      <div id={`agent-credentials-${agent.id}`} data-testid={`agent-credentials-${agent.id}`} data-flash={credentialsFlash ? "1" : "0"}
+        className={cn("rounded-md transition-shadow", credentialsFlash && "ring-2 ring-[var(--color-accent)]")}>
+        <AgentAccountsRow
+          agentId={agent.id}
+          nonce={accountsNonce}
+          adding={addingAccount}
+          onDoneAdding={() => { setAddingAccount(false); setAccountsNonce(n => n + 1); }}
+          onEmptied={() => setAccountsNonce(n => n + 1)}
+        />
+      </div>
 
       {/* Said ONCE, at the top, before the reader meets a column of empty
           boxes. Without it a clone reads as unconfigured rather than

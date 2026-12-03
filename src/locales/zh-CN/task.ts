@@ -175,6 +175,7 @@ export default {
     isDefault: "{{name}} 是默认账号。新任务以及从未单独选择账号的任务都使用它。",
     afterRestart: "重启后生效",
     inUseTip: "此任务使用 {{name}}。点击其他名称只切换此任务。",
+    manage: "管理凭据",
     autoSwitch: "达到限额时自动切换",
     autoSwitchHint: "切换会重启智能体，会话保持不变。",
   },

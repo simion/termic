@@ -8,6 +8,7 @@
 // Wall-clock timers throughout, never rAF: occluded windows freeze rAF, and
 // for both callers the window is usually in the background.
 
+import { invoke } from "@tauri-apps/api/core";
 import { useApp } from "@/store/app";
 import { waitForAgentReady, hooksOwnStartupReadiness } from "@/lib/agentReady";
 import { ptyAlive } from "@/lib/ipc";
@@ -80,6 +81,14 @@ export async function deliverPromptWhenReady(
   if (ready === "blocked") return fail(`${cli} never reported ready; not typing (startup prompt?)`);
   const tab = ready === "lost" ? undefined : agentTabFor(taskId, tabId);
   if (!tab?.ptyId) return fail("the agent tab lost its PTY before the prompt could be typed");
+  // "Painted and went quiet" also describes a first-run dialog (codex's
+  // folder access, copilot's and cursor's trust), and typing into it answers
+  // it: codex's `n` is "Back to Agent Command Center", and the prompt is lost.
+  // Only the agent's tab is read there (attention_question), so only then.
+  if (ready !== "ready" && !tabId) {
+    const q = await invoke<{ title: string } | null>("attention_question", { taskId }).catch(() => null);
+    if (q) return fail(`a menu is on the agent's screen (${q.title || "untitled"}); not typing`);
+  }
   try {
     // Clear any STALE done/attention state first (a real keyboard Enter
     // clears these via term.onData; a direct PTY write does not), so the
