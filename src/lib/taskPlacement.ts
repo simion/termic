@@ -43,3 +43,15 @@ export function placementPlan(
   ids.splice(at, 0, newId);
   return { ids, joinVia };
 }
+
+/** The group a placement's prompt draws inside, which has to be unfolded
+ *  before the prompt can show: the group itself for `groupTop`, the anchor's
+ *  group for `beside`. Undefined for an ungrouped anchor, and for a
+ *  pre-link stray (crossProjectStrays), which the sidebar draws as a plain
+ *  row: its raw group id is a caption in ANOTHER project. */
+export function placementGroupId(tasks: Task[], placement: TaskPlacement): string | undefined {
+  if (placement.kind === "groupTop") return placement.groupId;
+  const anchor = tasks.find(t => t.id === placement.anchorId);
+  if (!anchor?.group || crossProjectStrays(tasks).has(anchor.id)) return undefined;
+  return anchor.group.id;
+}
