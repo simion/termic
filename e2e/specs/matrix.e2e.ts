@@ -470,8 +470,15 @@ describe("matrix view", () => {
     expect([await tileWidth(aTab), await tileWidth(bTab)]).toEqual(before);
     await releaseGrip();
     await waitGone('[data-testid="matrix-line-preview"]');
-    await browser.waitUntil(async () => (await tileWidth(aTab)) > (await tileWidth(bTab)) * 1.5,
-      { timeout: 5_000, timeoutMsg: "the left column did not grow" });
+    // By how much depends on the window: on CI's 1024x768 screen with the
+    // right panel open the grid is about 400 px, and the right column stops
+    // at its 160 px minimum (MIN_TRACK in MatrixView.tsx) well before the
+    // pull's 20 %. So: the left grew, the right shrank, and not below that.
+    await browser.waitUntil(async () => {
+      const [wa, wb] = [await tileWidth(aTab), await tileWidth(bTab)];
+      return wa > before[0] + 10 && wb < before[1] - 10;
+    }, { timeout: 5_000, timeoutMsg: "the left column did not grow" });
+    expect(await tileWidth(bTab)).toBeGreaterThanOrEqual(159);
     const cols = await browser.execute((id) =>
       window.__termic!.useMatrix.getState().boards.find((x: any) => x.id === id).tracks?.cols ?? null, boardId);
     expect(cols).toHaveLength(2);
@@ -587,6 +594,18 @@ describe("matrix view", () => {
   // down with it. The tile now borrows an inner node.
   it("an agent that exits while its terminal sits in a tile shows the exited banner, and MainArea stays up", async () => {
     expect(await hostIsIn(bTab)).toBe("tile");
+    // Out of the resume window first. Start just respawned this session, and
+    // an agent that dies within RESUME_FAILURE_MS (2 s) of a resume spawn
+    // with a non-zero code is taken for a failed resume: TerminalPane starts
+    // a fresh session silently and shows no banner. Here the fake agent's
+    // trap ends it with 0 on SIGTERM, so that never fired; on Windows the
+    // kill ends it with a non-zero code, and the banner never came. A
+    // `kill -9` straight after Start reproduces that on macOS; 2.5 s after
+    // the first paint, the same kill shows the banner.
+    await browser.waitUntil(() => browser.execute((id, tab) => {
+      const live = window.__termic!.useApp.getState().tabs[id].find((x: any) => x.id === tab);
+      return !!live?.firstOutputAt && Date.now() - live.firstOutputAt > 2_500;
+    }, b, bTab), { timeout: 15_000, timeoutMsg: "the restarted session never painted" });
     // SETUP: the app's own kill IPC, the one closing a tab uses.
     await browser.execute(async (id, tab) => {
       const t = window.__termic!;
