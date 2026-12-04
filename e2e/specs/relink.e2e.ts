@@ -12,16 +12,25 @@ import {
 // 777 body (`cwd <path>`); here the fixture agent prints that same sequence
 // (its `#sh` directive), which is everything the offer path reads: no claude,
 // no tokens. Only the task's default tab, or its only agent tab, may ask
-// (`tabMayOfferRelink`), so a second agent tab is there to stay quiet. The worktree
+// (`tabMayOfferRelink`), so a second agent tab is there to stay quiet. A
+// second main-checkout task of the same repo is open throughout, because
+// several may share it and the way back must still be offered (earlier spec
+// files leave one open, which is how CI found it). The worktree
 // is a real one, made where claude's `EnterWorktree` puts them
 // (`<repo>/.claude/worktrees/<name>`), so Rust's validation runs for real.
 describe("relink a task to its agent's worktree", () => {
+  // The hook reports a cwd only when it is a plain POSIX path (agent_hooks.rs
+  // `CLAUDE_CWD`, `hookOscPath`): claude's `C:\x` on Windows has a backslash
+  // and is dropped, so there the offer never comes. The menu and `termic link`
+  // cases below run everywhere.
+  const reportIt = process.platform === "win32" ? it.skip : it;
   const BRANCH = "e2e-relink";
   // Unique per run: the trace file outlives a run, and a line from the last
   // one must not pass this one.
   const SECOND = `e2e-relink-second-${Date.now()}`;
   let agentTab = "";
   let taskId = "";
+  let siblingId = "";
   let root = "";
   let wt = "";
   let hadClaudeDir = true;
@@ -79,6 +88,7 @@ describe("relink a task to its agent's worktree", () => {
     git("worktree", "add", "-q", "-b", BRANCH, wt, "main");
     wt = fs.realpathSync(wt);
 
+    siblingId = await openTask("e2e-relink-sibling", false);
     taskId = await openTask("e2e-relink");
     await ensureActiveTask(taskId);
     await waitForAgentReady(taskId);
@@ -103,13 +113,14 @@ describe("relink a task to its agent's worktree", () => {
       }, taskId, root);
       await archiveTask(taskId);
     }
+    if (siblingId) await archiveTask(siblingId);
     gitQuiet("worktree", "remove", "--force", wt);
     gitQuiet("branch", "-D", BRANCH);
     gitQuiet("worktree", "prune");
     if (!hadClaudeDir) rmTree(path.join(root, ".claude"), { bestEffort: true });
   });
 
-  it("does not ask when a second agent tab of the task moves into a worktree", async () => {
+  reportIt("does not ask when a second agent tab of the task moves into a worktree", async () => {
     await browser.execute((id, t) => window.__termic!.useApp.getState().setActiveTabId(id, t), taskId, SECOND);
     await reportCwd(path.join(wt, "src"), SECOND);
     await browser.waitUntil(() => traceHas(`tab=${SECOND} cwd=`),
@@ -119,7 +130,7 @@ describe("relink a task to its agent's worktree", () => {
     await browser.execute((id, t) => window.__termic!.useApp.getState().setActiveTabId(id, t), taskId, agentTab);
   });
 
-  it("offers the worktree the agent moved into, and links without restarting it", async () => {
+  reportIt("offers the worktree the agent moved into, and links without restarting it", async () => {
     await reportCwd(path.join(wt, "src"));
     await waitVisible(banner("free"));
     const text = await textOf(`${banner()} [data-testid="worktree-link-text"]`);
@@ -144,7 +155,7 @@ describe("relink a task to its agent's worktree", () => {
     await snap("relink-linked.png");
   });
 
-  it("offers the way back, and remembers Not now for that checkout", async () => {
+  reportIt("offers the way back, and remembers Not now for that checkout", async () => {
     await reportCwd(root);
     await waitVisible(banner("free"));
     expect(await textOf(`${banner()} [data-testid="worktree-link-text"]`)).toContain("main checkout");
@@ -157,6 +168,11 @@ describe("relink a task to its agent's worktree", () => {
   });
 
   it("links back to the main checkout from the task menu", async () => {
+    // On the worktree already after the offer cases; where those are skipped,
+    // put it there through the same RPC the CLI uses.
+    if ((await task()).is_main_checkout) {
+      expect((await cliRpc({ cmd: "link", task: taskId, path: wt })).ok).toBe(true);
+    }
     // The menu is offered on claude tasks only; this one runs the fixture
     // agent, so it is marked as claude in the store (no respawn follows).
     await browser.execute((id) => {

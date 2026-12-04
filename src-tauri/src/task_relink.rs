@@ -94,7 +94,10 @@ pub(crate) fn classify_offer(
     if wt == task_path {
         return WorktreeOffer::None;
     }
-    if let Some((id, name, _)) = live_tasks.iter().find(|(id, _, p)| id != task_id && p == wt) {
+    // The main checkout is never held: any number of tasks may sit on it
+    // (each "open repo" is one), so another task there is no reason not to
+    // go back. A worktree belongs to one task.
+    if let Some((id, name, _)) = live_tasks.iter().find(|(id, _, p)| id != task_id && p == wt && wt != main_root) {
         return WorktreeOffer::Held { path: wt.clone(), task_id: id.clone(), task_name: name.clone() };
     }
     WorktreeOffer::Free { path: wt.clone(), branch: branch.clone(), main_checkout: wt == main_root }
@@ -180,8 +183,9 @@ fn relink_sync(task_id: &str, path: &str) -> Result<Task, String> {
     // both pass the occupancy check.
     let _guard = crate::PORT_ALLOC_LOCK.lock();
     let tasks = load_tasks_all();
+    // Not for the main checkout, which several tasks share (classify_offer).
     if let Some(other) = tasks.iter().find(|t| {
-        t.id != task.id && !t.archived && canon_str(&t.path) == target_canon
+        t.id != task.id && !t.archived && target_canon != main_canon && canon_str(&t.path) == target_canon
     }) {
         return Err(format!("that worktree is already open as the task \"{}\"", other.name));
     }
@@ -369,6 +373,15 @@ mod tests {
     }
 
     #[test]
+    fn the_main_checkout_is_free_while_another_task_sits_on_it() {
+        let live = vec![("t2".to_string(), "Open repo".to_string(), "/r/app".to_string())];
+        assert_eq!(
+            classify_offer("t1", "/t/tasks/app/feat", "/r/app", "/r/app", &wts(), &live),
+            WorktreeOffer::Free { path: "/r/app".into(), branch: "develop".into(), main_checkout: true },
+        );
+    }
+
+    #[test]
     fn back_to_the_main_checkout_is_offered_as_main() {
         assert_eq!(
             classify_offer("t1", "/t/tasks/app/feat", "/r/app", "/r/app", &wts(), &[]),
@@ -398,12 +411,15 @@ mod tests {
 
     #[test]
     fn only_a_transcript_shaped_path_is_read() {
-        let ok = "/Users/u/.claude/projects/-Users-u-app/00000000-0000-0000-0000-000000000000.jsonl";
-        assert!(plausible_transcript(Path::new(ok)));
-        assert!(!plausible_transcript(Path::new("/etc/passwd")));
+        // Rooted in the temp dir so each is absolute on Windows too, where
+        // `/Users/u/...` has no drive and would fail for the wrong reason.
+        let home = std::env::temp_dir().join("u");
+        let ok = home.join(".claude/projects/-Users-u-app/00000000-0000-0000-0000-000000000000.jsonl");
+        assert!(plausible_transcript(&ok));
+        assert!(!plausible_transcript(&home.join("etc/passwd")));
         assert!(!plausible_transcript(Path::new("relative/projects/x/00000000-0000-0000-0000-000000000000.jsonl")));
-        assert!(!plausible_transcript(Path::new("/Users/u/.claude/other/x/00000000-0000-0000-0000-000000000000.jsonl")));
-        assert!(!plausible_transcript(Path::new("/Users/u/.claude/projects/x/notauuid.jsonl")));
+        assert!(!plausible_transcript(&home.join(".claude/other/x/00000000-0000-0000-0000-000000000000.jsonl")));
+        assert!(!plausible_transcript(&home.join(".claude/projects/x/notauuid.jsonl")));
     }
 
     fn run_git(dir: &Path, args: &[&str]) {
@@ -459,7 +475,13 @@ mod tests {
             assert_eq!(stored.path, wt_canon);
             assert_eq!(offer_sync("t1", &wt_canon).unwrap(), WorktreeOffer::None);
 
-            // And back: the main checkout is offered as such and relinks.
+            // And back, while another task sits on the main checkout (several
+            // may): it is offered as such and relinks.
+            let mut sibling = stored.clone();
+            sibling.id = "t3".into();
+            sibling.path = root.to_string_lossy().into_owned();
+            sibling.is_main_checkout = true;
+            save_task(&sibling).unwrap();
             let back = offer_sync("t1", &root.to_string_lossy()).unwrap();
             assert!(matches!(back, WorktreeOffer::Free { main_checkout: true, .. }), "{back:?}");
             let t = relink_sync("t1", &root.to_string_lossy()).unwrap();
