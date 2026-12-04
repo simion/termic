@@ -486,6 +486,9 @@ describe("diff: edit the working side", () => {
       changed: right?.querySelectorAll(".cm-changedLine, .cm-insertedLine").length ?? 0,
       stale: !!p?.querySelector('[data-testid="diff-stale-banner"]'),
       dismissable: !!p?.querySelector('[data-testid="diff-stale-dismiss"]'),
+      // Side by side is off for a one-sided diff (a deleted file), and only
+      // a finished load sets that.
+      oneSided: !!p?.querySelector<HTMLButtonElement>('[data-testid="diff-mode-side"]')?.disabled,
     };
   });
   /** An edit on the visible diff's right side, as a user's input would make
@@ -699,26 +702,37 @@ describe("diff: edit the working side", () => {
     await browser.waitUntil(async () => (await pane()).readOnly === false, { timeout: 5_000 });
     await edit("end", "kept through the delete\n");
     await browser.waitUntil(() => dirtyDot(tab.id), { timeout: 5_000, timeoutMsg: "no dirty dot after an edit" });
+    const file = path.join(dir, "README.md");
     const onDisk = readme();
-    rmSync(path.join(dir, "README.md"));
-    await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
-    await browser.waitUntil(async () => (await pane()).stale, { timeout: 8_000, timeoutMsg: "no stale banner after the delete" });
-    // Still editable until the rebuild, so the banner can still be dismissed.
-    expect((await pane()).dismissable).toBe(true);
+    rmSync(file);
+    try {
+      await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
+      await browser.waitUntil(async () => (await pane()).stale, { timeout: 8_000, timeoutMsg: "no stale banner after the delete" });
+      // Still editable until the rebuild, so the banner can still be dismissed.
+      expect((await pane()).dismissable).toBe(true);
 
-    // A mode switch rebuilds the view from a fresh read, which now finds no file.
-    await browser.execute(() => (document.querySelector('[data-testid="diff-mode-side"]') as HTMLElement).click());
-    await browser.waitUntil(async () => { const s = await pane(); return s.loaded && s.readOnly === true; },
-      { timeout: 8_000, timeoutMsg: "the diff did not go read-only once the file was gone" });
-    const s = await pane();
-    expect(s.right).toContain("kept through the delete");
-    expect(s.stale).toBe(true);
-    // Refresh is the only way out now, so the banner cannot be dismissed.
-    expect(s.dismissable).toBe(false);
-    expect(await dirtyDot(tab.id)).toBe(true);
+      // A mode switch rebuilds the view from a fresh read, which now finds no
+      // file. Wait for that read to have LANDED (the diff turns one-sided), not
+      // for `data-diff-loaded`: a deleted file has no fingerprint, so that flag
+      // is "0" once the load is done, and "1" only in the gap before it, where
+      // the old view already reads as read-only. Polling caught that gap on
+      // macOS and missed it on Windows.
+      await browser.execute(() => (document.querySelector('[data-testid="diff-mode-side"]') as HTMLElement).click());
+      await browser.waitUntil(async () => { const s = await pane(); return s.oneSided && s.readOnly === true; },
+        { timeout: 8_000, timeoutMsg: "the diff did not go read-only once the file was gone" });
+      const s = await pane();
+      expect(s.right).toContain("kept through the delete");
+      expect(s.stale).toBe(true);
+      // Refresh is the only way out now, so the banner cannot be dismissed.
+      expect(s.dismissable).toBe(false);
+      expect(await dirtyDot(tab.id)).toBe(true);
+    } finally {
+      // Back on disk even when the case failed half way, or every later case
+      // reading README fails on ENOENT instead of on its own subject.
+      if (!existsSync(file)) writeFileSync(file, onDisk);
+    }
 
     // Refresh is the one way to drop them, and it asks.
-    writeFileSync(path.join(dir, "README.md"), onDisk);
     await browser.execute(() => (document.querySelector('[data-testid="diff-stale-refresh"]') as HTMLElement).click());
     await browser.waitUntil(() => dialog("Discard unsaved changes?"), { timeout: 5_000, timeoutMsg: "Refresh did not ask before discarding" });
     await clickInDialog("Discard unsaved changes?", "confirm-ok");
