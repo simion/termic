@@ -54,6 +54,7 @@ export type ShortcutId =
   | "open-settings"
   | "file-finder"
   | "task-finder"
+  | "open-matrix"
   | "find-in-files"
   | "toggle-left-sidebar"
   | "toggle-right-sidebar"
@@ -218,6 +219,8 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     defaultBinding: B("p", { cmd: true }) },
   { id: "task-finder", group: "General",
     defaultBinding: B("o", { cmd: true }) },
+  { id: "open-matrix", group: "General",
+    defaultBinding: B("m", { cmd: true, shift: true }) },
   { id: "find-in-files", group: "General",
     defaultBinding: B("f", { cmd: true, shift: true }) },
   { id: "toggle-left-sidebar", group: "General",

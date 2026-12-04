@@ -30,6 +30,7 @@ import { applyProp } from "@/lib/tabProps";
 import { visitMayClearWorking } from "@/lib/taskBoardState";
 import { unreadClearsOnSight } from "@/lib/taskWorkState";
 import { scoped } from "@/lib/profileScope";
+import { matrixFocus } from "@/lib/matrixHosts";
 import { pruneMemberSets } from "@/components/dialogs/memberModes";
 import { updateMainCheckoutBranches } from "@/lib/taskLocation";
 
@@ -81,7 +82,7 @@ export interface View {
   /** Underlying page — dashboard / history / board / scheduled / empty. NOT "settings":
    *  Settings is a separate overlay flag (`settingsOpen`), so closing it
    *  returns to whatever this page was. */
-  page: "dashboard" | "history" | "board" | "scheduled" | "todos" | "empty";
+  page: "dashboard" | "history" | "board" | "scheduled" | "todos" | "matrix" | "empty";
   /** True when the Settings overlay is up. The overlay renders on top of
    *  the main app layout (see App.tsx) so the active task, terminals,
    *  and panel state all stay intact while it's open. */
@@ -783,6 +784,12 @@ function reseatBottomAtPinBoundary(
  *  shares it); this store passes its hooks map as plain data. */
 
 export function isTabOnScreenIn(s: AppState, taskId: string, tabId?: string): boolean {
+  // The matrix shows many sessions at once; the one whose tile holds the
+  // keyboard is the one in front of the user (lib/matrixHosts.ts).
+  if (s.view.page === "matrix" && !s.activeTaskId) {
+    const f = matrixFocus();
+    return !!f && f.taskId === taskId && (tabId === undefined || f.tabId === tabId);
+  }
   if (s.activeTaskId !== taskId) return false;
   if (tabId === undefined) return true;
   const tree = s.splitTree[taskId];

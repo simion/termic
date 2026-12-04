@@ -15,13 +15,14 @@ import {
   FolderCog, RefreshCw, ScrollText, Compass, CalendarClock, Bug, SlidersHorizontal, Bot, BookText,
   Check, ChevronLeft, ListTodo, Bell, SquareTerminal, FolderPlus, History, Square,
   Play, Swords, Megaphone, Columns2, Rows2, Clock, UserPen, GitPullRequest, Activity, Code2,
-  Image as ImageIcon, NotepadText, Waypoints, CircleDot, UsersRound, WrapText, ListFilter, ListX, FolderOpen, type LucideIcon } from "lucide-react";
+  Image as ImageIcon, NotepadText, Waypoints, CircleDot, UsersRound, WrapText, ListFilter, ListX, FolderOpen, Grid2x2, type LucideIcon } from "lucide-react";
 import { useUI } from "@/store/ui";
 import { useProfiles } from "@/store/profiles";
 import { copyToClipboard } from "@/lib/clipboard";
 import { i18n } from "@/lib/i18n";
 import { copyAgentBriefing } from "@/lib/agentBriefing";
 import { useApp } from "@/store/app";
+import { openMatrix } from "@/store/matrix";
 import { jumpToNextWaiting } from "@/lib/waitingAgents";
 import { newScratchTab } from "@/lib/scratchTabs";
 import { openShownTab } from "@/lib/shownTabs";
@@ -576,6 +577,12 @@ export function CommandPalette() {
       suffix: themeLabel(committedTheme), icon: Palette, keywords: "appearance color dark light",
       shortcutId: "change-theme",
       run: enterThemeView,
+    });
+    cmds.push({
+      id: "open-matrix", section: "View", label: t("commandPalette.cmd.openMatrix"),
+      icon: Grid2x2, keywords: "matrix grid sessions side by side tiles overview",
+      shortcutId: "open-matrix",
+      run: act(() => openMatrix()),
     });
     cmds.push({
       id: "shortcuts", section: "View", label: t("commandPalette.cmd.keyboardShortcuts"),

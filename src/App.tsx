@@ -50,6 +50,7 @@ import { usePrefs } from "@/store/prefs";
 import { focusMainTab } from "@/lib/tabFocus";
 import { recordFirstPaint } from "@/lib/perfMarks";
 import { refreshMainCheckoutBranches } from "@/lib/mainCheckoutBranches";
+import { useMatrixPanelTaskId } from "@/store/matrix";
 
 export function App() {
   const { t } = useTranslation("chrome");
@@ -258,7 +259,11 @@ export function App() {
   // only applies in full mode.
   const sidebarWidth = useApp(s => s.sidebarWidth);
   const rightPanelWidth = useApp(s => s.rightPanelWidth);
-  const showRP = !!activeTask && !hideRP;
+  // In the matrix there is no active task, so the panel follows the
+  // focused tile's (store/matrix.ts).
+  const matrixPanelTask = useMatrixPanelTaskId();
+  const panelTaskId = activeTask ?? matrixPanelTask;
+  const showRP = !!panelTaskId && !hideRP;
   // Sidebar / right panel widths use CSS `clamp(MIN, PREFERRED, vw-CAP)`:
   //   - PREFERRED is whatever the user manually dragged to (their ceiling).
   //   - vw-CAP kicks in when the viewport shrinks below `preferred / cap%`,
@@ -310,7 +315,7 @@ export function App() {
             <RaceBoard />
             <ErrorBoundary label="MainArea"><MainArea /></ErrorBoundary>
           </main>
-          {showRP && <ErrorBoundary label="RightPanel"><RightPanel /></ErrorBoundary>}
+          {showRP && <ErrorBoundary label="RightPanel"><RightPanel taskId={panelTaskId!} /></ErrorBoundary>}
         </div>
       </div>
       {showSettings && (
