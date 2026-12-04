@@ -691,6 +691,32 @@ describe("sidebar tab row menu", () => {
       return p ? { title: p.title as string, custom: !!p.custom_title } : null;
     }, taskId, tabId) as unknown as Promise<{ title: string; custom: boolean } | null>;
 
+  /** The store's mirror of what it last sent to disk for this tab. */
+  const mirroredCustomTitle = (tabId: string) =>
+    browser.execute((i, t) => {
+      const task = window.__termic!.useApp.getState().tasks.find((x: any) => x.id === i);
+      const p = (task?.persisted_tabs ?? []).find((x: any) => x.id === t);
+      return p ? { title: p.title as string, custom: !!p.custom_title } : null;
+    }, taskId, tabId) as unknown as Promise<{ title: string; custom: boolean } | null>;
+
+  /** Wait until the disk record matches `ok`. On a timeout the message names
+   *  what disk held last and what the store's mirror says, which tells a
+   *  write that never landed from one overwritten after it did (a Windows
+   *  CI run failed the Lock title case with no way to see either). */
+  async function waitForDiskTitle(
+    tabId: string,
+    ok: (v: { title: string; custom: boolean } | null) => boolean,
+    msg: string,
+  ) {
+    let last: { title: string; custom: boolean } | null = null;
+    try {
+      await browser.waitUntil(async () => ok(last = await persistedCustomTitle(tabId)), { timeout: 10_000 });
+    } catch {
+      const mirror = await mirroredCustomTitle(tabId);
+      throw new Error(`${msg}: disk held ${JSON.stringify(last)}, the store's mirror ${JSON.stringify(mirror)}`);
+    }
+  }
+
   /** The agent tab, once the fake agent has painted its OSC title. */
   async function agentWithLiveTitle() {
     const agent = await browser.execute((i) =>
@@ -753,8 +779,7 @@ describe("sidebar tab row menu", () => {
       window.__termic!.useApp.getState().setTabLiveTitle(i, t, "e2e-agent-session-b"), taskId, agent);
     await browser.waitUntil(async () => (await rowTitle(agent)) === "e2e-agent-session-b",
       { timeout: 5_000, timeoutMsg: "the unlocked row never followed the agent's title" });
-    await browser.waitUntil(async () => (await persistedCustomTitle(agent))?.custom === false,
-      { timeout: 10_000, timeoutMsg: "custom_title stayed set on disk" });
+    await waitForDiskTitle(agent, v => v?.custom === false, "custom_title stayed set on disk");
   });
 
   it("Lock title freezes the name shown right now", async () => {
@@ -769,8 +794,8 @@ describe("sidebar tab row menu", () => {
     await browser.execute((i, t) =>
       window.__termic!.useApp.getState().setTabLiveTitle(i, t, "e2e-agent-session-c"), taskId, agent);
     expect(await rowTitle(agent)).toBe(shown);
-    await browser.waitUntil(async () => JSON.stringify(await persistedCustomTitle(agent)) === JSON.stringify({ title: shown, custom: true }),
-      { timeout: 10_000, timeoutMsg: "the locked name never reached disk" });
+    await waitForDiskTitle(agent, v => JSON.stringify(v) === JSON.stringify({ title: shown, custom: true }),
+      "the locked name never reached disk");
   });
 
   it("Escape out of a menu Rename keeps the name and the lock as they were", async () => {
