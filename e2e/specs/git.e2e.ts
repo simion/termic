@@ -490,15 +490,18 @@ describe("diff: rendered markdown", () => {
       });
       return hit?.textContent?.trim() ?? null;
     }, side);
-    // Scroll the OLD side down to paragraph 40, the way a wheel would. The
-    // event is dispatched as well: an occluded window defers scroll events.
+    // Scroll the OLD side down to just above paragraph 40, the way a wheel
+    // would. The event is dispatched as well: an occluded window defers
+    // scroll events. The top edge is left a few pixels into the margin above
+    // the paragraph, where no block straddles it: a scroll that stops in such
+    // a gap has to sync too.
     await browser.execute(() => {
       const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
       const scroller = pane?.querySelector<HTMLElement>('[data-testid="diff-md-side-before"] .markdown-body')?.parentElement;
       const target = [...(scroller?.querySelectorAll<HTMLElement>(".markdown-body p") ?? [])]
         .find(p => p.textContent?.trim() === "Paragraph 40 stays the same.");
       if (!scroller || !target) throw new Error("no paragraph 40 on the old side");
-      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
       scroller.dispatchEvent(new Event("scroll"));
     });
     expect(await topText("before")).toBe("Paragraph 40 stays the same.");

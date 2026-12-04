@@ -18,18 +18,28 @@ type Side = "a" | "b";
 
 /** The block at the top edge of `scroller`: the innermost stamped element
  *  that straddles it (descendants follow their ancestors in document order,
- *  so the last match is the innermost), and how far into it the edge is. */
+ *  so the last match is the innermost), and how far into it the edge is.
+ *  With the edge in the margin BETWEEN two blocks nothing straddles it; the
+ *  first block below the edge stands in, at its very top. Without that, a
+ *  scroll that stops in a gap moved nothing on the other side. */
 function topBlock(scroller: HTMLElement): { line: number; frac: number } | null {
   const top = scroller.getBoundingClientRect().top + 1;
   let best: { line: number; frac: number } | null = null;
+  let below: { line: number; top: number } | null = null;
   for (const el of Array.from(scroller.querySelectorAll<HTMLElement>(".markdown-body [data-src-line]"))) {
     const r = el.getBoundingClientRect();
-    if (!r.height || r.top > top) continue;
-    if (r.bottom <= top) continue;
+    if (!r.height) continue;
     const range = elRange(el);
-    if (range) best = { line: range.startLine, frac: (top - r.top) / r.height };
+    if (!range) continue;
+    if (r.top > top) {
+      // `<=`: on a tie the later, innermost element wins, as above.
+      if (!below || r.top <= below.top) below = { line: range.startLine, top: r.top };
+      continue;
+    }
+    if (r.bottom <= top) continue;
+    best = { line: range.startLine, frac: (top - r.top) / r.height };
   }
-  return best;
+  return best ?? (below && { line: below.line, frac: 0 });
 }
 
 /** The scrollTop that puts the block holding `line` at the top of
