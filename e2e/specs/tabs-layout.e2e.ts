@@ -794,8 +794,11 @@ describe("sidebar tab row menu", () => {
     await browser.execute((i, t) =>
       window.__termic!.useApp.getState().setTabLiveTitle(i, t, "e2e-agent-session-c"), taskId, agent);
     expect(await rowTitle(agent)).toBe(shown);
-    await waitForDiskTitle(agent, v => JSON.stringify(v) === JSON.stringify({ title: shown, custom: true }),
-      "the locked name never reached disk");
+    // Field by field, never JSON.stringify: WebView2's driver hands the
+    // object back with its keys sorted ({custom, title}), so a string
+    // compare failed on Windows with the right record on disk.
+    await waitForDiskTitle(agent, v => v?.title === shown && v.custom === true,
+      `the locked name never reached disk (wanted ${JSON.stringify({ title: shown, custom: true })})`);
   });
 
   it("Escape out of a menu Rename keeps the name and the lock as they were", async () => {

@@ -264,6 +264,17 @@ binary on the same machine. A written pin would have switched the user's own
 app's language. Same reason a spec that flips a localStorage-backed pref
 should restore it afterwards — `recentTasks` is shared the same way.
 
+### Windows: an object from `browser.execute` comes back with sorted keys
+
+WebView2's driver returns a plain object with its keys in alphabetical
+order, where WebKit keeps the order the page built them in. A spec that
+compares such a value with `JSON.stringify(v) === JSON.stringify({...})`
+passes on macOS and fails on Windows with the right value in hand: the
+tab row menu's Lock title case read `{"custom":true,"title":"x"}` against
+`{"title":"x","custom":true}`. Compare field by field, or use
+`toMatchObject` / `toEqual`, which ignore key order. Arrays of strings
+are safe to compare as JSON.
+
 ### Windows: the staged sidecar must be the DEBUG one, or every `runCli` dies
 
 `runCli` passes `TERMIC_DATA_DIR`, and the CLI honors it **only in a debug
