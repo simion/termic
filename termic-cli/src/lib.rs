@@ -4178,7 +4178,9 @@ fn worktree_root_of(path: &str) -> String {
     } else {
         std::env::current_dir().map(|c| c.join(p)).unwrap_or_else(|_| p.to_path_buf())
     };
-    let abs = std::fs::canonicalize(&abs).unwrap_or(abs);
+    // dunce, not std: on Windows std answers `\\?\C:\...`, which the fallback
+    // below would hand the server verbatim.
+    let abs = dunce::canonicalize(&abs).unwrap_or(abs);
     std::process::Command::new("git")
         .arg("-C")
         .arg(&abs)
@@ -5206,13 +5208,16 @@ mod tests {
         std::fs::create_dir_all(&sub).unwrap();
         let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(["init", "-q"]).status();
         if ok.map(|s| s.success()).unwrap_or(false) {
-            let want = std::fs::canonicalize(&dir).unwrap();
-            assert_eq!(worktree_root_of(&sub.to_string_lossy()), want.to_string_lossy());
+            // git prints `C:/x/y` on Windows; both sides go through the
+            // normalisation the server compares with (`canon_str`, dunce).
+            let got = dunce::canonicalize(worktree_root_of(&sub.to_string_lossy())).unwrap();
+            assert_eq!(got, dunce::canonicalize(&dir).unwrap());
         }
-        // Not a git directory: the path as given, for the server to refuse.
-        let plain = std::env::temp_dir();
-        let plain = std::fs::canonicalize(&plain).unwrap();
-        assert!(!worktree_root_of(&plain.to_string_lossy()).is_empty());
+        // Not a git directory: the path as given, for the server to refuse,
+        // and never in Windows' verbatim `\\?\` spelling.
+        let plain = dunce::canonicalize(std::env::temp_dir()).unwrap();
+        let got = worktree_root_of(&plain.to_string_lossy());
+        assert!(!got.is_empty() && !got.starts_with(r"\\?\"), "{got}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
