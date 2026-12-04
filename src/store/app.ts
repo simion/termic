@@ -387,6 +387,11 @@ export interface AppState {
    *  landed. Bails on an unchanged record (bear trap 8): `tasks` feeds every
    *  sidebar row. The schedule runner is the only caller. */
   setTaskSchedule: (taskId: string, schedule: TaskSchedule | null) => void;
+  /** Mirror what `task_relink_worktree` / `task_dismiss_worktree_offer`
+   *  rewrote (where the task points, its branch, its cached PR, the "Not
+   *  now" list). Only those fields: the rest of the returned record may be
+   *  older than an optimistic write still in flight (a session id). */
+  applyTaskRecord: (task: Task) => void;
   /** `opts.focus` (default true) — pass false to add the tab without
    *  activating or stealing keyboard focus (e.g. a background setup run).
    *  `opts.afterTabId` inserts right after that tab instead of appending
@@ -2310,6 +2315,20 @@ export const useApp = create<AppState>((set, get) => ({
     const cur = s.tasks.find(w => w.id === taskId);
     if (!cur || sameSchedule(cur.schedule, schedule)) return s;
     return { tasks: s.tasks.map(w => w.id === taskId ? { ...w, schedule: schedule ?? undefined } : w) };
+  }),
+  applyTaskRecord: (task) => set(s => {
+    const cur = s.tasks.find(w => w.id === task.id);
+    if (!cur) return s;
+    const keys = [
+      "path", "branch", "base_branch", "is_main_checkout", "checkout_existing",
+      "has_resumable_history", "pr_url", "pr_number", "pr_provider", "pr_title",
+      "pr_state", "pr_state_at", "pr_watch", "pr_comments_seen_at", "dismissed_worktree_offers",
+    ] as const;
+    const changed = keys.some(k => JSON.stringify(cur[k]) !== JSON.stringify(task[k]));
+    if (!changed) return s;
+    const next = { ...cur };
+    for (const k of keys) (next as Record<string, unknown>)[k] = task[k];
+    return { tasks: s.tasks.map(w => w.id === task.id ? next : w) };
   }),
   setTaskCustomCommand: (taskId, command) => set(s => {
     const tabs = s.tabs[taskId];

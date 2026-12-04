@@ -1288,6 +1288,43 @@ lost."
         project: Option<String>,
     },
 
+    /// Point a task at another git worktree of its repo, or back at the main checkout.
+    #[command(
+        allow_missing_positional = true,
+        after_help = "The task menu's \"Link to worktree\" as a verb. Use it when the \
+agent moved into a worktree the task does not know about (claude's \
+EnterWorktree, a /resume of a conversation from elsewhere): the task's path, \
+branch and base branch follow, its cached PR is dropped, and its claude tabs \
+that are not already working there restart in it, resuming their \
+conversations by id. Other tabs keep running where they are.
+
+<PATH> may be any directory inside the worktree, `.` included: the CLI links \
+the worktree that contains it. It must be registered with git (`git worktree \
+list`) and not open as another task; the main checkout itself takes the task \
+back there.
+
+Without <TASK>, targets your own task ($TERMIC_TASK_ID), then falls back to \
+the current directory like `open`.
+
+Prints what changed on stdout. With --output-format json, one object: \
+{\"task\": {...}, \"old_path\", \"old_branch\", \"changed\"}; changed is false \
+when the task already pointed there.
+
+Exit codes: 0 linked (or already there), 1 error (unknown task, not a \
+worktree of this repo, already open as another task, Spotlight on), 4 app \
+not running, 5 CLI disabled, 6 refused, 8 connection lost."
+    )]
+    Link {
+        /// Task name, task id, or qualified project/name. Omitted:
+        /// $TERMIC_TASK_ID, then the current directory.
+        task: Option<String>,
+        /// A directory inside the worktree (`.` for here).
+        path: String,
+        /// Project name, to disambiguate. Requires a task name.
+        #[arg(long, requires = "task")]
+        project: Option<String>,
+    },
+
     /// Set, clear or list properties on your tab, shown on the task's sidebar row.
     #[command(
         after_help = "Tab properties are small key/value labels an agent puts on its OWN tab, \
@@ -2740,6 +2777,21 @@ outside.",
             )?;
             render(&cli.cmd, format, data).map(Output::ok)
         }
+        Cmd::Link { task, path, project } => {
+            // Same target rule as rename.
+            let target = task.clone().or_else(|| own_env("TERMIC_TASK_ID"));
+            let data = client::request(
+                &mut conn,
+                proto::Command::Link {
+                    task: target,
+                    project: project.clone(),
+                    path: worktree_root_of(path),
+                    cwd: std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
+                },
+                &token,
+            )?;
+            render(&cli.cmd, format, data).map(Output::ok)
+        }
         Cmd::Prop { key, value, tab, task, project } => {
             // Same target rule as rename: explicit task, else the caller's
             // own ($TERMIC_TASK_ID), else the cwd the server resolves. A
@@ -4115,6 +4167,33 @@ fn verb_exit_codes(name: &str) -> Vec<i32> {
     }
 }
 
+/// The root of the git worktree holding `path` (relative paths are taken
+/// from the current directory), so `termic link .` works from any subfolder.
+/// Not a git directory, or no git: the absolute path as given, and the
+/// server names what is wrong with it.
+fn worktree_root_of(path: &str) -> String {
+    let p = std::path::Path::new(path);
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().map(|c| c.join(p)).unwrap_or_else(|_| p.to_path_buf())
+    };
+    // dunce, not std: on Windows std answers `\\?\C:\...`, which the fallback
+    // below would hand the server verbatim.
+    let abs = dunce::canonicalize(&abs).unwrap_or(abs);
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(&abs)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| abs.to_string_lossy().into_owned())
+}
+
 fn help_output(command: Option<&str>, format: OutputFormat) -> Result<Output, CliError> {
     if format == OutputFormat::Text {
         let mut root = cli_command();
@@ -4278,6 +4357,11 @@ pub fn render(cmd: &Cmd, format: OutputFormat, data: proto::ReplyData) -> Result
             OutputFormat::Json | OutputFormat::StreamJson => output::json(&r),
             OutputFormat::Text => output::rename_text(&r),
         }),
+        (Cmd::Link { .. }, proto::ReplyData::Link(r)) => Ok(match format {
+            OutputFormat::Json | OutputFormat::StreamJson => output::json(&r),
+            OutputFormat::Text => output::link_text(&r),
+        }),
+        (Cmd::Link { .. }, _) => Err(unexpected("link")),
         (Cmd::List { .. }, _) => Err(unexpected("list")),
         (Cmd::Status { .. }, _) => Err(unexpected("status")),
         (Cmd::Open { .. }, _) => Err(unexpected("open")),
@@ -5106,6 +5190,35 @@ mod tests {
             output::run_text(&status),
             "web/x has no run script configured\nrun commands (--script <label>):\n  Storybook: running, tab t2: npm run storybook\n    preview: http://localhost:18101\n  Worker: not running: npm run worker",
         );
+    }
+
+    #[test]
+    fn link_takes_an_optional_task_before_the_path() {
+        let one = Cli::try_parse_from(["termic", "link", "."]).unwrap();
+        assert!(matches!(one.cmd, Cmd::Link { task: None, ref path, .. } if path == "."));
+        let two = Cli::try_parse_from(["termic", "link", "fix-auth", "/r/wt"]).unwrap();
+        assert!(matches!(two.cmd, Cmd::Link { task: Some(ref t), ref path, .. } if t == "fix-auth" && path == "/r/wt"));
+        assert!(Cli::try_parse_from(["termic", "link"]).is_err());
+    }
+
+    #[test]
+    fn link_resolves_a_subfolder_to_its_worktree_root() {
+        let dir = std::env::temp_dir().join(format!("termic-link-{}", std::process::id()));
+        let sub = dir.join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(["init", "-q"]).status();
+        if ok.map(|s| s.success()).unwrap_or(false) {
+            // git prints `C:/x/y` on Windows; both sides go through the
+            // normalisation the server compares with (`canon_str`, dunce).
+            let got = dunce::canonicalize(worktree_root_of(&sub.to_string_lossy())).unwrap();
+            assert_eq!(got, dunce::canonicalize(&dir).unwrap());
+        }
+        // Not a git directory: the path as given, for the server to refuse,
+        // and never in Windows' verbatim `\\?\` spelling.
+        let plain = dunce::canonicalize(std::env::temp_dir()).unwrap();
+        let got = worktree_root_of(&plain.to_string_lossy());
+        assert!(!got.is_empty() && !got.starts_with(r"\\?\"), "{got}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

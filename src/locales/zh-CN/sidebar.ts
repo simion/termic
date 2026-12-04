@@ -191,6 +191,14 @@ export default {
     onQuit: "已下载。退出 Termic 时也会自动安装。",
     restarting: "正在重启…",
   },
+  linkWorktree: {
+    menu: "关联到工作树",
+    mainCheckout: "主检出目录",
+    detached: "分离 {{head}}",
+    none: "没有其他可关联的工作树",
+    loading: "正在加载工作树…",
+    failed: "无法列出工作树：{{error}}",
+  },
   groupActions: {
     defaultColour: "默认",
     renameGroup: "重命名分组",

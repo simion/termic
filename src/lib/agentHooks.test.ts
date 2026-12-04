@@ -13,6 +13,11 @@ import {
   HOOK_OSC_SESSION_PREFIX,
   HOOK_OSC_DELEGATED_PREFIX,
   sessionHolder,
+  HOOK_OSC_CWD_PREFIX,
+  HOOK_OSC_TRANSCRIPT_PREFIX,
+  hookOscCwd,
+  hookOscTranscript,
+  pathWithin,
 } from "@/lib/agentHooks";
 import { notificationWantsAttention, BUILTIN_NOTIFY_IGNORE } from "@/lib/agents";
 
@@ -184,5 +189,39 @@ describe("sessionHolder", () => {
     expect(sessionHolder(B, self, tasks, tabs)).toBe(null);
     expect(sessionHolder("cccccccc-cccc-4ccc-8ccc-cccccccccccc", self, tasks, tabs)).toBe(null);
     expect(sessionHolder(A, self, tasks, tabs)).toBe(null);
+  });
+});
+
+describe("where claude works (relink offers)", () => {
+  it("pins the prefixes the Rust hooks write", () => {
+    // KEEP IN SYNC with agent_hooks::CWD_BODY_PREFIX / TRANSCRIPT_BODY_PREFIX.
+    expect(HOOK_OSC_CWD_PREFIX).toBe("cwd ");
+    expect(HOOK_OSC_TRANSCRIPT_PREFIX).toBe("transcript ");
+    // Prefix-routed beside the session id and the delegated report.
+    for (const p of [HOOK_OSC_SESSION_PREFIX, HOOK_OSC_DELEGATED_PREFIX]) {
+      expect(p.startsWith(HOOK_OSC_CWD_PREFIX) || HOOK_OSC_CWD_PREFIX.startsWith(p)).toBe(false);
+      expect(p.startsWith(HOOK_OSC_TRANSCRIPT_PREFIX) || HOOK_OSC_TRANSCRIPT_PREFIX.startsWith(p)).toBe(false);
+    }
+  });
+
+  it("takes a plain absolute path, spaces included", () => {
+    expect(hookOscCwd("cwd /Users/u/My Proj/.claude/worktrees/su1")).toBe("/Users/u/My Proj/.claude/worktrees/su1");
+    expect(hookOscTranscript("transcript /Users/u/.claude/projects/x/a.jsonl")).toBe("/Users/u/.claude/projects/x/a.jsonl");
+  });
+
+  it("refuses anything that is not plainly a path", () => {
+    for (const bad of ["cwd relative/dir", "cwd ", "cwd /a\\b", "cwd /a\u0007b", "cwd /a\nb", "session /x", "cwd /" + "x".repeat(5000)]) {
+      expect(hookOscCwd(bad)).toBeNull();
+    }
+    expect(hookOscTranscript("transcript /Users/u/x.txt")).toBeNull();
+    expect(hookOscTranscript("cwd /Users/u/x.jsonl")).toBeNull();
+  });
+
+  it("compares paths by segment, ignoring a trailing slash", () => {
+    expect(pathWithin("/r/app/.claude/worktrees/su1", "/r/app")).toBe(true);
+    expect(pathWithin("/r/app/", "/r/app")).toBe(true);
+    expect(pathWithin("/r/app", "/r/app/")).toBe(true);
+    expect(pathWithin("/r/app-2", "/r/app")).toBe(false);
+    expect(pathWithin("/r", "/r/app")).toBe(false);
   });
 });

@@ -28,6 +28,7 @@ discovery result is authoritative; do not invent a missing tool or flag.
 | `diff` | `task_diff` | Inspect changes against the base |
 | `open` | `task_open` | Select and raise a task |
 | `rename` | `task_rename` | Retitle a task |
+| `link` | `task_link` | Point a task at another worktree of its repo |
 | `group` | `task_group` | Name, color, join, or leave a group |
 | `apply` | `task_apply` | Apply changes to the project's main checkout |
 | `archive` | `task_archive` | Archive a task and remove its worktree |

@@ -358,6 +358,9 @@ export interface Task {
    *  every other task. Its runs carry `spawned_by` + this task's group, and
    *  `schedule.history` holds their ids. */
   schedule?: TaskSchedule;
+  /** Worktrees (canonical paths) the user answered "Not now" for when
+   *  termic offered to relink this task to them. Absent when empty. */
+  dismissed_worktree_offers?: string[];
   /** Per-agent account override (GH #278): agent id -> account name. Absent
    *  means "follow the agent's default". Written by `taskSetAccount`. */
   accounts?: Record<string, string>;
@@ -2495,3 +2498,10 @@ export interface KeptOutVar {
   preset: "github" | "openai" | "anthropic" | null;
   own_login_of: string[];
 }
+
+/** What a directory the agent reported means for its task (task_relink.rs). */
+export type WorktreeOffer =
+  | { kind: "none" }
+  | { kind: "free"; path: string; branch: string; main_checkout: boolean }
+  | { kind: "held"; path: string; task_id: string; task_name: string }
+  | { kind: "foreign" };
