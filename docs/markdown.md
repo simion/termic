@@ -412,3 +412,38 @@ DOM: level, rendered text, slug and source line, from the same parse. The
 preview passes each rebuild's model to it; the rail keeps h1-h3 and finds a
 heading's element by its `data-src-line` stamp, which a document cannot
 forge (see Trust).
+
+## Rendered diff
+
+A changed `.md` file in the diff pane has the same Source / Preview switch a
+new markdown, HTML or SVG file has (one choice for all of them, remembered in
+`diffNewFileView`). Its Preview is `MarkdownDiffPreview`: two ordinary
+`MarkdownPreview`s, the old version left and the new one right. A changed
+HTML or SVG file keeps the source diff only, since nothing maps a rendered
+page back to its lines.
+
+- **What is tinted** comes from `@codemirror/merge`'s `Chunk.build`, the
+  same line diff the source view paints, so the two views agree
+  (`lib/markdown/diffBlocks.ts`). A block is tinted when its
+  `data-src-line` / `data-src-end` stamps overlap a changed line on its side,
+  and only the innermost such block: a changed list item, not its list.
+  Removed / changed is `--color-diff-delete` on the left, new / changed
+  `--color-diff-insert` on the right; the source diff's line washes use the
+  same two `@theme` tokens. The tint is reapplied after every rebuild of
+  either preview by a MutationObserver on `childList` (never attributes, or
+  it would observe itself), debounced with a timer, not rAF, so a preview
+  rendered in an occluded window still comes out tinted.
+- **Scroll sync is block-wise.** The block straddling one side's top edge,
+  and how far into it the edge is, is mapped through the chunks (`mapLine`)
+  and the other side is scrolled to the matching block at the same depth
+  (`blockForLine`, go to line's choice). With the edge in the margin
+  between two blocks, the first block below it stands in, at its top;
+  otherwise a scroll that stops in a gap moves nothing. A scroll we set is
+  expected and swallowed, so the two sides never ping-pong.
+- **Find** belongs to the side with the focus: both previews get TaskView's
+  `ownsFind` and `editorVisible`, which makes each claim ⌘F only while the
+  focus is inside it, and with the focus elsewhere neither does
+  (docs/gotchas.md, GH #71).
+- **Comments** stay in Source, where lines are lines: neither preview gets a
+  `commentFile`, and the whole-file Comment button is hidden while the
+  rendered view is up, as it is for a new file's preview.
