@@ -9143,6 +9143,13 @@ mod tests {
         assert!(host.rpc_calls.lock().unwrap().is_empty());
     }
 
+    /// An absolute path on every platform: `/repos/x` is not one on Windows
+    /// (no drive), and `handle_link` refuses a relative path before anything
+    /// else, so a Unix literal would test that refusal instead.
+    fn abs_path(rel: &str) -> String {
+        std::env::temp_dir().join(rel).to_string_lossy().into_owned()
+    }
+
     fn link_cmd(task: Option<&str>, path: &str, cwd: Option<&str>) -> Command {
         Command::Link {
             task: task.map(str::to_string),
@@ -9156,7 +9163,8 @@ mod tests {
     fn link_routes_through_the_webview_rpc_and_names_where_it_was() {
         let host = StubHost::default();
         host.script_rpc("relink_task", Ok(serde_json::Value::Null));
-        let reply = handle(&req(link_cmd(Some("solo"), "/repos/web/.claude/worktrees/x", None), Some("tok")), &host);
+        let target = abs_path("repos/web/.claude/worktrees/x");
+        let reply = handle(&req(link_cmd(Some("solo"), &target, None), Some("tok")), &host);
         assert!(reply.ok, "{reply:?}");
         let Some(ReplyData::Link(r)) = reply.data else { panic!("expected link, got {reply:?}") };
         assert!(r.changed);
@@ -9165,13 +9173,15 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "relink_task");
         assert_eq!(calls[0].1["taskId"], "w3");
-        assert_eq!(calls[0].1["path"], "/repos/web/.claude/worktrees/x");
+        assert_eq!(calls[0].1["path"], target.as_str());
     }
 
     #[test]
     fn link_to_where_the_task_already_points_writes_nothing() {
-        let host = StubHost::default();
-        let reply = handle(&req(link_cmd(Some("solo"), "/tasks/web/solo", None), Some("tok")), &host);
+        let mut host = StubHost::default();
+        let here = abs_path("tasks/web/solo");
+        host.tasks.iter_mut().find(|t| t.id == "w3").unwrap().path = here.clone();
+        let reply = handle(&req(link_cmd(Some("solo"), &here, None), Some("tok")), &host);
         assert!(reply.ok, "{reply:?}");
         let Some(ReplyData::Link(r)) = reply.data else { panic!("expected link, got {reply:?}") };
         assert!(!r.changed);
@@ -9189,7 +9199,7 @@ mod tests {
         // caller reads why, with a non-success code.
         let host = StubHost::default();
         host.script_rpc("relink_task", Err("that path is not a worktree of this repo".into()));
-        let reply = handle(&req(link_cmd(Some("solo"), "/elsewhere", None), Some("tok")), &host);
+        let reply = handle(&req(link_cmd(Some("solo"), &abs_path("elsewhere"), None), Some("tok")), &host);
         let err = reply.error.expect("error");
         assert_eq!(err.code, ErrorCode::Conflict);
         assert!(err.message.contains("not a worktree"), "{}", err.message);
@@ -9199,7 +9209,7 @@ mod tests {
     fn link_without_a_task_resolves_from_cwd() {
         let host = StubHost::default();
         host.script_rpc("relink_task", Ok(serde_json::Value::Null));
-        let reply = handle(&req(link_cmd(None, "/repos/web/wt", Some("/tasks/web/solo/src")), Some("tok")), &host);
+        let reply = handle(&req(link_cmd(None, &abs_path("repos/web/wt"), Some("/tasks/web/solo/src")), Some("tok")), &host);
         assert!(reply.ok, "{reply:?}");
         assert_eq!(host.rpc_calls.lock().unwrap()[0].1["taskId"], "w3");
     }
