@@ -436,8 +436,10 @@ page back to its lines.
 - **Scroll sync is block-wise.** The block straddling one side's top edge,
   and how far into it the edge is, is mapped through the chunks (`mapLine`)
   and the other side is scrolled to the matching block at the same depth
-  (`blockForLine`, go to line's choice). A scroll we set is expected and
-  swallowed, so the two sides never ping-pong.
+  (`blockForLine`, go to line's choice). With the edge in the margin
+  between two blocks, the first block below it stands in, at its top;
+  otherwise a scroll that stops in a gap moves nothing. A scroll we set is
+  expected and swallowed, so the two sides never ping-pong.
 - **Find** belongs to the side with the focus: both previews get TaskView's
   `ownsFind` and `editorVisible`, which makes each claim ⌘F only while the
   focus is inside it, and with the focus elsewhere neither does
