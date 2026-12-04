@@ -47,6 +47,18 @@ export default {
     markViewedAdvance: "Mark as viewed, then go to the next unviewed file",
     viewed: "Viewed",
     comparingWithParent: "Comparing {{sha}} with its parent",
+    // The right side is editable when it IS the file on disk. These say why
+    // it is not, on the chip that marks a read-only diff.
+    readOnly: "Read-only",
+    readOnlyStaged: "Read-only: the right side is the staged version, not the file on disk",
+    readOnlyCommit: "Read-only: both sides are committed versions",
+    readOnlyEditorDirty: "Read-only: this file has unsaved changes in an editor tab. Save or discard them there first.",
+    discardTitle: "Discard unsaved changes?",
+    discardMessage: "Reloading {{name}} throws away the edits you made in this diff.",
+    discardConfirm: "Discard and reload",
+    overwriteTitle: "File changed on disk",
+    overwriteMessage: "{{name}} changed on disk since this diff read it. Saving replaces that version with yours.",
+    overwriteConfirm: "Overwrite",
   },
 
   binaryDiff: {

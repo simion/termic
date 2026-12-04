@@ -84,6 +84,9 @@ export interface TermicApi {
     subscribe: (fn: (s: any, prev: any) => void) => () => void;
   };
   useUI: { getState: () => any; setState: (p: any) => void };
+  /** Pending review comments (src/store/reviewComments.ts), for seeding one
+   *  on a line without driving the selection pill. */
+  useReviewComments: { getState: () => any };
   pinWindowFocus: (focused: boolean | null) => void;
   useRemote: { getState: () => any; setState: (p: any) => void };
   useUpdate: { getState: () => any; setState: (p: any) => void };

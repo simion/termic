@@ -1681,7 +1681,8 @@ export interface BaseTab {
      *  marked here, never pushed to a phone. */
     guess?: boolean;
   } | null;
-  /** Only meaningful for `edit` tabs: true when the editor buffer has
+  /** Only meaningful for `edit` tabs, and for a `diff` tab whose right side
+   *  (the file on disk) was edited: true when the buffer has
    *  unsaved changes. Drives the dirty-dot on the tab and the
    *  close-without-saving confirm. termic never auto-saves — this is
    *  cleared only by an explicit ⌘S. */

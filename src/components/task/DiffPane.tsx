@@ -1,24 +1,32 @@
 // Diff viewer with a Side-by-side ⇄ Unified toggle, both backed by
 // CodeMirror 6 with full syntax highlighting (langForPath, shared
 // with EditorPane). Side-by-side uses MergeView; unified uses
-// unifiedMergeView in a single read-only editor.
+// unifiedMergeView in a single editor. The left side is always read-only;
+// the right side is editable when it IS the file on disk (see `rightIsDisk`),
+// and ⌘S writes it through the same IPC the editor uses.
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { DiffTab, Task, GitFile } from "@/lib/types";
-import { taskFileDiffSides, taskGitStatus, taskGitCompare, type DiffSides } from "@/lib/ipc";
+import {
+  taskFileDiffSides, taskGitStatus, taskGitCompare, taskFileRead, taskFileWrite, taskFileWritable,
+  type DiffSides,
+} from "@/lib/ipc";
 import { BinaryDiffBody } from "./BinaryDiffBody";
 import { orderedFiles, readView } from "./GitPanel";
 import { Button } from "@/components/ui/Button";
-import { FolderOpen, Columns2, AlignJustify, Eye, CircleAlert, X, Code2, BookOpen } from "lucide-react";
+import { FolderOpen, Columns2, AlignJustify, Eye, CircleAlert, X, Code2, BookOpen, Lock } from "lucide-react";
 import { htmlPreviewSrcdoc } from "@/lib/htmlPreview";
 import { svgDataUrl } from "@/lib/previewPaths";
 import { useApp } from "@/store/app";
+import { useUI } from "@/store/ui";
 import { useFileViewed, useIsViewed } from "@/store/fileViewed";
 import { usePrefs, resolveTheme } from "@/store/prefs";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
-import { EditorState, Prec, type Extension } from "@codemirror/state";
-import { EditorView, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { Compartment, EditorState, Prec, type Extension, type Text } from "@codemirror/state";
+import { EditorView, lineNumbers, highlightActiveLine, keymap } from "@codemirror/view";
+import { search, searchKeymap } from "@codemirror/search";
+import { noAutocorrectOnPanelInputs } from "@/lib/cmPanelInputs";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { cn } from "@/lib/utils";
@@ -29,6 +37,7 @@ import { MessageSquarePlus } from "lucide-react";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent } from "@/components/ui/ContextMenu";
 import { CopyPathItems } from "./CopyPathItems";
 import { attachHiddenScrollRestore } from "@/lib/hiddenScrollRestore";
+import { isPureCrlf, normalizeEol } from "@/lib/lineEndings";
 
 type Mode = "side" | "unified";
 const LS_DIFF_MODE = "diffMode";
@@ -74,6 +83,16 @@ export function newFilePreviewKind(path: string): "markdown" | "html" | "svg" | 
   return null;
 }
 
+/** Is the RIGHT side of a diff with this scope the file on disk? Mirrors
+ *  `task_file_diff_sides_for_task` (lib.rs): "unstaged" (index vs worktree),
+ *  "base:" (a commit vs worktree) and no scope (HEAD vs worktree) read the
+ *  live file, so editing that side and saving it means something. "staged"
+ *  shows the index and "commit:" two blobs: a save there would write a
+ *  version the user was not looking at. */
+export function rightIsDisk(scope: DiffTab["scope"]): boolean {
+  return !scope || scope === "unstaged" || scope.startsWith("base:");
+}
+
 /** Source or rendered, for a new previewable file. One choice for every
  *  file, remembered on this machine; rendered unless the user said source. */
 const LS_DIFF_NEW_FILE_VIEW = "diffNewFileView";
@@ -102,11 +121,50 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
   // header's "Viewed" toggle anchors to the same fp the Git panel rows use
   // (GH #42). Empty for a deletion → the toggle is hidden.
   const [fp, setFp] = useState("");
+  // ── Editing the right side ────────────────────────────────────────────
+  // Set per load: the right side is the file on disk (scope), exists, is
+  // text, and `task_file_write` would take it. Whether it is editable RIGHT
+  // NOW also depends on an editor tab holding unsaved changes to the same
+  // file (`editorDirty` below), which flips without a reload, so the
+  // read-only flag lives in a compartment and is reconfigured in place.
+  const [canEdit, setCanEdit] = useState(false);
+  const editCompRef = useRef(new Compartment());
+  // Mirrors the tab's `dirty` flag, so the update listener writes the store
+  // on the clean→dirty edge only, never per keystroke (bear trap 8).
+  const dirtyRef = useRef(false);
+  // The edited right side, kept across a rebuild of the view: switching
+  // Unified ⇄ Side, the theme or the font size builds a new view from a fresh
+  // read, and that read must not replace what the user typed.
+  const bufRef = useRef<{ path: string; doc: Text } | null>(null);
+  // The file as this diff last read or wrote it (line breaks normalized).
+  // A save that finds something else on disk asks before overwriting.
+  const diskTextRef = useRef<string | null>(null);
+  const setDirty = (dirty: boolean) => {
+    dirtyRef.current = dirty;
+    if (!dirty) bufRef.current = null;
+    const cur = (useApp.getState().tabs[task.id] ?? []).find(x => x.id === tab.id);
+    if (cur && !!cur.dirty !== dirty) useApp.getState().patchTab(task.id, tab.id, { dirty });
+  };
+  // An editor tab on the same file with unsaved changes. Two buffers editing
+  // one file can only end with one of them overwriting the other, so the diff
+  // stays read-only while the editor holds edits. A diff that already holds
+  // its OWN edits keeps them editable: both saves read before they write, so
+  // neither side is overwritten without a prompt or a banner.
+  const editorDirty = useApp(s => (s.tabs[task.id] ?? []).some(
+    x => x.type === "edit" && x.path === tab.path && !!x.dirty,
+  ));
+  // Read by the load effect, which must not re-run when it flips.
+  const editorDirtyRef = useRef(editorDirty);
+  editorDirtyRef.current = editorDirty;
+  const editableNow = (editable: boolean) => editable && (!editorDirtyRef.current || dirtyRef.current);
   // A new file's text, labeled with the path it was read for (a recycled
   // tab swaps the path before the next read lands), for the preview.
   const [newText, setNewText] = useState<{ path: string; text: string } | null>(null);
   const [newView, setNewView] = useState<NewFileView>(() => readNewFileView());
   const setNewViewAndPersist = (v: NewFileView) => {
+    // The preview renders what the source side holds now, edits included.
+    const ed = editorRef.current;
+    if (v === "preview" && ed) setNewText({ path: tab.path, text: ed.state.doc.toString() });
     setNewView(v);
     try { localStorage.setItem(LS_DIFF_NEW_FILE_VIEW, v); } catch {}
   };
@@ -284,10 +342,14 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
     // needs no guard of its own: `alive` already covers the whole load, the
     // path cannot change without this effect re-running, and a diff has no
     // per-file syntax override to race with.
+    setCanEdit(false);
     Promise.all([
       taskFileDiffSides(task.id, tab.path, tab.scope),
       langForPath(tab.path),
-    ]).then(([sides, byPath]) => {
+      // Advisory, like the editor's: `task_file_write` re-checks. Only asked
+      // where the right side is the file on disk at all.
+      rightIsDisk(tab.scope) ? taskFileWritable(task.id, tab.path).catch(() => false) : false,
+    ]).then(([sides, byPath, writable]) => {
       if (!alive || !hostRef.current) return;
       setFp(sides.fp);
       if (sides.kind !== "text") {
@@ -307,7 +369,25 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
       // still has two real sides to compare.
       const degenerate = !sides.original_exists || !sides.modified_exists;
       setOneSided(degenerate);
-      setNewText(!sides.original_exists && sides.modified_exists ? { path: tab.path, text: sides.modified } : null);
+      // A deleted file has no right side to edit; writing one would undelete it.
+      const editable = writable && sides.modified_exists;
+      // Unsaved edits survive the rebuild (mode, theme, a re-read): the view
+      // is rebuilt from THEM, and the read only decides whether the file
+      // moved underneath, which is the stale banner's job, not a reason to
+      // throw the edits away. That holds when the side can no longer be
+      // written too (the file was deleted, or the writable check failed):
+      // the edits stay, read-only under the stale banner, as the editor
+      // keeps a dirty buffer, and Refresh is the one way to drop them.
+      const carried = dirtyRef.current && bufRef.current?.path === tab.path
+        ? bufRef.current.doc.toString() : null;
+      if (carried === null) {
+        if (dirtyRef.current) setDirty(false);
+        diskTextRef.current = normalizeEol(sides.modified);
+      } else if (!editable || normalizeEol(sides.modified) !== diskTextRef.current) {
+        setStale(true);
+      }
+      const modifiedDoc = carried ?? sides.modified;
+      setNewText(!sides.original_exists && sides.modified_exists ? { path: tab.path, text: modifiedDoc } : null);
       // Tear any prior view down before mounting the new one.
       mergeRef.current?.destroy();
       mergeRef.current = null;
@@ -317,8 +397,12 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
 
       const lang = byPath?.ext ?? null;
       const baseExt: Extension[] = [
-        EditorView.editable.of(false),
-        EditorState.readOnly.of(true),
+        // Find in the diff, the editor's own bar: ⌘F in the side that has
+        // focus, Enter / ⇧Enter step, Esc closes. Replace works on the side
+        // that is editable and does nothing on a read-only one.
+        search({ top: true }),
+        keymap.of(searchKeymap),
+        noAutocorrectOnPanelInputs,
         lineNumbers(),
         highlightActiveLine(),
         EditorView.lineWrapping,
@@ -410,6 +494,33 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
         }),
       ];
       if (lang) baseExt.push(lang as Extension);
+      // readOnly ALONE, never `EditorView.editable.of(false)`: an uneditable
+      // content DOM cannot take focus, and every CodeMirror keymap binds
+      // there, so ⌘F and ⌘S would go dead (docs/gotchas.md, the `.claude/`
+      // link bullet). The left side is always a stored version.
+      const leftExt: Extension[] = [...baseExt, EditorState.readOnly.of(true)];
+      const rightExt: Extension[] = [
+        ...baseExt,
+        editCompRef.current.of(EditorState.readOnly.of(!editableNow(editable))),
+        // ⌘S, ahead of every other keymap. Falls through on a side that
+        // cannot be saved, so the key behaves as it always did there.
+        Prec.highest(keymap.of([{
+          key: "Mod-s",
+          preventDefault: true,
+          run: v => {
+            if (v.state.readOnly) return false;
+            void saveRef.current(v);
+            return true;
+          },
+        }])),
+        // Keep a CRLF file CRLF on save, as the editor does (lib/lineEndings).
+        ...(editable && isPureCrlf(modifiedDoc) ? [EditorState.lineSeparator.of("\r\n")] : []),
+        EditorView.updateListener.of(u => {
+          if (!u.docChanged) return;
+          bufRef.current = { path: tab.path, doc: u.state.doc };
+          if (!dirtyRef.current) setDirty(true);
+        }),
+      ];
 
       // Inline review comments (#28) on the MODIFIED side in BOTH modes, so
       // line numbers + quotes always refer to the new file (what an agent
@@ -435,8 +546,8 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
       if (mode === "side" && !degenerate) {
         mergeRef.current = new MergeView({
           parent: hostRef.current,
-          a: { doc: sides.original, extensions: baseExt },
-          b: { doc: sides.modified, extensions: [...baseExt, commentExt] },
+          a: { doc: sides.original, extensions: leftExt },
+          b: { doc: modifiedDoc, extensions: [...rightExt, commentExt] },
           highlightChanges: true,
           gutter: true,
           collapseUnchanged: { margin: 3, minSize: 6 },
@@ -452,16 +563,16 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
         // view: the removed text is the only thing left to show.)
         editorRef.current = new EditorView({
           parent: hostRef.current,
-          doc: sides.modified,
-          extensions: [...baseExt, commentExt],
+          doc: modifiedDoc,
+          extensions: [...rightExt, commentExt],
         });
         setCommentable(!isCommitScope);
       } else {
         editorRef.current = new EditorView({
           parent: hostRef.current,
-          doc: sides.modified,
+          doc: modifiedDoc,
           extensions: [
-            ...baseExt,
+            ...rightExt,
             commentExt,
             unifiedMergeView({
               original: sides.original,
@@ -476,6 +587,7 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
         });
         setCommentable(!isCommitScope);
       }
+      setCanEdit(editable);
     }).catch(e => alive && setErr(String(e)));
     return () => {
       alive = false;
@@ -483,6 +595,96 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
       editorRef.current?.destroy(); editorRef.current = null;
     };
   }, [task.id, tab.path, tab.scope, editorFontSize, mode, editorThemeId, appIsLight, tab.reloadNonce]);
+
+  // The read-only flag follows the editor tab without rebuilding the view
+  // (cursor, scroll and undo history stay). `tab.dirty` is in the deps so a
+  // save here, which ends the diff's own claim, hands the file back to the
+  // editor's unsaved changes.
+  useEffect(() => {
+    const v = mergeRef.current?.b ?? editorRef.current;
+    if (!v) return;
+    const ro = !editableNow(canEdit);
+    if (v.state.readOnly === ro) return;
+    v.dispatch({ effects: editCompRef.current.reconfigure(EditorState.readOnly.of(ro)) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canEdit, editorDirty, tab.dirty]);
+
+  // ⌘S on the right side. The editor's write path (task_file_write), with
+  // the editor's guard: read first, and when the file is no longer what this
+  // diff read, ask before replacing it. An agent writing the file while the
+  // diff holds edits therefore never loses its write silently, and neither
+  // does the user (GH #266 keeps the banner; this is the save half).
+  const savingRef = useRef(false);
+  const save = async (v: EditorView) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    const name = tab.path.split("/").pop() || tab.path;
+    const toast = useUI.getState().pushToast;
+    try {
+      const doc = v.state.doc;
+      const text = v.state.sliceDoc();
+      const disk = await taskFileRead(task.id, tab.path).then(normalizeEol, () => null);
+      const moved = disk === null
+        || (diskTextRef.current !== null && disk !== diskTextRef.current && disk !== normalizeEol(text));
+      if (moved) {
+        const ok = await useUI.getState().askConfirm({
+          title: tr("diff.overwriteTitle"),
+          message: tr("diff.overwriteMessage", { name }),
+          confirmLabel: tr("diff.overwriteConfirm"),
+          destructive: true,
+        });
+        if (ok !== true) return;
+      }
+      await taskFileWrite(task.id, tab.path, text);
+      diskTextRef.current = normalizeEol(text);
+      // Only when the buffer is still what was written: a keystroke that
+      // landed during the round trip is still unsaved.
+      if (v.state.doc === doc) setDirty(false);
+      // The new fingerprint, BEFORE the fs tick below: the stale check
+      // compares against it, and our own write is not news.
+      await taskFileDiffSides(task.id, tab.path, tab.scope)
+        .then(next => { fpRef.current = next.fp; setFp(next.fp); })
+        .catch(() => {});
+      setStale(false);
+      // fsRevision, not just gitRevision as the editor's own save does: an
+      // editor tab on this file has to re-read it (a clean one mirrors the
+      // file silently, a dirty one raises its banner), and the editor only
+      // listens to this tick.
+      useApp.getState().bumpGitRevision(task.id);
+      useApp.getState().bumpFsRevision(task.id);
+      toast(tr("editor.savedToast", { name }), "success");
+    } catch (e) {
+      toast(tr("editor.saveFailed", { error: String(e) }), "error");
+    } finally {
+      savingRef.current = false;
+    }
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  // The stale banner's Refresh re-reads the file, which would replace edits
+  // made here; ask first.
+  const refresh = async () => {
+    if (dirtyRef.current) {
+      const ok = await useUI.getState().askConfirm({
+        title: tr("diff.discardTitle"),
+        message: tr("diff.discardMessage", { name: tab.path.split("/").pop() || tab.path }),
+        confirmLabel: tr("diff.discardConfirm"),
+        destructive: true,
+      });
+      if (ok !== true) return;
+      setDirty(false);
+    }
+    useApp.getState().patchTab(task.id, tab.id, { reloadNonce: (tab.reloadNonce ?? 0) + 1 });
+  };
+
+  const readOnlyReason: "staged" | "commit" | "editor" | null = commitSha
+    ? "commit"
+    : tab.scope === "staged"
+      ? "staged"
+      : canEdit && editorDirty && !tab.dirty
+        ? "editor"
+        : null;
 
   const effectiveMode: Mode = oneSided ? "unified" : mode;
 
@@ -515,21 +717,25 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
           <button
             type="button"
             data-testid="diff-stale-refresh"
-            onClick={() => useApp.getState().patchTab(task.id, tab.id, {
-              reloadNonce: (tab.reloadNonce ?? 0) + 1,
-            })}
+            onClick={() => void refresh()}
             className="shrink-0 rounded bg-[var(--color-bg-3)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--color-fg)] hover:bg-[var(--color-hover)]"
           >
             {tr("refresh", { ns: "common" })}
           </button>
-          <button
-            type="button"
-            aria-label={tr("dismiss", { ns: "common" })}
-            onClick={() => setStale(false)}
-            className="shrink-0 rounded p-0.5 text-[var(--color-fg-faint)] hover:text-[var(--color-fg)]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          {/* No dismiss while the pane holds edits it can no longer save
+              (file gone or unwritable): Refresh is then the only way out,
+              and hiding the banner would hide it. */}
+          {!(tab.dirty && !canEdit) && (
+            <button
+              type="button"
+              data-testid="diff-stale-dismiss"
+              aria-label={tr("dismiss", { ns: "common" })}
+              onClick={() => setStale(false)}
+              className="shrink-0 rounded p-0.5 text-[var(--color-fg-faint)] hover:text-[var(--color-fg)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--color-border-soft)] bg-[var(--color-bg-1)] px-3">
@@ -555,6 +761,19 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
             className="ml-2 shrink-0 rounded bg-[var(--color-bg-3)] px-1.5 font-mono text-[11px] leading-[18px] text-[var(--color-fg-faint)]"
           >
             {commitSha.slice(0, 7)}
+          </span>
+        )}
+        {/* Why the right side cannot be typed into. Absent where it can, and
+            for an image, which has no text to type into. */}
+        {readOnlyReason && !binary && (
+          <span
+            data-testid="diff-readonly"
+            data-reason={readOnlyReason}
+            title={tr(readOnlyReason === "staged" ? "diff.readOnlyStaged" : readOnlyReason === "commit" ? "diff.readOnlyCommit" : "diff.readOnlyEditorDirty")}
+            className="ml-2 inline-flex shrink-0 items-center gap-1 rounded bg-[var(--color-bg-3)] px-1.5 text-[11px] leading-[18px] text-[var(--color-fg-faint)]"
+          >
+            <Lock className="h-3 w-3" />
+            {tr("diff.readOnly")}
           </span>
         )}
         <div className="ml-auto flex items-center gap-1">
@@ -593,6 +812,7 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
             <button
               type="button"
               title={tr("diff.unifiedTip")}
+              data-testid="diff-mode-unified"
               onClick={() => setModeAndPersist("unified")}
               className={cn(
                 "h-6 rounded-[5px] px-1.5 text-[11.5px] transition-colors",
@@ -604,6 +824,7 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
             <button
               type="button"
               title={oneSided ? tr("diff.sideBySideUnavailable") : tr("diff.sideBySideTip")}
+              data-testid="diff-mode-side"
               disabled={oneSided}
               onClick={() => setModeAndPersist("side")}
               className={cn(

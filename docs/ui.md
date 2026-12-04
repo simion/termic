@@ -2355,6 +2355,76 @@ What a v1 deliberately does not do, and why:
 - **Over 2 MB or not UTF-8**, the editor cannot load the file, so the
   preview has nothing to render and says so after 1.5s.
 
+## Find in a diff
+
+Both sides of a diff tab carry the editor's own find bar (CodeMirror's
+`search({ top: true })` plus `searchKeymap`, `DiffPane.tsx`): ⌘F opens it
+in the side that has focus, Enter / ⇧Enter step through the matches, Esc
+closes it. In side-by-side each side has its own bar, so a query on the
+old side finds only what the old file had. Unchanged runs folded into
+"N unchanged lines" are not searched while folded, the same as any
+CodeMirror fold.
+
+It only works because the diff's editors are locked with
+`EditorState.readOnly` alone. They used to add `EditorView.editable.of(false)`
+as well, and an uneditable content DOM can never take focus, so no
+CodeMirror keymap in the diff ever ran (the trap in docs/gotchas.md, the
+`.claude/` bullet). A click now leaves a caret in the diff. Typing changes
+nothing on a read-only side; where the right side is the file on disk it
+is editable (next section), and there the bar's Replace works too.
+
+## Editing in a diff (the right side)
+
+The right side of a diff is editable when it IS the file on disk, so a typo
+spotted while reviewing is fixed where it was seen. Which scopes qualify
+follows `task_file_diff_sides_for_task` (lib.rs) and is pinned in one place,
+`rightIsDisk` in `DiffPane.tsx`:
+
+| Scope | Right side | Editable |
+| --- | --- | --- |
+| none (HEAD vs worktree) | the file | yes |
+| `unstaged` (index vs worktree) | the file | yes |
+| `base:<sha>` (Compare) | the file | yes |
+| `staged` (HEAD vs index) | the index | no, chip says why |
+| `commit:<sha>` (History) | a blob | no, chip says why |
+
+The left side is never editable. A deleted file has no right side; a new
+file's single editor is editable (Source view; the Preview renders the buffer
+as it stands). Typing re-diffs live in both modes, because MergeView and
+`unifiedMergeView` recompute their chunks on every document change.
+
+- **⌘S** writes through `task_file_write`, the editor's IPC, and only from the
+  right side (the left side lets the key fall through). The tab carries the
+  same dirty dot an editor tab does, and every close path asks the same
+  question (`lib/closeTab.ts`, single and bulk).
+- **Unified ⇄ Side keeps the edits.** Switching modes, the theme or the font
+  size rebuilds the view from a fresh read; the pane rebuilds it from the
+  unsaved buffer instead (`bufRef`), and a disk that moved meanwhile raises
+  the stale banner rather than replacing the text. That holds when the
+  file is gone or no longer writable, too: the edits stay, read-only under
+  the banner, as the editor keeps a dirty buffer, and the banner loses its
+  dismiss button, since its Refresh is then the only way out. Undo history does not
+  survive the rebuild. Re-opening a dirty diff from the Git panel does not
+  bump `reloadNonce` (`openPreviewTab`), and the banner's Refresh asks before
+  discarding.
+- **Two buffers, one file.** While an editor tab holds unsaved changes to the
+  same path, the diff goes read-only and says so (chip, `data-reason=editor`);
+  the flag lives in a compartment, so it flips without a rebuild. A diff that
+  already holds its own edits stays editable: both saves read before they
+  write, so neither overwrites the other unasked.
+- **A save is news to editors.** The diff's save bumps `fsRevision` as well as
+  `gitRevision` (the editor's own save bumps only the latter): a clean editor
+  tab on the file mirrors it, a dirty one raises its banner. The pane fetches
+  the new fingerprint BEFORE the tick, so its own stale check does not flag
+  the write it just made.
+- **The file moved under the edits** (an agent wrote it): the stale banner as
+  before, no auto-reload, and ⌘S asks "File changed on disk" before replacing
+  that version. Cancel writes nothing.
+- **Find** is the editor's bar; on the editable side its Replace works.
+- **Review comments** follow their line as text is typed above them: the
+  extension maps each anchor through the edit and `reanchor`s the stored line
+  (lib/commentAnchors.ts), the same as in the editor.
+
 ## Editor path bar (breadcrumb + syntax)
 
 The bar under the tab strip, for `edit` and `diff` tabs with a path (`EditorBreadcrumb` in `components/task/TaskView.tsx`). Each path segment is a click target: a folder reveals/expands that folder in the tree, the filename reveals the file, and every segment right-clicks to a copy menu. On the right: copy path, open the containing folder in Finder, locate in the tree.
