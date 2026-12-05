@@ -33,3 +33,22 @@ addEventListener("mousedown", (e) => {
 try {
   if (localStorage.getItem("terminalRenderer") === null) localStorage.setItem("terminalRenderer", "dom");
 } catch { /* storage blocked: the app falls back to its own default */ }
+
+// 4. Started from the keyboard on the website (`?kbd`): the app focuses its
+//    terminal whenever a task opens, which in an iframe moves the page's focus
+//    into the demo and strands a keyboard user inside 100+ controls. Ignore
+//    programmatic focus until the visitor clicks or types in the demo itself.
+if (new URLSearchParams(location.search).has("kbd")) {
+  const focus = HTMLElement.prototype.focus;
+  let engaged = false;
+  HTMLElement.prototype.focus = function (this: HTMLElement, opts?: FocusOptions) {
+    if (engaged) focus.call(this, opts);
+  };
+  const engage = (e: Event) => {
+    if (!e.isTrusted || engaged) return;
+    engaged = true;
+    HTMLElement.prototype.focus = focus;
+  };
+  addEventListener("pointerdown", engage, true);
+  addEventListener("keydown", engage, true);
+}

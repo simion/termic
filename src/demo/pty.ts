@@ -21,7 +21,7 @@ const DIM = `${ESC}2m`, RST = `${ESC}0m`, GRN = `${ESC}32m`, RED = `${ESC}31m`, 
 
 type Kind = "agent" | "shell" | "run";
 interface Pty {
-  id: string; kind: Kind; agent: string; taskId?: string; line: string; busy: boolean;
+  id: string; kind: Kind; agent: string; taskId?: string; line: string; busy: boolean; pending: number[][];
   /** Set while the agent waits on a y/n permission answer. */
   ask?: (yes: boolean) => void;
   timers: number[];
@@ -34,7 +34,12 @@ const later = (p: Pty, ms: number, fn: () => void) => { p.timers.push(window.set
 function stream(p: Pty, chunks: string[], gap = 450, after?: () => void) {
   p.busy = true;
   chunks.forEach((c, i) => later(p, 250 + i * gap, () => write(p.id, c)));
-  later(p, 250 + chunks.length * gap, () => { p.busy = false; after?.(); });
+  later(p, 250 + chunks.length * gap, () => {
+    p.busy = false; after?.();
+    // Keys typed while the agent was printing, replayed like a real PTY's
+    // input buffer (an early "y" answers the question once it appears).
+    if (!p.busy) for (const d of p.pending.splice(0)) input(p.id, d);
+  });
 }
 
 // The same OSC 777 signals the real agent hooks emit (src/lib/agentHooks.ts),
@@ -143,7 +148,7 @@ export function spawn(a: SpawnArgs) {
   const id = `demo-pty-${++n}`;
   const kind: Kind = a.role?.kind === "run" || a.owner?.kind === "run" ? "run"
     : a.agent_id || a.owner?.kind === "agent" || a.role?.kind === "agent" ? "agent" : "shell";
-  const p: Pty = { id, kind, agent: a.agent_id ?? a.cmd, taskId: a.task_id ?? a.role?.task_id ?? a.owner?.task_id, line: "", busy: false, timers: [] };
+  const p: Pty = { id, kind, agent: a.agent_id ?? a.cmd, taskId: a.task_id ?? a.role?.task_id ?? a.owner?.task_id, line: "", busy: false, pending: [], timers: [] };
   ptys.set(id, p);
   if (kind === "agent") agentTurn(p);
   else if (kind === "run") stream(p, toolingFor(p.taskId).run.map((l, i) => (i === 0 ? DIM + l + RST : l)), 400);
@@ -156,7 +161,7 @@ export function input(ptyId: string, data: number[]) {
   if (!p || p.kind === "run") return;
   const s = String.fromCharCode(...data);
   if (p.ask) { if (/^[yY]/.test(s)) p.ask(true); else if (/^[nN]/.test(s)) p.ask(false); return; }
-  if (p.busy) return;
+  if (p.busy) { p.pending.push(data); return; }
   for (const ch of s) {
     if (ch === "\r") {
       const line = p.line; p.line = "";

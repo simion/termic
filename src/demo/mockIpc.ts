@@ -58,22 +58,24 @@ function diffStat(taskId: string) {
 
 const handlers: Record<string, (a: Args) => unknown> = {
   // projects + tasks (stateful for the session, reset on reload)
-  projects_list: () => projects,
-  tasks_list: () => tasks,
+  // Copies, like the JSON that crosses the real IPC: the store must never hold
+  // the objects the handlers below mutate, or a rename would not re-render.
+  projects_list: () => structuredClone(projects),
+  tasks_list: () => structuredClone(tasks),
   task_create: ({ args }: { args: CreateTaskArgs }) => {
     const p = projects.find(x => x.id === args.project_id);
     const t = makeTask(`t${nextTask++}`, args.project_id, args.name || "new-task", args.cli || p?.default_cli || "claude", 0);
     tasks.push(t);
-    return t;
+    return structuredClone(t);
   },
   task_archive: ({ id }) => { const t = task(id); if (t) Object.assign(t, { archived: true, archived_at: new Date().toISOString() }); return null; },
-  task_restore: ({ id }) => { const t = task(id); if (t) t.archived = false; return t; },
+  task_restore: ({ id }) => { const t = task(id); if (t) t.archived = false; return t && structuredClone(t); },
   task_delete: ({ id }) => { const i = tasks.findIndex(t => t.id === id); if (i >= 0) tasks.splice(i, 1); return null; },
   task_rename: ({ id, name }) => { const t = task(id); if (t) t.name = name; return null; },
   task_set_pinned: ({ id, pinned }) => { const t = task(id); if (t) t.pinned = pinned || undefined; return null; },
-  task_set_cli: ({ id, cli }) => { const t = task(id); if (t) t.cli = cli; return t; },
+  task_set_cli: ({ id, cli }) => { const t = task(id); if (t) t.cli = cli; return t && structuredClone(t); },
   project_update: ({ p }: { p: Project }) => { const i = projects.findIndex(x => x.id === p.id); if (i >= 0) projects[i] = p; return null; },
-  settings_load: () => settings,
+  settings_load: () => structuredClone(settings),
   settings_save: ({ s }: { s: Settings }) => { settings = s; return null; },
 
   // git + files
