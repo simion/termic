@@ -26629,6 +26629,10 @@ pub struct Settings {
     pub env_guard: Vec<env_guard::Rule>,
     /// True once the user has finished the welcome wizard.
     pub welcomed: bool,
+    /// True once this machine has seen (or skipped, as a fresh install) the
+    /// one-time "new look" splash for the t_ redesign. Machine-wide, kept
+    /// on the root profile (copy_machine_wide).
+    pub brand_v5_seen: bool,
     /// Registered agent CLIs (claude/gemini/codex defaults + user customs).
     /// Tasks reference these by `id`. Always seeded with the built-ins on
     /// first load so the app is usable out of the box.
@@ -28316,6 +28320,7 @@ fn copy_machine_wide(from: &Settings, to: &mut Settings) {
     to.mcp_bind_address = from.mcp_bind_address.clone();
     to.mcp_port = from.mcp_port;
     to.lan_sharing_enabled = from.lan_sharing_enabled;
+    to.brand_v5_seen = from.brand_v5_seen;
 }
 
 /// Expose the ship-time defaults for the agent registry. Used by the
@@ -28781,9 +28786,9 @@ fn settings_save(app: AppHandle, window: tauri::Window, s: Settings) -> Result<(
     save_settings_in(&profile, &s)?;
     if profile != ProfileId::Root {
         let mut root = load_settings_inner();
-        let before = (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled);
+        let before = (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen);
         copy_machine_wide(&s, &mut root);
-        if before != (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled) {
+        if before != (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen) {
             save_settings_in(&ProfileId::Root, &root)?;
         }
     }

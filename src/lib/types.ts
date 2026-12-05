@@ -927,6 +927,8 @@ export interface Settings {
   sync?: SyncLocal;
   repos_dir: string;
   welcomed: boolean;
+  /** One-time redesign splash shown (Rust Settings.brand_v5_seen). */
+  brand_v5_seen?: boolean;
   agents: Agent[];
   /** Secrets (Keychain pointers, never values) and roles. secrets.rs. */
   secrets?: SecretDef[];

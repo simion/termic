@@ -1015,4 +1015,9 @@ export default {
     errAgent: "请选择一个智能体。",
     errSandbox: "请选择一个沙箱。",
   },
+  redesignSplash: {
+    title: "Termic 换上了新外观",
+    sub: "还是同一个应用，标志更清晰。其余一切都在原处。",
+    continue: "继续",
+  },
 };

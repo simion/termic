@@ -123,7 +123,7 @@ pub(crate) const SETTINGS_LOCAL: &[&str] = &[
     // and THIS network; a synced `true` would switch sharing on somewhere
     // nobody chose to.
     "lan_sharing_enabled",
-    "welcomed", "schema_version",
+    "welcomed", "brand_v5_seen", "schema_version",
     // This module's own per-profile state.
     "sync",
     // Secrets point at Keychain items, which exist per machine (another Mac
@@ -3713,6 +3713,7 @@ mod tests {
             env_guard: vec![crate::env_guard::Rule { name: "STRIPE_SECRET_KEY".into(), all: true }],
             repos_dir: "/Users/u/src".into(),
             welcomed: true,
+            brand_v5_seen: true,
             agents: vec![full_agent()],
             sandbox_default_rw_paths: vec!["/Users/u/rw".into()],
             sandbox_default_allowed_hosts: vec!["acme.com".into()],

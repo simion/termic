@@ -146,7 +146,7 @@ export function GeneralSection() {
     if (!settings) return;
     setBusy(true);
     try {
-      const next: Settings = { ...settings, repos_dir: reposDir.trim(), welcomed: true };
+      const next: Settings = { ...settings, repos_dir: reposDir.trim(), welcomed: true, brand_v5_seen: true };
       await settingsSave(next);
       store(next);
       setOriginalDir(reposDir.trim());

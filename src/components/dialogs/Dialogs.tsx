@@ -1,9 +1,10 @@
 // Central dialog mount point. Each dialog is its own component reading its
 // open state from useUI(), so they're cheap to add and don't pollute App.
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useUI } from "@/store/ui";
-import { settingsLoad } from "@/lib/ipc";
+import { settingsLoad, settingsSave } from "@/lib/ipc";
+import { RedesignSplash } from "@/components/RedesignSplash";
 import { useGuide } from "@/store/guide";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { NewTaskDialog } from "./NewTaskDialog";
@@ -49,6 +50,7 @@ import { Loader2 } from "lucide-react";
 export function Dialogs() {
   const openWelcome = useUI(s => s.openWelcome);
   const busyMessage = useUI(s => s.busyMessage);
+  const [splash, setSplash] = useState(false);
 
   // Fire the welcome wizard on first launch (no settings.welcomed flag yet).
   useEffect(() => {
@@ -57,8 +59,17 @@ export function Dialogs() {
       // not shown today's tips (store/guide.ts, `adoptExisting`).
       useGuide.getState().adoptExisting(!!s.welcomed);
       if (!s.welcomed) openWelcome();
+      // Upgraders only: a fresh install has welcomed=false here and gets
+      // brand_v5_seen=true when it finishes the wizard.
+      else if (!s.brand_v5_seen) setSplash(true);
     }).catch(() => {});
   }, [openWelcome]);
+
+  async function splashDone() {
+    setSplash(false);
+    try { await settingsSave({ ...(await settingsLoad()), brand_v5_seen: true }); }
+    catch (e) { console.error("saving brand_v5_seen failed:", e); }
+  }
 
   return (
     <>
@@ -101,6 +112,7 @@ export function Dialogs() {
       <ScratchCloseDialog />
       <ScratchSaveDialog />
       <CopyToWorkspaceDialog />
+      {splash && <RedesignSplash onDone={splashDone} />}
       {/* Blocking work overlay: shown while a slow IPC call is in flight
           (archive task, etc.). Click-blocks the whole window so users
           don't fire the action twice mid-wait. */}

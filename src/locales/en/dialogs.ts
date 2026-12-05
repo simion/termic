@@ -1023,4 +1023,9 @@ export default {
     errAgent: "Pick an agent.",
     errSandbox: "Pick a sandbox.",
   },
+  redesignSplash: {
+    title: "Termic has a new look",
+    sub: "Same app, sharper mark. Everything else is right where you left it.",
+    continue: "Continue",
+  },
 };

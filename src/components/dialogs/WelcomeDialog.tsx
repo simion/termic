@@ -114,7 +114,7 @@ export function WelcomeDialog() {
     setBusy(true);
     try {
       const cur = await settingsLoad();
-      await settingsSave({ ...cur, welcomed: true });
+      await settingsSave({ ...cur, welcomed: true, brand_v5_seen: true });
       // The launcher entry, if they ticked it. Marked asked either way: they
       // have been shown the question, and the standalone prompt must not put
       // it to them again on the next launch.
