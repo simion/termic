@@ -32,6 +32,9 @@ addEventListener("mousedown", (e) => {
 //    fast for a demo. Only seeds the default: a choice made in Settings stays.
 try {
   if (localStorage.getItem("terminalRenderer") === null) localStorage.setItem("terminalRenderer", "dom");
+  // A notch above the app's 13 px default: the website shows the demo
+  // slightly scaled down, and the terminal is what visitors read.
+  if (localStorage.getItem("terminalFontSize") === null) localStorage.setItem("terminalFontSize", "14");
 } catch { /* storage blocked: the app falls back to its own default */ }
 
 // 4. Started from the keyboard on the website (`?kbd`): the app focuses its

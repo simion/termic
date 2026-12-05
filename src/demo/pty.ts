@@ -5,7 +5,7 @@
 // same event the real Rust side emits, so TerminalPane is untouched.
 import { emit } from "@tauri-apps/api/event";
 import type { SpawnArgs } from "@/lib/ipc";
-import { changedFiles, projects, prompts, repoFor, tasks } from "./data";
+import { AGENT_INTROS, changedFiles, projects, prompts, repoFor, tasks } from "./data";
 
 const TOOLING: Record<string, { test: string; pass: string; run: string[] }> = {
   "agent-router": { test: "pnpm test", pass: "38 passed", run: ["$ pnpm dev\r\n", "router on :4101  (filesystem, github, postgres)\r\n"] },
@@ -56,6 +56,35 @@ const AGENTS: Record<string, { name: string; color: string; mark: string }> = {
 };
 const agentOf = (p: Pty) => AGENTS[p.agent] ?? AGENTS.claude;
 
+/** The CLI's welcome screen (AGENT_INTROS in data.ts), drawn like the real
+ *  one: logo in the agent's colour beside its lines, or a dim box. */
+function intro(p: Pty): string {
+  const a = agentOf(p), c = rgb(a.color);
+  const i = AGENT_INTROS[p.agent];
+  if (!i) return `${c}${a.mark}${RST} ${BOLD}${a.name}${RST}\r\n\r\n`;
+  const cwd = (tasks.find(t => t.id === p.taskId)?.path ?? "/Users/alice").replace(/^\/Users\/alice/, "~");
+  const raw = i.lines.map(l => l.replace("{cwd}", cwd));
+  const head = (title: string) => `${BOLD}${title}${RST} ${DIM}${i.version}${RST}`;
+  if (i.box) {
+    const w = Math.max(i.title.length + 1 + i.version.length, ...raw.map(l => l.length)) + 2;
+    const row = (vis: number, s: string) => `${DIM}\u2502${RST} ${s}${" ".repeat(w - 2 - vis)} ${DIM}\u2502${RST}`;
+    return [`${DIM}\u256d${"\u2500".repeat(w)}\u256e${RST}`,
+      row(i.title.length + 1 + i.version.length, `${BOLD}${c}${i.title.slice(0, 2)}${RST}${BOLD}${i.title.slice(2)}${RST} ${DIM}${i.version}${RST}`),
+      ...raw.map(l => row(l.length, l.replace(/^(\w+:)/, `${DIM}$1${RST}`))),
+      `${DIM}\u2570${"\u2500".repeat(w)}\u256f${RST}`].join("\r\n") + "\r\n\r\n";
+  }
+  const logo = i.logo ?? [];
+  const lw = Math.max(...logo.map(l => [...l].length));
+  const text = [head(i.title), ...raw.map(l => `${DIM}${l}${RST}`)];
+  const rows = Math.max(logo.length, text.length);
+  const out: string[] = [];
+  for (let r = 0; r < rows; r++) {
+    const l = logo[r] ?? "";
+    out.push(`${c}${l}${RST}${" ".repeat(lw - [...l].length)}   ${text[r] ?? ""}`.trimEnd());
+  }
+  return out.join("\r\n") + "\r\n\r\n";
+}
+
 /** How each showcase task's turn plays out, so the sidebar shows every state
  *  at once: one done, one waiting on you, two still working. */
 const ENDING: Record<string, { ends: "done" | "ask" | "long"; gap: number }> = {
@@ -73,7 +102,7 @@ function agentTurn(p: Pty) {
   const ask = (p.taskId && prompts[p.taskId]) || (task ? task.name.replace(/-/g, " ") : "look around the repo");
   const tool = toolingFor(p.taskId);
   const plan = ENDING[p.taskId ?? ""] ?? { ends: "done", gap: 450 };
-  const steps = [`${c}${a.mark}${RST} ${BOLD}${a.name}${RST} ${DIM}demo session, nothing runs on a real machine${RST}\r\n\r\n${READY}`,
+  const steps = [`${intro(p)}${READY}`,
     `${DIM}>${RST} ${ask}\r\n\r\n${WORKING}`];
   for (const f of files) {
     steps.push(`${c}●${RST} Read(${f.path})\r\n`);
@@ -91,19 +120,23 @@ function agentTurn(p: Pty) {
     // real thing, and print each step above it.
     const FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];
     const verbs = ["Thinking", "Reading the codebase", "Planning the change", "Writing tests", "Running the suite"];
-    const t0 = Date.now();
-    let f = 0;
-    const spin = window.setInterval(() => {
-      if (!ptys.has(p.id)) { clearInterval(spin); return; }
-      const secs = Math.round((Date.now() - t0) / 1000);
-      const verb = verbs[Math.min(verbs.length - 1, Math.floor(secs / 9))];
-      write(p.id, `\r${ESC}2K${c}${FRAMES[f++ % FRAMES.length]}${RST} ${verb}… ${DIM}(${secs}s · esc to interrupt)${RST}`);
-      if (f % 24 === 0) write(p.id, WORKING);
-    }, 220);
-    p.timers.push(spin);
-    const above = steps.map((s, i) => (i < 2 ? s : `\r${ESC}2K${s}`));
-    for (let i = 0; i < 3; i++) above.push(`\r${ESC}2K${c}●${RST} ${["Grep(\"retry|backoff\")", "Read(package.json)", "Bash(git diff --stat)"][i]}\r\n`);
-    stream(p, above, plan.gap, () => { clearInterval(spin); write(p.id, `\r${ESC}2K`); finish(); });
+    // Welcome screen and prompt first, untouched; the spinner only ever
+    // rewrites the line below them.
+    stream(p, steps.slice(0, 2), 300, () => {
+      const t0 = Date.now();
+      let f = 0;
+      const spin = window.setInterval(() => {
+        if (!ptys.has(p.id)) { clearInterval(spin); return; }
+        const secs = Math.round((Date.now() - t0) / 1000);
+        const verb = verbs[Math.min(verbs.length - 1, Math.floor(secs / 9))];
+        write(p.id, `\r${ESC}2K${c}${FRAMES[f++ % FRAMES.length]}${RST} ${verb}… ${DIM}(${secs}s · esc to interrupt)${RST}`);
+        if (f % 24 === 0) write(p.id, WORKING);
+      }, 220);
+      p.timers.push(spin);
+      const above = steps.slice(2).map(s => `\r${ESC}2K${s}`);
+      for (let i = 0; i < 3; i++) above.push(`\r${ESC}2K${c}●${RST} ${["Grep(\"retry|backoff\")", "Read(package.json)", "Bash(git diff --stat)"][i]}\r\n`);
+      stream(p, above, plan.gap, () => { clearInterval(spin); write(p.id, `\r${ESC}2K`); finish(); });
+    });
   } else if (plan.ends === "ask") {
     stream(p, steps, plan.gap, () => {
       write(p.id, `\r\n${c}?${RST} Allow ${BOLD}Bash(cargo bench --bench distance)${RST}?  ${DIM}[y/n]${RST} ${hook("agent needs your permission: Bash")}`);

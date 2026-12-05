@@ -61,6 +61,23 @@ export const settings = {
   ],
 } as unknown as Settings;
 
+// ── agent welcome screens ──────────────────────────────────────────────
+// What each CLI prints when it starts, reduced to its shape: a logo beside a
+// few lines, or a box. Versions and models are illustrative: bump them here
+// when the CLIs change, nothing else reads them. `{cwd}` is the task's
+// worktree. An agent without an entry gets a one-line header.
+
+export interface AgentIntro { logo?: string[]; box?: boolean; title: string; version: string; lines: string[] }
+
+export const AGENT_INTROS: Record<string, AgentIntro> = {
+  claude: { logo: [" \u2590\u259b\u2588\u2588\u2588\u259c\u258c", "\u259d\u259c\u2588\u2588\u2588\u2588\u2588\u259b\u2598", "  \u2598\u2598 \u259d\u259d"],
+    title: "Claude Code", version: "v2.1.335", lines: ["Opus 5.5 \u00b7 Claude Max", "{cwd}"] },
+  codex: { box: true, title: ">_ OpenAI Codex", version: "(v0.98.0)",
+    lines: ["", "model:     gpt-5.5-codex high   /model to change", "directory: {cwd}"] },
+  gemini: { logo: [" \u259d\u259c\u2584", "   \u259d\u259c\u2584", "  \u2597\u259f\u2580", " \u259d\u2580"],
+    title: "Gemini CLI", version: "v0.24.0", lines: ["gemini-3-pro", "{cwd}"] },
+};
+
 // ── virtual repos ───────────────────────────────────────────────────────
 
 export interface DemoFile { content: string; before?: string }
