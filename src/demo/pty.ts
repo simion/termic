@@ -6,6 +6,7 @@
 import { emit } from "@tauri-apps/api/event";
 import type { SpawnArgs } from "@/lib/ipc";
 import { AGENT_INTROS, changedFiles, projects, prompts, repoFor, tasks } from "./data";
+import { lookFor, SPIN_MS } from "./cli";
 
 const TOOLING: Record<string, { test: string; pass: string; run: string[] }> = {
   "agent-router": { test: "pnpm test", pass: "38 passed", run: ["$ pnpm dev\r\n", "router on :4101  (filesystem, github, postgres)\r\n"] },
@@ -25,6 +26,12 @@ interface Pty {
   /** Set while the agent waits on a y/n permission answer. */
   ask?: (yes: boolean) => void;
   timers: number[];
+  cols: number;
+  /** Live area: lines above the cursor it starts at; spinner line likewise. */
+  liveUp?: number; spinUp?: number;
+  working: boolean; tick: number; tokens: number; secs: () => number;
+  /** Everything printed above the live area, replayed on resize. */
+  log: string; askLines?: string[];
 }
 const ptys = new Map<string, Pty>();
 let n = 0;
@@ -87,79 +94,139 @@ function intro(p: Pty): string {
 
 /** How each showcase task's turn plays out, so the sidebar shows every state
  *  at once: one done, one waiting on you, two still working. */
+
+/** How each showcase task's turn plays out, so the sidebar shows every state
+ *  at once: one done, one waiting on you, two still working. */
 const ENDING: Record<string, { ends: "done" | "ask" | "long"; gap: number }> = {
-  t1: { ends: "done", gap: 420 },
+  t1: { ends: "done", gap: 520 },
   t2: { ends: "long", gap: 2600 },
-  t3: { ends: "ask", gap: 700 },
-  t4: { ends: "done", gap: 500 },
+  t3: { ends: "ask", gap: 750 },
+  t4: { ends: "done", gap: 600 },
   t5: { ends: "long", gap: 3400 },
 };
 
+// ── the live area ───────────────────────────────────────────────────────
+// Like the real CLIs, an agent tab keeps a live area under the transcript:
+// the input field when idle, the spinner above it while working, the
+// permission question when asking. New transcript output erases the live
+// area, prints, and draws it again; the cursor parks in the input field.
+
+const NL = "\r\n";
+const SAVE = "\x1b7", RESTORE = "\x1b8";
+const up = (n: number) => (n > 0 ? `${ESC}${n}A` : "");
+/** Screen rows a block takes once the terminal wraps it. */
+const rowsOf = (lines: string[], cols: number) =>
+  lines.reduce((n, l) => n + Math.max(1, Math.ceil([...l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")].length / Math.max(1, cols))), 0);
+
+function clearLive(p: Pty): string {
+  if (p.liveUp === undefined) return "";
+  const s = `${RST}\r${up(p.liveUp)}${ESC}J`;
+  p.liveUp = undefined; p.spinUp = undefined;
+  return s;
+}
+
+function drawLive(p: Pty): string {
+  const L = lookFor(p.agent);
+  const area = L.input(p.cols);
+  const lines = p.working ? [L.spinner(p.tick, p.secs(), p.tokens), "", ...area.lines] : area.lines;
+  const row = (p.working ? 2 : 0) + area.row;
+  p.liveUp = row;
+  p.spinUp = p.working ? row : undefined;
+  return lines.join(NL) + up(lines.length - 1 - row) + "\r" + (area.col ? `${ESC}${area.col}C` : "") + (area.pen ?? "");
+}
+
+/** Transcript output: erase the live area, print, redraw it. */
+const out = (p: Pty, text: string, hooks = "") => { p.log += text; write(p.id, clearLive(p) + text + hooks + drawLive(p)); };
+
+function startWorking(p: Pty) {
+  p.working = true;
+  const t0 = Date.now();
+  p.secs = () => Math.round((Date.now() - t0) / 1000);
+  let lastHook = Date.now();
+  const spin = window.setInterval(() => {
+    if (!ptys.has(p.id)) { clearInterval(spin); return; }
+    if (!p.working) return;
+    p.tick++;
+    p.tokens += 7 + Math.floor(Math.random() * 30);
+    // A real CLI redraws its spinner many times a second; Termic reads a
+    // silent "working" screen as an agent waiting on you.
+    let s = "";
+    if (p.spinUp !== undefined) s = `${SAVE}${up(p.spinUp)}\r${ESC}2K${lookFor(p.agent).spinner(p.tick, p.secs(), p.tokens)}${RESTORE}`;
+    if (Date.now() - lastHook > 5000) { s += WORKING; lastHook = Date.now(); }
+    if (s) write(p.id, s);
+  }, SPIN_MS[p.agent] ?? 120);
+  p.timers.push(spin);
+}
+
+function stopWorking(p: Pty) { p.working = false; }
+
+/** Run actions one after another, `gap` ms apart, input buffered meanwhile. */
+function script(p: Pty, actions: (() => void)[], gap: number, after?: () => void) {
+  p.busy = true;
+  actions.forEach((fn, i) => later(p, 250 + i * gap, fn));
+  later(p, 250 + actions.length * gap, () => {
+    p.busy = false; after?.();
+    // Keys typed while the agent was printing, replayed like a real PTY's
+    // input buffer (an early "y" answers the question once it appears).
+    if (!p.busy) for (const d of p.pending.splice(0)) input(p.id, d);
+  });
+}
+
 function agentTurn(p: Pty) {
-  const a = agentOf(p), c = rgb(a.color);
+  const L = lookFor(p.agent);
   const task = tasks.find(t => t.id === p.taskId);
   const files = p.taskId ? changedFiles(p.taskId) : [];
   const ask = (p.taskId && prompts[p.taskId]) || (task ? task.name.replace(/-/g, " ") : "look around the repo");
   const tool = toolingFor(p.taskId);
-  const plan = ENDING[p.taskId ?? ""] ?? { ends: "done", gap: 450 };
-  const steps = [`${intro(p)}${READY}`,
-    `${DIM}>${RST} ${ask}\r\n\r\n${WORKING}`];
-  for (const f of files) {
-    steps.push(`${c}●${RST} Read(${f.path})\r\n`);
-    steps.push(`${c}●${RST} ${f.status === "A" ? "Write" : "Update"}(${f.path})  ${GRN}+${f.added}${RST}${f.removed ? ` ${RED}-${f.removed}${RST}` : ""}\r\n${WORKING}`);
-  }
-  const finish = () => stream(p, [
-    `${c}●${RST} Bash(${tool.test})  ${GRN}${tool.pass}${RST}\r\n\r\n`,
-    `Done: ${files.length} file${files.length === 1 ? "" : "s"} changed. Review them in the Git panel on the right.\r\n\r\n${DONE}${prompt(p)}`,
-  ], 600);
+  const plan = ENDING[p.taskId ?? ""] ?? { ends: "done", gap: 500 };
+  const finish = () => script(p, [
+    () => out(p, L.bash(tool.test, tool.pass)),
+    () => { stopWorking(p); out(p, L.say(`Done: ${files.length === 1 ? "1 file" : `${files.length} files`} changed and the tests pass. Review them in the Git panel on the right.`), DONE); },
+  ], 700);
+
+  const steps: (() => void)[] = [
+    () => { p.log = intro(p); write(p.id, p.log + READY + drawLive(p)); },
+    () => { p.log += L.user(ask); write(p.id, clearLive(p) + L.user(ask) + WORKING); startWorking(p); write(p.id, drawLive(p)); },
+    () => out(p, L.say(files.length ? `I'll start with ${files[0].path} and work outward from there.` : "Let me look around the repo first.")),
+    () => out(p, L.read(files.map(f => f.path))),
+    ...files.map(f => () => out(p, L.edit(f.path, f.added, f.removed, f.status === "A"))),
+  ];
 
   if (plan.ends === "long") {
-    // A real CLI redraws its spinner many times a second while it thinks, and
-    // Termic reads a silent "working" screen as an agent waiting on you. So
-    // the long turns animate a status line between their steps, like the
-    // real thing, and print each step above it.
-    const FRAMES = ["·", "✢", "✳", "✶", "✻", "✽"];
-    const verbs = ["Thinking", "Reading the codebase", "Planning the change", "Writing tests", "Running the suite"];
-    // Welcome screen and prompt first, untouched; the spinner only ever
-    // rewrites the line below them.
-    stream(p, steps.slice(0, 2), 300, () => {
-      const t0 = Date.now();
-      let f = 0;
-      const spin = window.setInterval(() => {
-        if (!ptys.has(p.id)) { clearInterval(spin); return; }
-        const secs = Math.round((Date.now() - t0) / 1000);
-        const verb = verbs[Math.min(verbs.length - 1, Math.floor(secs / 9))];
-        write(p.id, `\r${ESC}2K${c}${FRAMES[f++ % FRAMES.length]}${RST} ${verb}… ${DIM}(${secs}s · esc to interrupt)${RST}`);
-        if (f % 24 === 0) write(p.id, WORKING);
-      }, 220);
-      p.timers.push(spin);
-      const above = steps.slice(2).map(s => `\r${ESC}2K${s}`);
-      for (let i = 0; i < 3; i++) above.push(`\r${ESC}2K${c}●${RST} ${["Grep(\"retry|backoff\")", "Read(package.json)", "Bash(git diff --stat)"][i]}\r\n`);
-      stream(p, above, plan.gap, () => { clearInterval(spin); write(p.id, `\r${ESC}2K`); finish(); });
-    });
+    const more = ["Grep for every caller", "Re-reading the tests", "Checking the edge cases"];
+    script(p, [...steps, ...more.map(m => () => out(p, L.say(`${m}.`)))], plan.gap, finish);
   } else if (plan.ends === "ask") {
-    stream(p, steps, plan.gap, () => {
-      write(p.id, `\r\n${c}?${RST} Allow ${BOLD}Bash(cargo bench --bench distance)${RST}?  ${DIM}[y/n]${RST} ${hook("agent needs your permission: Bash")}`);
+    const cmd = "cargo bench --bench distance", why = "Measure the SIMD distance kernels before and after the change";
+    script(p, steps, plan.gap, () => {
+      stopWorking(p);
+      p.askLines = L.ask(cmd, why, p.cols);
+      write(p.id, clearLive(p) + p.askLines.join(NL) + hook("agent needs your permission: Bash"));
+      p.liveUp = rowsOf(p.askLines, p.cols) - 1;
       p.ask = (yes) => {
-        p.ask = undefined;
-        write(p.id, yes ? "y\r\n" : "n\r\n");
-        if (yes) stream(p, [`${WORKING}${c}●${RST} Bash(cargo bench)  ${GRN}cosine 1536d: 412 ns -> 96 ns${RST}\r\n`], 900, finish);
-        else stream(p, [`${WORKING}Skipped the benchmark.\r\n`], 600, finish);
+        p.ask = undefined; p.askLines = undefined;
+        write(p.id, clearLive(p) + WORKING);
+        startWorking(p);
+        write(p.id, drawLive(p));
+        if (yes) script(p, [() => out(p, L.bash(cmd, "cosine 1536d: 412 ns -> 96 ns (-76.7%)"))], 1100, finish);
+        else script(p, [() => out(p, L.say("Skipping the benchmark. The change compiles and the unit tests cover it."))], 800, finish);
       };
     });
-  } else stream(p, steps, plan.gap, finish);
+  } else script(p, steps, plan.gap, finish);
 }
 
-const prompt = (p: Pty) => (p.kind === "agent" ? `${DIM}>${RST} ` : `${GRN}alice${RST}:${BOLD}${tasks.find(t => t.id === p.taskId)?.name ?? "~"}${RST} $ `);
+const prompt = (p: Pty) => `${GRN}alice${RST}:${BOLD}${tasks.find(t => t.id === p.taskId)?.name ?? "~"}${RST} $ `;
 
-function agentReply(p: Pty, input: string) {
-  const a = agentOf(p), c = rgb(a.color);
-  stream(p, [
-    `\r\n${WORKING}${c}●${RST} Thinking about "${input.slice(0, 60)}"\r\n`,
-    `${c}●${RST} Read(src/)\r\n`,
-    `\r\nIn the real app this tab is the actual ${a.name} CLI, running in its own git worktree.\r\n`,
-    `${DIM}Get Termic at termic.dev to try it on your code.${RST}\r\n\r\n${DONE}${prompt(p)}`,
-  ], 700);
+function agentReply(p: Pty, text: string) {
+  const L = lookFor(p.agent);
+  p.log += L.user(text);
+  write(p.id, clearLive(p) + L.user(text) + WORKING);
+  startWorking(p);
+  write(p.id, drawLive(p));
+  script(p, [
+    () => out(p, L.read(["README.md"])),
+    () => out(p, L.say(`This tab is part of the demo, so nothing runs here. In Termic it is the actual ${agentOf(p).name} CLI, working in its own git worktree.`)),
+    () => { stopWorking(p); out(p, L.say(`${DIM}Get Termic at termic.dev to try it on your code.${RST}`), DONE); },
+  ], 900);
 }
 
 function shell(p: Pty, cmd: string) {
@@ -181,7 +248,7 @@ export function spawn(a: SpawnArgs) {
   const id = `demo-pty-${++n}`;
   const kind: Kind = a.role?.kind === "run" || a.owner?.kind === "run" ? "run"
     : a.agent_id || a.owner?.kind === "agent" || a.role?.kind === "agent" ? "agent" : "shell";
-  const p: Pty = { id, kind, agent: a.agent_id ?? a.cmd, taskId: a.task_id ?? a.role?.task_id ?? a.owner?.task_id, line: "", busy: false, pending: [], timers: [] };
+  const p: Pty = { id, kind, agent: a.agent_id ?? a.cmd, taskId: a.task_id ?? a.role?.task_id ?? a.owner?.task_id, line: "", busy: false, pending: [], timers: [], cols: a.cols || 100, log: "", working: false, tick: 0, tokens: 0, secs: () => 0 };
   ptys.set(id, p);
   if (kind === "agent") agentTurn(p);
   else if (kind === "run") stream(p, toolingFor(p.taskId).run.map((l, i) => (i === 0 ? DIM + l + RST : l)), 400);
@@ -193,17 +260,35 @@ export function input(ptyId: string, data: number[]) {
   const p = ptys.get(ptyId);
   if (!p || p.kind === "run") return;
   const s = String.fromCharCode(...data);
-  if (p.ask) { if (/^[yY]/.test(s)) p.ask(true); else if (/^[nN]/.test(s)) p.ask(false); return; }
-  if (p.busy) { p.pending.push(data); return; }
+  if (p.ask) {
+    // y / 1 / 2 / Enter approve (1 is preselected), n / 3 / Esc decline.
+    if (/^[yY12\r]/.test(s) || s === "a") p.ask(true);
+    else if (/^[nN3]/.test(s) || s === "\x1b") p.ask(false);
+    return;
+  }
+  if (p.busy || p.working) { p.pending.push(data); return; }
   for (const ch of s) {
     if (ch === "\r") {
       const line = p.line; p.line = "";
-      if (p.kind === "agent") { if (line.trim()) agentReply(p, line.trim()); else write(p.id, `\r\n${prompt(p)}`); }
+      if (p.kind === "agent") { if (line.trim()) agentReply(p, line.trim()); }
       else shell(p, line);
     } else if (ch === "\x7f") {
       if (p.line) { p.line = p.line.slice(0, -1); write(p.id, "\b \b"); }
     } else if (ch >= " ") { p.line += ch; write(p.id, ch); }
   }
+}
+
+export function resize(ptyId: string, cols: number) {
+  const p = ptys.get(ptyId);
+  if (!p || !cols || cols === p.cols) return;
+  p.cols = cols;
+  if (p.kind !== "agent" || !p.log) return;
+  // The terminal reflowed every wide line, so the live area's position is
+  // no longer known. Redraw the whole screen, as the real CLIs do.
+  p.liveUp = undefined; p.spinUp = undefined;
+  if (p.askLines) p.askLines = lookFor(p.agent).ask("cargo bench --bench distance", "Measure the SIMD distance kernels before and after the change", cols);
+  const live = p.askLines ? (p.liveUp = rowsOf(p.askLines, cols) - 1, p.askLines.join(NL)) : drawLive(p);
+  write(p.id, `${RST}${ESC}2J${ESC}3J${ESC}H` + p.log + live);
 }
 
 export const kill = (ptyId: string) => { ptys.get(ptyId)?.timers.forEach(id => { clearTimeout(id); clearInterval(id); }); ptys.delete(ptyId); };

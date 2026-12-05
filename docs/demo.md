@@ -37,13 +37,20 @@ imports, in order:
    headless Chromium).
 3. `src/main.tsx`: the app.
 4. `src/demo/scenario.ts`: opens each showcase task once so their agents
-   start, then lands on the first. Stops as soon as the visitor clicks or
-   types.
+   start, shows the start screen, posts `termic-demo:ready` to the embedding
+   page (which fades the demo in then), and opens the first task 1.6 s
+   later. Stops as soon as the visitor clicks or types.
 
 `src/demo/data.ts` holds the showcase: three projects (`agent-router`,
 `vector-store`, `eval-harness`), five tasks on four agents, and a tiny
 virtual repo per task whose `before`/`content` pairs produce the diffs.
 Paths use the `/Users/alice` placeholder (see CLAUDE.md "Fixtures").
+
+`src/demo/cli.ts` holds how each agent CLI draws a turn (Claude Code,
+Codex, Gemini CLI): the submitted prompt, text, tool calls, the spinner, the
+input field under the transcript and the permission question. The welcome
+screens and their versions are `AGENT_INTROS` in `data.ts`. When a CLI changes
+its look, those two places change; nothing else does.
 
 `src/demo/pty.ts` fakes the PTYs on the same `pty://<id>` event Rust emits.
 Agent tabs print one turn and drive their state with the real hook signals

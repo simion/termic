@@ -102,6 +102,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   pty_spawn: ({ args }) => pty.spawn(args),
   pty_write: ({ ptyId, data }) => { pty.input(ptyId, data); return null; },
   pty_kill: ({ ptyId }) => { pty.kill(ptyId); return null; },
+  pty_resize: ({ ptyId, cols }) => { pty.resize(ptyId, cols); return null; },
   pty_alive: ({ id }) => pty.alive(id),
 
   // environment
