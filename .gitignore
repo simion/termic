@@ -17,6 +17,7 @@ credentials.json
 node_modules/
 dist/
 dist-ssr/
+dist-demo/
 .vite/
 *.local
 .eslintcache

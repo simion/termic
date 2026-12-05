@@ -22,6 +22,8 @@
     "build": "tsc -b && vite build",
     "typecheck:e2e": "tsc -p e2e/tsconfig.json --noEmit",
     "preview": "vite preview",
+    "demo:build": "node scripts/demo/gen-defaults.mjs && vite build -c vite.demo.config.ts",
+    "demo:preview": "vite preview -c vite.demo.config.ts",
     "test": "vitest run",
     "test:signals": "node scripts/dev.signals.test.mjs",
     "e2e:build": "node scripts/tauri-env.mjs VITE_E2E=1 -- build --debug --no-bundle --features e2e",
