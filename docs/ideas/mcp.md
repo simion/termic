@@ -205,10 +205,17 @@ token_B -> {task: B1, projects: [B, C], scope: scoped}
 ```
 
 `token_A` is injected into A1's PTY env only, `token_B` into B1's
-only; the cage keeps them apart (a task cannot read another task's
-env or token, and the values are independent, so holding one teaches
-nothing about the other). Every request carries its token as a
-bearer header, and the server decides from the lookup alone:
+only. The values are independent, so holding one teaches nothing about
+the other, but **the cage does NOT keep them apart**: this section used
+to say a task cannot read another task's env, and that is wrong.
+Measured 2026-10-11, an `enforce-fs` cage read the argv and env of
+agents in ten other tasks through `KERN_PROCARGS2`, and no SBPL rule
+closes it without breaking Bun (sandbox.md, "Known gap: a cage can read
+other processes' env"). A token in env is a token for every cage on the
+machine, so B2 needs another delivery: the per-spawn unix socket that
+caged task creation uses, whose identity is the sandbox path rather
+than a secret, is the shape that survives. Every request carries its
+token as a bearer header, and the server decides from the lookup alone:
 
 - Claude in A1 calls `task_send` targeting a Project C task: lookup
   says projects [A], target is in C, refused before anything runs.
@@ -361,6 +368,15 @@ Same landing discipline as the CLI: merged is not live.
   allow, parentage, project filter + monotonicity, scope-filtered
   `tools/list`. Its own PR and review; this IS cli.md's deferred
   scoped-access phase and inherits its invariants.
+
+  Much of it exists now for the CLI: caged task creation (sandbox.md,
+  "Caged agents creating tasks") has `cli_policy::Caller` (`Full` |
+  `Caged { task_id }`), a verb allowlist (`caged_gate`), the profile
+  wall, the trust boundary standing in for the project filter,
+  monotonicity (`child_for`, the floor in `created_by`), parentage
+  (`is_own_child`) and the Ask prompt. B2 should route a scoped MCP
+  caller through the same `Caller` and `cli_policy` rather than grow a
+  second policy, and must not deliver its credential in env (see above).
 
   Sequencing is forced, not chosen: scoped authority cannot exist
   without per-token identity, since the token is the ONLY identity

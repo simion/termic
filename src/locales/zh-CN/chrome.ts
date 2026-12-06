@@ -378,6 +378,7 @@ export default {
     empty: "没有等待你的任务。",
     open: "打开",
     waiting: "正在终端中等你。",
+    asking: "请求创建任务。请在 Termic 中答复。",
   },
   activity: {
     windowTitle: "活动",

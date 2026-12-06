@@ -340,6 +340,41 @@ the real app; e2e specs to add:
   persisted set (assert `persisted_tabs` after).
 - ⬜ P2 `logs`/`result` against a fake-agent transcript fixture.
 
+## Caged agents creating tasks (written, NOT yet run)
+
+`e2e/specs/caged-spawn.e2e.ts` was written inside a Seatbelt cage, where
+`make e2e` refuses to run, so none of it has passed yet. Run it from a
+plain macOS shell before trusting any row here, then move the rows into
+"Covered today". It drives the UI half against the store and the Tauri
+events; the socket, the policy and every refusal are Rust tests in
+`cli_server.rs` (`caged_tests`) and `cli_policy.rs`.
+
+- ⬜ Settings > Sandbox, Agents creating tasks: opens on Isolated with
+  one explainer; Own project shows approval and budget on Ask, each
+  project reaching itself; Groups take projects and a project moves
+  rather than joining two; group rename (refusing a taken name) and
+  delete; budget takes whole numbers of at least 1; back to Isolated
+  keeps what was set.
+- ⬜ Sidebar mark and toast: a task a caged agent created is marked with
+  its parent (even in one project), a grandchild says its depth, the
+  mark goes to the parent on click, and `caged-spawn://created` raises a
+  toast that moves nothing.
+- ⬜ The Ask prompt: the request as plain text with no button focused
+  and the caller ringing; Escape denies; asks queue one at a time; the
+  countdown and the timeout toast; a Never project shows setup uncaged
+  with Skip preselected; the tripwire diff leads and Allow anyway needs a
+  second, unfocused confirm.
+- ⬜ Setup in the cage: the project setting sits under the setup script
+  on Agent-created tasks by default and saves to the personal project,
+  never `.termic.yaml`; a caged failure names the cage and offers
+  "Rerun setup uncaged", whose confirm focuses Cancel and ignores a stray
+  Enter; confirming reruns that setup outside the cage; a setup Rust
+  refused to start offers the same way out.
+- Not driven at all: a real caged agent running `termic new` over its
+  own socket (that needs a cage outside the e2e harness), and the
+  `status` / `wait` / `result` / `logs` / `send` verbs on its children,
+  which have no UI of their own.
+
 ## Deferred (with rationale)
 
 Lower-value or high-setup items left for later; the patterns to do them are all in place.

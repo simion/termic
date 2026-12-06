@@ -47,6 +47,7 @@ import {
   selectStatusRowTabCount, selectStatusRowActiveChild, selectRollupMarks,
 } from "@/store/sidebarTabs";
 import { parseBoardQuery } from "@/lib/boardFilter";
+import { spawnMarkKey } from "@/lib/spawnLinks";
 import { taskQueryNeeds } from "@/hooks/useTaskQuery";
 import type { AppState } from "@/store/app";
 import type { Tab, Task, TerminalTab } from "@/lib/types";
@@ -460,6 +461,35 @@ describe("selector fan-out budget (bear trap 5)", () => {
 // sidebar and, with its rows unmemoized, every row in it. These counts pin
 // the FAN-OUT: a stamp reaches no sidebar subscriber at all, and a write the
 // sidebar does draw reaches exactly the subscribers that draw it.
+
+// The "started by" mark on every spawned row (SpawnLinks.tsx) selects one
+// string from the whole task list. A caged child's string carries its depth,
+// which walks the lineage, so a fresh object or array there would re-render
+// every marked row on every store write.
+describe("spawn marks (bear trap 5)", () => {
+  const P = { id: "p", name: "web" } as never;
+  const mk = (i: number) => ({
+    id: `c${i}`, name: `c${i}`, project_id: "p", archived: false,
+    spawned_by: "root", created_by: { task_id: i ? `c${i - 1}` : "root", floor: "enforce" },
+  }) as unknown as Task;
+  const kids = Array.from({ length: 50 }, (_, i) => mk(i));
+  const root = { id: "root", name: "root", project_id: "p", archived: false } as unknown as Task;
+  const subs = kids.map(k => (s: AppState) => spawnMarkKey(k, s.tasks, s.projects));
+  beforeEach(() => { useApp.setState({ tasks: [root, ...kids], projects: [P] }); });
+
+  it("a sidebar drag invalidates no mark", () => {
+    const r = measureFanout(subs, 200, i => useApp.getState().setSidebarWidth(200 + (i % 120)));
+    expect(r.invalidations).toBe(0);
+    expect(r.selectorRuns).toBe(subs.length * 200);
+  });
+
+  it("renaming a parent reaches only the row that names it", () => {
+    const r = measureFanout(subs, 1, () =>
+      useApp.setState(s => ({ tasks: s.tasks.map(t => (t.id === "c3" ? { ...t, name: "renamed" } : t)) })));
+    expect(r.perSub.filter(n => n > 0)).toEqual([1]);
+    expect(r.perSub[4]).toBe(1);
+  });
+});
 
 describe("sidebar under streaming output (bear traps 5, 8)", () => {
   const TASKS = 16;

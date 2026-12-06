@@ -30,4 +30,15 @@ describe("the needs-you panel's list", () => {
     expect(sameList(l, waitingTasks(tasks, tabs, name))).toBe(true);
     expect(sameList(l, l.slice(0, 1))).toBe(false);
   });
+
+  it("lists a task whose caged agent waits on an Ask prompt, marked as asking", () => {
+    const asking = new Set(["b", "c"]);
+    expect(waitingTasks(tasks, tabs, name, asking)).toEqual([
+      { taskId: "a", name: "fix-login", project: "web" },
+      { taskId: "b", name: "busy", project: "web", asking: true },
+      { taskId: "d", name: "asking-mid-turn", project: "api" },
+    ]);
+    // the prompt answered: the list changed, so the panel is told
+    expect(sameList(waitingTasks(tasks, tabs, name, asking), waitingTasks(tasks, tabs, name))).toBe(false);
+  });
 });

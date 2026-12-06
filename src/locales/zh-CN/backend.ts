@@ -272,4 +272,17 @@ export default {
     updateDocs: "更新文档",
     research: "先做调研",
   },
+
+  cagedSpawn: {
+    title: "智能体创建了任务",
+    created: "{{parent}} 中的智能体在 {{project}} 中创建了 {{child}}。",
+    open: "打开",
+    timedOutTitle: "请求已拒绝：无人答复",
+    timedOut: "{{caller}} 请求在 {{project}} 中创建任务，等待了 {{minutes}} 分钟。已告知智能体请求被拒绝。",
+    goToTask: "前往任务",
+    answerExpired: "该请求已经结束，你的答复未被采用。",
+    partialTitle: "智能体创建任务期间 git 配置被修改",
+    partialRemoved: "Termic 已停止在 {{repo}} 中运行 git，并在不使用 git 的情况下删除了未完成的文件夹 {{path}}。请检查该仓库的 git 配置，然后自行在其中运行 `git worktree prune`。",
+    partialLeft: "Termic 已停止在 {{repo}} 中运行 git，但无法删除未完成的文件夹 {{path}}。请检查该仓库的 git 配置，删除该文件夹，然后自行在其中运行 `git worktree prune`。",
+  },
 };

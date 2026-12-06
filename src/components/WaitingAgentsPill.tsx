@@ -12,6 +12,7 @@ import { Tip } from "@/components/ui/Tooltip";
 import { Bell } from "lucide-react";
 import { bindingGlyphs, bindingText } from "@/lib/shortcuts";
 import { waitingAttentionCount, waitingDoneCount, waitingElsewhere, jumpToNextWaiting } from "@/lib/waitingAgents";
+import { useCagedAsks } from "@/lib/cagedAsk";
 import { useGuide } from "@/store/guide";
 import { useHeld, useTip } from "@/lib/guide/useTip";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,9 @@ export function WaitingAgentsPill() {
   // above a sidebar chip row reading Needs you 0, Done 1. The bell is for an
   // agent blocked on you and the dot for a turn you have not read, here as
   // everywhere else (docs/ui.md "One glyph per meaning").
+  // a pending Ask prompt counts as attention (waitingAgents), but lives in
+  // its own store: this subscription re-renders the pill when it changes.
+  useCagedAsks(s => s.queue.length);
   const attention = useApp(waitingAttentionCount);
   const done = useApp(waitingDoneCount);
   const count = attention + done;

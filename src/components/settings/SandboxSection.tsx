@@ -6,18 +6,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
-import { settingsSave, sandboxAvailable, dockerImageStatus, type DockerImageStatus } from "@/lib/ipc";
-import type { Settings } from "@/lib/types";
+import { sandboxAvailable, dockerImageStatus, type DockerImageStatus } from "@/lib/ipc";
 import { Button } from "@/components/ui/Button";
 import { usePrefs } from "@/store/prefs";
 import { Block, ListField, SectionTitle, Toggle, useBackendSettings } from "./Controls";
 import { SandboxPicker, DockerEngineNote } from "@/components/SandboxPicker";
 import { SEATBELT_AVAILABLE } from "@/lib/platform";
 import { cleanLines } from "@/lib/utils";
+import { CagedSpawnBlock } from "./CagedSpawnBlock";
 
 export function SandboxSection() {
   const { t } = useTranslation("settings");
-  const { settings, store } = useBackendSettings();
+  const { settings, patch } = useBackendSettings();
   const [busy, setBusy] = useState(false);
   // Global sandbox defaults. Stored line-by-line as strings so the
   // user can edit mid-line without the array round-trip dropping
@@ -59,14 +59,14 @@ export function SandboxSection() {
     if (!settings) return;
     setBusy(true);
     try {
-      const next: Settings = {
-        ...settings,
+      // patch, not a spread of this page's snapshot: the block below saves
+      // `caged_spawn` on its own, and a whole-object write from here would
+      // revert it
+      const ok = await patch({
         sandbox_default_rw_paths:      cleanLines(sbRw),
         sandbox_default_allowed_hosts: cleanLines(sbHosts),
-      };
-      await settingsSave(next);
-      store(next);
-      setSbOriginal({ rw: sbRw, hosts: sbHosts });
+      });
+      if (ok) setSbOriginal({ rw: sbRw, hosts: sbHosts });
     } finally { setBusy(false); }
   }
 
@@ -167,6 +167,10 @@ export function SandboxSection() {
           </Button>
         </div>
       </Block>
+
+      {/* Only an enforcing Seatbelt cage can be granted this (Docker cages
+          get no CLI in v1), so off macOS there is nothing to set. */}
+      {SEATBELT_AVAILABLE && <CagedSpawnBlock settings={settings} patch={patch} />}
     </div>
   );
 }

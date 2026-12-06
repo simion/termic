@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { useApp, type AppState } from "@/store/app";
 import { usePrefs } from "@/store/prefs";
 import { waitingAttentionCount, waitingCount, waitingDoneCount, waitingElsewhere } from "./waitingAgents";
+import { useCagedAsks, type CagedAsk } from "./cagedAsk";
 
 // Just the slices the selectors read: projects for order, tasks, and tabs.
 function state(tabs: Record<string, unknown[]>): AppState {
@@ -63,5 +64,17 @@ describe("waiting somewhere the user is not looking", () => {
     usePrefs.setState({ settledHighlight: false });
     expect(waitingElsewhere(withActive({ there: [term({ workState: "done" })] }, "here"))).toBe(false);
     usePrefs.setState({ settledHighlight: true });
+  });
+});
+
+describe("a pending Ask prompt", () => {
+  it("counts its caller as blocked on you, and stops when answered", () => {
+    usePrefs.setState({ settledHighlight: true });
+    const s = state({ caller: [term({ workState: "working" })], other: [term({ workState: "done" })] });
+    expect(waitingAttentionCount(s)).toBe(0);
+    useCagedAsks.setState({ queue: [{ requestId: "r", caller: { taskId: "caller" } } as unknown as CagedAsk] });
+    expect([waitingAttentionCount(s), waitingDoneCount(s)]).toEqual([1, 1]);
+    useCagedAsks.setState({ queue: [] });
+    expect(waitingAttentionCount(s)).toBe(0);
   });
 });

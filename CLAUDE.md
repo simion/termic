@@ -209,7 +209,7 @@ yours.
 - Re-enable React StrictMode (async PTY race).
 - Add a server/backend daemon (app is entirely on-device).
 - Make IO-heavy Tauri commands synchronous (freezes the Mac via WKWebView event loop).
-- Sandbox AuxTerminal, setup, run, or archive scripts (only agent CLI PTY is the threat model).
+- Sandbox AuxTerminal, setup, run, or archive scripts (only agent CLI PTY is the threat model). Scoped exception: setup scripts follow `Project.setup_cage`, which cages the setup of agent-created tasks by default (see [docs/sandbox.md](docs/sandbox.md) "Caged agents creating tasks").
 - Expose `task_set_sandbox` without SIGKILLing live PTYs by default.
 - Widen the CSP in `tauri.conf.json`. One policy covers the whole webview, and the webview sits outside the sandbox ("Known gap" in [docs/sandbox.md](docs/sandbox.md)). `img-src https:` is an accepted exception; `connect-src` / `script-src` would be far worse. `src/lib/cspGuard.test.ts` pins both, because [termic.dev/local](https://termic.dev/local/) publishes `connect-src` as proof the app only ever talks to termic.dev; if that test fails, the website is now wrong too.
 - Force subpixel font smoothing (colored fringing on dark backgrounds).

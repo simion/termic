@@ -276,4 +276,17 @@ export default {
     updateDocs: "Update the docs",
     research: "Research first",
   },
+
+  cagedSpawn: {
+    title: "Task created by an agent",
+    created: "An agent in {{parent}} created {{child}} in {{project}}.",
+    open: "Open",
+    timedOutTitle: "Request refused: no answer",
+    timedOut: "{{caller}} asked for a task in {{project}} and waited {{minutes}} minutes. The agent was told it was refused.",
+    goToTask: "Go to task",
+    answerExpired: "That request had already ended, so your answer was not used.",
+    partialTitle: "Git config changed during an agent's task create",
+    partialRemoved: "Termic stopped running git in {{repo}} and removed the half-made folder {{path}} without it. Check that repo's git config, then run `git worktree prune` there yourself.",
+    partialLeft: "Termic stopped running git in {{repo}} and could not remove the half-made folder {{path}}. Check that repo's git config, delete the folder, then run `git worktree prune` there yourself.",
+  },
 };

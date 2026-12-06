@@ -77,6 +77,8 @@ pub(crate) const PROJECT_LOCAL: &[&str] = &[
     "created",
     // Names a role, and roles are local (see SETTINGS_LOCAL).
     "default_role",
+    // A security grant belongs to one machine, like Settings.caged_spawn.
+    "setup_cage",
 ];
 
 pub(crate) const MEMBER_SYNC: &[&str] = &[
@@ -132,6 +134,9 @@ pub(crate) const SETTINGS_LOCAL: &[&str] = &[
     "secrets", "roles",
     // Names THIS machine's environment, which another Mac does not share.
     "env_guard",
+    // A security grant (what caged agents may create) belongs to the
+    // machine that granted it.
+    "caged_spawn",
 ];
 
 pub(crate) const AGENT_SYNC: &[&str] = &[
@@ -3639,6 +3644,7 @@ mod tests {
             preview_browser: Some("firefox".into()),
             files_to_copy: vec![".env".into()],
             setup_script: "npm i".into(),
+            setup_cage: crate::cli_policy::SetupCage::Never,
             run_script: "npm run dev".into(),
             archive_script: "true".into(),
             default_cli: "claude".into(),
@@ -3739,6 +3745,7 @@ mod tests {
             default_tasks_path: "~/termic/tasks".into(),
             preview_browser: "firefox".into(),
             sync: SyncLocal { sync_id: Some("abc".into()), ..Default::default() },
+            caged_spawn: Default::default(),
         }
     }
 

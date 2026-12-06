@@ -55,7 +55,7 @@ fn handle(sp: &Spawn, conn: UnixStream) {
 /// The connecting process, from the kernel (LOCAL_PEERPID), not from
 /// anything the client says.
 #[cfg(target_os = "macos")]
-fn peer_pid(s: &UnixStream) -> Option<u32> {
+pub(crate) fn peer_pid(s: &UnixStream) -> Option<u32> {
     use std::os::fd::AsRawFd;
     let mut pid: libc::pid_t = 0;
     let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
@@ -70,7 +70,7 @@ fn peer_pid(s: &UnixStream) -> Option<u32> {
 /// Linux: SO_PEERCRED, also from the kernel. Without it every connection,
 /// the agent's own included, was refused as another task's.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn peer_pid(s: &UnixStream) -> Option<u32> {
+pub(crate) fn peer_pid(s: &UnixStream) -> Option<u32> {
     use std::os::fd::AsRawFd;
     let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
@@ -83,4 +83,4 @@ fn peer_pid(s: &UnixStream) -> Option<u32> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
-fn peer_pid(_s: &UnixStream) -> Option<u32> { None }
+pub(crate) fn peer_pid(_s: &UnixStream) -> Option<u32> { None }

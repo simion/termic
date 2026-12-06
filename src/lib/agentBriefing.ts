@@ -65,8 +65,10 @@ export function buildAgentBriefing(opts: {
   const project = opts.projectName || "unknown project";
   const agent = task.cli || "claude";
   // An ENFORCING cage denies the control-plane socket outright (termic-cli's
-  // cage_refused), so this agent cannot run the CLI to reply at all. One line,
-  // and only on the tasks it applies to: without it the reader wires up a
+  // cage_refused). When its profile lets caged agents create tasks it gets a
+  // socket of its own, but that reaches only tasks it created, never the
+  // reader of this block, so a reply can still never arrive. One line, and
+  // only on the tasks it applies to: without it the reader wires up a
   // report-back that can never arrive. Monitor mode reaches the CLI by
   // contract and needs no warning.
   //
@@ -75,7 +77,7 @@ export function buildAgentBriefing(opts: {
   // a cage. docs/sandbox.md ("Settled") has the argument, including why the
   // narrow versions of the idea fail too.
   const caged = isSandboxEnforced(effectiveSandboxMode(task))
-    ? `\nIt is sandboxed (enforcing), so it cannot run the CLI to reply: ask it to write a file under its path and read that yourself.`
+    ? `\nIt is sandboxed (enforcing), so it cannot send you a reply (its CLI, if its profile allows one, reaches only tasks it created): ask it to write a file under its path and read that yourself.`
     : "";
   // The receiving task's identity, as its reply signs it. Literal: the
   // reader knows exactly which task this block is about.

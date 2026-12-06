@@ -756,6 +756,16 @@ draw it:
   state and reads the task list only when the hovered row changes, so
   hovering re-renders nothing else; it skips a drag and the icon rail, and a
   row that is not in the DOM (collapsed project, filtered out) gets no line.
+
+A task a CAGED agent created (`created_by`, spec/caged-task-spawn) gets the
+same ↳, with two differences (`spawnMarkKey`). It is drawn everywhere, inside
+the parent's group and after the parent is archived: the rail says who
+started it, but not that an agent in a cage wrote its branch, which is what a
+person wants to know before running its run or archive script. Its title
+says so and names the cage floor; a grandchild adds a faint "depth 2". The
+backend's `caged-spawn://created` event raises a toast
+(`lib/cagedSpawnToast.ts`) and nothing else: focus and the active task stay
+put, and Open is an explicit click.
 ## Kanban view (over tasks)
 
 Its nav entry is on by default and Settings -> Appearance -> Sidebar's "Kanban

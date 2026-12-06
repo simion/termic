@@ -310,6 +310,25 @@ export default {
 
   // TerminalPane: toasts, the exited banner, the YOLO restart prompt and the
   // boot overlay.
+  setupCage: {
+    mode: "Enforcing",
+    modeFs: "Enforcing filesystem",
+    failed: "Setup failed in the cage ({{mode}}).",
+    failedBlocked_one: "Setup failed in the cage ({{mode}}). {{count}} thing was blocked.",
+    failedBlocked_other: "Setup failed in the cage ({{mode}}). {{count}} things were blocked.",
+    refused: "Setup did not run: an agent created this task, and its setup runs outside the sandbox only when you choose it.",
+    rerunUncaged: "Rerun setup uncaged…",
+    rerunUncagedTip: "Run this setup once without the sandbox, after a confirm",
+    deniesTitle: "Blocked by the cage during setup",
+    network: "network",
+    file: "file",
+    confirmTitle: "Run {{task}}'s setup without the sandbox?",
+    confirmWho: "An agent in {{parent}} created this task. Its setup script, and everything that script runs (install scripts, build scripts), come from a branch that agent could write to.",
+    confirmWhoUnknown: "An agent created this task. Its setup script, and everything that script runs (install scripts, build scripts), come from a branch that agent could write to.",
+    confirmAsYou: "Uncaged, they run as you: every file in your home folder, your Keychain, your ssh keys, and any host on the network.",
+    confirmOnce: "This run only. The next setup for this task goes back in the cage.",
+    confirmRun: "Run setup uncaged",
+  },
   terminal: {
     scheduledSent: "Scheduled message sent (due {{late}} ago)",
     pathGone: "That path no longer exists",

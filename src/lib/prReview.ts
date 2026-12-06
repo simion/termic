@@ -105,11 +105,11 @@ export function prReviewPrompt(
 
 /** Find the PR by number and fetch its head into a local branch. Throws a
  *  readable message when the forge does not know it. */
-export async function fetchPrForReview(projectId: string, n: number): Promise<{ pr: ForgePr; branch: string }> {
+export async function fetchPrForReview(projectId: string, n: number, cagedTaskId?: string): Promise<{ pr: ForgePr; branch: string }> {
   const found = await projectForgePrs(projectId, { number: n });
   const pr = found.prs[0];
   if (!pr) throw new Error(found.message || `no pull request ${n}`);
-  const branch = await projectFetchPrBranch(projectId, pr.number, pr.head_ref, pr.cross_repository);
+  const branch = await projectFetchPrBranch(projectId, pr.number, pr.head_ref, pr.cross_repository, cagedTaskId);
   return { pr, branch };
 }
 

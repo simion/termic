@@ -707,9 +707,10 @@ leave it guessing. A prompt arriving in your terminal IS that report. With \
 no task of your own to be prompted back at, ask for a file instead and \
 read it when you next have a reason to.
 
-A task sandboxed in `enforce` / `enforce-fs` CANNOT take part: the cage \
-denies it the control plane outright, so it can neither be asked to report \
-back nor do so. That is deliberate and will not change - a cage with a \
+A task sandboxed in `enforce` / `enforce-fs` CANNOT report back: the cage \
+keeps it off the control plane (a profile that lets it create tasks gives it \
+reach to the tasks it created, never to you), so it can never prompt you. \
+That is deliberate and will not change - a cage with a \
 text channel to an uncaged agent is not a cage - so do not wire a \
 report-back for one. Ask it for a file in its own worktree and read that \
 yourself, or run the task in `monitor` (which reaches the CLI by contract) \
@@ -2229,6 +2230,22 @@ pub fn cage_refused(sandbox: Option<&str>, mode: Option<&str>) -> bool {
     sandbox == Some("1") && mode != Some("monitor")
 }
 
+/// Whether an enforcing cage may try its own per-spawn socket: Termic put
+/// one in `TERMIC_SOCKET` and it is there. Only that socket answers from
+/// inside a cage (the control socket stays denied), and it needs no token.
+pub fn cage_has_own_socket(socket_env: Option<&str>, exists: impl Fn(&std::path::Path) -> bool) -> bool {
+    socket_env.map(str::trim).filter(|s| !s.is_empty()).is_some_and(|s| exists(std::path::Path::new(s)))
+}
+
+// says what turns it on, since "unavailable" alone read as final and agents
+// stopped instead of asking the user (seen in the first real run).
+const CAGE_REFUSAL: &str = "this shell is inside a sandboxed termic task and has no termic socket of its own. \
+A sandboxed agent can use termic (create tasks, follow the ones it created) only when this \
+profile allows it (Settings > Sandbox > Agents creating tasks, above Isolated) AND the agent \
+was started after that: the socket is handed out when the agent starts. Ask the user to turn \
+it on and restart this agent; do not retry until then. To report your work meanwhile, write a \
+file in your own task directory and say so in your final message.";
+
 /// Usage guards that must fail BEFORE the socket is touched, and
 /// especially before auto-launch: a typo must never boot the app.
 /// Pure so that no-boot property is testable without an environment.
@@ -2332,18 +2349,16 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
     // block): a monitored agent reaches the socket by design and its
     // token read + CLI use show up in the log. TERMIC_SANDBOX_MODE is
     // new; its absence (older app) refuses, the safe default.
-    if cage_refused(
+    //
+    // The one exception: a cage whose profile lets its agent create tasks
+    // gets its own socket in TERMIC_SOCKET. The server answers there with
+    // a short allowlist and its own refusals, and asks for no token.
+    let caged = cage_refused(
         std::env::var("TERMIC_SANDBOX").ok().as_deref(),
         std::env::var("TERMIC_SANDBOX_MODE").ok().as_deref(),
-    ) {
-        return Err(CliError::new(
-            exit_code::REFUSED,
-            "this shell is inside a sandboxed termic task, the control plane is unavailable. \
-This is by design and permanent, not a misconfiguration: a cage with a channel to an \
-uncaged agent is not a cage. To report your work, write a file in your own task \
-directory and say so in your final message; whoever is waiting on you reads it from \
-outside.",
-        ));
+    );
+    if caged && !cage_has_own_socket(std::env::var("TERMIC_SOCKET").ok().as_deref(), |p| p.exists()) {
+        return Err(CliError::new(exit_code::REFUSED, CAGE_REFUSAL));
     }
 
     let format = effective_format(cli);
@@ -2424,10 +2439,14 @@ outside.",
                 &serde_json::json!({ "running": false, "quitting": false }),
             )));
         }
+        // a socket that is there but refuses this cage is the control socket
+        // or another spawn's: the cage's answer, not a misconfiguration.
+        Err(_) if caged => return Err(CliError::new(exit_code::REFUSED, CAGE_REFUSAL)),
         other => other?,
     };
     client::hello(&mut conn)?;
-    let token = client::read_token(&paths)?;
+    // the per-spawn socket is the credential; the token file is out of reach.
+    let token = if caged { String::new() } else { client::read_token(&paths)? };
 
     match &cli.cmd {
         Cmd::Help { .. } => unreachable!("handled above"),
@@ -5384,6 +5403,15 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, exit_code::ERROR);
+    }
+
+    #[test]
+    fn a_cage_tries_only_a_socket_that_is_there() {
+        let there = |p: &std::path::Path| p == std::path::Path::new("/private/tmp/termic-501/abc/termic.sock");
+        assert!(cage_has_own_socket(Some("/private/tmp/termic-501/abc/termic.sock"), there));
+        assert!(!cage_has_own_socket(Some("/private/tmp/termic-501/gone/termic.sock"), there));
+        assert!(!cage_has_own_socket(None, there));
+        assert!(!cage_has_own_socket(Some("  "), there));
     }
 
     #[test]

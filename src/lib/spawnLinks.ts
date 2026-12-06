@@ -3,7 +3,7 @@
 // id) whether or not the two share a group, which is what links a child in
 // ANOTHER project, where a group cannot (see Rust `apply_spawn_link`).
 
-import type { Task } from "@/lib/types";
+import type { Project, Task } from "@/lib/types";
 
 /** The parent a row's "started by" mark points at, or null when it draws
  *  none: no live parent, or — when `suppressInGroup` (the sidebar's rule,
@@ -24,6 +24,70 @@ export function spawnMarkParent(
   const parent = tasks.find(t => t.id === task.spawned_by && !t.archived);
   if (!parent) return null;
   return suppressInGroup && inOneBlock(parent, task) ? null : parent;
+}
+
+/** Hops of `created_by` from a caged child back to a task a person created:
+ *  1 for a child, 2 for a grandchild, 0 when no caged agent created it. The
+ *  same lineage cli_policy.rs walks for the depth budget. A link to a task
+ *  that is gone ends the walk. */
+export function cagedDepth(task: Task, tasks: Task[]): number {
+  const seen = new Set<string>();
+  let depth = 0;
+  for (let cur: Task | undefined = task; cur?.created_by && !seen.has(cur.id); depth++) {
+    seen.add(cur.id);
+    const up: string = cur.created_by.task_id;
+    cur = tasks.find(t => t.id === up);
+  }
+  return depth;
+}
+
+/** What a row's "started by" mark draws. */
+export interface SpawnMark {
+  parentId: string;
+  /** "" when a caged child's parent is gone from the list. */
+  name: string;
+  /** The parent's project, only when it is not the child's. */
+  project: string;
+  /** A caged agent created it (`created_by`), not just any agent. */
+  caged: boolean;
+  depth: number;
+  /** The cage floor the child's agent starts at; "" once a person lowered it. */
+  floor: string;
+  /** The parent is a live row a click can go to. */
+  live: boolean;
+}
+
+/** `SpawnMark` packed into ONE string, "" for no mark, so a row's store
+ *  selector re-renders only when something it draws changes, never on an
+ *  unrelated write (docs/performance.md, selector fanout).
+ *
+ *  A caged child is marked even inside its parent's group and after the
+ *  parent is archived: the mark is then the cue that an agent in a cage
+ *  wrote this task's branch, which matters before a person runs its run or
+ *  archive script (spec/caged-task-spawn, "Out of scope, recorded"). */
+export function spawnMarkKey(
+  task: Task,
+  tasks: Task[],
+  projects: Project[],
+  opts: { suppressInGroup?: boolean } = {},
+): string {
+  const projectOf = (p: Task) =>
+    p.project_id === task.project_id ? "" : projects.find(x => x.id === p.project_id)?.name ?? "";
+  if (task.created_by) {
+    const parent = tasks.find(t => t.id === task.created_by!.task_id);
+    return [
+      task.created_by.task_id, parent?.name ?? "", parent ? projectOf(parent) : "", "1",
+      cagedDepth(task, tasks), task.created_by.floor ?? "", parent && !parent.archived ? "1" : "",
+    ].join("\u0000");
+  }
+  const p = spawnMarkParent(task, tasks, opts);
+  return p ? [p.id, p.name, projectOf(p), "", 0, "", "1"].join("\u0000") : "";
+}
+
+export function readSpawnMark(key: string): SpawnMark | null {
+  if (!key) return null;
+  const [parentId, name, project, caged, depth, floor, live] = key.split("\u0000");
+  return { parentId, name, project, caged: !!caged, depth: Number(depth), floor, live: !!live };
 }
 
 /** Both rows sit in one drawn group block, whose rail already links them. */

@@ -9,6 +9,7 @@ import { useApp } from "@/store/app";
 import { usePrefs } from "@/store/prefs";
 import { WINDOW_LABEL } from "@/lib/profileScope";
 import { sameList, waitingTasks, type WaitingTask } from "@/lib/attentionPanel";
+import { askingTaskIds, useCagedAsks } from "@/lib/cagedAsk";
 
 export function useAttentionPanel() {
   const on = usePrefs(s => s.attentionPanel);
@@ -27,17 +28,23 @@ export function useAttentionPanel() {
     const compute = () => {
       const s = useApp.getState();
       const names = new Map(s.projects.map(p => [p.id, p.name]));
-      return waitingTasks(s.tasks, s.tabs, id => names.get(id) ?? "");
+      return waitingTasks(s.tasks, s.tabs, id => names.get(id) ?? "", askingTaskIds(useCagedAsks.getState()));
     };
     last.current = compute();
     send(last.current);
-    const unsub = useApp.subscribe((s, prev) => {
-      if (s.tasks === prev.tasks && s.tabs === prev.tabs) return;
+    const resend = () => {
       const next = compute();
       if (sameList(next, last.current)) return;
       last.current = next;
       send(next);
+    };
+    const unsubApp = useApp.subscribe((s, prev) => {
+      if (s.tasks === prev.tasks && s.tabs === prev.tabs) return;
+      resend();
     });
+    // a pending Ask prompt is the caller task waiting on you too.
+    const unsubAsks = useCagedAsks.subscribe(resend);
+    const unsub = () => { unsubApp(); unsubAsks(); };
     // The panel asks for the list when it opens (it may open after a change).
     const hello = listen("attention://hello", () => send(last.current));
     // "Open" on a card: select that task here.

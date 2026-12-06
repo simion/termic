@@ -39,6 +39,7 @@ import { useSecrets, ensureSecretsSync } from "@/store/secrets";
 import { roleColour, roleDefault } from "@/lib/secretsUi";
 import { ListField } from "@/components/settings/Controls";
 import { memberSandboxUnion, projectYoloDefault, yoloForCreate } from "@/lib/projectSandboxDefault";
+import { reachOf, withDefaults } from "@/lib/cagedSpawn";
 import { selectionToFields, isTaskCaged, type MemberMode, type ImportableWorktree, type SandboxSelection, type ForgeIssue, type IssueLookup, type IssueScope, type BranchContext, type Settings, type PrPickList, type ForgePr } from "@/lib/types";
 import { BRANCH_CHOICES_MAX, branchChoices, checkoutTaskName, isKnownBranch, remoteNames } from "@/lib/existingBranch";
 import { afterRevalidate, cachedForgeList, fetchForgeList } from "@/store/forgeLists";
@@ -202,7 +203,7 @@ export function NewTaskDialog() {
   useEffect(() => {
     if (osSandboxOk === false && selection !== "off" && selection !== "docker") setSelection("off");
   }, [osSandboxOk, selection]);
-  const [dockerSettingsForNew, setDockerSettingsForNew] = useState<{ docker_sandbox_enabled?: boolean } | null>(null);
+  const [dockerSettingsForNew, setDockerSettingsForNew] = useState<Pick<Settings, "docker_sandbox_enabled" | "caged_spawn"> | null>(null);
   const [dockerImageForNew, setDockerImageForNew] = useState<DockerImageStatus | null>(null);
   // Keyed on the OPEN signal, not mount-only. This dialog is rendered
   // unconditionally (Dialogs.tsx) and so never unmounts, so a mount-only
@@ -3070,6 +3071,7 @@ export function NewTaskDialog() {
           </div>
         )}
         {kcRow && <KeychainBlockField checked={blockKc} onChange={chooseBlockKc} tip />}
+        {kcRow && project && <CagedSpawnLine projectId={project.id} cfg={dockerSettingsForNew?.caged_spawn} onSettings={close} />}
         </div>
       </section>
 
@@ -3127,3 +3129,29 @@ function Field({ label, hint, info, children }: {
 
 // Per-member script editor moved to NewProjectDialog / RepositorySection
 // — scripts are project-scoped, not task-scoped.
+
+/** What an agent caged in this task may create, read-only: the policy is
+ *  per profile (Settings > Sandbox > Agents creating tasks), not per task. */
+function CagedSpawnLine({ projectId, cfg, onSettings }: { projectId: string; cfg: Settings["caged_spawn"]; onSettings: () => void }) {
+  const { t } = useTranslation("dialogs");
+  const projects = useApp(s => s.projects);
+  const known = (projects ?? []).filter(p => !p.server).map(p => p.id);
+  const full = withDefaults(cfg);
+  const reach = reachOf(full, projectId, known);
+  const names = reach?.map(id => projects?.find(p => p.id === id)?.name ?? id).join(", ");
+  const text = !reach
+    ? t("newTask.cagedSpawnOff")
+    : full.boundary === "whole_profile"
+      ? t("newTask.cagedSpawnAny")
+      : t("newTask.cagedSpawnIn", { names });
+  return (
+    <p data-testid="new-task-caged-spawn" className="text-[12px] leading-snug text-[var(--color-fg-faint)]">
+      {text}{" · "}
+      <button
+        type="button"
+        className="underline decoration-dotted underline-offset-2 hover:text-[var(--color-fg)]"
+        onClick={() => { onSettings(); useApp.getState().openSettings("sandbox", undefined, "caged-spawn"); }}
+      >{t("newTask.cagedSpawnSettings")}</button>
+    </p>
+  );
+}

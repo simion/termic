@@ -387,6 +387,7 @@ export default {
     empty: "Nothing is waiting for you.",
     open: "Open",
     waiting: "Waiting for you in the terminal.",
+    asking: "Asking to create a task. Answer in Termic.",
   },
   activity: {
     windowTitle: "Activity",

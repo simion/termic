@@ -16,6 +16,9 @@ export type CLI = "claude" | "codex" | "agy" | "grok" | "opencode";
  *  (no proxy). */
 export type SandboxMode = "off" | "monitor" | "enforce" | "enforce-fs";
 
+/** `Project.setup_cage`, mirrored from `cli_policy::SetupCage`. */
+export type SetupCage = "agent_created" | "always" | "never";
+
 /** Resolve a task's effective sandbox mode, bridging the legacy
  *  `sandbox_enabled` bool for records written before monitoring shipped.
  *  `sandbox_mode` wins when present. */
@@ -113,6 +116,9 @@ export interface Project {
   preview_browser?: string;
   files_to_copy: string[];
   setup_script: string;
+  /** Whether setup scripts run in the new task's cage (spec/caged-task-spawn).
+   *  Personal, never `.termic.yaml`. Absent on old rows = "agent_created". */
+  setup_cage?: SetupCage;
   run_script: string;
   archive_script: string;
   default_cli: string;
@@ -354,6 +360,10 @@ export interface Task {
   /** Initiating tab id on `spawned_by` when spawned by an agent tab; lets
    *  unqualified child replies route back to that tab. */
   spawned_by_tab?: string;
+  /** Set only when a CAGED agent created this task (cli_policy.rs). `floor`
+   *  is the least cage its agent starts in, cleared when a person edits the
+   *  cage below it. Absent on every other task. */
+  created_by?: CreatedBy;
   /** The recurring schedule this task is the parent of (GH #300). Absent on
    *  every other task. Its runs carry `spawned_by` + this task's group, and
    *  `schedule.history` holds their ids. */
@@ -638,6 +648,10 @@ export interface CreateMultiArgs {
   /** Secrets role (`Task.role`). Unset takes the defaults at creation; a role
    *  id is only kept when the Keychain block applies. */
   role?: string | null;
+  /** Set only for a caged agent's create (`Task.created_by`). Rust overwrites
+   *  it, and the cage, Keychain block and role, from what the CLI server
+   *  forced for this task id, so a create that drops it cannot weaken one. */
+  created_by?: CreatedBy;
   /** Run this task's agent in Docker instead of Seatbelt. Mutually
    *  exclusive with sandbox_mode/sandbox_enabled - when true, Rust stores
    *  those as off regardless of what else was sent. */
@@ -687,6 +701,10 @@ export interface CreateTaskArgs {
   /** Secrets role (`Task.role`). Unset takes the defaults at creation; a role
    *  id is only kept when the Keychain block applies. */
   role?: string | null;
+  /** Set only for a caged agent's create (`Task.created_by`). Rust overwrites
+   *  it, and the cage, Keychain block and role, from what the CLI server
+   *  forced for this task id, so a create that drops it cannot weaken one. */
+  created_by?: CreatedBy;
   /** Run this task's agent in Docker instead of Seatbelt. Mutually
    *  exclusive with sandbox_mode/sandbox_enabled - when true, Rust stores
    *  those as off regardless of what else was sent. */
@@ -1041,6 +1059,31 @@ export interface Settings {
    *  what lets a user select a browser profile. Projects override it via
    *  `Project.preview_browser`. */
   preview_browser?: string;
+  /** Whether, where and how much a caged agent may create tasks through the
+   *  CLI (cli_policy.rs). Per profile, never synced. Absent = the defaults
+   *  (isolated, ask, 5 children, depth 2, 5 a minute). */
+  caged_spawn?: CagedSpawn;
+}
+
+/** See `Task.created_by`. */
+export interface CreatedBy {
+  task_id: string;
+  floor?: SandboxMode;
+}
+
+/** `Settings.caged_spawn` (src-tauri/src/cli_policy.rs). */
+export interface CagedSpawn {
+  boundary: "isolated" | "own_project" | "groups" | "whole_profile";
+  /** Project id -> group name, so a project is in at most one group. */
+  groups: Record<string, string>;
+  approval: "ask" | "allow";
+  max_children: number;
+  max_depth: number;
+  per_minute: number;
+  /** Whether the three limits above apply at all (default on). */
+  limits: boolean;
+  /** Whether a caged agent may archive a task it created (default off). */
+  archive: boolean;
 }
 
 /** Install state of the bundled CLI on PATH (cli_install_status). */
@@ -1740,6 +1783,9 @@ export interface TerminalTab extends BaseTab {
      *  is NOT a failure). Cleared on restart. Drives the tab pill's red
      *  failed indicator. */
     failed?: boolean;
+    /** Setup tabs: the last run was in the task's cage ("caged"), or was
+     *  not let run at all ("refused"). Drives the failure banner. */
+    cage?: "caged" | "refused";
   };
   ptyId?: string;
   /** Wall-clock timestamps used for the idle heuristic. */
