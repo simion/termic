@@ -53,6 +53,7 @@ const agent = (id: string, display_name: string, color: string) =>
 export const settings = {
   repos_dir: "/Users/alice/code",
   welcomed: true,
+  brand_v5_seen: true, // no one-time "new look" splash over the demo
   agents: [
     agent("claude", "Claude Code", "#d97757"),
     agent("codex", "Codex", "#10a37f"),
