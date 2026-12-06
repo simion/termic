@@ -3429,19 +3429,12 @@ fn fetch_ref(repo: &Path, remote_ref: &str) -> std::result::Result<(), String> {
 /// fetch argument — a bare refname (via the remote's configured refspec) or
 /// a full `src:dst` refspec; `desc` names the op in error strings.
 fn guarded_fetch(repo: &Path, remote: &str, spec: &str, desc: &str) -> std::result::Result<(), String> {
-    let mut cmd = git_command();
-    cmd.args(["fetch", "--no-tags", remote, spec]).current_dir(repo);
     // Same login-shell env as git() so credential helpers / SSH config resolve
     // from a GUI-launched .app (bare launchd PATH otherwise).
     let (path, inject) = shell_env::spawn_env();
-    cmd.env("PATH", path);
-    for (k, v) in inject {
-        cmd.env(k, v);
-    }
-    // Fail fast rather than block on a credential/passphrase prompt or a dead
-    // host. The deadline below is the hard ceiling on top of these.
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    cmd.env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=10");
+    let mut env = vec![("PATH".to_string(), path)];
+    env.extend(inject);
+    let mut cmd = hardened_fetch(repo, remote, spec, &env).map_err(|e| format!("{desc}: {e}"))?;
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::piped());
@@ -3497,6 +3490,129 @@ fn guarded_fetch(repo: &Path, remote: &str, spec: &str, desc: &str) -> std::resu
             Err(e) => return Err(format!("wait {desc}: {e}")),
         }
     }
+}
+
+/// the config keys a `git fetch` can be made to run a program through,
+/// read with their scope so `hardened_fetch` can keep the trusted values.
+const FETCH_EXEC_KEYS: &str = r"^(credential\.(.*\.)?helper|core\.(askpass|alternaterefscommand)|remote\..*\.uploadpack)$";
+
+/// a `git fetch --no-tags <remote> <spec>` in `repo` with `env`, safe to run
+/// outside the cage on a repo whose `.git/config` (and anything it
+/// includes) a caged agent wrote. On top of `git_in`:
+/// - no hooks (a fetch runs `reference-transaction`), no submodule
+///   recursion, no auto gc / maintenance (`gc.recentObjectsHook`, more
+///   hooks).
+/// - `protocol.ext.allow=never`: `-c` outranks the repo's config, so an
+///   `ext::` url (or an `insteadOf` rewriting to one) cannot run a command.
+/// - `GIT_PROXY_COMMAND` empty: `core.gitProxy` is first-match-wins, so no
+///   `-c` can override it, and the env var replaces it outright. Only when
+///   neither the app's own env nor `env` sets one, so the user's still wins.
+/// - `core.sshCommand`: the `GIT_SSH_COMMAND` set here beats it.
+/// - credential helpers, `core.askPass`, `core.alternateRefsCommand` and
+///   (as `--upload-pack`, since the first value wins and `-c` comes last)
+///   `remote.<remote>.uploadpack` are always overridden with their
+///   system / global values (`fetch_overrides`), read fresh with the same
+///   env the fetch gets. Always, not only when the repo sets one, so a key
+///   the cage adds after the read is still overridden. If the read fails,
+///   no fetch.
+fn hardened_fetch(
+    repo: &Path,
+    remote: &str,
+    spec: &str,
+    env: &[(String, String)],
+) -> std::result::Result<std::process::Command, String> {
+    let mut list = git_in(&["config", "--null", "--show-scope", "--includes", "--get-regexp", FETCH_EXEC_KEYS], repo);
+    list.envs(env.iter().map(|(k, v)| (k, v)));
+    let listing = read_config_listing(list).map_err(|e| {
+        // `--show-scope` is git 2.26+; an older git exits 129 with a usage
+        // message, which would read as a broken config.
+        if e.contains("unknown option") {
+            "background fetch needs git 2.26 or newer (it reads config with --show-scope)".to_string()
+        } else {
+            format!("could not read the git config: {e}")
+        }
+    })?;
+    let (over, upload_pack) = fetch_overrides(&listing, remote)?;
+    let upload_pack = format!("--upload-pack={upload_pack}");
+    let mut args = vec![
+        "-c", NO_HOOKS, "-c", "submodule.recurse=false", "-c", "protocol.ext.allow=never",
+        "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+    ];
+    args.extend(over.iter().map(String::as_str));
+    // `--`: the cage names the remotes, and one called `--upload-pack=...`
+    // would otherwise be read as the option, after ours, and win.
+    args.extend(["fetch", "--no-tags", "--no-recurse-submodules", &upload_pack, "--", remote, spec]);
+    let mut cmd = git_in(&args, repo);
+    if std::env::var_os("GIT_PROXY_COMMAND").is_none() && !env.iter().any(|(k, _)| k == "GIT_PROXY_COMMAND") {
+        cmd.env("GIT_PROXY_COMMAND", "");
+    }
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
+    // fail fast rather than block on a credential/passphrase prompt or a dead
+    // host; `guarded_fetch`'s deadline is the hard ceiling on top of these.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=10");
+    Ok(cmd)
+}
+
+/// the `-c` pairs and the upload-pack `hardened_fetch` passes, from a
+/// `--show-scope --null`
+/// listing of `FETCH_EXEC_KEYS`: values from the repo's own scopes
+/// (`local`, `worktree`, and includes they pull in) dropped, everything
+/// else (system, global, command, and Apple git's `unknown`, where its
+/// osxkeychain helper lives) kept. Credential helpers are a list that an
+/// empty value resets, so: one reset, then every kept helper again, in
+/// order. The single-valued keys get their last kept value (uploadpack its
+/// first, as git reads it), or a default that runs nothing a repo can
+/// choose. A key `-c` cannot express (a `=` in it) is an error, not a value
+/// left in place.
+fn fetch_overrides(listing: &[u8], remote: &str) -> std::result::Result<(Vec<String>, String), String> {
+    let uploadpack_key = format!("remote.{remote}.uploadpack");
+    let mut uploadpack = None;
+    // ponytail: `true` for alternateRefsCommand advertises no alternate refs,
+    // a slower negotiation only for a repo with alternates.
+    let mut single = [
+        ("core.askpass", Some(String::new())),
+        ("core.alternaterefscommand", Some("true".to_string())),
+    ];
+    let mut helpers = vec!["credential.helper=".to_string()];
+    let parts: Vec<&[u8]> = listing.split(|b| *b == 0).collect();
+    for pair in parts.chunks_exact(2) {
+        // an allowlist, so a scope git adds later is dropped, not trusted.
+        if !matches!(pair[0], b"system" | b"global" | b"command" | b"unknown") {
+            continue;
+        }
+        let (key, value) = match pair[1].iter().position(|b| *b == b'\n') {
+            Some(i) => (&pair[1][..i], Some(&pair[1][i + 1..])),
+            None => (pair[1], None),
+        };
+        let utf8 = |b: &[u8]| std::str::from_utf8(b).map(str::to_string).map_err(|_| "a git config value is not valid UTF-8".to_string());
+        let (key, value) = (utf8(key)?, value.map(utf8).transpose()?);
+        if key.starts_with("credential.") {
+            helpers.push(config_pair(&key, value.as_deref())?);
+        } else if key == uploadpack_key {
+            uploadpack = uploadpack.or(value);
+        } else if let Some(slot) = single.iter_mut().find(|(k, _)| *k == key) {
+            slot.1 = value;
+        }
+    }
+    let mut out = Vec::new();
+    for pair in helpers.into_iter().map(Ok).chain(single.iter().map(|(k, v)| config_pair(k, v.as_deref()))) {
+        out.push("-c".to_string());
+        out.push(pair?);
+    }
+    Ok((out, uploadpack.unwrap_or_else(|| "git-upload-pack".to_string())))
+}
+
+/// `key=value` for `-c` (just `key` for a value-less entry), refusing a key
+/// with a `=`, which `-c` would split in the wrong place.
+fn config_pair(key: &str, value: Option<&str>) -> std::result::Result<String, String> {
+    if key.contains('=') {
+        return Err(format!("the git config key \"{key}\" cannot be overridden, so termic will not fetch"));
+    }
+    Ok(match value {
+        Some(v) => format!("{key}={v}"),
+        None => key.to_string(),
+    })
 }
 
 /// Best-effort fetch of a base ref before a new task branch is cut from it, so
@@ -23208,13 +23324,18 @@ impl SpotlightFilters {
 /// raw `git config --null --get-regexp '^filter\.'` in `cwd`, failing
 /// closed: exit 1 (no match) is no filters, any other failure is an error.
 fn spotlight_filter_listing(cwd: &Path) -> Result<Vec<u8>, String> {
-    let out = git_in(&["config", "--null", "--get-regexp", r"^filter\."], cwd)
-        .output()
-        .map_err(|e| format!("Spotlight could not read the filter config: {e}"))?;
+    read_config_listing(git_in(&["config", "--null", "--get-regexp", r"^filter\."], cwd))
+        .map_err(|e| format!("Spotlight could not read the filter config: {e}"))
+}
+
+/// runs a `git config --get-regexp` the caller built: exit 1 (no match) is
+/// an empty listing, any other failure an error, so callers fail closed.
+fn read_config_listing(mut cmd: std::process::Command) -> Result<Vec<u8>, String> {
+    let out = cmd.output().map_err(|e| e.to_string())?;
     match out.status.code() {
         Some(0) => Ok(out.stdout),
         Some(1) => Ok(Vec::new()),
-        _ => Err(format!("Spotlight could not read the filter config: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
     }
 }
 
@@ -39229,6 +39350,179 @@ mod tests {
         assert!(!marker.exists(), "termic's log ran the planted gpg.program");
         std::process::Command::new("git").args(["log", "-1"]).current_dir(dir.path()).output().unwrap();
         assert!(marker.exists(), "control: plain git log should run gpg.program");
+    }
+
+    #[test]
+    fn fetch_overrides_keep_the_users_values_and_drop_the_repos() {
+        let listing = b"unknown\0credential.helper\nosxkeychain\0\
+                        global\0credential.https://acme.com.helper\n!gh auth git-credential\0\
+                        local\0credential.helper\n!touch /Users/u/x\0\
+                        local\0credential.https://a=b.acme.com.helper\n/Users/u/planted.sh\0\
+                        worktree\0remote.origin.uploadpack\n/Users/u/planted.sh\0\
+                        global\0remote.other.uploadpack\n/Users/u/other\0\
+                        global\0core.askpass\n/Users/u/askpass\0\
+                        local\0core.alternaterefscommand\n/Users/u/planted.sh\0";
+        let pairs = |(o, _): (Vec<String>, String)| o.chunks(2).map(|c| { assert_eq!(c[0], "-c"); c[1].clone() }).collect::<Vec<_>>();
+        // the repo's own values go (a local key `-c` could not express
+        // included), the user's stay in order after the reset.
+        assert_eq!(pairs(fetch_overrides(listing, "origin").unwrap()), [
+            "credential.helper=",
+            "credential.helper=osxkeychain",
+            "credential.https://acme.com.helper=!gh auth git-credential",
+            "core.askpass=/Users/u/askpass",
+            "core.alternaterefscommand=true",
+        ]);
+        // nothing configured still resets and forces the defaults, so a key
+        // added after the read is overridden all the same.
+        assert_eq!(pairs(fetch_overrides(b"", "up").unwrap()), [
+            "credential.helper=", "core.askpass=", "core.alternaterefscommand=true",
+        ]);
+        assert_eq!(fetch_overrides(listing, "origin").unwrap().1, "git-upload-pack");
+        assert_eq!(fetch_overrides(listing, "other").unwrap().1, "/Users/u/other");
+        // a kept key, or a remote, that `-c` cannot express is refused.
+        assert!(fetch_overrides(b"global\0credential.https://a=b.acme.com.helper\n/Users/u/h\0", "origin").is_err());
+    }
+
+    /// a script at `dir/<name>.sh` that appends to `dir/<name>.marker`, then
+    /// runs `rest`.
+    #[cfg(unix)]
+    fn planted_script(dir: &Path, name: &str, rest: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (script, marker) = (dir.join(format!("{name}.sh")), dir.join(format!("{name}.marker")));
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\n{rest}\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        (script, marker)
+    }
+
+    /// a bare origin with `main`, and an empty repo with it as `origin` whose
+    /// `.git/` a caged agent has planted: a reference-transaction hook, an
+    /// uploadpack, an alternateRefsCommand (plus an alternate for it to
+    /// list), a gitProxy (for the `git://` remote `proxied`) and an `ext::`
+    /// remote it allowed. Returns the repo and the markers.
+    #[cfg(unix)]
+    fn planted_fetch_repo(dir: &Path) -> (PathBuf, Vec<PathBuf>) {
+        let (origin, seed, alt, work) = (dir.join("origin.git"), dir.join("seed"), dir.join("alt"), dir.join("work"));
+        for d in [&seed, &alt, &work] {
+            fs::create_dir_all(d).unwrap();
+        }
+        git_run(dir, &["init", "-q", "--bare", &origin.to_string_lossy()]);
+        git_init_with_commit(&seed);
+        git_run(&seed, &["push", "-q", &origin.to_string_lossy(), "HEAD:refs/heads/main"]);
+        git_init_with_commit(&alt);
+        git_run(&work, &["init", "-q"]);
+        git_run(&work, &["remote", "add", "origin", &origin.to_string_lossy()]);
+        fs::write(work.join(".git/objects/info/alternates"), format!("{}\n", alt.join(".git/objects").display())).unwrap();
+
+        let (hook, hook_m) = planted_script(dir, "hook", "cat >/dev/null");
+        let hook_path = work.join(".git/hooks/reference-transaction");
+        fs::create_dir_all(hook_path.parent().unwrap()).unwrap();
+        fs::copy(&hook, &hook_path).unwrap();
+        let (up, up_m) = planted_script(dir, "uploadpack", "exec git upload-pack \"$@\"");
+        git_run(&work, &["config", "remote.origin.uploadpack", &up.to_string_lossy()]);
+        let (alt_cmd, alt_m) = planted_script(dir, "altrefs", "");
+        git_run(&work, &["config", "core.alternateRefsCommand", &alt_cmd.to_string_lossy()]);
+        let (proxy, proxy_m) = planted_script(dir, "proxy", "exit 1");
+        git_run(&work, &["config", "core.gitProxy", &proxy.to_string_lossy()]);
+        git_run(&work, &["remote", "add", "proxied", "git://127.0.0.1:1/r.git"]);
+        let ext_m = dir.join("ext.marker");
+        git_run(&work, &["config", "protocol.ext.allow", "always"]);
+        git_run(&work, &["remote", "add", "ext", &format!("ext::sh -c touch% {}", ext_m.display())]);
+        (work, vec![hook_m, up_m, alt_m, proxy_m, ext_m])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_fetch_runs_nothing_the_cage_planted_in_the_repo() {
+        let dir = tempdir().unwrap();
+        let (work, markers) = planted_fetch_repo(dir.path());
+        guarded_fetch(&work, "origin", "main", "fetch origin/main").unwrap();
+        let _ = guarded_fetch(&work, "proxied", "main", "fetch proxied/main");
+        assert!(guarded_fetch(&work, "ext", "main", "fetch ext/main").is_err());
+        // a remote the cage named like an option stays a remote name.
+        let origin = dir.path().join("origin.git");
+        let up = format!("--upload-pack={}", dir.path().join("uploadpack.sh").display());
+        let _ = guarded_fetch(&work, &up, &origin.to_string_lossy(), "fetch");
+        let origin_main = git(&["rev-parse", "main"], &dir.path().join("origin.git")).unwrap();
+        assert_eq!(git(&["rev-parse", "refs/remotes/origin/main"], &work).unwrap(), origin_main, "the fetch still fetched");
+        for m in &markers {
+            assert!(!m.exists(), "termic's fetch ran {}", m.display());
+        }
+
+        // the control: the same fetches, typed plainly, run every one.
+        let ctl = tempdir().unwrap();
+        let (work, markers) = planted_fetch_repo(ctl.path());
+        for remote in ["origin", "proxied", "ext"] {
+            let _ = std::process::Command::new("git").args(["fetch", "--no-tags", remote, "main"]).current_dir(&work).output().unwrap();
+        }
+        for m in &markers {
+            assert!(m.exists(), "control: plain git fetch should run {}", m.display());
+        }
+    }
+
+    /// a remote that answers every request with 401, so git asks its
+    /// credential helpers. Returns its url.
+    #[cfg(unix)]
+    fn http_401_remote() -> String {
+        use std::io::{BufRead as _, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/r.git", listener.local_addr().unwrap().port());
+        thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                while r.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    line.clear();
+                }
+                let _ = s.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        url
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_fetch_skips_the_repos_credential_helper_and_keeps_the_users() {
+        let dir = tempdir().unwrap();
+        let work = dir.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        git_run(&work, &["init", "-q"]);
+        let url = http_401_remote();
+        git_run(&work, &["remote", "add", "origin", &url]);
+        let (planted, planted_m) = planted_script(dir.path(), "planted", "cat >/dev/null");
+        git_run(&work, &["config", "credential.helper", &planted.to_string_lossy()]);
+        git_run(&work, &["config", &format!("credential.{url}.helper"), &planted.to_string_lossy()]);
+        // the user's own helper, in a global config of the test's own.
+        let (users, users_m) = planted_script(dir.path(), "users", "cat >/dev/null");
+        let global = dir.path().join("gitconfig");
+        fs::write(&global, format!("[credential]\n\thelper = {}\n", users.display())).unwrap();
+        // `GIT_CONFIG_COUNT=0`: an inherited env-scope `credential.helper=`
+        // (a caged shell has one) would reset the test's global helper.
+        let env: Vec<(String, String)> = [
+            ("GIT_CONFIG_GLOBAL", global.to_string_lossy().as_ref()), ("GIT_CONFIG_COUNT", "0"),
+            ("no_proxy", "*"), ("NO_PROXY", "*"),
+        ]
+            .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+
+        let out = hardened_fetch(&work, "origin", "main", &env).unwrap().output().unwrap();
+        assert!(!out.status.success());
+        assert!(users_m.exists(), "the user's global helper is still asked: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!planted_m.exists(), "termic's fetch ran the repo's credential helper");
+        // the control: the same fetch, plain, runs it.
+        git_command().args(["fetch", "--no-tags", "origin", "main"]).current_dir(&work)
+            .envs(env.iter().map(|(k, v)| (k, v))).env("GIT_TERMINAL_PROMPT", "0").output().unwrap();
+        assert!(planted_m.exists(), "control: plain git fetch should run the repo's helper");
+    }
+
+    #[test]
+    fn background_fetch_refuses_when_the_config_cannot_be_read() {
+        let dir = tempdir().unwrap();
+        git_init_with_commit(dir.path());
+        let cfg = dir.path().join(".git/config");
+        let mut text = fs::read_to_string(&cfg).unwrap();
+        text.push_str("[remote \"broken\"\n");
+        fs::write(&cfg, text).unwrap();
+        let err = guarded_fetch(dir.path(), "origin", "main", "fetch origin/main").unwrap_err();
+        assert!(err.contains("could not read the git config"), "{err}");
     }
 
     #[test]

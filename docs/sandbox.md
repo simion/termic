@@ -502,9 +502,51 @@ as complete:
   `.git/config` and `.git/info/`, is still the maintainer's open
   decision (below).
 
+  termic's fetches (the base fetch before a task is cut, which a caged
+  agent can trigger through the CLI, PR checkout, Update from base) all
+  go through `guarded_fetch` / `hardened_fetch`, which on top of
+  `git_in` set `core.hooksPath=/dev/null` (a fetch runs
+  `reference-transaction`), `submodule.recurse=false` plus
+  `--no-recurse-submodules`, `gc.auto=0` and `maintenance.auto=false`
+  (auto gc runs `gc.recentObjectsHook`), `protocol.ext.allow=never` (an
+  `ext::` url, or an `insteadOf` rewriting to one) and an empty
+  `GIT_PROXY_COMMAND` (`core.gitProxy` is first-match-wins, so `-c`
+  cannot override it; the env var replaces it). It is left alone when
+  the app's env already sets one, and otherwise a global
+  `core.gitProxy` is dropped for these fetches too (only `git://` urls
+  use it). `core.sshCommand` loses
+  to the `GIT_SSH_COMMAND` it already set. Credential helpers,
+  `core.askPass`, `core.alternateRefsCommand` (it runs during fetch
+  negotiation once the cage adds an alternate) and the remote's
+  `uploadpack` are read fresh with `--show-scope --includes`, and every
+  value from the repo's own scopes (`local`, `worktree`, and what they
+  include) is dropped. Kept scopes are an allowlist (`system`, `global`,
+  `command`, and `unknown`, where Apple git's builtin osxkeychain helper
+  sits): one `credential.helper=` reset, then each of the user's
+  helpers again in order, so osxkeychain and `gh auth git-credential`
+  keep working. The overrides go out on every fetch, not only when the
+  repo sets a key, so there is no read-to-run race. The uploadpack goes
+  as `--upload-pack`, because git takes its FIRST value and `-c` is
+  read last, and the remote follows a `--`: the cage names the remotes,
+  and one called `--upload-pack=<script>` was read as the option. A
+  failed read refuses the fetch, and `--show-scope` needs git 2.26 or
+  newer: an older git refuses every background fetch with a message
+  saying so. A credential helper or a `remote.<name>.uploadpack` (an ssh
+  server with git off its `PATH`, say) the user set in the repo's own
+  config is dropped too, so a repo that relies on one fails its
+  background fetch (non-fatal for the task create path).
+
   Still open: hooks and fsmonitor for git the USER runs in an
   AuxTerminal or their own terminal, hooks on termic's commit / merge /
-  push (wanted there), the setup / run scripts, the git that `gh` /
+  push (wanted there; push, run only from the Push / Create PR buttons,
+  also keeps the repo's credential helper, `receivepack` and
+  `core.sshCommand`, as the user's own `git push` would), a remote
+  helper url (`foo::...` runs `git-remote-foo` from `PATH`, so only a
+  cage-writable `PATH` entry makes it a route), `http.<url>.cookieFile`
+  plus `saveCookies` on a fetch (no command, but it can overwrite a file
+  the cage names with a cookie jar; url-scoped `http.*` beats a plain
+  `-c`, so it needs the same scope read), the git `config_sync`
+  runs on termic's own clone, the setup / run scripts, the git that `gh` /
   `glab` run themselves, and `filter.<x>.clean` / `smudge` / `process`
   via attributes: termic's `git diff` still runs a planted clean
   filter. The obvious fixes do not hold:
