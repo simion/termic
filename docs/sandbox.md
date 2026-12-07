@@ -1161,12 +1161,19 @@ request, so a cage edit or an archive takes effect at once.
   plain-folder projects and plain-folder members, and forces `--yolo`,
   `parent_tab` and `name_from_branch` off. Allow-lists come from the
   target project, and can be wider than the caller's (another project,
-  or a multi-repo member the caller does not mount): `pty_spawn` then
-  refuses the child's agent, naming the extra entries, and `new` says
-  so. Entries compare as written; hosts only count under an `Enforce`
-  caller, since `EnforceFs` leaves the network open. A person who saves
-  the child's sandbox with those lists accepts them, which clears its
-  floor and so ends the caller's reach.
+  or a multi-repo member the caller does not mount). `new` refuses that
+  before it asks or creates anything, naming the extra entries: it
+  renders the child's lists as the create would store them and a spawn
+  would read them (`new_task_lists` in `lib.rs`, the same
+  `live_sandbox_lists_in` an agent spawn uses), and checks again after
+  the Ask answer, since a person can edit the project meanwhile. Lists
+  that still widen later (a `.termic.yaml` edit) are caught at every
+  start: `pty_spawn` refuses the child's agent and `setup_decision` its
+  caged setup, both naming the extra entries. Entries compare as
+  written; hosts only count under an `Enforce` caller, since `EnforceFs`
+  leaves the network open. A person who saves the child's sandbox with
+  those lists accepts them, which clears its floor and so ends the
+  caller's reach.
 - `status`, `wait`, `result`, `logs`, `send`: only on the caller's own
   DIRECT children (live, same profile). A grandchild, a sibling, the
   parent, any other task: NotFound, same message as a typo. The name is
@@ -1222,7 +1229,10 @@ that task's cage, `always` does it for every Enforce / EnforceFs task,
 `never` leaves setup uncaged and forces the Ask, whose prompt offers
 "Run setup uncaged" or "Skip setup". Every setup start goes through
 `setup_decision` in `lib.rs`; a caged setup gets its own bundle keyed
-`{task}:setup` with no CLI socket, dropped when it exits. An
+`{task}:setup` with no CLI socket, dropped when it exits, and is
+refused while the task's live lists allow what its creator's do not
+(the refusal points at the task's Sandbox dialog, not at "Rerun setup
+uncaged"). An
 agent-created setup that would run uncaged runs only on a one-shot grant
 from a person: the Ask's choice, or "Rerun setup uncaged" (the setup
 tab's banner, or the footer's Run setup after a refusal), a Tauri command

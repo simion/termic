@@ -4623,6 +4623,47 @@ pub(crate) fn live_sandbox_lists(task: &Task) -> (Vec<String>, Vec<String>) {
     live_sandbox_lists_in(task, &load_settings_in(&task.profile), &load_projects_all(), true)
 }
 
+/// The live lists a task created in `proj` with `members` mounted would
+/// spawn with, before it exists: a caged `new` compares them with its
+/// caller's before anything is created or asked (`cli_server::caged_new`).
+pub(crate) fn new_task_lists(proj: &Project, members: &[String]) -> (Vec<String>, Vec<String>) {
+    let globals = load_settings_in(&proj.profile);
+    // the lists are read back by project id, so `proj` itself must be in
+    // the slice: a miss would drop its layers and read narrower than it is.
+    let mut projects = load_projects_all();
+    projects.retain(|p| p.id != proj.id);
+    projects.push(proj.clone());
+    new_task_lists_in(proj, members, &globals, &projects)
+}
+
+/// `new_task_lists` with its inputs passed in. The task gets the pinned
+/// lists a create writes when the request sends none (a caged create
+/// never does, `force_caged_create!`), and is then rendered by
+/// `live_sandbox_lists_in` like any spawn.
+fn new_task_lists_in(proj: &Project, members: &[String], globals: &Settings, projects: &[Project]) -> (Vec<String>, Vec<String>) {
+    let composition: Vec<TaskMember> = proj.members.iter()
+        .filter(|m| members.iter().any(|n| m.name.eq_ignore_ascii_case(n.trim())))
+        .map(|m| TaskMember { repo_path: m.root_path.clone(), path: m.root_path.clone(), dir_name: m.name.clone(), ..Default::default() })
+        .collect();
+    // task_create_multi_sync's base for a multi-repo create with members;
+    // task_create_sync's merge for everything else (a multi-repo host
+    // with none is created the single-repo way).
+    let (rw, hosts) = if proj.project_type == ProjectType::Multi && !composition.is_empty() {
+        multi_sandbox_base(globals, proj, &composition, projects)
+    } else {
+        multi_sandbox_base_of(globals, proj, std::iter::empty())
+    };
+    let t = Task {
+        project_id: proj.id.clone(),
+        profile: proj.profile.clone(),
+        composition,
+        sandbox_rw_paths: rw,
+        sandbox_allowed_hosts: hosts,
+        ..Default::default()
+    };
+    live_sandbox_lists_in(&t, globals, projects, true)
+}
+
 /// `live_sandbox_lists` with its inputs passed in. `committed: false` drops
 /// layer 4 (every `.termic.yaml`), leaving only what the user authored: the
 /// editor's write check (`task_write_bounds`) takes that half, since a repo
@@ -21124,7 +21165,27 @@ fn setup_decision(task: &Task, scripts: &[&str]) -> Result<Option<SandboxMode>, 
         .find(|p| p.id == task.project_id)
         .map(|p| p.setup_cage)
         .unwrap_or_default();
-    decide_setup(cli_policy::setup_run(cage, task), take_uncaged_setup(&task.id, scripts))
+    let decision = decide_setup(cli_policy::setup_run(cage, task), take_uncaged_setup(&task.id, scripts))?;
+    // a caged setup gets the task's live lists, so it is held to the same
+    // creator bound as the task's agent (`pty_spawn`). A person's uncaged
+    // grant is past any list and stays theirs to give.
+    if decision.is_some() && task.created_by.as_ref().is_some_and(|cb| cb.floor.is_some()) {
+        setup_within_creator(&wider_than_creator(task, &load_tasks_all()))?;
+    }
+    Ok(decision)
+}
+
+/// The refusal for a caged setup whose lists allow what its creator's do not.
+/// It does not start with `SETUP_REFUSED`, so nothing offers "Rerun setup
+/// uncaged" for it: editing the task's sandbox is the way out.
+fn setup_within_creator(wider: &[String]) -> Result<(), String> {
+    if wider.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Setup did not run: a sandboxed agent created this task, and its sandbox allows what that agent's does not ({}). Edit the task's sandbox to run it anyway.",
+        wider.join(", ")
+    ))
 }
 
 /// What `t`'s live sandbox lists allow that the caged agent that created it
@@ -43046,6 +43107,91 @@ mod setup_cage_tests {
         for run in [SetupRun::Caged(SandboxMode::EnforceFs), SetupRun::NeedsPerson, SetupRun::Uncaged] {
             assert_eq!(decide_setup(run, true), Ok(None), "{run:?}: the user chose uncaged");
         }
+    }
+
+    #[test]
+    fn a_new_tasks_lists_are_the_ones_its_spawn_will_render() {
+        let host_repo = tempfile::tempdir().unwrap();
+        let api_repo = tempfile::tempdir().unwrap();
+        repo_config::add_allowed(host_repo.path(), repo_config::AllowKind::Host, "yaml\\.acme\\.com").unwrap();
+        repo_config::add_allowed(api_repo.path(), repo_config::AllowKind::Path, "/from/api-yaml").unwrap();
+        let globals = Settings { sandbox_default_rw_paths: vec!["/from/globals".into()], ..Default::default() };
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let single = Project {
+            id: "p1".into(),
+            root_path: host_repo.path().to_string_lossy().into_owned(),
+            sandbox_rw_paths: s(&["/from/project"]),
+            ..Default::default()
+        };
+        let (rw, hosts) = new_task_lists_in(&single, &[], &globals, std::slice::from_ref(&single));
+        assert_eq!(rw, s(&["/from/globals", "/from/project"]));
+        assert_eq!(hosts, s(&["yaml\\.acme\\.com"]), "the committed `.termic.yaml` counts, as at spawn");
+
+        let member = |name: &str, root: &str, rw: &[&str]| ProjectMember { name: name.into(), root_path: root.into(), sandbox_rw_paths: s(rw), ..Default::default() };
+        let multi = Project {
+            id: "m1".into(),
+            project_type: ProjectType::Multi,
+            sandbox_allowed_hosts: s(&["host\\.acme\\.com"]),
+            members: vec![
+                member("api", &api_repo.path().to_string_lossy(), &["/from/api"]),
+                member("web", "/repo/web", &["/from/web"]),
+            ],
+            ..Default::default()
+        };
+        let projects = std::slice::from_ref(&multi);
+        // only the members it mounts, each with its own `.termic.yaml`.
+        let (rw, hosts) = new_task_lists_in(&multi, &s(&["API"]), &globals, projects);
+        assert_eq!(rw, s(&["/from/globals", "/from/api", "/from/api-yaml"]));
+        assert_eq!(hosts, s(&["host\\.acme\\.com"]));
+        // none: the host alone, the single-repo way.
+        assert_eq!(new_task_lists_in(&multi, &[], &globals, projects).0, s(&["/from/globals"]));
+    }
+
+    /// A caged child in `data` whose task allows `/Users/u/.ssh` and whose
+    /// creator does not, under a project whose setup is `npm ci`.
+    fn wide_child(data: &Path) -> Task {
+        let p = Project { id: "wide-p".into(), name: "web".into(), root_path: data.join("repo").to_string_lossy().into_owned(), setup_script: "npm ci".into(), ..Default::default() };
+        save_projects(&[p]).unwrap();
+        let caged = |id: &str| Task {
+            id: id.into(),
+            name: id.into(),
+            project_id: "wide-p".into(),
+            cli: "claude".into(),
+            path: data.join(id).to_string_lossy().into_owned(),
+            sandbox_enabled: true,
+            sandbox_mode: Some(SandboxMode::Enforce),
+            ..Default::default()
+        };
+        save_task(&caged("wide-parent")).unwrap();
+        let kid = Task {
+            created_by: Some(CreatedBy { task_id: "wide-parent".into(), floor: Some(SandboxMode::Enforce) }),
+            sandbox_rw_paths: vec!["/Users/u/.ssh".into()],
+            ..caged("wide-kid")
+        };
+        save_task(&kid).unwrap();
+        kid
+    }
+
+    #[test]
+    fn a_caged_setup_wider_than_its_creator_does_not_run() {
+        test_support::with_scratch_data_dir(|data| {
+            let kid = wide_child(data);
+            let refused = setup_decision(&kid, &["npm ci"]).unwrap_err();
+            assert!(refused.contains("/Users/u/.ssh"), "{refused}");
+            assert!(!refused.starts_with(SETUP_REFUSED), "no \"Rerun setup uncaged\" offer for it: {refused}");
+            // the footer's Run setup, one of the starts that share the decision.
+            let via_footer = task_run_script("wide-kid".into(), "setup".into()).unwrap_err();
+            assert_eq!(via_footer, refused);
+            // a person's grant runs it uncaged, past every list.
+            grant_uncaged_setup("wide-kid", vec!["npm ci".into()]);
+            assert_eq!(setup_decision(&kid, &["npm ci"]), Ok(None));
+            // the same lists as the creator: caged, as before.
+            let narrow = Task { sandbox_rw_paths: Vec::new(), ..kid.clone() };
+            assert_eq!(setup_decision(&narrow, &["npm ci"]), Ok(Some(SandboxMode::Enforce)));
+            // a person who saved the child's sandbox cleared its floor.
+            let edited = Task { created_by: Some(CreatedBy { task_id: "wide-parent".into(), floor: None }), ..kid };
+            assert_eq!(setup_decision(&edited, &["npm ci"]), Ok(Some(SandboxMode::Enforce)));
+        });
     }
 
     #[test]

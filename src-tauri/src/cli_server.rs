@@ -817,6 +817,12 @@ pub(crate) trait CliHost: Send + Sync {
     fn sandbox_lists(&self, t: &Task) -> cli_policy::SandboxLists {
         (t.sandbox_rw_paths.clone(), t.sandbox_allowed_hosts.clone())
     }
+    /// The live lists a task created in `proj` with `members` mounted would
+    /// spawn with (`crate::new_task_lists`). The default is the project's
+    /// own pinned lists.
+    fn new_task_lists(&self, proj: &Project, _members: &[String]) -> cli_policy::SandboxLists {
+        (proj.sandbox_rw_paths.clone(), proj.sandbox_allowed_hosts.clone())
+    }
     /// This app's LAN pairing node (docs/peers.md): the `peer` verbs and
     /// `--peer` forwarding go through it. None in test hosts that do not
     /// exercise pairing, and in an app with no data dir.
@@ -1452,6 +1458,12 @@ fn caged_new(
             Err(r) => return r.reply(id),
         }
     };
+    // before the ask and before any git or setup: a child with wider lists
+    // would run its setup with them the moment it lands. `recheck_caged`
+    // runs it again after the answer.
+    if let Err(r) = child_within_caller(caller, target, &forced.members, host) {
+        return r.reply(id);
+    }
     // counted only once the policy accepted, so a refused ask costs nothing.
     if settings.limits {
         let mut windows = caged_rate().lock().unwrap_or_else(|e| e.into_inner());
@@ -1542,6 +1554,8 @@ fn recheck_caged(c: &CagedNew, cmd: &Command, host: &dyn CliHost) -> Result<Forc
     }
     let fresh = cli_policy::child_for(caller, cmd, target, default, &tasks, &settings, &others)?;
     cli_policy::same_outcome(c.forced, &fresh)?;
+    // a person can widen the project's lists while the prompt is open.
+    child_within_caller(caller, target, &fresh.members, host)?;
     // the sources (project settings, the main checkout's `.termic.yaml`) are
     // outside every cage, so a list that still matches is what will run.
     if host.setup_scripts(target, &fresh.members) != c.setup || target.setup_cage != c.setup_cage {
@@ -1551,6 +1565,29 @@ fn recheck_caged(c: &CagedNew, cmd: &Command, host: &dyn CliHost) -> Result<Forc
         ));
     }
     Ok(fresh)
+}
+
+/// Refuse a caged create whose child would spawn with lists its caller's
+/// cage keeps out (`cli_policy::wider_lists`). `pty_spawn` would refuse the
+/// child's agent and `setup_decision` its setup, so it is refused before
+/// anything is asked or created.
+fn child_within_caller(caller: &Task, target: &Project, members: &[String], host: &dyn CliHost) -> Result<(), cli_policy::Refusal> {
+    let wider = cli_policy::wider_lists(
+        caller.effective_sandbox_mode(),
+        &host.sandbox_lists(caller),
+        &host.new_task_lists(target, members),
+    );
+    if wider.is_empty() {
+        return Ok(());
+    }
+    Err(cli_policy::Refusal::new(
+        ErrorCode::Unsupported,
+        format!(
+            "refused: project \"{}\" lets its tasks reach what this sandboxed task may not ({}), so a task created there would not start. Nothing was created.",
+            target.name,
+            wider.join(", ")
+        ),
+    ))
 }
 
 /// Per lineage root, the caged creates of the last minute.
@@ -2748,8 +2785,10 @@ fn handle_new_as(req: &Request, host: &dyn CliHost, sink: &mut dyn EventSink, ca
             }
             return fail(ErrorCode::Internal, format!("{why}; its agent was stopped. Open it in Termic to check it"));
         }
-        // the target project's lists can be wider than this caller's, and
-        // `pty_spawn` then refuses the child's agent; say why here.
+        // `child_within_caller` refused a wider target up front; this catches
+        // lists that widened since (a `.termic.yaml` edit, a create path that
+        // stored more). `pty_spawn` and `setup_decision` refuse such a child
+        // too; say why here.
         let wider = cli_policy::wider_lists(
             c.caller.effective_sandbox_mode(),
             &host.sandbox_lists(c.caller),
@@ -6089,6 +6128,9 @@ impl CliHost for TauriHost {
     }
     fn sandbox_lists(&self, t: &Task) -> cli_policy::SandboxLists {
         crate::live_sandbox_lists(t)
+    }
+    fn new_task_lists(&self, proj: &Project, members: &[String]) -> cli_policy::SandboxLists {
+        crate::new_task_lists(proj, members)
     }
     fn rpc(
         &self,
@@ -15131,6 +15173,54 @@ mod caged_tests {
         // the same lists are fine.
         h.created_hosts.pop();
         assert!(caged_as("wide-root", new_cmd("kid2"), &h).ok);
+    }
+
+    #[test]
+    fn a_project_wider_than_the_caller_is_refused_before_anything_is_created() {
+        if !crate::sandbox::available() { return; }
+        let mut h = host();
+        // its own root: the rate window is shared by every test under c1.
+        let c = h.tasks.last_mut().unwrap();
+        c.id = "early-wide".into();
+        c.sandbox_rw_paths = vec!["/Users/u/.cache".into()];
+        c.sandbox_allowed_hosts = vec!["api\\.acme\\.com".into()];
+        // a writable path the caller lacks.
+        h.projects[0].sandbox_rw_paths = vec!["/Users/u/.cache".into(), "/Users/u/.ssh".into()];
+        let (code, msg) = err(&caged_as("early-wide", new_cmd("kid"), &h));
+        assert_eq!(code, ErrorCode::Unsupported);
+        assert!(msg.contains("/Users/u/.ssh") && !msg.contains(".cache") && msg.contains("Nothing was created"), "{msg}");
+        // a host the caller lacks.
+        h.projects[0].sandbox_rw_paths = vec!["/Users/u/.cache".into()];
+        h.projects[0].sandbox_allowed_hosts = vec!["api\\.acme\\.com".into(), "git\\.acme\\.com".into()];
+        let (_, msg) = err(&caged_as("early-wide", new_cmd("kid"), &h));
+        assert!(msg.contains("git\\.acme\\.com") && !msg.contains("api\\."), "{msg}");
+        assert!(new_task_calls(&h).is_empty(), "no refusal reached the webview");
+        // under Ask it is refused before the prompt goes out.
+        let mut asked = asking("early-ask", answer(false));
+        asked.projects[0].sandbox_allowed_hosts = vec!["git\\.acme\\.com".into()];
+        assert!(err(&caged_as("early-ask", new_cmd("kid"), &asked)).1.contains("git\\.acme\\.com"));
+        assert!(asks_sent(&asked).is_empty() && new_task_calls(&asked).is_empty());
+        // the same lists, and narrower ones, still create.
+        h.projects[0].sandbox_allowed_hosts.pop();
+        assert!(caged_as("early-wide", new_cmd("kid"), &h).ok);
+        h.projects[0].sandbox_rw_paths.clear();
+        h.projects[0].sandbox_allowed_hosts.clear();
+        assert!(caged_as("early-wide", new_cmd("kid2"), &h).ok);
+        assert_eq!(new_task_calls(&h).len(), 2);
+    }
+
+    #[test]
+    fn a_project_widened_while_the_prompt_is_open_is_refused() {
+        if !crate::sandbox::available() { return; }
+        let mut h = asking("widen-ask", answer(false));
+        let mut moved = h.projects.clone();
+        moved[0].sandbox_allowed_hosts = vec!["git\\.acme\\.com".into()];
+        h.projects_after_ask = Some(moved);
+        let (code, msg) = err(&caged_as("widen-ask", new_cmd("kid"), &h));
+        assert_eq!(code, ErrorCode::Unsupported);
+        assert!(msg.contains("git\\.acme\\.com"), "{msg}");
+        assert_eq!(asks_sent(&h).len(), 1, "the lists were fine when it asked");
+        assert!(new_task_calls(&h).is_empty());
     }
 
     #[test]
