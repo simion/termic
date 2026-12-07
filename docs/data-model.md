@@ -23,6 +23,16 @@ Three directories, different owners:
   is machine-local: `config_sync` never syncs it, because a synced `true`
   would open a machine to its network that nobody chose to open.
 - `~/Library/Application Support/termic/` — app-owned: `projects.json`, `tasks/`, `scratch/`, `settings.json`. With PROFILES (GH #280) those four are the ROOT profile's; every other profile keeps its own copy under `profiles/<slug>/`, and `profiles.json` (the registry) sits alongside them and is ABSENT until the first profile is created. `lib.rs#global_dir()` is the machine-wide root (tokens, docker, `servers/`, `backups/`, and the sandbox deny rule, which must cover every profile); `lib.rs#profile_dir(id)` is one profile's. See [profiles.md](profiles.md). Docker mode adds three more here: `docker/` (the editable Dockerfile + build metadata), `docker-agents/<agent>/` (one container config dir per agent, so a login survives `--rm`) and `docker-forge/config/{gh,glab-cli}` + `docker-forge/azure/` (the gh / glab / az logins — the host layout mirrors each container path minus the leading dot, SHARED by every agent and task, see [sandbox.md](sandbox.md)). Path via `dirs::data_local_dir().join("termic")` in `lib.rs#global_dir()` (renamed from `data_dir()` when profiles landed, so a caller that wants machine-wide state has to say so).
+- `<global_dir>/git-config-baselines.json`: the git config tripwire's
+  baselines (`git_tripwire.rs`, sandbox.md "Caged agents creating
+  tasks"), keyed by repo root: `{ snapshot: { keys, files }, at_ms, task,
+  approved }`. `keys` are the exec-capable config keys and their values,
+  `files` the sha256 (or "missing") of `info/attributes`,
+  `config.worktree`, `objects/info/alternates`, every submodule config
+  and every include target. Taken when a PERSON creates a task in the
+  repo; `approved` marks one moved by the "use this as the new baseline"
+  tick on an agent's request. Global, not per profile, and in the data
+  dir every cage is denied, never in the repo.
 - `<global_dir>/logs/panic.log`: every Rust panic, appended by the hook in
   `panic_log.rs` BEFORE unwinding starts: time, version, thread, `file:line:col`,
   message and the full backtrace. Exists because Termic is a GUI app with no
@@ -79,6 +89,25 @@ Wildcard scans skip `.git` and do not descend through directory symlinks.
 
   **Archiving a task leaves its pads alone.** Archiving is recoverable (the task stays in History, the branch stays in git) and notes about the work are exactly what someone wants back when they restore it. The only thing that deletes pads is `delete_task_file`, the hard delete behind History's "Empty archive" and project removal — pinned by `only_the_hard_delete_purges_scratchpads` in `lib.rs`.
 - **Recurring schedules** (`Task.schedule`, GH #300, `src-tauri/src/schedules.rs`): set only on a schedule's PARENT task, absent everywhere else (older files unchanged): `enabled`, `name`, `slug` (the report folder's name, fixed at creation; `task_set_schedule` refuses a change, and refuses a slug another schedule in the project owns, archived parents included), `prompt` and/or `prompt_id` (a prompt-library entry, resolved at fire time; with both, the body comes first, the CLI's `-P` + `-p` composition), `cadence` (`{ kind: "daily" | "weekdays" | "weekly" | "once", time: "HH:MM", weekday?, date? }`, local wall clock, `weekday` 0 = Sunday, `date` a local `YYYY-MM-DD` that only `once` carries and requires; a `once` has exactly one slot, so after it acts `last_slot` sits on it and the schedule never fires again: the Scheduled view reads "Done" instead of "Paused", and re-arming it means editing the date, which restarts `last_slot` like any cadence edit. Unlike a recurring slot it is found however long ago it passed, so a one-off the app slept through is still recorded `missed` or caught up, never silently dropped), `catch_up`, `keep_runs` (1-20), `report_days` (7/30/90 or `null` for forever; written as 30 at creation, so `null` only ever means the user chose forever), `last_slot` (epoch ms, only moves forward) and `history` (newest last, about 30 entries: `{ slot, outcome: running | fired | no_report | needs_input | missed | skipped | failed, run_task_id?, report?, title?, count?, error?, manual?, report_gone? }`). Written solely by `task_set_schedule`, always the whole record; every other writer is a load-modify-save of the whole task and carries it forward (pinned in `lib.rs`'s `schedule_record_tests`). A schedule cannot be CREATED on a Docker task. **Runs** are ordinary main-checkout tasks in the parent's group with `spawned_by` = the parent; they need no field of their own, and only ids in `history` are ever archived by the scheduler, never "any task the parent spawned" (the parent's own agent can spawn tasks through the CLI). **A run inherits its parent's agent, `agent_args`, YOLO, sandbox and account override**, passed explicitly at create; that rule lives in ONE place, `runSpecFromParent` (`src/lib/schedules/runSpec.ts`), and nowhere else: no create path inherits YOLO or the sandbox by itself, and a task created through the CLI or MCP still does not. The maintainer reserved a say on YOLO and the sandbox; the alternative ("YOLO off and the project's sandbox unless the schedule opts in") is a change to that function plus one schedule field. **Reports** are `<project>/.termic/schedules/<slug>/<YYYY-MM-DD_HHMM>.md` (or `.html`), written by the run's agent into the live checkout, which is the one place a caged agent can write (Seatbelt allows the task dir). Creating a schedule makes the folder and appends `/<project path below the repo root>/.termic/schedules/` to the repo's common-dir `info/exclude` (never `.gitignore`), so reports never show in `git status`. `.termic/` is shared with the optional `.termic/tasks` worktrees root and is not the scheduler's to clean. Retention deletes only report-named regular files directly in the schedule's own folder, dated by the NAME (never the mtime), never through a symlink, after each run and once at launch; deleting a schedule keeps its reports unless asked.
+- **Caged task creation** (spec in sandbox.md "Caged agents creating
+  tasks"), three fields, none of them in `.termic.yaml` and none synced
+  (`config_sync` excludes `caged_spawn` and `setup_cage`):
+  - `Task.created_by` (`CreatedBy { task_id, floor }`): set only on a
+    task a CAGED agent created, absent everywhere else (older files
+    unchanged). `task_id` is the creator, the lineage the budget walks
+    and what makes it the creator's "own child" for `status` / `wait` /
+    `result` / `logs` / `send`; `floor` is the least cage `pty_spawn`
+    starts its agent in. A person editing the cage below the floor
+    (`task_set_sandbox`, `task_set_docker`) clears `floor`, and the
+    creator then loses every verb on it. Distinct from `spawned_by`,
+    which any CLI create sets.
+  - `Settings.caged_spawn` (`cli_policy::CagedSpawn`, per profile):
+    `boundary` (`isolated` default, `own_project`, `groups`,
+    `whole_profile`), `groups` (project id -> group name, so a project is
+    in at most one group), `approval` (`ask` default, `allow`),
+    `max_children` (5), `max_depth` (2), `per_minute` (5).
+  - `Project.setup_cage` (`agent_created` default, `always`, `never`):
+    whether this project's setup scripts run in the new task's cage.
 - **Tab** (per task, in `useApp`) — `terminal` (PTY running a CLI), `edit` (CodeMirror), `diff` (vs HEAD), `dir` (folder listing), `scratch` (an untitled buffer, GH #244 — a distinct type rather than an `EditTab` with an empty `path`, so blame / review comments / the disk-watch banner / "locate in file tree" become compiler errors to answer rather than runtime surprises). PTYs die with the app.
 
 ## Idle build-folder cleanup

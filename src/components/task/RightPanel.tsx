@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/Button";
 import { Tip } from "@/components/ui/Tooltip";
 import { Spinner } from "@/components/ui/Spinner";
 import { AuxTerminal } from "./AuxTerminal";
+import { confirmRerunUncaged, SETUP_REFUSED } from "./SetupCageFailure";
 import { FileTree } from "./FileTree";
 import { ScratchpadPanel } from "./ScratchpadPanel";
 import { GitPanel } from "./GitPanel";
@@ -752,18 +753,34 @@ export function RightPanel() {
                 ? activeMember.run_script?.trim()
                 : project?.run_script?.trim())
                 || yamlRunScripts[activeKey]?.trim());
+              const setupScript = (activeMember ? activeMember.setup_script?.trim() : project?.setup_script?.trim())
+                || yamlSetupScripts[activeKey]?.trim() || "";
               return (
                 <ScriptStream
                   taskId={task.id} kind={footTab as "setup" | "run"} run={footRun}
                   hasScript={footTab === "run"
                     ? hasRunScript
-                    : !!((activeMember ? activeMember.setup_script?.trim() : project?.setup_script?.trim()) || yamlSetupScripts[activeKey]?.trim())}
+                    : !!setupScript}
                   dismissKey={footTab === "run" ? `hideRunPrompt:${activeKey}` : undefined}
                   onStart={() => {
                     const kind = footTab as "setup" | "run";
-                    useScriptRuns.getState().start(task.id, kind, footTarget);
-                    taskRunScriptStream(task.id, kind, footTarget || undefined).catch(err =>
-                      console.error("task_run_script_stream failed:", err));
+                    const target = footTarget;
+                    const start = () => {
+                      useScriptRuns.getState().start(task.id, kind, target);
+                      return taskRunScriptStream(task.id, kind, target || undefined);
+                    };
+                    start().catch(err => {
+                      // a caged agent's task whose setup runs outside the
+                      // sandbox only when a person says so: ask here, as the
+                      // setup tab's banner does (multi-repo tasks have none).
+                      if (kind === "setup" && String(err).includes(SETUP_REFUSED)) {
+                        void confirmRerunUncaged(task, setupScript).then(ok => {
+                          if (ok) start().catch(e => console.error("task_run_script_stream failed:", e));
+                        });
+                        return;
+                      }
+                      console.error("task_run_script_stream failed:", err);
+                    });
                   }}
                   onConfigure={footTab === "run"
                     ? () => useApp.getState().openSettings("repositories", task.project_id)

@@ -338,6 +338,17 @@ export function onGrepDone(searchId: string, cb: (d: { truncated: boolean }) => 
   return listen<{ truncated: boolean }>(`grep-done://${searchId}`, ev => cb(ev.payload));
 }
 
+/** Answer a caged agent's Ask prompt (lib/cagedAsk.ts). Rust accepts it only
+ *  from the window the ask was sent to; an unknown or expired id rejects. */
+export const cagedSpawnAnswer = (requestId: string, allow: boolean, rebaseline: boolean, setupUncaged = false) =>
+  invoke<void>("caged_spawn_answer", { requestId, allow, rebaseline, setupUncaged });
+
+/** "Rerun setup uncaged", after its confirm: the task's next setup spawn
+ *  runs outside its cage, once, and only if it runs `script` (the text the
+ *  confirm showed). Webview only, never the CLI. */
+export const setupRerunUncaged = (taskId: string, script: string) =>
+  invoke<void>("setup_rerun_uncaged", { taskId, script });
+
 export const taskSetSandbox = (
   id: string,
   mode: SandboxMode,
@@ -1109,9 +1120,11 @@ export const projectGitCheckout = (projectId: string, branch: string) =>
   invoke<{ branch: string; stashed: boolean; conflicted: boolean }>(
     "project_git_checkout", { projectId, branch });
 
+/** `cagedTaskId`: the task id a caged agent's create was given, so Rust
+ *  refuses the fetch once that create's request has ended. */
 export const projectFetchPrBranch = (
-  projectId: string, number: number, headRef: string, crossRepository: boolean,
-) => invoke<string>("project_fetch_pr_branch", { projectId, number, headRef, crossRepository });
+  projectId: string, number: number, headRef: string, crossRepository: boolean, cagedTaskId?: string,
+) => invoke<string>("project_fetch_pr_branch", { projectId, number, headRef, crossRepository, cagedTaskId: cagedTaskId ?? null });
 /** Push the branch (sets upstream if needed) + create the PR/MR, then
  *  return the fresh lookup. */
 export const taskPrCreate = (id: string, title: string, body: string, base: string, draft: boolean) =>
@@ -1182,6 +1195,12 @@ export interface SpawnArgs {
   /** A Secrets role for a SHELL spawn (never with `task_id`). Omit for a
    *  plain shell, which then spawns exactly as it always has. */
   shell_secrets?: { task_id: string; tab_id: string; role: string };
+  /** This spawn is that task's setup script. Rust decides whether it runs in
+   *  the task's cage, uncaged, or not at all (spec/caged-task-spawn). */
+  setup_of?: string;
+  /** With `setup_of`: the script, unwrapped. An uncaged grant runs only the
+   *  script the person approved. */
+  setup_script?: string;
 }
 
 /** What a PTY is running, for the Activity monitor's icon + fallback label. */

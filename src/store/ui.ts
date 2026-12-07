@@ -41,6 +41,11 @@ export interface ConfirmRequest {
   /** Renders the confirm button red when true - use for archive /
    *  delete / "ripping the cage" style actions. */
   destructive?: boolean;
+  /** Cancel takes focus and Enter does not confirm: for a confirm whose
+   *  action is a risk to the user, not just a loss. */
+  focusCancel?: boolean;
+  /** Monospace block under the message, e.g. the script about to run. */
+  preview?: string;
   checkbox?: ConfirmCheckbox;
   /** Renders a second, separate "Show this every time" checkbox under
    *  `checkbox`. The dialog only reports it back (as `dontAskAgain`); it is

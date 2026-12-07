@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[cfg(unix)]
-mod accept;
+pub(crate) mod accept;
 #[cfg(unix)]
 mod baseurl;
 mod http;
@@ -38,7 +38,7 @@ mod mitm;
 mod recipe;
 mod rules;
 #[cfg(unix)]
-mod socket;
+pub(crate) mod socket;
 
 use http::HttpError;
 use keychain::Secret;

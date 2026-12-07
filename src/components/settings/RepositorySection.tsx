@@ -19,6 +19,7 @@ import { Trash2, Check, Layers, X, AudioWaveform, Compass, SlidersHorizontal } f
 import { useTasksPathConflicts } from "./Controls";
 import { ExcludeEditor } from "./ExcludeEditor";
 import { ScriptField } from "./ScriptField";
+import { SetupCageField } from "./SetupCageField";
 import { BrowserCommandField } from "./BrowserCommandField";
 import { LINK_CLICK_MODIFIER as CLICK_MOD } from "@/lib/previewBrowser";
 import { cn, cleanLines } from "@/lib/utils";
@@ -672,7 +673,10 @@ export function RepositorySection({ projectId }: { projectId: string }) {
           </div>
 
           {isMulti ? (
-            <MultiMembersEditor project={draft} onSaved={() => { void loadAll(); }} />
+            <div className="flex flex-col gap-5">
+              <MultiMembersEditor project={draft} onSaved={() => { void loadAll(); }} />
+              <SetupCageField value={draft.setup_cage} onChange={v => patch("setup_cage", v)} />
+            </div>
           ) : (
             <div className="flex flex-col gap-5">
               <ScriptField
@@ -683,6 +687,7 @@ export function RepositorySection({ projectId }: { projectId: string }) {
                 placeholder="docker compose up -d"
                 flash={scriptTarget === "personal" && flashKeys.has("setup_script")}
               />
+              <SetupCageField value={draft.setup_cage} onChange={v => patch("setup_cage", v)} />
               <ScriptField
                 label={t("repo.runLabel")}
                 hint={<Trans t={t} i18nKey="repo.runHint" components={{ 1: <Token /> }} />}

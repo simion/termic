@@ -49,13 +49,24 @@ export function ConfirmDialog() {
 
   // ⏎ confirms, Esc cancels. Esc is already handled by Radix Dialog's
   // onOpenChange (false), but the Enter handler is ours.
+  // a focusCancel confirm never confirms on a bare Enter: Enter presses
+  // whichever button has focus (Cancel, until the user moves it), done here
+  // because a synthetic Enter does not reliably activate a focused button.
   useEffect(() => {
     if (!confirm) return;
+    const focusCancel = !!confirm.req.focusCancel;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        resolve(true, checked, !showEveryTime);
+      if (e.key !== "Enter") return;
+      if (focusCancel) {
+        const el = document.activeElement;
+        if (el instanceof HTMLButtonElement) {
+          e.preventDefault();
+          el.click();
+        }
+        return;
       }
+      e.preventDefault();
+      resolve(true, checked, !showEveryTime);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -99,6 +110,12 @@ export function ConfirmDialog() {
           </p>
         </div>
 
+        {req.preview && (
+          <pre data-testid="confirm-preview" className="ml-8 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-[var(--color-border-soft)] bg-[var(--color-bg-2)] px-2.5 py-2 font-mono text-[12.5px] text-[var(--color-fg)] select-text">
+            {req.preview}
+          </pre>
+        )}
+
         {req.checkbox && (
           <label className="ml-8 flex items-start gap-2.5 cursor-pointer select-none text-[13px] text-[var(--color-fg-dim)] hover:text-[var(--color-fg)]">
             <input
@@ -140,7 +157,7 @@ export function ConfirmDialog() {
         )}
       </div>
       <div className="mt-4 flex justify-end gap-2">
-        <Button variant="ghost" type="button" onClick={() => resolve(false, checked, !showEveryTime)} data-testid="confirm-cancel">
+        <Button variant="ghost" type="button" onClick={() => resolve(false, checked, !showEveryTime)} data-testid="confirm-cancel" autoFocus={!!req.focusCancel}>
           {req.cancelLabel ?? t("common:cancel")}
         </Button>
         <Button
@@ -155,7 +172,7 @@ export function ConfirmDialog() {
               ? "bg-[var(--color-err)] border-[var(--color-err)] hover:brightness-110"
               : ""
           }
-          autoFocus
+          autoFocus={!req.focusCancel}
         >
           {req.confirmLabel ?? t("common:confirm")}
         </Button>

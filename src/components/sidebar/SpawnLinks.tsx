@@ -12,48 +12,61 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { CornerDownRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
-import { spawnLinkPairs, spawnMarkParent } from "@/lib/spawnLinks";
-import type { Task } from "@/lib/types";
+import { readSpawnMark, spawnLinkPairs, spawnMarkKey } from "@/lib/spawnLinks";
+import { sandboxModeText } from "@/components/SandboxIcon";
+import type { SandboxMode, Task } from "@/lib/types";
 
 export function SpawnedFromMark({ task, suppressInGroup = true }: {
   task: Task;
   /** The sidebar draws the group rail, which already links same-block
    *  pairs, so it keeps the default and marks only the pairs the rail does
    *  not explain. The dashboard draws no rail, so it passes false and marks
-   *  every spawned child. See `spawnMarkParent`. */
+   *  every spawned child. See `spawnMarkParent`. A task a CAGED agent
+   *  created is marked either way (`spawnMarkKey`). */
   suppressInGroup?: boolean;
 }) {
   const { t } = useTranslation("sidebar");
-  // One string, so the row re-renders when the PARENT's label changes, not
+  const { t: tc } = useTranslation("chrome");
+  // One string, so the row re-renders when what the mark draws changes, not
   // on every store write (docs/performance.md, selector fanout).
-  const key = useApp(s => {
-    const p = spawnMarkParent(task, s.tasks, { suppressInGroup });
-    if (!p) return "";
-    const project = p.project_id === task.project_id ? "" : s.projects.find(x => x.id === p.project_id)?.name ?? "";
-    return `${p.id}\u0000${p.name}\u0000${project}`;
-  });
-  if (!key) return null;
-  const [parentId, name, project] = key.split("\u0000");
-  const label = project ? `${name} (${project})` : name;
+  const key = useApp(s => spawnMarkKey(task, s.tasks, s.projects, { suppressInGroup }));
+  const m = readSpawnMark(key);
+  if (!m) return null;
+  const name = m.project ? `${m.name} (${m.project})` : m.name;
+  const floor = m.floor ? sandboxModeText(m.floor as SandboxMode, tc).shortLabel : "";
+  const title = !m.caged ? t("spawnedByTitle", { name })
+    : !m.live ? t("cagedByGone")
+    : floor ? t("cagedByTitle", { name, floor })
+    : t("cagedByTitleNoFloor", { name });
   return (
-    // A plain `title` like the row's name: a Radix Tip per row would add a
-    // provider each and its own pointer handlers in front of the row's drag.
-    <button
-      type="button"
-      data-no-drag
-      data-testid={`task-spawned-from-${task.id}`}
-      data-parent-id={parentId}
-      title={t("spawnedByTitle", { name: label })}
-      aria-label={t("spawnedBy", { name: label })}
-      onPointerDown={e => e.stopPropagation()}
-      onClick={e => {
-        e.stopPropagation();
-        useApp.getState().setActiveTask(parentId);
-      }}
-      className="shrink-0 rounded p-px text-[var(--color-fg-faint)] hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
-    >
-      <CornerDownRight className="h-3 w-3" />
-    </button>
+    <>
+      {/* A plain `title` like the row's name: a Radix Tip per row would add a
+          provider each and its own pointer handlers in front of the row's drag. */}
+      <button
+        type="button"
+        data-no-drag
+        data-testid={`task-spawned-from-${task.id}`}
+        data-parent-id={m.parentId}
+        data-caged={m.caged || undefined}
+        title={title}
+        aria-label={m.caged ? (m.live ? t("cagedBy", { name }) : t("cagedByGone")) : t("spawnedBy", { name })}
+        onPointerDown={e => e.stopPropagation()}
+        onClick={e => {
+          e.stopPropagation();
+          if (m.live) useApp.getState().setActiveTask(m.parentId);
+        }}
+        className="shrink-0 rounded p-px text-[var(--color-fg-faint)] hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]"
+      >
+        <CornerDownRight className="h-3 w-3" />
+      </button>
+      {/* Depth only where it matters: a grandchild is near the end of what
+          the budget lets it create. Shallower rows say nothing. */}
+      {m.depth >= 2 && (
+        <span data-testid={`task-caged-depth-${task.id}`} className="shrink-0 text-[11px] text-[var(--color-fg-faint)]">
+          {t("cagedDepth", { n: m.depth })}
+        </span>
+      )}
+    </>
   );
 }
 

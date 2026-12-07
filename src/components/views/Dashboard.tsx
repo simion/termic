@@ -375,7 +375,7 @@ function DashboardTaskRow({ task: w, ctx }: { task: Task; ctx: TaskRowContext })
       {/* No group rail here, so unlike the sidebar EVERY spawned child is
           marked — the sidebar suppresses the mark for a child inside its
           parent's drawn group, whose rail already says it. */}
-      {w.spawned_by && <SpawnedFromMark task={w} suppressInGroup={false} />}
+      {(w.spawned_by || w.created_by) && <SpawnedFromMark task={w} suppressInGroup={false} />}
       {/* Multi-terminal count, same trigger and style as the sidebar's row:
           a task with several terminals reads as one otherwise. */}
       {mainTabCount > 1 && (

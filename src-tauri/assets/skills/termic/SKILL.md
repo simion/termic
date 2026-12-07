@@ -5,7 +5,9 @@ description: Control agents within Termic and configure shared skills, MCP serve
 
 # Termic Task Orchestration
 
-Termic runs coding agents in isolated git-worktree tasks inside a GUI app. The `termic` CLI (absolute path in `$TERMIC_CLI` when available) is a remote control for the running app. If `$TERMIC_CLI` is unset, the control plane is not enabled; do not go looking for the binary. If it refuses with "control plane unavailable", you are inside a sandboxed task and may not use it; say so instead of retrying.
+Termic runs coding agents in isolated git-worktree tasks inside a GUI app. The `termic` CLI (absolute path in `$TERMIC_CLI` when available) is a remote control for the running app. If `$TERMIC_CLI` is unset, the control plane is not enabled; do not go looking for the binary.
+
+Inside a sandboxed task (`enforce` / `enforce-fs`) the CLI answers only when the user lets sandboxed agents create tasks in this profile, and then only `new` (in the projects the user allows; the new task is caged at least as tightly as yours), `agents`, `prompts`, and `status`, `wait`, `result`, `logs` and `send` on tasks you created yourself (`archive` too, if the user turned that on). If it says this shell has no termic socket of its own, it is off for you: ask the user to turn it on and restart you, instead of retrying. Any other refusal says why; do not work around it.
 
 Run `"$TERMIC_CLI" help --json` once for every command, flag, and exit code. `$TERMIC_TASK` / `$TERMIC_TASK_ID` name the task you are running inside, if any; prefer the id for self-reference (names can be renamed or reused).
 
@@ -59,7 +61,7 @@ Prefer it over `--wait`. `--wait` blocks you on a heuristic (a settled terminal 
 
 If you are NOT running inside a Termic task you have no inbox to be prompted back at. Then ask for a file (below) and read it when you next have a reason to, rather than blocking.
 
-A task sandboxed in `enforce` / `enforce-fs` cannot take part at all: the cage denies it the control plane, so it can neither be asked to report back nor do so. Ask such a task for a file in its worktree and read that yourself, or run it in `monitor` (which reaches the CLI by contract) or uncaged.
+A task sandboxed in `enforce` / `enforce-fs` cannot report back: its cage keeps it off the control plane, except (when its profile allows) for tasks it created itself, so it can never prompt you. Ask such a task for a file in its worktree and read that yourself, or run it in `monitor` (which reaches the CLI by contract) or uncaged. If YOU are caged and created a task, it cannot prompt you back either: follow it with `wait`, then `result` or `logs`.
 
 ## Reviewing a Pull Request
 
@@ -82,7 +84,7 @@ Use `--model <id>` to choose a model for one task without changing the agent's s
 
 If no report arrives (the agent stopped early, or you need the answer before it replies), `"$TERMIC_CLI" result <task>` reads a claude agent's last message and `"$TERMIC_CLI" logs <task>` the rendered terminal.
 
-**Fallback: a file.** Only when the agent cannot report back. A task sandboxed in `enforce` / `enforce-fs` is denied the control plane, and a script (or anything outside Termic) has no inbox to be prompted at. Then the file you ask for is the whole channel, read on your own schedule:
+**Fallback: a file.** Only when the agent cannot report back. A task sandboxed in `enforce` / `enforce-fs` cannot prompt anyone back, and a script (or anything outside Termic) has no inbox to be prompted at. Then the file you ask for is the whole channel, read on your own schedule:
 
     out=$("$TERMIC_CLI" new review-auth --project myproj \
       --sandbox enforce --json \

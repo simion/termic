@@ -74,6 +74,7 @@ import { delegatedTitle } from "@/lib/delegatedWork";
 import { FILE_MANAGER } from "@/lib/openExternal";
 import { kbd } from "@/lib/platform";
 import { useSidebarTabDrag } from "./useSidebarTabDrag";
+import { useCagedAsks } from "@/lib/cagedAsk";
 
 /** Pick a default name for a freshly-created task (repo-root OR worktree).
  *  Format: "<agent>-N" where N is the next unused index for that CLI among
@@ -3180,6 +3181,10 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // showing one task can never disagree about its badge.
   const workPrefs = { settledHighlight, workingIndicator, attentionIndicator };
   const hasAttention = remoteState === "waiting" || taskNeedsAttention(tabs, workPrefs);
+  // an agent in this task asked to create one and is blocked on the Ask
+  // prompt (lib/cagedAsk.ts): it rings like any agent waiting on you, even
+  // expanded. A boolean selector, so only the asking row re-renders.
+  const askPending = useCagedAsks(s => s.queue.some(a => a.caller.taskId === w.id));
   const hasDone = !hasAttention && (remoteState === "done" || taskWorkDone(tabs, workPrefs));
   // Working aggregate is independent of settledHighlight (it's its own
   // opt-in pref) but yields to attention/done — a finished or blocked agent
@@ -3515,7 +3520,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                   (docs/ui.md "One glyph per meaning"). */}
               {showLocation && <TaskLocationIcon isMainCheckout={w.is_main_checkout} branch={w.branch} size="h-3.5 w-3.5" />}
               {branchMode === "inline" && branchText && <TaskBranchText branch={branchText} placement="inline" />}
-              {w.spawned_by && <SpawnedFromMark task={w} />}
+              {(w.spawned_by || w.created_by) && <SpawnedFromMark task={w} />}
               {/* Why this row ignores the filters (GH #458): a pinned task stays
                   listed whatever they say, so say so, or it reads as a match. */}
               {w.pinned && (
@@ -3986,7 +3991,8 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
               menuOpen && "opacity-0",
             )}
           >
-          {collapsed && (hasAttention ? <TaskWorkBadge reason="attention" />
+          {askPending ? <TaskWorkBadge reason="attention" testId="caged-ask-bell" />
+            : collapsed && (hasAttention ? <TaskWorkBadge reason="attention" />
             : hasDone ? <TaskWorkBadge reason="done" delegated={rowDelegated} />
             : hasMarked ? <TaskWorkBadge reason="marked" />
             : hasWorking ? <TaskWorkBadge reason="working" delegated={rowDelegated} />

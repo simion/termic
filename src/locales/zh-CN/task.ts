@@ -302,6 +302,25 @@ export default {
   },
 
   // TerminalPane：提示、退出横幅、YOLO 重启确认和启动遮罩。
+  setupCage: {
+    mode: "强制",
+    modeFs: "强制文件系统",
+    failed: "初始化在沙箱中失败（{{mode}}）。",
+    failedBlocked_one: "初始化在沙箱中失败（{{mode}}）。有 {{count}} 项被拦截。",
+    failedBlocked_other: "初始化在沙箱中失败（{{mode}}）。有 {{count}} 项被拦截。",
+    refused: "初始化未运行：此任务由智能体创建，只有在你选择时它的初始化才会在沙箱外运行。",
+    rerunUncaged: "在沙箱外重新运行初始化…",
+    rerunUncagedTip: "确认后，在沙箱外运行一次此初始化",
+    deniesTitle: "初始化期间被沙箱拦截",
+    network: "网络",
+    file: "文件",
+    confirmTitle: "在沙箱外运行 {{task}} 的初始化？",
+    confirmWho: "此任务由 {{parent}} 中的智能体创建。它的初始化脚本，以及该脚本运行的一切（安装脚本、构建脚本），都来自该智能体可以写入的分支。",
+    confirmWhoUnknown: "此任务由智能体创建。它的初始化脚本，以及该脚本运行的一切（安装脚本、构建脚本），都来自该智能体可以写入的分支。",
+    confirmAsYou: "在沙箱外，它们以你的身份运行：可访问你主目录中的所有文件、你的钥匙串、你的 ssh 密钥以及网络上的任何主机。",
+    confirmOnce: "仅本次运行。此任务的下一次初始化会回到沙箱中。",
+    confirmRun: "在沙箱外运行初始化",
+  },
   terminal: {
     scheduledSent: "定时消息已发送（原定 {{late}} 前）",
     pathGone: "该路径已不存在",

@@ -78,7 +78,7 @@ import { slugify } from "@/lib/utils";
 import { checkoutTaskName, remoteNames } from "@/lib/existingBranch";
 import { padHandler } from "@/lib/scratchCli";
 import { scheduleHandler } from "@/lib/scheduleCli";
-import type { CreateMultiMember, SandboxMode, Task, TerminalTab } from "@/lib/types";
+import type { CreatedBy, CreateMultiMember, CreateTaskArgs, SandboxMode, Task, TerminalTab } from "@/lib/types";
 import {
   collectTaskProps, propKeyProblem, propValueProblem, PROP_KEYS_PER_TAB, type CollectedProp,
 } from "@/lib/tabProps";
@@ -125,7 +125,7 @@ async function openTaskHandler(params: unknown): Promise<null> {
 
 // ─────────────────────────── new ─────────────────────────────────────
 
-interface NewTaskParams {
+export interface NewTaskParams {
   name: string;
   projectId: string;
   agent?: string;
@@ -171,6 +171,24 @@ interface NewTaskParams {
    *  disk-read project (a plain-folder member, or any in a main checkout, is
    *  `repo_root`). */
   members?: Pick<CreateMultiMember, "root_path" | "mode">[];
+  /** A CAGED agent's create (cli_server.rs `caged_new`): the task id the
+   *  server minted, and the fields its policy forced. Rust enforces the same
+   *  values against that id at `task_create`, so they are passed on, never
+   *  derived here. */
+  newTaskId?: string;
+  role?: string;
+  blockKeychain?: boolean;
+  createdBy?: CreatedBy;
+  /** A caged create: how its setup runs. "skip": the user chose not to run
+   *  it, so no setup tab. Rust refuses an unapproved uncaged setup anyway. */
+  setup?: "caged" | "uncaged" | "skip";
+}
+
+/** The forced fields of a caged create as `task_create` args, or nothing
+ *  for any other create. */
+export function cagedArgs(p: NewTaskParams): Pick<CreateTaskArgs, "role" | "sandbox_block_keychain" | "created_by"> {
+  if (!p.createdBy) return {};
+  return { role: p.role ?? "", sandbox_block_keychain: p.blockKeychain === true, created_by: p.createdBy };
 }
 
 /** The main checkout stays uncaged unless explicitly opted in, and
@@ -202,7 +220,7 @@ async function mainCheckoutSandbox(
 async function createTask(p: NewTaskParams, mode: NewTaskMode, progress: Progress): Promise<Task> {
   // The creation log the desktop shows (worktree add, file copy, member
   // setup) on setup-output://<id>, forwarded so a phone or the CLI sees it.
-  const id = crypto.randomUUID();
+  const id = typeof p.newTaskId === "string" && p.newTaskId ? p.newTaskId : crypto.randomUUID();
   const unlisten = await listen<{ line: string }>(`setup-output://${id}`, ev => progress({ createLine: ev.payload.line })).catch(() => null);
   try {
     return await createTaskWithId(id, p, mode);
@@ -257,6 +275,7 @@ async function createTaskWithId(id: string, p: NewTaskParams, mode: NewTaskMode)
         checkout_existing: true,
         resume_session_id: resume,
         ...(pins ?? {}),
+        ...cagedArgs(p),
       });
     }
     let branch = derivedBranch(name, usePrefs.getState().branchPrefix);
@@ -281,6 +300,7 @@ async function createTaskWithId(id: string, p: NewTaskParams, mode: NewTaskMode)
         branch,
         members,
         ...(pins ?? {}),
+        ...cagedArgs(p),
       });
     }
     return taskCreate({
@@ -293,6 +313,7 @@ async function createTaskWithId(id: string, p: NewTaskParams, mode: NewTaskMode)
       branch,
       resume_session_id: resume,
       ...(pins ?? {}),
+      ...cagedArgs(p),
     });
   });
 }
@@ -316,7 +337,7 @@ async function reviewParams(p: NewTaskParams, n: number): Promise<NewTaskParams>
   if (!useApp.getState().projects.some(pr => pr.id === p.projectId)) {
     await useApp.getState().loadAll();
   }
-  const { pr, branch } = await fetchPrForReview(p.projectId, n);
+  const { pr, branch } = await fetchPrForReview(p.projectId, n, typeof p.newTaskId === "string" && p.newTaskId ? p.newTaskId : undefined);
   const prompt = typeof p.prompt === "string" && p.prompt ? prReviewPrompt(pr, p.prompt) : p.prompt;
   // No name (`name_from_branch`, Termic Remote): the PR's branch, as the
   // Review a PR dialog names it (prReviewTask.startPrReview).
@@ -508,7 +529,7 @@ async function newTaskHandler(raw: unknown, progress: Progress): Promise<{ taskI
   let stopSetupStream: (() => void) | null = null;
   // A multi-repo create runs its members' setup scripts from Rust, never the
   // host's, so it gets no setup tab (the dialog's rule).
-  if (!importing && !members && mode === "worktree") {
+  if (!importing && !members && mode === "worktree" && p.setup !== "skip") {
     const launched = await launchSetupTab(task.id, { focus: false }).catch(() => false);
     if (launched) stopSetupStream = streamSetupOutput(task.id, progress);
   }
@@ -944,7 +965,9 @@ async function archiveTaskHandler(params: unknown): Promise<null> {
   const app = useApp.getState();
   if (!app.tasks.some(t => t.id === taskId)) await app.loadAll();
   if (!useApp.getState().tasks.some(t => t.id === taskId)) throw new Error("no such task");
-  await startArchive(taskId, false);
+  // skipScripts: a sandboxed agent's archive (its task's archive script is
+  // agent-written and would run uncaged).
+  await startArchive(taskId, false, (params as { skipScripts?: unknown }).skipScripts === true);
   return null;
 }
 

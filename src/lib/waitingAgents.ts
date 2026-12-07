@@ -10,6 +10,7 @@ import { useApp, type AppState } from "@/store/app";
 import { usePrefs } from "@/store/prefs";
 import { sidebarTaskOrder } from "@/lib/taskGroups";
 import type { TerminalTab } from "@/lib/types";
+import { useCagedAsks } from "@/lib/cagedAsk";
 
 /** Awake tasks: not archived + opened at least once (≥1 tab), in project
  *  order. Enough for the counts below, which run as selectors on every store
@@ -27,6 +28,9 @@ function awakeTasks(s: AppState) {
 /** Why a task is waiting, or null. Attention wins over done, the order the
  *  row's own badge uses, so a task counts once and under the mark it draws. */
 function taskWaitingFor(s: AppState, taskId: string): "attention" | "done" | null {
+  // a caged agent blocked on its Ask prompt is waiting on you. Not in the app
+  // store, so a subscriber of these counts also subscribes to useCagedAsks.
+  if (useCagedAsks.getState().queue.some(a => a.caller.taskId === taskId)) return "attention";
   let done = false;
   for (const t of s.tabs[taskId] ?? []) {
     if (t.type !== "terminal") continue;

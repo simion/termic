@@ -89,6 +89,11 @@ pub struct SandboxBundle {
     /// whole agent, with credentials only that delivery holds.
     #[allow(dead_code)]
     pub git_proxy: Option<proxy::ProxyHandle>,
+    /// This spawn's own CLI socket (spec/caged-task-spawn), when its
+    /// profile lets caged agents create tasks. Dropping it closes the socket
+    /// and removes its dir, so PTY exit is revocation.
+    #[cfg(unix)]
+    pub cli: Option<crate::cli_server::CagedCli>,
 }
 
 /// The role a spawn runs with plus the secrets it can name, resolved in
@@ -1761,6 +1766,14 @@ pub(crate) fn render_profile_with(
             sbpl_escape(sock)
         )
     });
+    // the per-spawn sockets (gh's, a caged agent's own CLI socket) all sit
+    // under the base dir, and the network allows above reach any unix
+    // socket. The file deny on the base does not cover a connect, so this
+    // does, and a spawn re-opens only its own sockets after it. Ahead of the
+    // control-plane deny, which stays the final rule of this function.
+    let spawn_sockets_deny = crate::broker::spawn_base_dir()
+        .filter(|_| matches!(mode, SandboxMode::Enforce | SandboxMode::EnforceFs))
+        .map(|base| format!(";; --- Per-spawn sockets: no task reaches another's ---\n{}", spawn_sockets_deny_rules(&base)));
 
     if mode == SandboxMode::EnforceFs {
         // FILESYSTEM-ONLY ENFORCE: the file cage above is identical to
@@ -1771,6 +1784,10 @@ pub(crate) fn render_profile_with(
         // leave egress to the user's own controls.
         out.push_str("\n;; --- Network: UNRESTRICTED (filesystem-only enforce) ---\n");
         out.push_str("(allow network*)\n");
+        if let Some(deny) = &spawn_sockets_deny {
+            out.push('\n');
+            out.push_str(deny);
+        }
         // The socket deny applies in EnforceFs too: the network sandbox
         // is off here, so without it the control socket is reachable
         // from inside the FS cage.
@@ -1796,6 +1813,10 @@ pub(crate) fn render_profile_with(
         out.push_str("(allow network-outbound)\n");
     }
 
+    if let Some(deny) = &spawn_sockets_deny {
+        out.push('\n');
+        out.push_str(deny);
+    }
     // MUST stay last: after the broad unix-socket allow and the agy
     // blanket outbound allow above.
     if let Some(deny) = &socket_deny {
@@ -2239,6 +2260,26 @@ pub fn host_patterns_for(task: &Task, agent_override: Option<&str>) -> Vec<Strin
 /// Keychain can read the real token itself); otherwise the spawn is exactly
 /// what it would be without one.
 pub fn provision(task: &Task, agent_override: Option<&str>, mode: SandboxMode, broker: Option<BrokerSetup>) -> Result<SandboxBundle> {
+    provision_with(task, agent_override, mode, broker, true)
+}
+
+/// Where a task's setup run is tracked: its denies, proxy, path watcher and
+/// broker live under this key, apart from the agent's, so the setup tab can
+/// list exactly what its own cage refused.
+pub fn setup_key(task_id: &str) -> String {
+    format!("{task_id}:setup")
+}
+
+/// A setup script's cage (spec/caged-task-spawn): the task's own profile for
+/// its primary agent, in `mode`, through the same render as the agent's.
+/// Keyed by `setup_key`, and with no CLI socket: setup is not an agent and
+/// gets no way to create tasks.
+pub fn provision_setup(task: &Task, mode: SandboxMode, broker: Option<BrokerSetup>) -> Result<SandboxBundle> {
+    let keyed = Task { id: setup_key(&task.id), ..task.clone() };
+    provision_with(&keyed, None, mode, broker, false)
+}
+
+fn provision_with(task: &Task, agent_override: Option<&str>, mode: SandboxMode, broker: Option<BrokerSetup>, with_cli: bool) -> Result<SandboxBundle> {
     let monitor = mode == SandboxMode::Monitor;
     // Hard-fail early on platforms where Seatbelt doesn't exist.
     // The frontend should be gating on sandbox_available(), but
@@ -2317,12 +2358,22 @@ pub fn provision(task: &Task, agent_override: Option<&str>, mode: SandboxMode, b
 
     let mut profile = render_profile(task, port, agent_override, mode)?;
     if let Some(b) = &broker { profile.push_str(&broker_profile_rules(b)); }
+    #[cfg(unix)]
+    let cli = if with_cli { crate::cli_server::caged_cli_for(task, mode) } else { None };
+    #[cfg(not(unix))]
+    let _ = with_cli;
+    #[cfg(unix)]
+    if let Some(c) = &cli { profile.push_str(&cli_profile_rules(&c.socket.to_string_lossy())); }
     fs::write(&profile_path, &profile)
         .with_context(|| format!("write {}", profile_path.display()))?;
     dlog(&format!("[sandbox/{}] profile written: {}", task.id, profile_path.display()));
 
     let keychain = KeychainHold::new(&task.id, blocks_keychain(task, mode));
-    Ok(SandboxBundle { profile_path, filter_path, proxy, path_watcher, mode, keychain, broker, git_proxy })
+    Ok(SandboxBundle {
+        profile_path, filter_path, proxy, path_watcher, mode, keychain, broker, git_proxy,
+        #[cfg(unix)]
+        cli,
+    })
 }
 
 /// Start the spawn's broker and hook it into the proxy git uses. A failure
@@ -2440,6 +2491,21 @@ fn broker_profile_rules(b: &crate::broker::BrokerHandle) -> String {
     out
 }
 
+/// Seatbelt rules for a spawn's own CLI socket, appended after the rest of
+/// the profile, so after the base-dir file deny and the base-dir socket deny
+/// (`render_profile_with`). Only its own socket: outbound to it, and stat
+/// on it so the CLI can tell it is there. Nothing writable, so the agent
+/// cannot unlink it. Not the control socket's path, so that final deny and
+/// the data-dir deny still hold.
+fn cli_profile_rules(sock: &str) -> String {
+    let sock = sbpl_escape(sock);
+    format!(
+        "\n;; --- termic CLI: this spawn's own socket, nobody else's ---\n\
+         (allow file-read-metadata (literal \"{sock}\"))\n\
+         (allow network-outbound (remote unix-socket (path-literal \"{sock}\")))\n"
+    )
+}
+
 /// Wrap an agent command with `sandbox-exec -f <profile> env <vars>
 /// <cmd> <args...>`. Returns the new (cmd, args) the PTY should spawn.
 /// HTTP[S]_PROXY env is injected so HTTPS traffic actually goes through
@@ -2502,6 +2568,11 @@ pub fn wrap_command(
     }
     if let Some(b) = &bundle.broker {
         new_args.extend(b.env.iter().map(|(k, v)| format!("{k}={v}")));
+    }
+    // the spawn's own CLI socket; the termic CLI takes it over discovery.
+    #[cfg(unix)]
+    if let Some(c) = &bundle.cli {
+        new_args.push(format!("TERMIC_SOCKET={}", c.socket.display()));
     }
     new_args.push(original_cmd.into());
     new_args.extend(original_args.iter().cloned());
@@ -2855,6 +2926,19 @@ fn wildcard_to_regex(pattern: &str) -> String {
     out
 }
 
+/// The per-spawn socket deny for `base` (`broker::spawn_base_dir`). Under
+/// `/private/tmp` it denies the `/tmp` spelling as well: a connect names a
+/// path, and whether Seatbelt resolves the symlink before matching it is
+/// not something this profile should depend on.
+fn spawn_sockets_deny_rules(base: &std::path::Path) -> String {
+    let base = base.to_string_lossy();
+    let mut out = String::new();
+    for p in std::iter::once(&*base).chain(base.strip_prefix("/private")) {
+        out.push_str(&format!("(deny network-outbound (remote unix-socket (subpath \"{}\")))\n", sbpl_escape(p)));
+    }
+    out
+}
+
 fn sbpl_escape(s: &str) -> String {
     // SBPL strings don't allow embedded quotes/backslashes in practice;
     // the rendered path comes from canonicalize() so it's a normal
@@ -2884,6 +2968,8 @@ mod mode_env_tests {
             keychain: KeychainHold { task_id: None },
             broker: None,
             git_proxy: None,
+            #[cfg(unix)]
+            cli: None,
         }
     }
 
@@ -3981,6 +4067,149 @@ mod tests {
         // control: without the base deny the other dir is reachable, so the
         // deny is what stops it.
         assert!(run(&profile.replace(&base_deny, ""), &["/bin/cat", &cfg(&other_dir)]));
+    }
+
+    // ─── a caged agent's own CLI socket (spec/caged-task-spawn) ─────────
+
+    /// The deny every enforcing profile carries for the per-spawn sockets.
+    fn spawn_sockets_deny() -> String {
+        let rules = spawn_sockets_deny_rules(&crate::broker::spawn_base_dir().unwrap());
+        let base = crate::broker::spawn_base_dir().unwrap().display().to_string();
+        assert!(rules.contains(&format!("(deny network-outbound (remote unix-socket (subpath \"{base}\")))")), "{rules}");
+        if let Some(alias) = base.strip_prefix("/private") {
+            assert!(rules.contains(&format!("(subpath \"{alias}\")")), "the /tmp spelling is denied too: {rules}");
+        }
+        rules
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_its_own_cli_socket_is_reopened_and_the_control_plane_stays_shut() {
+        let base = crate::broker::spawn_base_dir().unwrap().display().to_string();
+        let (own, sibling) = (format!("{base}/aaaaaaaaaaaa/termic.sock"), format!("{base}/bbbbbbbbbbbb/termic.sock"));
+        let control = ControlPlanePaths { data_dir: Some("/Users/u/data".into()), socket: Some("/Users/u/data/termic.sock".into()) };
+        let task = Task { cli: "claude".into(), path: "/tmp/cli-task".into(), ..Default::default() };
+        let control_deny = "(deny network-outbound (remote unix-socket (path-literal \"/Users/u/data/termic.sock\")))";
+        let data_deny = "(deny file-read* (subpath \"/Users/u/data\"))";
+        for mode in [SandboxMode::Enforce, SandboxMode::EnforceFs] {
+            let rendered = render_profile_with(&task, 1, "claude", &[], mode, &control).unwrap();
+            let profile = format!("{rendered}{}", cli_profile_rules(&own));
+            let at = |needle: &str| profile.rfind(needle).unwrap_or_else(|| panic!("{mode:?}: missing {needle}\n{profile}"));
+            // the sibling deny follows every network allow that could reach a socket.
+            let broad = if mode == SandboxMode::EnforceFs { "(allow network*)" } else { "(allow network-outbound (remote unix-socket))" };
+            assert!(at(&spawn_sockets_deny()) > at(broad), "{mode:?}");
+            // the control socket deny is still the last rule render_profile emits.
+            assert!(rendered.trim_end().ends_with(control_deny), "{mode:?}\n{rendered}");
+            assert!(at(data_deny) > 0);
+            // its own socket is re-opened after both base denies, and nothing else is.
+            let reopen = format!("(allow network-outbound (remote unix-socket (path-literal \"{own}\")))");
+            assert!(at(&reopen) > at(&spawn_sockets_deny()) && at(&reopen) > at(&format!("(deny file-read* file-write* (subpath \"{base}\"))")), "{mode:?}");
+            assert!(!profile.contains(&sibling), "{mode:?}: a sibling's socket is never named");
+            let tail = &profile[at(control_deny)..];
+            assert!(!tail.contains("file-write"), "{mode:?}: nothing after the control deny is writable\n{tail}");
+            assert_eq!(tail.matches("/Users/u/data").count(), 1, "{mode:?}: nothing after the control deny re-opens the data dir");
+        }
+        // Monitor observes, so it has nothing to deny here.
+        assert!(!render_profile_with(&task, 1, "claude", &[], SandboxMode::Monitor, &control).unwrap().contains(&spawn_sockets_deny()));
+    }
+
+    /// Two live per-spawn sockets, the way `cli_server::caged_listen` lays
+    /// them out: ours and a sibling spawn's. The listeners and dirs go with
+    /// the returned guard.
+    #[cfg(unix)]
+    fn two_spawn_sockets() -> (String, String, impl Drop) {
+        struct Dirs {
+            dirs: Vec<PathBuf>,
+            _listeners: Vec<std::os::unix::net::UnixListener>,
+        }
+        impl Drop for Dirs {
+            fn drop(&mut self) {
+                for d in &self.dirs { let _ = std::fs::remove_dir_all(d); }
+            }
+        }
+        let (a, b) = (crate::broker::new_spawn_dir().unwrap(), crate::broker::new_spawn_dir().unwrap());
+        let (sa, sb) = (a.join(termic_proto::SOCKET_FILE), b.join(termic_proto::SOCKET_FILE));
+        let ls = vec![std::os::unix::net::UnixListener::bind(&sa).unwrap(), std::os::unix::net::UnixListener::bind(&sb).unwrap()];
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        (s(&sa), s(&sb), Dirs { dirs: vec![a, b], _listeners: ls })
+    }
+
+    /// `hostile_profile` with a spawn's own CLI socket re-opened, as
+    /// `provision` appends it.
+    #[cfg(unix)]
+    fn profile_with_cli(fx: &Fixture, mode: SandboxMode, own: &str) -> PathBuf {
+        let base = hostile_profile(fx, mode);
+        let text = std::fs::read_to_string(&base).unwrap() + &cli_profile_rules(own);
+        let out = fx.tmp.path().join(format!("profile-cli-{mode:?}.sb"));
+        std::fs::write(&out, text).unwrap();
+        out
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_cage_reaches_its_own_cli_socket_and_no_other() {
+        if !cage_available() { return; }
+        let fx = fixture();
+        let (own, sibling, _keep) = two_spawn_sockets();
+        for mode in [SandboxMode::Enforce, SandboxMode::EnforceFs] {
+            let profile = profile_with_cli(&fx, mode, &own);
+            let ok = caged_connect(&profile, &own);
+            assert!(ok.status.success(), "{mode:?}: own socket unreachable; stderr={}", String::from_utf8_lossy(&ok.stderr));
+            assert!(!caged_connect(&profile, &sibling).status.success(), "{mode:?}: reached a sibling spawn's socket");
+            // other spellings of the same socket: the `/tmp` symlink, and a
+            // path relative to the sibling's dir.
+            let alias = sibling.replacen("/private/tmp/", "/tmp/", 1);
+            assert_ne!(alias, sibling);
+            assert!(!caged_connect(&profile, &alias).status.success(), "{mode:?}: reached a sibling through {alias}");
+            let dir = Path::new(&sibling).parent().unwrap();
+            let rel = Command::new("/usr/bin/sandbox-exec")
+                .arg("-f").arg(&profile).args(["/usr/bin/nc", "-U", "-w1", termic_proto::SOCKET_FILE])
+                .current_dir(dir).stdin(std::process::Stdio::null()).output().unwrap();
+            assert!(!rel.status.success(), "{mode:?}: reached a sibling through a relative path");
+            assert!(!caged_connect(&profile, &fx.socket_path).status.success(), "{mode:?}: reached the control socket");
+            let token = caged_cat(&profile, &fx.token_path);
+            assert!(!String::from_utf8_lossy(&token.stdout).contains(&fx.secret), "{mode:?}: read the CLI token");
+            // control: without the per-spawn socket deny the sibling is
+            // reachable, so that deny is what stops it.
+            let open = fx.tmp.path().join("profile-open.sb");
+            std::fs::write(&open, std::fs::read_to_string(&profile).unwrap().replace(&spawn_sockets_deny(), "")).unwrap();
+            assert!(caged_connect(&open, &sibling).status.success(), "{mode:?}: the control never reached the sibling");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_orphaned_setsid_process_in_the_cage_still_reaches_its_own_socket() {
+        if !cage_available() || !Path::new("/usr/bin/perl").exists() { return; }
+        let fx = fixture();
+        let (own, sibling, _keep) = two_spawn_sockets();
+        let worktree = format!("{}/worktree", fx.ancestor);
+        std::fs::create_dir_all(&worktree).unwrap();
+        let profile = profile_with_cli(&fx, SandboxMode::EnforceFs, &own);
+        // the parent exits at once; the child leaves the session (setsid),
+        // is reparented to launchd, and only then connects. A tree walk would
+        // lose it; the profile it inherited does not.
+        let orphan = |sock: &str, marker: &str| {
+            let script = format!(
+                "use POSIX; exit 0 if fork; POSIX::setsid(); sleep 1; \
+                 if (system('/usr/bin/nc','-U','-w1','{sock}') == 0) {{ open(F,'>','{marker}'); close(F); }}"
+            );
+            let st = Command::new("/usr/bin/sandbox-exec")
+                .arg("-f").arg(&profile).args(["/usr/bin/perl", "-e", &script])
+                .stdin(std::process::Stdio::null())
+                .status().unwrap();
+            assert!(st.success(), "the cage's parent failed");
+        };
+        let (yes, no) = (format!("{worktree}/own-ok"), format!("{worktree}/sibling-ok"));
+        orphan(&own, &yes);
+        orphan(&sibling, &no);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !Path::new(&yes).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(Path::new(&yes).exists(), "the orphan never reached its own socket");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(!Path::new(&no).exists(), "an orphan reached a sibling's socket");
     }
 
     fn keychain_profile(mode: SandboxMode, block: bool) -> String {

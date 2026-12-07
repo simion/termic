@@ -736,6 +736,62 @@ pub fn last_assistant_text(jsonl: &str) -> Option<String> {
     None
 }
 
+/// Where the newest turn of a Claude Code JSONL transcript stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LastTurn {
+    /// The turn ended (`stop_reason` other than `tool_use`); its last text.
+    Finished(String),
+    /// The turn ended with no text in it.
+    NoText,
+    /// The turn has not been written to its end yet: the agent's work-done
+    /// signal can land a few ms before its final line does, and reading
+    /// then would serve an EARLIER message of the turn as its answer.
+    Unfinished,
+}
+
+/// The newest turn's answer, refusing a turn whose last line is not in yet.
+/// A turn starts at the last real prompt (a non-sidechain `user` line that
+/// is not a tool result). A transcript that never records `stop_reason`
+/// (older Claude Code) reads as `last_assistant_text` always did.
+pub fn last_turn_text(jsonl: &str) -> LastTurn {
+    let lines: Vec<serde_json::Value> = jsonl.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let main = |v: &serde_json::Value| v.get("isSidechain").and_then(|s| s.as_bool()) != Some(true);
+    let kind = |v: &serde_json::Value, k: &str| v.get("type").and_then(|t| t.as_str()) == Some(k);
+    let stop = |v: &serde_json::Value| v.pointer("/message/stop_reason").and_then(|s| s.as_str()).map(str::to_string);
+    if !lines.iter().any(|v| kind(v, "assistant") && stop(v).is_some()) {
+        return last_assistant_text(jsonl).map_or(LastTurn::NoText, LastTurn::Finished);
+    }
+    let is_prompt = |v: &serde_json::Value| {
+        kind(v, "user")
+            && main(v)
+            && match v.pointer("/message/content") {
+                Some(serde_json::Value::String(_)) => true,
+                Some(serde_json::Value::Array(b)) => !b.iter().any(|x| x.get("type").and_then(|t| t.as_str()) == Some("tool_result")),
+                _ => false,
+            }
+    };
+    let start = lines.iter().rposition(is_prompt).map_or(0, |i| i + 1);
+    let turn: Vec<&serde_json::Value> = lines[start..].iter().filter(|v| kind(v, "assistant") && main(v)).collect();
+    match turn.last().and_then(|v| stop(v)) {
+        Some(s) if s != "tool_use" => {}
+        _ => return LastTurn::Unfinished,
+    }
+    let text = turn.iter().rev().find_map(|v| {
+        let t = match v.pointer("/message/content")? {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Array(blocks) => blocks
+                .iter()
+                .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => return None,
+        };
+        (!t.trim().is_empty()).then_some(t)
+    });
+    text.map_or(LastTurn::NoText, LastTurn::Finished)
+}
+
 /// The questions of the last AskUserQuestion in a Claude Code JSONL
 /// transcript, as asked (screen::attach_quiz checks they are the ones on
 /// screen). None when there is none or its input is not that shape.
@@ -766,6 +822,28 @@ pub fn last_quiz(jsonl: &str) -> Option<Vec<crate::wire::QuizItem>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_turn_text_waits_for_the_turn_to_end() {
+        let prompt = r#"{"type":"user","message":{"content":"do it"}}"#;
+        let early = r#"{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"working on it"},{"type":"tool_use","name":"Bash"}]}}"#;
+        let tool = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
+        let fin = r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"hello world, 76 files"}]}}"#;
+        let side = r#"{"type":"assistant","isSidechain":true,"message":{"stop_reason":"end_turn","content":[{"type":"text","text":"subagent says"}]}}"#;
+        let j = |ls: &[&str]| ls.join("\n");
+        // the race: the work-done signal landed before the final line. The
+        // turn's earlier text must not come back as its answer.
+        assert_eq!(last_turn_text(&j(&[prompt, early, tool])), LastTurn::Unfinished);
+        assert_eq!(last_turn_text(&j(&[prompt, early, tool, fin])), LastTurn::Finished("hello world, 76 files".into()));
+        // a prompt with nothing after it yet, and a sidechain's end_turn, are unfinished too.
+        assert_eq!(last_turn_text(&j(&[prompt, early, tool, fin, prompt])), LastTurn::Unfinished);
+        assert_eq!(last_turn_text(&j(&[prompt, early, tool, side])), LastTurn::Unfinished);
+        // a finished turn with no text, and a transcript with no stop_reason anywhere.
+        let silent = r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"tool_use","name":"Bash"}]}}"#;
+        assert_eq!(last_turn_text(&j(&[prompt, silent])), LastTurn::NoText);
+        let legacy = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"old format"}]}}"#;
+        assert_eq!(last_turn_text(&j(&[prompt, legacy])), LastTurn::Finished("old format".into()));
+    }
 
     #[test]
     fn the_last_ask_user_question_reads_as_a_quiz() {

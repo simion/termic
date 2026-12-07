@@ -46,6 +46,8 @@ import { useSeenWhenWatched } from "@/hooks/useSeenWhenWatched";
 import { useIsFullscreen } from "@/hooks/useIsFullscreen";
 import { useUpdate } from "@/store/update";
 import { onShownChanged } from "@/lib/shownTabs";
+import { listenCagedPartial, listenCagedSpawn } from "@/lib/cagedSpawnToast";
+import { listenCagedAsk } from "@/lib/cagedAsk";
 import { usePrefs } from "@/store/prefs";
 import { focusMainTab } from "@/lib/tabFocus";
 import { recordFirstPaint } from "@/lib/perfMarks";
@@ -202,6 +204,12 @@ export function App() {
     });
     // An agent showed the user a file (shown.rs): its task's Shown tab.
     const unlistenShown = listen<string>("shown://changed", (e) => { void onShownChanged(e.payload); });
+    // A caged agent created a task (lib/cagedSpawnToast.ts): a toast, no
+    // focus change.
+    const unlistenCagedSpawn = listenCagedSpawn();
+    const unlistenCagedPartial = listenCagedPartial();
+    // ...and one asking first (lib/cagedAsk.ts): the Ask prompt queue.
+    const unlistenCagedAsk = listenCagedAsk();
     // Push per-task agent state down to the Rust cache the CLI's
     // list/status/wait verbs read (lib/cliAgentState.ts).
     const stopAgentPush = initAgentStatePush();
@@ -246,6 +254,9 @@ export function App() {
       unlistenStoreReload.then(u => u()).catch(() => {});
       unlistenRemoteSeen.then(u => u()).catch(() => {});
       unlistenShown.then(u => u()).catch(() => {});
+      unlistenCagedSpawn.then(u => u()).catch(() => {});
+      unlistenCagedPartial.then(u => u()).catch(() => {});
+      unlistenCagedAsk.then(u => u()).catch(() => {});
       deepLinks.then(u => u());
       stopAgentPush();
       stopTrayAttention();

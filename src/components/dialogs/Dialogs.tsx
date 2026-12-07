@@ -23,6 +23,7 @@ import { ReviewPrDialog } from "./ReviewPrDialog";
 import { RaceCompare } from "@/components/task/RaceCompare";
 import { TaskSandboxDialog } from "./TaskSandboxDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { CagedAskDialog } from "./CagedAskDialog";
 import { PeerPairingDialog } from "./PeerPairingDialog";
 import { PeerCodeDialog } from "./PeerCodeDialog";
 import { CloseDialog } from "./CloseDialog";
@@ -78,6 +79,7 @@ export function Dialogs() {
       <ReviewPrDialog />
       <RaceCompare />
       <TaskSandboxDialog />
+      <CagedAskDialog />
       <ConfirmDialog />
       <PeerCodeDialog />
       <PeerPairingDialog />

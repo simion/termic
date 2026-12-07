@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { spawnLinkPairs, spawnMarkParent } from "./spawnLinks";
-import type { Task, TaskGroup } from "./types";
+import { cagedDepth, readSpawnMark, spawnLinkPairs, spawnMarkKey, spawnMarkParent } from "./spawnLinks";
+import type { Project, Task, TaskGroup } from "./types";
 
 const t = (id: string, extra: Partial<Task> = {}): Task =>
   ({ id, name: id, project_id: "p", archived: false, ...extra }) as Task;
@@ -87,5 +87,54 @@ describe("spawnLinkPairs", () => {
 
   it("skips a parent that is archived", () => {
     expect(spawnLinkPairs("c", [t("p", { archived: true }), t("c", { spawned_by: "p" })])).toEqual([]);
+  });
+});
+
+// A task a CAGED agent created carries `created_by` (cli_policy.rs). Its mark
+// says so, and stays where the plain spawn mark would hide: the cage origin is
+// the cue a person reads before running the child's run or archive script.
+describe("caged spawn mark", () => {
+  const P = [{ id: "p", name: "web" }, { id: "q", name: "api" }] as Project[];
+  const root = t("root", { group: G("root") });
+  const child = t("child", { project_id: "q", spawned_by: "root", created_by: { task_id: "root", floor: "enforce" } });
+  const grand = t("grand", { project_id: "q", created_by: { task_id: "child" } });
+
+  it("counts created_by hops back to a person's task", () => {
+    expect(cagedDepth(root, [root, child, grand])).toBe(0);
+    expect(cagedDepth(child, [root, child, grand])).toBe(1);
+    expect(cagedDepth(grand, [root, child, grand])).toBe(2);
+    // a gone link ends the walk, and a cycle cannot hang it
+    expect(cagedDepth(grand, [grand])).toBe(1);
+    const a = t("a", { created_by: { task_id: "b" } });
+    const b = t("b", { created_by: { task_id: "a" } });
+    expect(cagedDepth(a, [a, b])).toBe(2);
+  });
+
+  it("names the parent, its project, the floor and the depth", () => {
+    expect(readSpawnMark(spawnMarkKey(child, [root, child], P))).toEqual({
+      parentId: "root", name: "root", project: "web", caged: true, depth: 1, floor: "enforce", live: true,
+    });
+    const m = readSpawnMark(spawnMarkKey(grand, [root, child, grand], P))!;
+    expect([m.parentId, m.project, m.depth, m.floor]).toEqual(["child", "", 2, ""]);
+  });
+
+  it("is drawn inside the parent's group, where a plain spawn mark is not", () => {
+    const near = t("near", { group: G("root"), spawned_by: "root", created_by: { task_id: "root" } });
+    expect(readSpawnMark(spawnMarkKey(near, [root, near], P))?.caged).toBe(true);
+    const plain = t("plain", { group: G("root"), spawned_by: "root" });
+    expect(spawnMarkKey(plain, [root, plain], P)).toBe("");
+  });
+
+  it("outlives an archived or missing parent, with no click target", () => {
+    const gone = readSpawnMark(spawnMarkKey(child, [t("root", { archived: true }), child], P))!;
+    expect([gone.caged, gone.live, gone.name]).toEqual([true, false, "root"]);
+    const missing = readSpawnMark(spawnMarkKey(child, [child], P))!;
+    expect([missing.caged, missing.live, missing.name]).toEqual([true, false, ""]);
+  });
+
+  it("keeps the plain spawn mark for a child no cage created", () => {
+    const far = t("far", { project_id: "q", spawned_by: "root" });
+    expect(readSpawnMark(spawnMarkKey(far, [root, far], P))).toMatchObject({ parentId: "root", project: "web", caged: false, live: true });
+    expect(readSpawnMark(spawnMarkKey(t("x"), [t("x")], P))).toBeNull();
   });
 });

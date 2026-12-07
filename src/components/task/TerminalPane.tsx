@@ -63,6 +63,7 @@ import { CageActivityPanel } from "@/components/task/CageActivity";
 import { useSecrets, useTaskRole } from "@/store/secrets";
 import { sameCounts } from "@/lib/secretsUi";
 import { TerminalExitedBanner } from "@/components/task/TerminalExitedBanner";
+import { SetupCageFailure, SETUP_REFUSED } from "@/components/task/SetupCageFailure";
 import { SudoTouchIdBanner } from "@/components/task/SudoTouchIdBanner";
 import { TerminalFindBar } from "@/components/task/TerminalFindBar";
 import { isTerminalFindCombo } from "@/lib/terminalFind";
@@ -253,6 +254,18 @@ function stripAnsi(s: string): string {
 // current themeMode pref (dark / light / espresso / solarized). Each
 // terminal instance picks the matching palette at mount AND re-reads it
 // whenever the pref changes (see the themeMode effect below).
+
+
+
+/** Record on a setup tab whether this run is caged, or was refused (with
+ *  `failed`). Bails when nothing changed: a spawn is a hot path. */
+function markSetupCage(taskId: string, tabId: string, cage: "caged" | "refused" | undefined, failed?: boolean) {
+  const st = useApp.getState();
+  const live = st.tabs[taskId]?.find(t => t.id === tabId) as TerminalTab | undefined;
+  if (!live?.runTab) return;
+  if (live.runTab.cage === cage && (failed === undefined || !!live.runTab.failed === failed)) return;
+  st.patchTab(taskId, tabId, { runTab: { ...live.runTab, cage, ...(failed === undefined ? {} : { failed }) } });
+}
 
 export function TerminalPane({ task, tab, active }: Props) {
   const { t } = useTranslation("task");
@@ -2924,6 +2937,11 @@ const captureArmedRef = useRef(false);
           // automated against the repo. Rust then gates on
           // task.sandbox_enabled (a no-op when sandbox off).
           task_id: (isShell || isRegistryTerminal || !!(tab as TerminalTab).runTab) ? undefined : task.id,
+          // A SETUP tab is the exception (spec/caged-task-spawn): it names its
+          // task, and Rust decides whether it runs in that task's cage,
+          // uncaged, or not at all. The tab never decides.
+          setup_of: (tab as TerminalTab).runTab?.kind === "setup" ? task.id : undefined,
+          setup_script: (tab as TerminalTab).runTab?.kind === "setup" ? tab.command ?? "" : undefined,
           // The tab's CLI may differ from the task's primary CLI
           // (claude task with a gemini tab open, etc.). Send the
           // tab's agent id so the rendered SBPL profile uses THIS
@@ -3038,6 +3056,11 @@ const captureArmedRef = useRef(false);
         // race possible). Render the warning chip immediately when the
         // cage degraded.
         setSandboxWarning(spawn.sandbox.warning || null);
+        // A setup tab remembers whether this run is caged, for the failure
+        // banner. Written only when it changed.
+        if ((tab as TerminalTab).runTab?.kind === "setup") {
+          markSetupCage(task.id, tab.id, spawn.sandbox.active ? "caged" : undefined);
+        }
         // Fire-and-forget analytics. Real resume gating lives on the
         // has_resumable_history flag below, not here.
         ipc.taskRecordSpawn(task.id).catch(() => {});
@@ -3489,6 +3512,11 @@ const captureArmedRef = useRef(false);
         setTimeout(refit, 600);
       } catch (e) {
         term.write(`\x1b[1;31mspawn failed: ${String(e)}\x1b[0m\r\n`);
+        // a setup Rust would not let run: the banner offers the way out. Any
+        // other failed spawn (no sandbox, no task) is a plain failure.
+        if ((tab as TerminalTab).runTab?.kind === "setup") {
+          markSetupCage(task.id, tab.id, String(e).includes(SETUP_REFUSED) ? "refused" : undefined, true);
+        }
       }
     })();
 
@@ -4097,6 +4125,20 @@ const captureArmedRef = useRef(false);
   // setup (non-zero exit → runTab.failed) is never auto-closed: its red flag
   // and error scrollback must stay put so the user can see and act on it.
   const setupDone = exited && exitedRunTab && exitedRunKind === "setup" && !tab.runTab?.failed;
+  // a setup that failed in its cage, or that Rust refused to start, gets the
+  // cage banner in place of the plain one (a refused spawn never "exits").
+  const cageFailed = exitedRunKind === "setup" && !!tab.runTab?.failed && !!tab.runTab?.cage
+    && (exited || tab.runTab?.cage === "refused");
+  const restartRunTab = () => {
+    // Restarting from the banner is a fresh run: drop any prior
+    // failed flag so the red pill indicator clears (the pill's own
+    // play button does this via clearFailed; keep both paths in sync).
+    const live = useApp.getState().tabs[task.id]?.find(t => t.id === tab.id) as
+      import("@/lib/types").TerminalTab | undefined;
+    if (live?.runTab?.failed) patchTab(task.id, tab.id, { runTab: { ...live.runTab, failed: false } });
+    setExited(false);
+    setGen(g => g + 1);
+  };
   const [closeIn, setCloseIn] = useState<number | null>(null);
   useEffect(() => {
     setCloseIn(setupDone ? SETUP_AUTO_CLOSE_S : null);
@@ -4123,7 +4165,8 @@ const captureArmedRef = useRef(false);
       {sudoOffer && offerTouchIdForSudo && !exited && (
         <SudoTouchIdBanner taskId={task.id} onDismiss={() => setSudoOffer(false)} />
       )}
-      {exited && (
+      {cageFailed && <SetupCageFailure task={task} tab={tab as TerminalTab} onRestart={restartRunTab} />}
+      {exited && !cageFailed && (
         // In-flow banner above the terminal (NOT a full-cover overlay): the
         // dead xterm below stays interactive so the user can select + copy
         // its scrollback (e.g. the crash message). `gen++` tears down the
@@ -4139,16 +4182,7 @@ const captureArmedRef = useRef(false);
             ? (exitedRunKind === "setup" ? t("terminal.runSetupAgain") : t("terminal.runAgain"))
             : t("terminal.restartAgent", { agent: agentDisplayName(tab.cli) })}
           tone={exitedRunTab ? "muted" : "warning"}
-          onAction={() => {
-            // Restarting from the banner is a fresh run: drop any prior
-            // failed flag so the red pill indicator clears (the pill's own
-            // play button does this via clearFailed; keep both paths in sync).
-            const live = useApp.getState().tabs[task.id]?.find(t => t.id === tab.id) as
-              import("@/lib/types").TerminalTab | undefined;
-            if (live?.runTab?.failed) patchTab(task.id, tab.id, { runTab: { ...live.runTab, failed: false } });
-            setExited(false);
-            setGen(g => g + 1);
-          }}
+          onAction={restartRunTab}
           secondary={setupDone && closeIn != null ? {
             label: t("terminal.closeCountdown", { seconds: closeIn }),
             title: t("terminal.closeCountdownTip", { seconds: closeIn }),

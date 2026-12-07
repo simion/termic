@@ -70,7 +70,7 @@ export function AttentionWindow() {
                 {t("attention.open")}
               </button>
             </div>
-            <div className="mt-1 text-[var(--color-fg-dim)]">{q?.title || t("attention.waiting")}</div>
+            <div className="mt-1 text-[var(--color-fg-dim)]">{x.asking ? t("attention.asking") : q?.title || t("attention.waiting")}</div>
             {q?.body && <pre className="mt-1.5 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-[var(--color-bg-1)] p-1.5 font-mono text-[11.5px]">{q.body}</pre>}
             {q && options.length > 0 && (
               <div className="mt-2 flex flex-col gap-1">
