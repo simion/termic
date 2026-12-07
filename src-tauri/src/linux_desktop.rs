@@ -75,8 +75,33 @@ pub fn desktop_file_path(id: &str) -> Option<PathBuf> {
     Some(data_home()?.join("applications").join(format!("{id}.desktop")))
 }
 
-pub fn icon_file_path(id: &str) -> Option<PathBuf> {
-    Some(data_home()?.join("icons/hicolor/256x256/apps").join(format!("{id}.png")))
+/// Copy every icon size the AppDir ships (`usr/share/icons/hicolor/<size>/
+/// apps/termic.png`) into the user's hicolor tree under `id`, skipping files
+/// that are already identical. True when anything changed.
+///
+/// Every size, not one: an entry used to get only `.DirIcon`, which is the
+/// 128 px icon, filed as 256x256, and GNOME stretched it into a blur.
+fn install_icons(appdir: &Path, data: &Path, id: &str) -> bool {
+    let root = data.join("icons/hicolor");
+    let Ok(sizes) = std::fs::read_dir(appdir.join("usr/share/icons/hicolor")) else { return false };
+    let mut changed = false;
+    let mut has_256 = false;
+    for e in sizes.flatten() {
+        let size = e.file_name().to_string_lossy().into_owned();
+        let Ok(new) = std::fs::read(e.path().join("apps/termic.png")) else { continue };
+        has_256 |= size == "256x256";
+        let dst = root.join(&size).join("apps").join(format!("{id}.png"));
+        if std::fs::read(&dst).ok().as_deref() == Some(&new[..]) { continue; }
+        // Remove first: overwriting in place leaves the folder's mtime alone,
+        // and that mtime is what icon caches (KDE's included) check.
+        let _ = std::fs::remove_file(&dst);
+        if let Some(parent) = dst.parent() { let _ = std::fs::create_dir_all(parent); }
+        changed |= std::fs::write(&dst, &new).is_ok();
+    }
+    // The old 128 px icon filed as 256: gone unless a real 256 replaced it.
+    let old = root.join("256x256/apps").join(format!("{id}.png"));
+    if !has_256 && old.exists() { changed |= std::fs::remove_file(&old).is_ok(); }
+    changed
 }
 
 /// Quote a path for a desktop entry's `Exec=`.
@@ -136,6 +161,9 @@ fn refresh_caches(apps_dir: &Path, icons_root: &Path, id: &str, scheme: &str) {
     };
     run("update-desktop-database", &[&apps_dir.to_string_lossy()]);
     run("gtk-update-icon-cache", &["-f", "-t", &icons_root.to_string_lossy()]);
+    // KDE reads entries and icons through its own cache (ksycoca).
+    run("kbuildsycoca6", &[]);
+    run("kbuildsycoca5", &[]);
     // Make us the handler for the scheme. Writing MimeType= only advertises
     // that we CAN open it; this is what picks us when several could.
     run("xdg-mime", &["default", &format!("{id}.desktop"), &format!("x-scheme-handler/{scheme}")]);
@@ -160,7 +188,6 @@ pub fn status(id: &str) -> DesktopStatus {
 pub fn integrate(id: &str, name: &str, scheme: &str) -> Result<DesktopStatus, String> {
     let img = appimage_path().ok_or("not running as an AppImage")?;
     let desktop = desktop_file_path(id).ok_or("no XDG data directory")?;
-    let icon = icon_file_path(id).ok_or("no XDG data directory")?;
     let apps_dir = desktop.parent().ok_or("bad applications path")?.to_path_buf();
     let icons_root = data_home().ok_or("no XDG data directory")?.join("icons");
 
@@ -168,29 +195,33 @@ pub fn integrate(id: &str, name: &str, scheme: &str) -> Result<DesktopStatus, St
     let body = desktop_entry(id, name, &img.to_string_lossy(), scheme);
     std::fs::write(&desktop, body).map_err(|e| format!("{}: {e}", desktop.display()))?;
 
-    // The icon comes from the running AppDir. Missing is not fatal: an entry
+    // The icons come from the running AppDir. Missing is not fatal: an entry
     // with a generic icon still launches and still handles the scheme, and
     // failing the whole thing over a picture would be the wrong trade.
-    if let Some(src) = appdir_icon() {
-        if let Some(parent) = icon.parent() {
-            let _ = std::fs::create_dir_all(parent);
-            let _ = std::fs::copy(&src, &icon);
-        }
+    if let (Some(appdir), Some(data)) = (std::env::var_os("APPDIR"), data_home()) {
+        install_icons(Path::new(&appdir), &data, id);
     }
     refresh_caches(&apps_dir, &icons_root, id, scheme);
     Ok(status(id))
 }
 
-/// The icon inside the mounted AppDir. `.DirIcon` is the one every
-/// integration tool reads, and it is a symlink to the real file.
-fn appdir_icon() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("APPDIR")?);
-    for cand in [".DirIcon", "termic.png"] {
-        let p = dir.join(cand);
-        if p.exists() { return Some(p); }
+/// At startup: an update replaces the AppImage in place, so the entry still
+/// launches it, but the icon copied at integration is the old one. Copy the
+/// running AppImage's icon over it when they differ. Nothing when this is not
+/// an integrated AppImage.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // called from Linux-only startup
+pub fn refresh_icon(id: &str, scheme: &str) {
+    if appimage_path().is_none() { return; }
+    let Some(desktop) = desktop_file_path(id) else { return };
+    if !desktop.exists() { return; }
+    let (Some(appdir), Some(data)) = (std::env::var_os("APPDIR"), data_home()) else { return };
+    if install_icons(Path::new(&appdir), &data, id) {
+        if let Some(apps) = desktop.parent() {
+            refresh_caches(apps, &data.join("icons"), id, scheme);
+        }
     }
-    None
 }
+
 
 /// Remove what `integrate` wrote. Missing files are a success: the caller
 /// asked for them to be gone.
@@ -198,8 +229,10 @@ pub fn remove(id: &str) -> Result<DesktopStatus, String> {
     if let Some(p) = desktop_file_path(id) {
         if p.exists() { std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?; }
     }
-    if let Some(p) = icon_file_path(id) {
-        let _ = std::fs::remove_file(p);
+    if let Some(root) = data_home().map(|d| d.join("icons/hicolor")) {
+        for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            let _ = std::fs::remove_file(e.path().join("apps").join(format!("{id}.png")));
+        }
     }
     if let (Some(d), Some(root)) = (desktop_file_path(id), data_home()) {
         if let Some(apps) = d.parent() {
@@ -212,6 +245,30 @@ pub fn remove(id: &str) -> Result<DesktopStatus, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_size_is_installed_and_the_old_stretched_one_goes() {
+        let t = std::env::temp_dir().join(format!("termic-icons-{}", std::process::id()));
+        let (appdir, data) = (t.join("AppDir"), t.join("data"));
+        for (size, bytes) in [("128x128", b"small".as_slice()), ("512x512", b"large".as_slice())] {
+            let d = appdir.join("usr/share/icons/hicolor").join(size).join("apps");
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("termic.png"), bytes).unwrap();
+        }
+        // What older builds left: the 128 px icon filed as 256.
+        let old = data.join("icons/hicolor/256x256/apps/termic.png");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"small").unwrap();
+
+        assert!(install_icons(&appdir, &data, "termic"));
+        let got = |size: &str| std::fs::read(data.join("icons/hicolor").join(size).join("apps/termic.png")).ok();
+        assert_eq!(got("512x512").as_deref(), Some(b"large".as_slice()));
+        assert_eq!(got("128x128").as_deref(), Some(b"small".as_slice()));
+        assert!(!old.exists());
+        // Unchanged on the next start: no cache refresh.
+        assert!(!install_icons(&appdir, &data, "termic"));
+        let _ = std::fs::remove_dir_all(&t);
+    }
 
     #[test]
     fn the_entry_carries_the_scheme_handler() {

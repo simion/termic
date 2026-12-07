@@ -30953,6 +30953,9 @@ pub fn run() {
         if let Ok(dir) = global_dir() {
             appimage_env::hide_colrv1_fonts(&dir);
         }
+        // An update keeps the launcher entry but not its icon; off the main
+        // thread, since the cache refreshes shell out.
+        std::thread::spawn(|| linux_desktop::refresh_icon(DESKTOP_ID, DESKTOP_SCHEME));
     }
     // `mut` is only used when the e2e plugin is compiled in.
     #[cfg_attr(not(feature = "e2e"), allow(unused_mut))]
