@@ -4,6 +4,21 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.11] - 2026-12-07
+
+A new t_ icon, and sandboxed agents can start and follow their own tasks.
+
+### Features
+- A new app icon and mark: a typed t_. Termic shows the new look once, when you first open it.
+- Agents in an enforcing sandbox can start tasks with `termic new`, then check on them, wait for them and read their results. Off by default; turn it on per profile in Settings > Sandbox. A task an agent creates is sandboxed at least as tightly as its creator, and by default you approve each one first ([#375](https://github.com/simion/termic/issues/375)).
+
+### Improvements
+- The title bar's Send to main button is hidden by default, to save room. Show it again in Settings > Appearance > Window.
+
+### Bug fixes
+- A sandboxed agent could plant git settings in its repo (`core.fsmonitor`, a diff driver, a custom `gpg.program`) that Termic's own background git commands would then run outside the sandbox. Termic's git commands now ignore them.
+- A long project name no longer wraps the title bar onto two lines; it is shortened instead, and the branch gives way first.
+
 ## [2.5.10] - 2026-12-03
 
 Chat on your phone for every built-in agent, and phone questions for all of them.

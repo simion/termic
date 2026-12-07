@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.11",
+      "date": "2026-12-07",
+      "summary": "A new t_ icon, and sandboxed agents can start and follow their own tasks."
+    },
+    {
       "version": "2.5.10",
       "date": "2026-12-03",
       "summary": "Chat on your phone for every built-in agent, and phone questions for all of them."
