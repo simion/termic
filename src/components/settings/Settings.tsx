@@ -6,9 +6,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
-import { useUpdate } from "@/store/update";
+import { useUpdate, readyFor } from "@/store/update";
 import { Button } from "@/components/ui/Button";
-import { X, Palette, FolderGit2, Settings as SettingsIcon, Keyboard, Terminal, Layers, Library, ListTodo, Bell, ShieldCheck, Bot, Container, UsersRound, RefreshCw, KeyRound, Smartphone, Server, Monitor } from "lucide-react";
+import { X, Palette, FolderGit2, Settings as SettingsIcon, Keyboard, Terminal, Layers, Library, ListTodo, Bell, ShieldCheck, Bot, Container, UsersRound, RefreshCw, RotateCw, KeyRound, Smartphone, Server, Monitor } from "lucide-react";
 import { useRemote } from "@/lib/remote";
 import { mine } from "@/components/remote/RemoteMachines";
 import { cn } from "@/lib/utils";
@@ -284,7 +284,13 @@ export function Settings() {
  *  overlay's z-40. */
 function RailFooterVersion() {
   const { t } = useTranslation("settings");
+  const { t: ts } = useTranslation("sidebar");
   const version = useUpdate(s => s.currentVersion);
+  const update = useUpdate(s => s.update);
+  const ready = useUpdate(readyFor);
+  const readyOnQuit = useUpdate(s => readyFor(s) && !!s.ready?.on_quit);
+  const installing = useUpdate(s => s.installing);
+  const install = useUpdate(s => s.install);
   // Only while a check is in flight. The RESULT goes to a toast, matching the
   // command palette's "Check for updates" exactly: two surfaces for one action
   // that reported differently would read as two different actions.
@@ -316,7 +322,21 @@ function RailFooterVersion() {
       {/* Icon only: the row is the version line, and a labelled button here
           would compete with it for a rail this narrow. The title carries the
           name for anyone hovering or using a screen reader. */}
-      <button
+      {update ? (
+        // An update is waiting: the same action as the sidebar's Update card.
+        <button
+          data-testid="settings-install-update"
+          onClick={() => void install()}
+          disabled={installing !== null}
+          title={readyOnQuit ? ts("updateCard.onQuit") : undefined}
+          className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-hover)] disabled:opacity-60"
+        >
+          {installing !== null && <RotateCw className="h-3 w-3 animate-spin" />}
+          {installing === "downloading" ? ts("updateCard.downloading")
+            : installing === "installing" ? ts("updateCard.restarting")
+            : ready ? ts("updateCard.restart") : ts("updateCard.update")}
+        </button>
+      ) : <button
         data-testid="settings-check-updates"
         onClick={() => void checkForUpdates()}
         disabled={checking}
@@ -325,7 +345,7 @@ function RailFooterVersion() {
         className="shrink-0 rounded-md p-1.5 text-[var(--color-fg-faint)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg-dim)] disabled:opacity-60"
       >
         <RefreshCw className={cn("h-3.5 w-3.5", checking && "animate-spin")} />
-      </button>
+      </button>}
     </div>
   );
 }

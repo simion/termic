@@ -701,6 +701,15 @@ describe("settings rail", () => {
       await set({ version: "99.0.0", on_quit: true });
       await browser.waitUntil(async () => (await card()).includes("Restart to update"), { timeout: 4_000, timeoutMsg: "no Restart to update" });
       await snap("update-ready.png");
+      // Settings' version row carries the same action on its right.
+      const row = () => browser.execute(() => (document.querySelector('[data-testid="settings-install-update"]') as HTMLElement)?.innerText ?? "");
+      await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
+      await browser.waitUntil(async () => (await row()) === "Restart", { timeout: 4_000, timeoutMsg: "the settings version row offered no Restart" });
+      await snap("settings-update-row.png");
+      await set(null);
+      await browser.waitUntil(async () => (await row()) === "Update", { timeout: 4_000, timeoutMsg: "the settings version row offered no Update" });
+      await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
+      await set({ version: "99.0.0", on_quit: true });
       // An older download is not the pending release.
       await set({ version: "98.0.0", on_quit: true });
       await browser.waitUntil(async () => (await card()).includes("Update now"), { timeout: 4_000, timeoutMsg: "an older download offered a restart" });
@@ -755,7 +764,8 @@ describe("settings rail", () => {
     // possible without reopening settings.
     await browser.waitUntil(
       async () => !(await browser.execute(() =>
-        (document.querySelector('[data-testid="settings-check-updates"]') as HTMLButtonElement).disabled)),
+        // A found update replaces the button with Update/Restart.
+        (document.querySelector('[data-testid="settings-check-updates"]') as HTMLButtonElement | null)?.disabled ?? false)),
       { timeout: 20_000, timeoutMsg: "the check-for-updates button never re-enabled" },
     );
 

@@ -10,6 +10,7 @@ A new t_ icon, and sandboxed agents can start and follow their own tasks.
 
 ### Features
 - A new app icon and mark: a typed t_. Termic shows the new look once, when you first open it.
+- When an update is waiting, Settings shows Restart (or Update) at the right of the Termic version, bottom left.
 - Agents in an enforcing sandbox can start tasks with `termic new`, then check on them, wait for them and read their results. Off by default; turn it on per profile in Settings > Sandbox. A task an agent creates is sandboxed at least as tightly as its creator, and by default you approve each one first ([#375](https://github.com/simion/termic/issues/375)).
 
 ### Improvements
