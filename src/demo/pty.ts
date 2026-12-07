@@ -257,7 +257,7 @@ export function spawn(a: SpawnArgs) {
     : a.agent_id || a.owner?.kind === "agent" || a.role?.kind === "agent" ? "agent" : "shell";
   const p: Pty = { id, kind, agent: a.agent_id ?? a.cmd, taskId: a.task_id ?? a.role?.task_id ?? a.owner?.task_id, line: "", busy: false, pending: [], timers: [], cols: a.cols || 100, log: "", working: false, tick: 0, tokens: 0, secs: () => 0 };
   ptys.set(id, p);
-  const setup = a.role?.kind === "setup" || a.owner?.kind === "setup";
+  const setup = a.owner?.kind === "setup";
   if (setup) {
     // A new worktree's setup script: print it, then exit 0 like the real one.
     const cmd = projects.find(x => x.id === tasks.find(t => t.id === p.taskId)?.project_id)?.setup_script || "true";
