@@ -32,9 +32,12 @@ addEventListener("mousedown", (e) => {
 //    fast for a demo. Only seeds the default: a choice made in Settings stays.
 try {
   if (localStorage.getItem("terminalRenderer") === null) localStorage.setItem("terminalRenderer", "dom");
-  // A notch above the app's 13 px default: the website shows the demo
-  // slightly scaled down, and the terminal is what visitors read.
-  if (localStorage.getItem("terminalFontSize") === null) localStorage.setItem("terminalFontSize", "14");
+  // Older demos seeded a 14 px terminal; the app's own 13 px reads right at
+  // the demo's full size. Drop that seed once (a 14 chosen since stays).
+  if (localStorage.getItem("demoSeed") !== "2") {
+    if (localStorage.getItem("terminalFontSize") === "14") localStorage.removeItem("terminalFontSize");
+    localStorage.setItem("demoSeed", "2");
+  }
 } catch { /* storage blocked: the app falls back to its own default */ }
 
 // 3b. Embedded, focus() and scrollIntoView() also scroll the host page to the
