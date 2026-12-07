@@ -58,7 +58,7 @@ const WORKING = hook("agent working"), DONE = hook("agent done"), READY = hook("
 const AGENTS: Record<string, { name: string; color: string; mark: string }> = {
   claude: { name: "Claude Code", color: "#d97757", mark: "✻" },
   codex: { name: "Codex", color: "#10a37f", mark: "◆" },
-  gemini: { name: "Gemini CLI", color: "#4285f4", mark: "✦" },
+  agy: { name: "Antigravity", color: "#8b5cf6", mark: "✦" },
   opencode: { name: "OpenCode", color: "#a1a1aa", mark: "▲" },
 };
 const agentOf = (p: Pty) => AGENTS[p.agent] ?? AGENTS.claude;
@@ -177,6 +177,13 @@ function agentTurn(p: Pty) {
   const task = tasks.find(t => t.id === p.taskId);
   const files = p.taskId ? changedFiles(p.taskId) : [];
   const ask = (p.taskId && prompts[p.taskId]) || (task ? task.name.replace(/-/g, " ") : "look around the repo");
+  // A task made in the demo was given no prompt: the CLI starts and waits,
+  // as the real one does. Typing to it gets agentReply's canned answer.
+  if (!files.length && !(p.taskId && prompts[p.taskId])) {
+    // Delayed like every first write: the tab listens only once spawn returns.
+    later(p, 250, () => { p.log = intro(p); write(p.id, p.log + READY + drawLive(p)); });
+    return;
+  }
   const tool = toolingFor(p.taskId);
   const plan = ENDING[p.taskId ?? ""] ?? { ends: "done", gap: 500 };
   const finish = () => script(p, [
@@ -250,7 +257,14 @@ export function spawn(a: SpawnArgs) {
     : a.agent_id || a.owner?.kind === "agent" || a.role?.kind === "agent" ? "agent" : "shell";
   const p: Pty = { id, kind, agent: a.agent_id ?? a.cmd, taskId: a.task_id ?? a.role?.task_id ?? a.owner?.task_id, line: "", busy: false, pending: [], timers: [], cols: a.cols || 100, log: "", working: false, tick: 0, tokens: 0, secs: () => 0 };
   ptys.set(id, p);
-  if (kind === "agent") agentTurn(p);
+  const setup = a.role?.kind === "setup" || a.owner?.kind === "setup";
+  if (setup) {
+    // A new worktree's setup script: print it, then exit 0 like the real one.
+    const cmd = projects.find(x => x.id === tasks.find(t => t.id === p.taskId)?.project_id)?.setup_script || "true";
+    stream(p, [`${DIM}$ ${cmd}${RST}\r\n`, "done in 1.2s\r\n"], 500, () => {
+      void emit(`pty-exit://${id}`, { code: 0 }); ptys.delete(id);
+    });
+  } else if (kind === "agent") agentTurn(p);
   else if (kind === "run") stream(p, toolingFor(p.taskId).run.map((l, i) => (i === 0 ? DIM + l + RST : l)), 400);
   else stream(p, [prompt(p)], 0);
   return { id, sandbox: { active: false, proxy_active: false, warning: "" }, account: null };

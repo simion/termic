@@ -64,11 +64,19 @@ const handlers: Record<string, (a: Args) => unknown> = {
   tasks_list: () => structuredClone(tasks),
   task_create: ({ args }: { args: CreateTaskArgs }) => {
     const p = projects.find(x => x.id === args.project_id);
-    const t = makeTask(`t${nextTask++}`, args.project_id, args.name || "new-task", args.cli || p?.default_cli || "claude", 0);
+    const t = makeTask(args.id || `t${nextTask++}`, args.project_id, args.name || "new-task", args.cli || p?.default_cli || "claude", 0);
     tasks.push(t);
     return structuredClone(t);
   },
-  task_archive: ({ id }) => { const t = task(id); if (t) Object.assign(t, { archived: true, archived_at: new Date().toISOString() }); return null; },
+  // "Main checkout": a task on the project's own checkout, no worktree.
+  task_open_repo: ({ projectId, cli, name }) => {
+    const p = projects.find(x => x.id === projectId);
+    const t = makeTask(`t${nextTask++}`, projectId, name || "main", cli || p?.default_cli || "claude", 0);
+    Object.assign(t, { branch: "main", path: p?.root_path ?? t.path, is_main_checkout: true });
+    tasks.push(t);
+    return structuredClone(t);
+  },
+  task_archive:({ id }) => { const t = task(id); if (t) Object.assign(t, { archived: true, archived_at: new Date().toISOString() }); return null; },
   task_restore: ({ id }) => { const t = task(id); if (t) t.archived = false; return t && structuredClone(t); },
   task_delete: ({ id }) => { const i = tasks.findIndex(t => t.id === id); if (i >= 0) tasks.splice(i, 1); return null; },
   task_rename: ({ id, name }) => { const t = task(id); if (t) t.name = name; return null; },
@@ -106,7 +114,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   pty_alive: ({ id }) => pty.alive(id),
 
   // environment
-  detect_clis: () => ["claude", "codex", "gemini", "opencode"].map(name => ({ name, found: true, path: `/usr/local/bin/${name}`, version: "1.0.0" })),
+  detect_clis: () => ["claude", "codex", "agy", "opencode"].map(name => ({ name, found: true, path: `/usr/local/bin/${name}`, version: "1.0.0" })),
   home_dir: () => "/Users/alice",
   list_monospace_fonts: () => ["JetBrains Mono", "Menlo", "SF Mono"],
   list_font_families: () => ["Inter", "JetBrains Mono", "Menlo", "SF Mono"],

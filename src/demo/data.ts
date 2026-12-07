@@ -17,7 +17,7 @@ const project = (id: string, name: string, cli: string, run: string, setup: stri
 export const projects: Project[] = [
   project("p1", "agent-router", "claude", "pnpm dev", "pnpm install"),
   project("p2", "vector-store", "codex", "cargo run --release", "cargo fetch"),
-  project("p3", "eval-harness", "gemini", "uv run evals --watch", "uv sync"),
+  project("p3", "eval-harness", "agy", "uv run evals --watch", "uv sync"),
 ];
 
 export function makeTask(id: string, project_id: string, name: string, cli: string, agoMs = hour): Task {
@@ -25,7 +25,7 @@ export function makeTask(id: string, project_id: string, name: string, cli: stri
   return {
     id, project_id, name, branch: `termic/${name}`, base_branch: "main",
     path: `/Users/alice/termic/${p?.name ?? "repo"}/${name}`,
-    cli, port: 4100 + Number(id.replace(/\D/g, "") || 0), created: iso(agoMs), archived: false,
+    cli, port: 4100 + (Number(id.replace(/\D/g, "").slice(0, 3)) || 0), created: iso(agoMs), archived: false,
     has_resumable_history: true,
   } as Task;
 }
@@ -35,7 +35,7 @@ export const tasks: Task[] = [
   makeTask("t2", "p1", "stream-tool-calls", "codex", 40 * min),
   makeTask("t3", "p2", "hnsw-incremental-rebuild", "claude", 2 * hour),
   makeTask("t4", "p2", "simd-cosine", "codex", 5 * hour),
-  makeTask("t5", "p3", "flaky-eval-detector", "gemini", day),
+  makeTask("t5", "p3", "flaky-eval-detector", "agy", day),
 ];
 
 /** What each task's agent was asked, shown as the first prompt in its tab. */
@@ -57,7 +57,7 @@ export const settings = {
   agents: [
     agent("claude", "Claude Code", "#d97757"),
     agent("codex", "Codex", "#10a37f"),
-    agent("gemini", "Gemini CLI", "#4285f4"),
+    agent("agy", "Antigravity", "#8b5cf6"),
     agent("opencode", "OpenCode", "#a1a1aa"),
   ],
 } as unknown as Settings;
@@ -75,8 +75,8 @@ export const AGENT_INTROS: Record<string, AgentIntro> = {
     title: "Claude Code", version: "v2.1.335", lines: ["Opus 5.5 \u00b7 Claude Max", "{cwd}"] },
   codex: { box: true, title: ">_ OpenAI Codex", version: "(v0.98.0)",
     lines: ["", "model:     gpt-5.5-codex high   /model to change", "directory: {cwd}"] },
-  gemini: { logo: [" \u259d\u259c\u2584", "   \u259d\u259c\u2584", "  \u2597\u259f\u2580", " \u259d\u2580"],
-    title: "Gemini CLI", version: "v0.24.0", lines: ["gemini-3-pro", "{cwd}"] },
+  agy: { logo: [" \u259d\u259c\u2584", "   \u259d\u259c\u2584", "  \u2597\u259f\u2580", " \u259d\u2580"],
+    title: "Antigravity CLI", version: "v1.0.0", lines: ["gemini-3-pro", "{cwd}"] },
 };
 
 // ── virtual repos ───────────────────────────────────────────────────────

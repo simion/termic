@@ -101,7 +101,7 @@ const codex: Look = {
   ],
 };
 
-// ── Gemini CLI ───────────────────────────────────────────────────────────
+// ── Antigravity CLI (agy, built on Gemini CLI) ───────────────────────────────────────────────────────────
 const GEM = "#8ab4f8", GEM_ACCENT = "#c58af9";
 const BRAILLE = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const GEM_VERBS = ["Thinking", "Reading the eval history", "Comparing seeded runs", "Checking the threshold"];
@@ -114,7 +114,7 @@ function box(cols: number, rows: [string, number][], color = DIM): string[] {
     `${color}╰${"─".repeat(w)}╯${RST}`];
 }
 let gemCols = 100;
-/** Gemini's footer: path left, sandbox and model right, never wider than the terminal. */
+/** Antigravity's footer: path left, sandbox and model right, never wider than the terminal. */
 function status(cols: number): string {
   const left = "~/termic", right = "no sandbox   gemini-3-pro (98% context left)";
   const free = cols - 1 - left.length - right.length;
@@ -125,7 +125,7 @@ const gemTool = (name: string, arg: string, out?: string) => box(gemCols, [
   ...(out ? [[`   ${DIM}${out}${RST}`, 3 + out.length] as [string, number]] : []),
 ]).join(NL) + NL + NL;
 
-const gemini: Look = {
+const agy: Look = {
   user: (t) => `${bg("#2a2a35")}${fg(GEM_ACCENT)}>${RST}${bg("#2a2a35")} ${t}${EOL}${RST}${NL}${NL}`,
   say: (t) => `${fg(GEM_ACCENT)}✦${RST} ${t}${NL}${NL}`,
   read: (ps) => gemTool("ReadManyFiles", ps.join(", ")),
@@ -152,7 +152,7 @@ const gemini: Look = {
   ], fg("#f9c74f")),
 };
 
-export const LOOKS: Record<string, Look> = { claude, codex, gemini };
+export const LOOKS: Record<string, Look> = { claude, codex, agy };
 export const lookFor = (agent: string) => LOOKS[agent] ?? claude;
-export const SPIN_MS: Record<string, number> = { claude: 120, codex: 500, gemini: 80 };
+export const SPIN_MS: Record<string, number> = { claude: 120, codex: 500, agy: 80 };
 export { plural };
