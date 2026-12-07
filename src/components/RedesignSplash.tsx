@@ -162,9 +162,19 @@ export function RedesignSplash({ onDone }: { onDone: () => void }) {
       .replace("{{sub}}", esc(t("redesignSplash.sub")))
       .replace("{{continue}}", esc(t("redesignSplash.continue")));
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const total = play(root, reduced);
     const btn = root.querySelector<HTMLButtonElement>("#rs-btn")!;
-    const focusTimer = setTimeout(() => btn.focus({ preventScroll: true }), total);
+    // A one-time animation nobody saw is wasted: it waits, invisible (every
+    // piece starts at opacity 0), until the window is on screen and the user
+    // moves the mouse over it or presses a key.
+    const LOOK = ["pointermove", "pointerdown", "wheel"] as const;
+    let started = false, focusTimer: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      if (started || document.visibilityState !== "visible") return;
+      started = true;
+      for (const ev of LOOK) window.removeEventListener(ev, start, true);
+      focusTimer = setTimeout(() => btn.focus({ preventScroll: true }), play(root, reduced));
+    };
+    for (const ev of LOOK) window.addEventListener(ev, start, true);
     let closing = false;
     const close = () => {
       if (closing) return;
@@ -177,13 +187,16 @@ export function RedesignSplash({ onDone }: { onDone: () => void }) {
     };
     btn.addEventListener("click", close);
     // Swallow keys so nothing behind the splash reacts; Enter/Escape dismiss.
+    // Before it has played, a key only starts it.
     const onKey = (e: KeyboardEvent) => {
       e.stopPropagation();
+      if (!started) { e.preventDefault(); start(); return; }
       if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); close(); }
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
       clearTimeout(focusTimer);
+      for (const ev of LOOK) window.removeEventListener(ev, start, true);
       window.removeEventListener("keydown", onKey, true);
       root.getAnimations({ subtree: true }).forEach(a => a.cancel());
     };
