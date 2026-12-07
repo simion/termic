@@ -38,7 +38,16 @@ try {
     if (localStorage.getItem("terminalFontSize") === "14") localStorage.removeItem("terminalFontSize");
     localStorage.setItem("demoSeed", "2");
   }
+  // The DOM renderer draws real text, so the app's 1 px letter spacing (made
+  // for WebGL's thinner glyphs) reads loose here. Seeded only.
+  if (localStorage.getItem("terminalLetterSpacing") === null) localStorage.setItem("terminalLetterSpacing", "0");
 } catch { /* storage blocked: the app falls back to its own default */ }
+// The app turns on subpixel smoothing for its UI text; the desktop terminal is
+// a WebGL texture and never gets it, but the demo's DOM terminal would, and
+// reads bold. Grayscale there, like the real terminal.
+document.head.appendChild(Object.assign(document.createElement("style"), {
+  textContent: ".xterm { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }",
+}));
 
 // 3b. Embedded, focus() and scrollIntoView() also scroll the host page to the
 //     element: the app focusing its terminal as a task opens would yank a
