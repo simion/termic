@@ -758,6 +758,7 @@ const TERMINAL_OWN: ReadonlySet<ShortcutId> = new Set<ShortcutId>(["terminal-cop
  *  short explicit list (`PASS_TO_APP`). */
 export function isAppChordInTerminal(e: KeyboardEvent, binds: Partial<BindingMap>): boolean {
   if (IS_MAC) return false;
+  if (shiftedCmdAlias(e, binds) !== null) return true;
   for (const d of SHORTCUT_DEFS) {
     // The terminal's OWN: copy and paste. Their handlers sit around the call
     // sites in no fixed order, so they are excluded here, not by position.
@@ -766,6 +767,23 @@ export function isAppChordInTerminal(e: KeyboardEvent, binds: Partial<BindingMap
     if (b && b.cmd && (b.shift || b.alt) && bindingMatches(e, b)) return true;
   }
   return false;
+}
+
+/** Off macOS, Ctrl+Shift+key also runs the Cmd+key shortcut, the Linux and
+ *  Windows terminal convention (GNOME Terminal, Konsole, Windows Terminal:
+ *  Ctrl+Shift+T, Ctrl+Shift+W). It is the form that works from inside a
+ *  terminal, where plain Ctrl+letter is the shell's. Never when a binding
+ *  claims the Ctrl+Shift chord itself (Ctrl+Shift+P stays the palette).
+ *  Copy and paste are left out: their Ctrl+Shift form is their own. */
+export function shiftedCmdAlias(e: KeyboardEvent, binds: Partial<BindingMap>, isMac: boolean = IS_MAC): ShortcutId | null {
+  if (isMac || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return null;
+  if (SHORTCUT_DEFS.some(d => bindingMatches(e, binds[d.id]))) return null;
+  for (const d of SHORTCUT_DEFS) {
+    const b = binds[d.id];
+    if (!b || !b.cmd || b.shift || b.alt || TERMINAL_OWN.has(d.id)) continue;
+    if (bindingMatches(e, { ...b, shift: true })) return d.id;
+  }
+  return null;
 }
 
 /** The few app chords a focused TERMINAL hands to the app instead of the

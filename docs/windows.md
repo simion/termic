@@ -210,10 +210,12 @@ Each of these is a deliberate choice; the reasoning lives next to the code.
   Ctrl+Shift+F is find-in-files everywhere, terminals included, as in
   VS Code; a terminal's own find is Ctrl+Alt+F (plain Ctrl+F is readline's
   forward-char).
-  Ctrl+Shift+W closes the tab from inside a terminal, for the same reason:
-  close-tab is Ctrl+W, and in a terminal that is the shell's
-  delete-previous-word. Outside a terminal Ctrl+W closes as before. The same
-  holds on Linux (`isTerminalCloseCombo`, `lib/terminalFind.ts`).
+  Every Ctrl+key shortcut also answers to Ctrl+Shift+key, the form that
+  works from inside a terminal, where plain Ctrl+letter is the shell's
+  (Ctrl+W is delete-previous-word, Ctrl+T transposes): Ctrl+Shift+T opens a
+  tab, Ctrl+Shift+W closes it. Not when Ctrl+Shift+key is bound to something
+  of its own (Ctrl+Shift+P is the command palette), and not copy and paste.
+  The same holds on Linux (`shiftedCmdAlias`, `lib/shortcuts.ts`).
 - **Agent hooks.** There is no PTY slave to write to, so each PTY gets a
   named pipe the app serves (`hook_pipe.rs`), exported as `TERMIC_PTY`;
   whatever a hook writes there joins that PTY's output. Git Bash cannot open

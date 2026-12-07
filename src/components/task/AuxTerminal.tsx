@@ -29,7 +29,7 @@ import { loginShell, loginShellArgs } from "@/lib/loginShell";
 import { TerminalExitedBanner } from "@/components/task/TerminalExitedBanner";
 import { SudoTouchIdBanner } from "@/components/task/SudoTouchIdBanner";
 import { TerminalFindBar } from "@/components/task/TerminalFindBar";
-import { isTerminalCloseCombo, isTerminalFindCombo } from "@/lib/terminalFind";
+import { isTerminalFindCombo } from "@/lib/terminalFind";
 import { usePrefs, useResolvedThemeFull, currentTerminalStack, currentTerminalTheme, currentColorFgBg, currentMinimumContrastRatio } from "@/store/prefs";
 import { useApp } from "@/store/app";
 import { IS_MAC, bindingMatches, isAppChordInTerminal, superIsHeld } from "@/lib/shortcuts";
@@ -194,8 +194,6 @@ export function AuxTerminal({ taskId, tabId, taskPath, active, autoFocus, onExit
       // shell's (isAppChordInTerminal). After copy / paste and find above,
       // which are this terminal's own.
       if (e.type === "keydown" && isAppChordInTerminal(e, usePrefs.getState().shortcuts)) return false;
-      // Ctrl+Shift+W off macOS closes the tab; see isTerminalCloseCombo.
-      if (e.type === "keydown" && isTerminalCloseCombo(e, IS_MAC)) return false;
       // Cmd+Backspace → kill line to beginning (\x15, Ctrl+U). Mirrors TerminalPane.
       if (IS_MAC && e.type === "keydown" && e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.key === "Backspace") {
         const pid = ptyRef.current;

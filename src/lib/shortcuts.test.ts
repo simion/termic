@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_BINDINGS, DEFAULT_RECENT_TABS, GESTURE_SHORTCUTS, GROUP_ORDER, NON_CONFLICTING_GROUPS, SHORTCUT_DEFS,
+  DEFAULT_BINDINGS, DEFAULT_RECENT_TABS, shiftedCmdAlias, GESTURE_SHORTCUTS, GROUP_ORDER, NON_CONFLICTING_GROUPS, SHORTCUT_DEFS,
   bindingFromEvent, bindingMatches, bindingSignature, bindingText, bindingToCmKey, bindingsEqual, codeGlyph,
   conflicts, holdGestureFromEvent, holdGestureGlyphs, holdGestureText, holdHeld, holdReleased,
   holdAllowedKeys, holdGestureError, holdKeyGlyph, holdModifierName, isValidBinding, isReservedKey, matchesTerminalAppBinding, parseHoldGesture, readHoldGesture, terminalPassesToApp,
@@ -828,5 +828,26 @@ describe("mouse side buttons", () => {
     expect(bindingMatches(ev("Mouse4"), bare)).toBe(true);
     expect(bindingMatches(ev("Mouse5"), bare)).toBe(false);
     expect(bindingMatches(ev("Mouse4", { shiftKey: true }), bare)).toBe(false);
+  });
+});
+
+describe("Ctrl+Shift+key off macOS (shiftedCmdAlias)", () => {
+  const ev = (key: string, mods: Partial<KeyboardEvent> = {}) => ({
+    key, code: "", metaKey: false, ctrlKey: true, shiftKey: true, altKey: false,
+    getModifierState: () => false, ...mods,
+  }) as unknown as KeyboardEvent;
+  it("runs the Cmd+key shortcut: new tab, close tab, new task", () => {
+    expect(shiftedCmdAlias(ev("T"), DEFAULT_BINDINGS, false)).toBe("new-tab");
+    expect(shiftedCmdAlias(ev("W"), DEFAULT_BINDINGS, false)).toBe("close-tab");
+    expect(shiftedCmdAlias(ev("N"), DEFAULT_BINDINGS, false)).toBe("new-task-quick");
+  });
+  it("leaves a Ctrl+Shift chord that is bound itself, and copy and paste", () => {
+    expect(shiftedCmdAlias(ev("P"), DEFAULT_BINDINGS, false)).toBeNull(); // the command palette
+    expect(shiftedCmdAlias(ev("C"), DEFAULT_BINDINGS, false)).toBeNull();
+  });
+  it("needs Ctrl and Shift alone, and never applies on macOS", () => {
+    expect(shiftedCmdAlias(ev("t", { shiftKey: false }), DEFAULT_BINDINGS, false)).toBeNull();
+    expect(shiftedCmdAlias(ev("T", { altKey: true }), DEFAULT_BINDINGS, false)).toBeNull();
+    expect(shiftedCmdAlias(ev("T"), DEFAULT_BINDINGS, true)).toBeNull();
   });
 });

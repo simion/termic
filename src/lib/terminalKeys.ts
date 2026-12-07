@@ -8,7 +8,6 @@
 // not see it) or `undefined` (not ours: carry on).
 import type { Terminal } from "@xterm/xterm";
 import { IS_MAC, bindingMatches, isAppChordInTerminal, superIsHeld, terminalPassesToApp, type ShortcutId } from "@/lib/shortcuts";
-import { isTerminalCloseCombo } from "@/lib/terminalFind";
 import { terminalNewlineBytes } from "@/lib/terminalNewline";
 import { readClipboardText, writeClipboardText } from "@/lib/clipboard";
 import { usePrefs } from "@/store/prefs";
@@ -58,9 +57,6 @@ export function terminalKeysBefore(e: KeyboardEvent): boolean | undefined {
   // and emit it once on compositionend. `isComposing` covers continuation
   // keystrokes; `keyCode === 229` covers the one that starts composition.
   if (e.type === "keydown" && (e.isComposing || e.keyCode === 229)) return false;
-  // Ctrl+Shift+W off macOS: not for the PTY, let it bubble to useShortcuts,
-  // which closes the tab (see isTerminalCloseCombo).
-  if (e.type === "keydown" && isTerminalCloseCombo(e, IS_MAC)) return false;
   if (e.type === "keydown") {
     const binds = usePrefs.getState().shortcuts;
     // On macOS with Cmd; elsewhere only when the chord carries Shift or Alt,

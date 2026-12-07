@@ -17,6 +17,7 @@ A new t_ icon, and sandboxed agents can start and follow their own tasks.
 - The title bar's Send to main button is hidden by default, to save room. Show it again in Settings > Appearance > Window.
 
 ### Bug fixes
+- On Linux and Windows, the app's Ctrl shortcuts also work from inside a terminal with Shift added, as in other terminals: Ctrl+Shift+T opens a tab, Ctrl+Shift+N a task. Only Ctrl+Shift+W did before.
 - A sandboxed agent could plant git settings in its repo (`core.fsmonitor`, a diff driver, a custom `gpg.program`) that Termic's own background git commands would then run outside the sandbox. Termic's git commands now ignore them.
 - A long project name no longer wraps the title bar onto two lines; it is shortened instead, and the branch gives way first.
 
