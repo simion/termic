@@ -3391,12 +3391,97 @@ impl Drop for HardenedGit {
     }
 }
 
+/// the args termic's own git runs a task repo with, so nothing an agent can
+/// write into the repo's config runs a command OUTSIDE the cage. A caged
+/// agent can write the parent repo's `.git/` (worktrees need it), and the
+/// app runs `git status` / `diff` / `log` / `blame` on that repo in the
+/// background all day, with no user action. Three routes close here:
+/// - `core.fsmonitor` set to a command runs on anything that reads the
+///   index. Forced per call; see `fsmonitor_override`.
+/// - `log.showSignature` plus `gpg.program` runs on `log` / `show` of a
+///   signed commit.
+/// - a diff driver (`diff.<x>.textconv` or `diff.external`, picked by a
+///   `.gitattributes` in the worktree) runs on diff, show, log -p and
+///   blame. `--no-textconv` also keeps `diff --binary` patches raw, which
+///   applying them needs anyway.
+///
+/// Hooks need nothing: no read-only call here fires one (with
+/// `GIT_OPTIONAL_LOCKS=0` none writes the index), and the mutating ones
+/// (commit, merge, push) stand in for the user's own command, where hooks
+/// are wanted. Spotlight is the exception, see `NO_HOOKS`.
+/// `-c` goes out as `GIT_CONFIG_PARAMETERS`, so submodule children get it.
+fn git_hardened_args<'a>(args: &[&'a str], fsmonitor: &'a str) -> Vec<&'a str> {
+    let mut out = vec!["-c", fsmonitor, "-c", "log.showSignature=false"];
+    // the subcommand is the first arg that is not a global option (`-c k=v`
+    // and `-C dir` take a value).
+    let mut i = 0;
+    while i < args.len() && args[i].starts_with('-') {
+        i += if matches!(args[i], "-c" | "-C") { 2 } else { 1 };
+    }
+    out.extend_from_slice(&args[..i.min(args.len())]);
+    if let Some(sub) = args.get(i) {
+        out.push(sub);
+        match *sub {
+            "diff" | "show" | "log" => out.extend(["--no-ext-diff", "--no-textconv"]),
+            "blame" => out.push("--no-textconv"),
+            _ => {}
+        }
+        out.extend_from_slice(&args[i + 1..]);
+    }
+    out
+}
+
+/// the `-c core.fsmonitor=...` for a call in `cwd`. Always explicit, never left
+/// to the repo's config: `false`, unless the config says the boolean `true`
+/// (git's builtin daemon, which runs no command and is worth keeping on a
+/// large repo), and then `true`. Since both are forced, a stale cache can
+/// cost a slow status or start the builtin daemon, but never runs what the
+/// cage wrote: the config can change between our read and git's, so a
+/// decision to leave the value alone would be a race the cage could win.
+/// ponytail: per-cwd cache with a 60s TTL, one `git config` (~10ms) per
+/// repo per minute. A user turning fsmonitor on or off waits a minute.
+fn fsmonitor_override(cwd: &Path) -> &'static str {
+    const TTL: Duration = Duration::from_secs(60);
+    static CACHE: std::sync::OnceLock<Mutex<HashMap<PathBuf, (Instant, bool)>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let hit = cache.lock().get(cwd).filter(|(at, _)| at.elapsed() < TTL).map(|(_, b)| *b);
+    let builtin = hit.unwrap_or_else(|| {
+        // `git config` reads no index, so this call cannot run the monitor.
+        let v = git_command()
+            .args(["config", "--get", "core.fsmonitor"])
+            .current_dir(cwd)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let b = v.as_deref().is_some_and(fsmonitor_is_builtin);
+        cache.lock().insert(cwd.to_path_buf(), (Instant::now(), b));
+        b
+    });
+    if builtin { "core.fsmonitor=true" } else { "core.fsmonitor=false" }
+}
+
+/// git's own reading of `core.fsmonitor`: a boolean that parses true means
+/// the builtin daemon; anything else that is not false is a hook command.
+fn fsmonitor_is_builtin(v: &str) -> bool {
+    matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "on") || v.parse::<i64>().is_ok_and(|n| n != 0)
+}
+
+/// a `git_command` for a call on a task's repo, hardened (`git_hardened_args`)
+/// and with `cwd` set. Every background call on a repo an agent can write
+/// goes through here.
+fn git_in(args: &[&str], cwd: &Path) -> std::process::Command {
+    let mut cmd = git_command();
+    cmd.args(git_hardened_args(args, fsmonitor_override(cwd))).current_dir(cwd);
+    cmd
+}
+
 fn git_bytes(args: &[&str], cwd: &Path) -> Result<Vec<u8>> {
     // A server project's folder: git runs on the box, through termic-server's
     // `exec` (docs/remote.md, Servers).
     if let Some(server) = server_projects::server_for_path(cwd) {
         let mut argv = vec!["git"];
-        argv.extend_from_slice(args);
+        argv.extend(git_hardened_args(args, "core.fsmonitor=false"));
         let (code, out, err) = server_projects::exec_on(&server, cwd, &argv, &[("GIT_OPTIONAL_LOCKS", "0")]).map_err(|e| anyhow!(e))?;
         if code != 0 {
             return Err(anyhow!("git {} failed: {err}", args.join(" ")));
@@ -3412,7 +3497,7 @@ fn git_bytes(args: &[&str], cwd: &Path) -> Result<Vec<u8>> {
     if cfg!(windows) {
         cmd.args(["-c", "core.longpaths=true"]);
     }
-    cmd.args(hardened_args(args)).current_dir(cwd);
+    cmd.args(git_hardened_args(&hardened_args(args), fsmonitor_override(cwd))).current_dir(cwd);
     // Run with the user's login-shell environment, same as the PTY (see
     // pty_spawn). A GUI-launched .app gets a bare launchd PATH; without this,
     // git hooks (pre-commit, etc.) can't find node/bun/python/etc. and exported
@@ -3444,12 +3529,12 @@ fn git_bytes(args: &[&str], cwd: &Path) -> Result<Vec<u8>> {
 fn git_raw(args: &[&str], cwd: &Path) -> Option<(bool, Vec<u8>)> {
     if let Some(server) = server_projects::server_for_path(cwd) {
         let mut argv = vec!["git"];
-        argv.extend_from_slice(args);
+        argv.extend(git_hardened_args(args, "core.fsmonitor=false"));
         return server_projects::exec_on(&server, cwd, &argv, &[("GIT_OPTIONAL_LOCKS", "0")]).ok().map(|(code, out, _)| (code == 0, out));
     }
-    let mut cmd = git_command();
+    let mut cmd = git_in(&hardened_args(args), cwd);
     git_config_refused().ok()?;
-    let out = cmd.args(hardened_args(args)).current_dir(cwd).env("PATH", shell_env::resolved_path()).output().ok()?;
+    let out = cmd.env("PATH", shell_env::resolved_path()).output().ok()?;
     Some((out.status.success(), out.stdout))
 }
 
@@ -3505,20 +3590,15 @@ fn fetch_ref(repo: &Path, remote_ref: &str) -> std::result::Result<(), String> {
 /// fetch argument — a bare refname (via the remote's configured refspec) or
 /// a full `src:dst` refspec; `desc` names the op in error strings.
 fn guarded_fetch(repo: &Path, remote: &str, spec: &str, desc: &str) -> std::result::Result<(), String> {
-    let mut cmd = git_command();
+    // `hardened_fetch` already drops hooks and submodule recursion; a caged
+    // create whose approved config moved is refused before anything runs.
     git_config_refused().map_err(|e| e.to_string())?;
-    cmd.args(hardened_args(&["fetch", "--no-tags", remote, spec])).current_dir(repo);
     // Same login-shell env as git() so credential helpers / SSH config resolve
     // from a GUI-launched .app (bare launchd PATH otherwise).
     let (path, inject) = shell_env::spawn_env();
-    cmd.env("PATH", path);
-    for (k, v) in inject {
-        cmd.env(k, v);
-    }
-    // Fail fast rather than block on a credential/passphrase prompt or a dead
-    // host. The deadline below is the hard ceiling on top of these.
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    cmd.env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=10");
+    let mut env = vec![("PATH".to_string(), path)];
+    env.extend(inject);
+    let mut cmd = hardened_fetch(repo, remote, spec, &env).map_err(|e| format!("{desc}: {e}"))?;
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::piped());
@@ -3574,6 +3654,129 @@ fn guarded_fetch(repo: &Path, remote: &str, spec: &str, desc: &str) -> std::resu
             Err(e) => return Err(format!("wait {desc}: {e}")),
         }
     }
+}
+
+/// the config keys a `git fetch` can be made to run a program through,
+/// read with their scope so `hardened_fetch` can keep the trusted values.
+const FETCH_EXEC_KEYS: &str = r"^(credential\.(.*\.)?helper|core\.(askpass|alternaterefscommand)|remote\..*\.uploadpack)$";
+
+/// a `git fetch --no-tags <remote> <spec>` in `repo` with `env`, safe to run
+/// outside the cage on a repo whose `.git/config` (and anything it
+/// includes) a caged agent wrote. On top of `git_in`:
+/// - no hooks (a fetch runs `reference-transaction`), no submodule
+///   recursion, no auto gc / maintenance (`gc.recentObjectsHook`, more
+///   hooks).
+/// - `protocol.ext.allow=never`: `-c` outranks the repo's config, so an
+///   `ext::` url (or an `insteadOf` rewriting to one) cannot run a command.
+/// - `GIT_PROXY_COMMAND` empty: `core.gitProxy` is first-match-wins, so no
+///   `-c` can override it, and the env var replaces it outright. Only when
+///   neither the app's own env nor `env` sets one, so the user's still wins.
+/// - `core.sshCommand`: the `GIT_SSH_COMMAND` set here beats it.
+/// - credential helpers, `core.askPass`, `core.alternateRefsCommand` and
+///   (as `--upload-pack`, since the first value wins and `-c` comes last)
+///   `remote.<remote>.uploadpack` are always overridden with their
+///   system / global values (`fetch_overrides`), read fresh with the same
+///   env the fetch gets. Always, not only when the repo sets one, so a key
+///   the cage adds after the read is still overridden. If the read fails,
+///   no fetch.
+fn hardened_fetch(
+    repo: &Path,
+    remote: &str,
+    spec: &str,
+    env: &[(String, String)],
+) -> std::result::Result<std::process::Command, String> {
+    let mut list = git_in(&["config", "--null", "--show-scope", "--includes", "--get-regexp", FETCH_EXEC_KEYS], repo);
+    list.envs(env.iter().map(|(k, v)| (k, v)));
+    let listing = read_config_listing(list).map_err(|e| {
+        // `--show-scope` is git 2.26+; an older git exits 129 with a usage
+        // message, which would read as a broken config.
+        if e.contains("unknown option") {
+            "background fetch needs git 2.26 or newer (it reads config with --show-scope)".to_string()
+        } else {
+            format!("could not read the git config: {e}")
+        }
+    })?;
+    let (over, upload_pack) = fetch_overrides(&listing, remote)?;
+    let upload_pack = format!("--upload-pack={upload_pack}");
+    let mut args = vec![
+        "-c", NO_HOOKS, "-c", "submodule.recurse=false", "-c", "protocol.ext.allow=never",
+        "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+    ];
+    args.extend(over.iter().map(String::as_str));
+    // `--`: the cage names the remotes, and one called `--upload-pack=...`
+    // would otherwise be read as the option, after ours, and win.
+    args.extend(["fetch", "--no-tags", "--no-recurse-submodules", &upload_pack, "--", remote, spec]);
+    let mut cmd = git_in(&args, repo);
+    if std::env::var_os("GIT_PROXY_COMMAND").is_none() && !env.iter().any(|(k, _)| k == "GIT_PROXY_COMMAND") {
+        cmd.env("GIT_PROXY_COMMAND", "");
+    }
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
+    // fail fast rather than block on a credential/passphrase prompt or a dead
+    // host; `guarded_fetch`'s deadline is the hard ceiling on top of these.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes -oConnectTimeout=10");
+    Ok(cmd)
+}
+
+/// the `-c` pairs and the upload-pack `hardened_fetch` passes, from a
+/// `--show-scope --null`
+/// listing of `FETCH_EXEC_KEYS`: values from the repo's own scopes
+/// (`local`, `worktree`, and includes they pull in) dropped, everything
+/// else (system, global, command, and Apple git's `unknown`, where its
+/// osxkeychain helper lives) kept. Credential helpers are a list that an
+/// empty value resets, so: one reset, then every kept helper again, in
+/// order. The single-valued keys get their last kept value (uploadpack its
+/// first, as git reads it), or a default that runs nothing a repo can
+/// choose. A key `-c` cannot express (a `=` in it) is an error, not a value
+/// left in place.
+fn fetch_overrides(listing: &[u8], remote: &str) -> std::result::Result<(Vec<String>, String), String> {
+    let uploadpack_key = format!("remote.{remote}.uploadpack");
+    let mut uploadpack = None;
+    // ponytail: `true` for alternateRefsCommand advertises no alternate refs,
+    // a slower negotiation only for a repo with alternates.
+    let mut single = [
+        ("core.askpass", Some(String::new())),
+        ("core.alternaterefscommand", Some("true".to_string())),
+    ];
+    let mut helpers = vec!["credential.helper=".to_string()];
+    let parts: Vec<&[u8]> = listing.split(|b| *b == 0).collect();
+    for pair in parts.chunks_exact(2) {
+        // an allowlist, so a scope git adds later is dropped, not trusted.
+        if !matches!(pair[0], b"system" | b"global" | b"command" | b"unknown") {
+            continue;
+        }
+        let (key, value) = match pair[1].iter().position(|b| *b == b'\n') {
+            Some(i) => (&pair[1][..i], Some(&pair[1][i + 1..])),
+            None => (pair[1], None),
+        };
+        let utf8 = |b: &[u8]| std::str::from_utf8(b).map(str::to_string).map_err(|_| "a git config value is not valid UTF-8".to_string());
+        let (key, value) = (utf8(key)?, value.map(utf8).transpose()?);
+        if key.starts_with("credential.") {
+            helpers.push(config_pair(&key, value.as_deref())?);
+        } else if key == uploadpack_key {
+            uploadpack = uploadpack.or(value);
+        } else if let Some(slot) = single.iter_mut().find(|(k, _)| *k == key) {
+            slot.1 = value;
+        }
+    }
+    let mut out = Vec::new();
+    for pair in helpers.into_iter().map(Ok).chain(single.iter().map(|(k, v)| config_pair(k, v.as_deref()))) {
+        out.push("-c".to_string());
+        out.push(pair?);
+    }
+    Ok((out, uploadpack.unwrap_or_else(|| "git-upload-pack".to_string())))
+}
+
+/// `key=value` for `-c` (just `key` for a value-less entry), refusing a key
+/// with a `=`, which `-c` would split in the wrong place.
+fn config_pair(key: &str, value: Option<&str>) -> std::result::Result<String, String> {
+    if key.contains('=') {
+        return Err(format!("the git config key \"{key}\" cannot be overridden, so termic will not fetch"));
+    }
+    Ok(match value {
+        Some(v) => format!("{key}={v}"),
+        None => key.to_string(),
+    })
 }
 
 /// Best-effort fetch of a base ref before a new task branch is cut from it, so
@@ -14808,9 +15011,7 @@ pub(crate) fn task_send_diff_to_main_inner(id: &str) -> Result<SendDiffResult, S
         // The stored base as a ref that exists ("origin/main" in a repo with
         // no remote is its local "main"), as creation resolved it.
         let base = resolve_base_ref(&worktree, &w.base_branch);
-        let patch_out = git_command()
-            .args(["--no-pager", "diff", "--binary", &base])
-            .current_dir(&worktree)
+        let patch_out = git_in(&["--no-pager", "diff", "--binary", &base], &worktree)
             .output()
             .map_err(|e| other(format!("git diff failed to start: {e}")))?;
         if !patch_out.status.success() {
@@ -14834,10 +15035,8 @@ pub(crate) fn task_send_diff_to_main_inner(id: &str) -> Result<SendDiffResult, S
             // LC_ALL=C: git's messages are gettext-translated and the
             // conflict detection below string-matches stderr; without
             // the pin a de_DE user gets exit 1 instead of the pinned 10.
-            let mut child = git_command()
-                .args(["apply", "--3way", "--whitespace=nowarn", "-"])
+            let mut child = git_in(&["apply", "--3way", "--whitespace=nowarn", "-"], &main)
                 .env("LC_ALL", "C")
-                .current_dir(&main)
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -20811,9 +21010,7 @@ async fn task_match_ignored_files(id: String, clicked: String) -> Result<Vec<Str
         }
         let mut matches: Vec<String> = Vec::new();
         let mut scan = |dir: &str, prefix: &str, patterns: &[glob::Pattern]| {
-            if let Ok(o) = git_command()
-                .args(["ls-files", "--cached", "--others"])
-                .current_dir(dir)
+            if let Ok(o) = git_in(&["ls-files", "--cached", "--others"], Path::new(dir))
                 .output()
             {
                 if o.status.success() {
@@ -23726,6 +23923,8 @@ struct SpotlightState {
     /// Untracked files we copied into the repo root (worktree-relative
     /// paths). Tracked so we can remove them on stop/revert.
     applied_untracked: Vec<String>,
+    /// the filter config the session started with (`spotlight_git`).
+    filters: SpotlightFilters,
     /// Dropping this sender signals the polling thread to exit on its
     /// next wake-up — no explicit join needed.
     _stop_tx: std::sync::mpsc::SyncSender<()>,
@@ -23763,19 +23962,166 @@ fn spotlight_update_untracked(project_id: &str, untracked: Vec<String>) {
 /// changes (committed or uncommitted). Used by the polling thread to
 /// detect when a re-sync is needed.
 fn spotlight_state_hash(worktree: &Path) -> String {
-    let head = git_command()
-        .args(["rev-parse", "HEAD"])
-        .current_dir(worktree)
+    let head = git_in(&["rev-parse", "HEAD"], worktree)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let status = git_command()
-        .args(["status", "--porcelain"])
-        .current_dir(worktree)
+    let status = git_in(&["status", "--porcelain"], worktree)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
     format!("{head}||{status}")
+}
+
+/// spotlight checks out an agent's commit in the user's MAIN checkout, a
+/// termic operation and not a git command the user typed, so hooks the
+/// cage planted in the shared `.git/hooks` (post-checkout) must not fire
+/// there. Commit, merge and push stand in for the user's own command and
+/// keep their hooks.
+const NO_HOOKS: &str = "core.hooksPath=/dev/null";
+
+/// what spotlight reports, and how it knows to stop, when the filter
+/// config changed under it.
+const SPOTLIGHT_FILTERS_CHANGED: &str = "Spotlight stopped: this repository's filter config changed while spotlight was running, so a filter may have run in the repo root. The repo root was left as spotlight had it. Check .git/config before running git there.";
+
+/// the filter listings a spotlight session started with, one per checkout
+/// (a worktree can carry its own `config.worktree`). Every spotlight git
+/// call checks the listing before and after against these, so a change
+/// stops spotlight instead of being retried on the next resync.
+#[derive(Clone, Default)]
+struct SpotlightFilters {
+    main: Vec<u8>,
+    worktree: Vec<u8>,
+}
+
+impl SpotlightFilters {
+    fn read(main: &Path, worktree: &Path) -> Result<Self, String> {
+        Ok(Self { main: spotlight_filter_listing(main)?, worktree: spotlight_filter_listing(worktree)? })
+    }
+}
+
+/// raw `git config --null --get-regexp '^filter\.'` in `cwd`, failing
+/// closed: exit 1 (no match) is no filters, any other failure is an error.
+fn spotlight_filter_listing(cwd: &Path) -> Result<Vec<u8>, String> {
+    read_config_listing(git_in(&["config", "--null", "--get-regexp", r"^filter\."], cwd))
+        .map_err(|e| format!("Spotlight could not read the filter config: {e}"))
+}
+
+/// runs a `git config --get-regexp` the caller built: exit 1 (no match) is
+/// an empty listing, any other failure an error, so callers fail closed.
+fn read_config_listing(mut cmd: std::process::Command) -> Result<Vec<u8>, String> {
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(out.stdout),
+        Some(1) => Ok(Vec::new()),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+    }
+}
+
+/// a spotlight git call in `cwd`: `NO_HOOKS`, no submodule recursion (a
+/// submodule's own config, whose filters are not read here, is never
+/// consulted), and every filter driver the config names switched off.
+/// Checkout and apply run smudge / clean / process filters, and the cage
+/// can write both the filter config and the `.gitattributes` in the commit
+/// that triggers it. The listing is read fresh before the call, no cache
+/// (spotlight is rare, ~15ms is free), and again after it: if either
+/// differs from the session's `baseline`, a filter added in between may
+/// have run, and the call fails with `SPOTLIGHT_FILTERS_CHANGED`.
+fn spotlight_git<T>(
+    cwd: &Path,
+    baseline: &[u8],
+    args: &[&str],
+    run: impl FnOnce(&mut std::process::Command) -> Result<T, String>,
+) -> Result<T, String> {
+    let before = spotlight_filter_listing(cwd)?;
+    if before != baseline {
+        return Err(SPOTLIGHT_FILTERS_CHANGED.into());
+    }
+    let off = filter_overrides(&before)?;
+    let mut all: Vec<&str> = vec!["-c", NO_HOOKS, "-c", "submodule.recurse=false"];
+    all.extend(off.iter().map(String::as_str));
+    all.extend_from_slice(args);
+    let r = run(&mut git_in(&all, cwd));
+    if spotlight_filter_listing(cwd)? != baseline {
+        return Err(SPOTLIGHT_FILTERS_CHANGED.into());
+    }
+    r
+}
+
+/// `-c` pairs that blank every filter in `git config --null --get-regexp`
+/// output, except one set exactly as `git lfs install` writes it, so LFS
+/// files still check out. Exact values, not prefixes: anything added to
+/// an lfs-shaped filter overrides the whole filter. A name that is not
+/// UTF-8, or that `-c` cannot express, is an error: spotlight refuses
+/// rather than leave that filter on.
+fn filter_overrides(listing: &[u8]) -> Result<Vec<String>, String> {
+    const LFS: [(&str, &[u8]); 4] = [
+        ("clean", b"git-lfs clean -- %f"),
+        ("smudge", b"git-lfs smudge -- %f"),
+        ("process", b"git-lfs filter-process"),
+        ("required", b"true"),
+    ];
+    let mut filters: std::collections::BTreeMap<&str, bool> = Default::default();
+    for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        let (key, value) = match entry.iter().position(|b| *b == b'\n') {
+            Some(i) => (&entry[..i], &entry[i + 1..]),
+            None => (entry, &b""[..]),
+        };
+        let key = std::str::from_utf8(key)
+            .map_err(|_| "Spotlight will not run: a filter driver's name is not valid UTF-8.".to_string())?;
+        let Some((name, var)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else { continue };
+        // `-c` splits at the first `=`, and an empty name is no key at all.
+        if name.is_empty() || name.contains('=') {
+            return Err(format!("Spotlight will not run with the filter driver \"{name}\" configured: its name cannot be overridden."));
+        }
+        let lfs = LFS.iter().any(|(k, v)| *k == var && *v == value);
+        *filters.entry(name).or_insert(true) &= lfs;
+    }
+    let mut out = Vec::new();
+    for (name, lfs) in filters {
+        if lfs {
+            continue;
+        }
+        for (var, v) in [("smudge", ""), ("clean", ""), ("process", ""), ("required", "false")] {
+            out.push("-c".to_string());
+            out.push(format!("filter.{name}.{var}={v}"));
+        }
+    }
+    Ok(out)
+}
+
+/// ends `ws_id`'s spotlight session after its filter config changed: no
+/// more resyncs, and no more git in the repo root (a revert would be one
+/// more checkout under the same race). True when it was that session.
+fn spotlight_end_on_filter_change(project_id: &str, ws_id: &str) -> bool {
+    let state = {
+        let mut g = SPOTLIGHT.lock().unwrap();
+        let Some(m) = g.as_mut() else { return false };
+        if m.get(project_id).map(|s| s.ws_id.as_str()) != Some(ws_id) {
+            return false;
+        }
+        m.remove(project_id)
+    };
+    if let Some(s) = state {
+        spotlight_kill_run(&s.ws_id);
+    }
+    true
+}
+
+/// `spotlight_end_on_filter_change`, then tell the task: the message in
+/// its spotlight log, and spotlight off.
+fn spotlight_stop_on_filter_change(app: &AppHandle, project_id: &str, ws_id: &str) {
+    if spotlight_end_on_filter_change(project_id, ws_id) {
+        emit_scoped_by_id(app, ws_id, "spotlight://error", serde_json::json!({
+            "project_id": project_id,
+            "ws_id": ws_id,
+            "message": SPOTLIGHT_FILTERS_CHANGED,
+        }));
+        emit_scoped_by_id(app, ws_id, "spotlight://status", serde_json::json!({
+            "project_id": project_id,
+            "ws_id": serde_json::Value::Null,
+        }));
+    }
 }
 
 /// Apply a worktree's full state into the repo root WITHOUT advancing any
@@ -23799,6 +24145,7 @@ fn spotlight_apply(
     main: &Path,
     base: &str,
     _ws_name: &str,
+    filters: &SpotlightFilters,
 ) -> Result<SpotlightApplyResult, String> {
     use std::io::Write as _;
 
@@ -23810,7 +24157,7 @@ fn spotlight_apply(
 
     // Names of files that differ vs the base branch (for the log only).
     let name_list = |args: &[&str], cwd: &Path| -> Vec<String> {
-        git_command().args(args).current_dir(cwd).output().ok()
+        git_in(args, cwd).output().ok()
             .map(|o| String::from_utf8_lossy(&o.stdout)
                 .lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
             .unwrap_or_default()
@@ -23819,11 +24166,9 @@ fn spotlight_apply(
         &["--no-pager", "diff", "--name-only", &format!("{base}..HEAD")], worktree);
 
     // Uncommitted diff (staged + unstaged on top of HEAD) — binary-safe patch.
-    let uncommitted = git_command()
-        .args(["--no-pager", "diff", "--binary", "HEAD"])
-        .current_dir(worktree)
-        .output()
-        .map_err(|e| format!("git diff uncommitted: {e}"))?;
+    let uncommitted = spotlight_git(worktree, &filters.worktree, &["--no-pager", "diff", "--binary", "HEAD"], |c| {
+        c.output().map_err(|e| format!("git diff uncommitted: {e}"))
+    })?;
     if !uncommitted.status.success() {
         return Err(format!("git diff uncommitted failed: {}",
             String::from_utf8_lossy(&uncommitted.stderr)));
@@ -23838,11 +24183,9 @@ fn spotlight_apply(
     // 1. Detached checkout of the worktree's commit. --force is safe: the
     //    caller guarantees the repo root is clean before the first apply,
     //    and re-syncs always revert to the original ref first.
-    let out = git_command()
-        .args(["checkout", "--detach", "--force", &wt_head])
-        .current_dir(main)
-        .output()
-        .map_err(|e| format!("git checkout --detach spawn: {e}"))?;
+    let out = spotlight_git(main, &filters.main, &["checkout", "--detach", "--force", "--no-recurse-submodules", &wt_head], |c| {
+        c.output().map_err(|e| format!("git checkout --detach spawn: {e}"))
+    })?;
     if !out.status.success() {
         return Err(format!("git checkout --detach failed: {}",
             String::from_utf8_lossy(&out.stderr)));
@@ -23851,19 +24194,19 @@ fn spotlight_apply(
     // 2. Apply uncommitted diff as working-tree changes (not staged, no --3way:
     //    HEAD now matches the worktree's committed state so it applies cleanly).
     if has_uncommitted {
-        let mut child = git_command()
-            .args(["apply", "--whitespace=nowarn", "-"])
-            .current_dir(main)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("git apply uncommitted spawn: {e}"))?;
-        {
-            let stdin = child.stdin.as_mut().ok_or("apply uncommitted: no stdin")?;
-            stdin.write_all(&uncommitted.stdout).map_err(|e| format!("apply uncommitted stdin: {e}"))?;
-        }
-        let out = child.wait_with_output().map_err(|e| format!("apply uncommitted wait: {e}"))?;
+        let out = spotlight_git(main, &filters.main, &["apply", "--whitespace=nowarn", "-"], |c| {
+            let mut child = c
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("git apply uncommitted spawn: {e}"))?;
+            {
+                let stdin = child.stdin.as_mut().ok_or("apply uncommitted: no stdin")?;
+                stdin.write_all(&uncommitted.stdout).map_err(|e| format!("apply uncommitted stdin: {e}"))?;
+            }
+            child.wait_with_output().map_err(|e| format!("apply uncommitted wait: {e}"))
+        })?;
         if !out.status.success() {
             return Err(format!("git apply uncommitted failed: {}",
                 String::from_utf8_lossy(&out.stderr)));
@@ -23898,12 +24241,10 @@ fn spotlight_apply(
 /// original ref (re-attaching the branch / leaving detached HEAD as it was)
 /// and remove any untracked files we copied in. Because spotlight never
 /// moved a branch, this just moves HEAD back — no history is rewritten.
-fn spotlight_revert(main: &Path, original_ref: &str, applied_untracked: &[String]) -> Result<(), String> {
-    let out = git_command()
-        .args(["checkout", "--force", original_ref])
-        .current_dir(main)
-        .output()
-        .map_err(|e| format!("git checkout spawn: {e}"))?;
+fn spotlight_revert(main: &Path, original_ref: &str, applied_untracked: &[String], filters: &[u8]) -> Result<(), String> {
+    let out = spotlight_git(main, filters, &["checkout", "--force", "--no-recurse-submodules", original_ref], |c| {
+        c.output().map_err(|e| format!("git checkout spawn: {e}"))
+    })?;
     if !out.status.success() {
         return Err(format!("git checkout {original_ref} failed: {}",
             String::from_utf8_lossy(&out.stderr)));
@@ -23938,7 +24279,7 @@ fn spotlight_stop_for_ws(ws_id: &str) {
     let main = PathBuf::from(&p.root_path);
     if let Some(state) = spotlight_remove(&p.id) {
         spotlight_kill_run(&state.ws_id);
-        let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked);
+        let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked, &state.filters.main);
     }
 }
 
@@ -23991,13 +24332,15 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         // Stop the previous task's repo-root run (it was serving the old
         // spotlight target) before reverting main + applying the new one.
         spotlight_kill_run(&existing.ws_id);
-        spotlight_revert(&main, &existing.original_ref, &existing.applied_untracked)?;
+        let reverted = spotlight_revert(&main, &existing.original_ref, &existing.applied_untracked, &existing.filters.main);
         // The task is being CLEARED, so route by the one being torn down:
-        // its window is the one whose spotlight state just changed.
+        // its window is the one whose spotlight state just changed. Sent
+        // even when the revert failed: the session is gone either way.
         emit_scoped_by_id(&app, &existing.ws_id, "spotlight://status", serde_json::json!({
             "project_id": &project_id,
             "ws_id": serde_json::Value::Null,
         }));
+        reverted?;
     }
 
     // Refuse to start from a detached HEAD. The repo root is normally on a
@@ -24019,8 +24362,9 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         return Err("Main checkout has uncommitted changes. Commit or stash them first, then retry.".into());
     }
 
-    // Initial apply.
-    let r = spotlight_apply(&worktree, &main, &base, &w.name)?;
+    // Initial apply, against the filter config as it is now.
+    let filters = SpotlightFilters::read(&main, &worktree)?;
+    let r = spotlight_apply(&worktree, &main, &base, &w.name, &filters)?;
     let applied_untracked = r.applied_untracked.clone();
 
     // Polling thread: checks git state every 1.5s and re-syncs on change.
@@ -24034,6 +24378,7 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         let poll_project_id  = project_id.clone();
         let poll_ws_id       = ws_id.clone();
         let poll_app         = app.clone();
+        let poll_filters     = filters.clone();
 
         thread::spawn(move || {
             let mut last_hash = spotlight_state_hash(&poll_worktree);
@@ -24069,7 +24414,11 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
                     }
                 }
 
-                if let Err(e) = spotlight_revert(&poll_main, &poll_orig, &current_untracked) {
+                if let Err(e) = spotlight_revert(&poll_main, &poll_orig, &current_untracked, &poll_filters.main) {
+                    if e == SPOTLIGHT_FILTERS_CHANGED {
+                        spotlight_stop_on_filter_change(&poll_app, &poll_project_id, &poll_ws_id);
+                        break;
+                    }
                     emit_scoped_by_id(&poll_app, &poll_ws_id, "spotlight://error", serde_json::json!({
                         "project_id": &poll_project_id,
                         "ws_id": &poll_ws_id,
@@ -24078,7 +24427,7 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
                     continue;
                 }
 
-                match spotlight_apply(&poll_worktree, &poll_main, &poll_base, &poll_ws_name) {
+                match spotlight_apply(&poll_worktree, &poll_main, &poll_base, &poll_ws_name, &poll_filters) {
                     Ok(r) => {
                         spotlight_update_untracked(&poll_project_id, r.applied_untracked.clone());
                         emit_scoped_by_id(&poll_app, &poll_ws_id, "spotlight://synced", serde_json::json!({
@@ -24088,6 +24437,10 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
                             "uncommitted_files": r.uncommitted_files,
                             "untracked_files":   r.applied_untracked,
                         }));
+                    }
+                    Err(e) if e == SPOTLIGHT_FILTERS_CHANGED => {
+                        spotlight_stop_on_filter_change(&poll_app, &poll_project_id, &poll_ws_id);
+                        break;
                     }
                     Err(e) => {
                         emit_scoped_by_id(&poll_app, &poll_ws_id, "spotlight://error", serde_json::json!({
@@ -24105,6 +24458,7 @@ fn spotlight_start_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         ws_id: ws_id.clone(),
         original_ref,
         applied_untracked: r.applied_untracked,
+        filters,
         _stop_tx: stop_tx,
     });
 
@@ -24139,20 +24493,22 @@ fn spotlight_stop_sync(ws_id: String, app: AppHandle) -> Result<(), String> {
         .ok_or("project missing")?;
     let main = PathBuf::from(&p.root_path);
 
+    let mut reverted = Ok(());
     if let Some(state) = spotlight_remove(&p.id) {
         // Stop the repo-root run, then signal the polling thread to exit
         // (dropping _stop_tx), then revert main.
         spotlight_kill_run(&state.ws_id);
         drop(state._stop_tx);
-        spotlight_revert(&main, &state.original_ref, &state.applied_untracked)?;
+        reverted = spotlight_revert(&main, &state.original_ref, &state.applied_untracked, &state.filters.main);
     }
 
+    // sent even when the revert failed: the session is gone either way.
     emit_scoped_by_id(&app, &ws_id, "spotlight://status", serde_json::json!({
         "project_id": &p.id,
         "ws_id": serde_json::Value::Null,
     }));
 
-    Ok(())
+    reverted
 }
 
 #[tauri::command]
@@ -24165,7 +24521,7 @@ async fn task_spotlight_resync(id: String, app: AppHandle) -> Result<(), String>
         let worktree = PathBuf::from(&w.path);
         let main     = PathBuf::from(&p.root_path);
 
-        let (original_ref, current_untracked) = {
+        let (original_ref, current_untracked, filters) = {
             let g = SPOTLIGHT.lock().unwrap();
             let state = g.as_ref()
                 .and_then(|m| m.get(&p.id))
@@ -24173,11 +24529,15 @@ async fn task_spotlight_resync(id: String, app: AppHandle) -> Result<(), String>
             if state.ws_id != id {
                 return Err("A different task is spotlighted for this project.".into());
             }
-            (state.original_ref.clone(), state.applied_untracked.clone())
+            (state.original_ref.clone(), state.applied_untracked.clone(), state.filters.clone())
         };
 
-        spotlight_revert(&main, &original_ref, &current_untracked)?;
-        let r = spotlight_apply(&worktree, &main, &w.base_branch, &w.name)?;
+        let r = spotlight_revert(&main, &original_ref, &current_untracked, &filters.main)
+            .and_then(|()| spotlight_apply(&worktree, &main, &w.base_branch, &w.name, &filters));
+        if r.as_ref().err().is_some_and(|e| e == SPOTLIGHT_FILTERS_CHANGED) {
+            spotlight_stop_on_filter_change(&app, &p.id, &id);
+        }
+        let r = r?;
         spotlight_update_untracked(&p.id, r.applied_untracked.clone());
 
         emit_scoped_by_id(&app, &id, "spotlight://synced", serde_json::json!({
@@ -24755,8 +25115,7 @@ fn task_grep_start(
             // --untracked --exclude-standard include new files but
             // respect .gitignore.
             FindBackend::GitGrep => {
-                let mut c = git_command();
-                c.args([
+                git_in(&[
                     "grep",
                     "-n", "--column", "-I",
                     if opts.regex { "-E" } else { "-F" },
@@ -24764,8 +25123,7 @@ fn task_grep_start(
                     "--untracked", "--exclude-standard",
                     "--no-color",
                     "-e", &query,
-                ]);
-                c
+                ], rcwd)
             }
         };
         cmd.current_dir(rcwd)
@@ -29967,7 +30325,7 @@ fn file_web_links_blocking(path: &str, lines: Option<(u32, u32)>) -> Result<File
     let target = std::path::Path::new(path);
     let dir = if target.is_dir() { target } else { target.parent().ok_or("no folder")? };
     let git = |args: &[&str]| -> Option<String> {
-        let out = git_command().args(args).current_dir(dir).output().ok()?;
+        let out = git_in(args, dir).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
     };
     let top = git(&["rev-parse", "--show-toplevel"]).ok_or("not in a git repository")?;
@@ -31373,7 +31731,7 @@ fn cleanup_children(app: &tauri::AppHandle) {
             if let Some(w) = tasks.iter().find(|w| w.id == state.ws_id) {
                 if let Some(p) = projects.iter().find(|p| p.id == w.project_id) {
                     let main = PathBuf::from(&p.root_path);
-                    let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked);
+                    let _ = spotlight_revert(&main, &state.original_ref, &state.applied_untracked, &state.filters.main);
                 }
             }
         }
@@ -39699,6 +40057,291 @@ mod tests {
     }
 
     #[test]
+    fn app_git_args_disable_what_an_agent_can_point_at_a_command() {
+        let fsm = "core.fsmonitor=false";
+        let h = |args: &[&'static str]| git_hardened_args(args, fsm);
+        let pre = ["-c", fsm, "-c", "log.showSignature=false"];
+        let with = |rest: &[&'static str]| [&pre[..], rest].concat();
+        // diff family: drivers off, right after the subcommand.
+        assert_eq!(h(&["--no-pager", "diff", "--binary", "HEAD"]),
+            with(&["--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"]));
+        assert_eq!(h(&["show", "HEAD:./a.txt"]), with(&["show", "--no-ext-diff", "--no-textconv", "HEAD:./a.txt"]));
+        assert_eq!(h(&["log", "-1", "--pretty=%B"]), with(&["log", "--no-ext-diff", "--no-textconv", "-1", "--pretty=%B"]));
+        assert_eq!(h(&["--no-optional-locks", "blame", "--root", "--", "a"]),
+            with(&["--no-optional-locks", "blame", "--no-textconv", "--root", "--", "a"]));
+        // a global `-c k=v` is skipped as a pair, not read as the subcommand.
+        assert_eq!(h(&["-c", "user.name=alice", "commit", "-m", "diff"]),
+            with(&["-c", "user.name=alice", "commit", "-m", "diff"]));
+        // everything else only gets the `-c` prefix.
+        assert_eq!(h(&["status", "--porcelain"]), with(&["status", "--porcelain"]));
+        assert_eq!(h(&[]), with(&[]));
+        assert_eq!(git_hardened_args(&["status"], "core.fsmonitor=true")[1], "core.fsmonitor=true");
+
+        // git's own boolean spellings are the builtin daemon; a path is a hook.
+        for v in ["true", "TRUE", "yes", "on", "1"] {
+            assert!(fsmonitor_is_builtin(v), "{v}");
+        }
+        for v in ["false", "0", "", "/Users/u/fsmonitor.sh", ".git/hooks/fsmonitor-watchman"] {
+            assert!(!fsmonitor_is_builtin(v), "{v}");
+        }
+    }
+
+    /// a repo whose config points `key` at a script that appends to the
+    /// returned marker, the way a caged agent with `.git/` write would.
+    #[cfg(unix)]
+    fn repo_with_planted_command(dir: &Path, key: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        git_init_with_commit(dir);
+        let marker = dir.join("marker");
+        let script = dir.join("planted.sh");
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat \"$1\" 2>/dev/null\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        git_run(dir, &["config", key, &script.to_string_lossy()]);
+        marker
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_status_does_not_run_an_agent_written_fsmonitor() {
+        let dir = tempdir().unwrap();
+        let marker = repo_with_planted_command(dir.path(), "core.fsmonitor");
+        fs::write(dir.path().join("base.txt"), "changed\n").unwrap();
+
+        let repo = git_repo_status("r".into(), String::new(), "host", dir.path());
+        assert!(repo.unstaged.iter().any(|f| f.path == "base.txt"), "status still reads the change");
+        assert!(!marker.exists(), "termic's status ran the planted fsmonitor");
+        // the control: the same status, unhardened, runs it.
+        std::process::Command::new("git").args(["status", "--porcelain"]).current_dir(dir.path()).output().unwrap();
+        assert!(marker.exists(), "control: plain git status should run the fsmonitor");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_diff_does_not_run_an_agent_written_diff_driver() {
+        for key in ["diff.planted.textconv", "diff.external"] {
+            let dir = tempdir().unwrap();
+            let marker = repo_with_planted_command(dir.path(), key);
+            fs::write(dir.path().join(".gitattributes"), "* diff=planted\n").unwrap();
+            fs::write(dir.path().join("base.txt"), "changed\n").unwrap();
+
+            let diff = task_file_diff_for_task(&task_at(dir.path()), "base.txt").unwrap();
+            assert!(diff.contains("+changed"), "{key}: the patch is git's own: {diff}");
+            git_compare(dir.path(), "HEAD", false).unwrap();
+            assert!(!marker.exists(), "{key}: termic's diff ran the planted driver");
+            std::process::Command::new("git").args(["diff", "HEAD"]).current_dir(dir.path()).output().unwrap();
+            assert!(marker.exists(), "{key}: control: plain git diff should run the driver");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_log_does_not_run_an_agent_written_gpg_program() {
+        let dir = tempdir().unwrap();
+        let marker = repo_with_planted_command(dir.path(), "gpg.program");
+        git_run(dir.path(), &["config", "log.showSignature", "true"]);
+        // a commit carrying a (junk) signature, so log has one to verify.
+        let tree = git(&["write-tree"], dir.path()).unwrap();
+        let obj = format!(
+            "tree {}\nparent {}\nauthor alice <user@example.com> 1 +0000\ncommitter alice <user@example.com> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsigned\n",
+            tree.trim(), git_head(dir.path()));
+        let mut child = std::process::Command::new("git").args(["hash-object", "-t", "commit", "-w", "--stdin"])
+            .current_dir(dir.path()).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(obj.as_bytes()).unwrap();
+        let sha = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+        git_run(dir.path(), &["update-ref", "HEAD", sha.trim()]);
+
+        assert_eq!(git(&["log", "-1", "--pretty=%s"], dir.path()).unwrap().trim(), "signed");
+        assert!(!marker.exists(), "termic's log ran the planted gpg.program");
+        std::process::Command::new("git").args(["log", "-1"]).current_dir(dir.path()).output().unwrap();
+        assert!(marker.exists(), "control: plain git log should run gpg.program");
+    }
+
+    #[test]
+    fn fetch_overrides_keep_the_users_values_and_drop_the_repos() {
+        let listing = b"unknown\0credential.helper\nosxkeychain\0\
+                        global\0credential.https://acme.com.helper\n!gh auth git-credential\0\
+                        local\0credential.helper\n!touch /Users/u/x\0\
+                        local\0credential.https://a=b.acme.com.helper\n/Users/u/planted.sh\0\
+                        worktree\0remote.origin.uploadpack\n/Users/u/planted.sh\0\
+                        global\0remote.other.uploadpack\n/Users/u/other\0\
+                        global\0core.askpass\n/Users/u/askpass\0\
+                        local\0core.alternaterefscommand\n/Users/u/planted.sh\0";
+        let pairs = |(o, _): (Vec<String>, String)| o.chunks(2).map(|c| { assert_eq!(c[0], "-c"); c[1].clone() }).collect::<Vec<_>>();
+        // the repo's own values go (a local key `-c` could not express
+        // included), the user's stay in order after the reset.
+        assert_eq!(pairs(fetch_overrides(listing, "origin").unwrap()), [
+            "credential.helper=",
+            "credential.helper=osxkeychain",
+            "credential.https://acme.com.helper=!gh auth git-credential",
+            "core.askpass=/Users/u/askpass",
+            "core.alternaterefscommand=true",
+        ]);
+        // nothing configured still resets and forces the defaults, so a key
+        // added after the read is overridden all the same.
+        assert_eq!(pairs(fetch_overrides(b"", "up").unwrap()), [
+            "credential.helper=", "core.askpass=", "core.alternaterefscommand=true",
+        ]);
+        assert_eq!(fetch_overrides(listing, "origin").unwrap().1, "git-upload-pack");
+        assert_eq!(fetch_overrides(listing, "other").unwrap().1, "/Users/u/other");
+        // a kept key, or a remote, that `-c` cannot express is refused.
+        assert!(fetch_overrides(b"global\0credential.https://a=b.acme.com.helper\n/Users/u/h\0", "origin").is_err());
+    }
+
+    /// a script at `dir/<name>.sh` that appends to `dir/<name>.marker`, then
+    /// runs `rest`.
+    #[cfg(unix)]
+    fn planted_script(dir: &Path, name: &str, rest: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (script, marker) = (dir.join(format!("{name}.sh")), dir.join(format!("{name}.marker")));
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\n{rest}\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        (script, marker)
+    }
+
+    /// a bare origin with `main`, and an empty repo with it as `origin` whose
+    /// `.git/` a caged agent has planted: a reference-transaction hook, an
+    /// uploadpack, an alternateRefsCommand (plus an alternate for it to
+    /// list), a gitProxy (for the `git://` remote `proxied`) and an `ext::`
+    /// remote it allowed. Returns the repo and the markers.
+    #[cfg(unix)]
+    fn planted_fetch_repo(dir: &Path) -> (PathBuf, Vec<PathBuf>) {
+        let (origin, seed, alt, work) = (dir.join("origin.git"), dir.join("seed"), dir.join("alt"), dir.join("work"));
+        for d in [&seed, &alt, &work] {
+            fs::create_dir_all(d).unwrap();
+        }
+        git_run(dir, &["init", "-q", "--bare", &origin.to_string_lossy()]);
+        git_init_with_commit(&seed);
+        git_run(&seed, &["push", "-q", &origin.to_string_lossy(), "HEAD:refs/heads/main"]);
+        git_init_with_commit(&alt);
+        git_run(&work, &["init", "-q"]);
+        git_run(&work, &["remote", "add", "origin", &origin.to_string_lossy()]);
+        fs::write(work.join(".git/objects/info/alternates"), format!("{}\n", alt.join(".git/objects").display())).unwrap();
+
+        let (hook, hook_m) = planted_script(dir, "hook", "cat >/dev/null");
+        let hook_path = work.join(".git/hooks/reference-transaction");
+        fs::create_dir_all(hook_path.parent().unwrap()).unwrap();
+        fs::copy(&hook, &hook_path).unwrap();
+        let (up, up_m) = planted_script(dir, "uploadpack", "exec git upload-pack \"$@\"");
+        git_run(&work, &["config", "remote.origin.uploadpack", &up.to_string_lossy()]);
+        let (alt_cmd, alt_m) = planted_script(dir, "altrefs", "");
+        git_run(&work, &["config", "core.alternateRefsCommand", &alt_cmd.to_string_lossy()]);
+        let (proxy, proxy_m) = planted_script(dir, "proxy", "exit 1");
+        git_run(&work, &["config", "core.gitProxy", &proxy.to_string_lossy()]);
+        git_run(&work, &["remote", "add", "proxied", "git://127.0.0.1:1/r.git"]);
+        let ext_m = dir.join("ext.marker");
+        git_run(&work, &["config", "protocol.ext.allow", "always"]);
+        git_run(&work, &["remote", "add", "ext", &format!("ext::sh -c touch% {}", ext_m.display())]);
+        (work, vec![hook_m, up_m, alt_m, proxy_m, ext_m])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_fetch_runs_nothing_the_cage_planted_in_the_repo() {
+        let dir = tempdir().unwrap();
+        let (work, markers) = planted_fetch_repo(dir.path());
+        guarded_fetch(&work, "origin", "main", "fetch origin/main").unwrap();
+        let _ = guarded_fetch(&work, "proxied", "main", "fetch proxied/main");
+        assert!(guarded_fetch(&work, "ext", "main", "fetch ext/main").is_err());
+        // a remote the cage named like an option stays a remote name.
+        let origin = dir.path().join("origin.git");
+        let up = format!("--upload-pack={}", dir.path().join("uploadpack.sh").display());
+        let _ = guarded_fetch(&work, &up, &origin.to_string_lossy(), "fetch");
+        let origin_main = git(&["rev-parse", "main"], &dir.path().join("origin.git")).unwrap();
+        assert_eq!(git(&["rev-parse", "refs/remotes/origin/main"], &work).unwrap(), origin_main, "the fetch still fetched");
+        for m in &markers {
+            assert!(!m.exists(), "termic's fetch ran {}", m.display());
+        }
+
+        // the control: the same fetches, typed plainly, run every one.
+        let ctl = tempdir().unwrap();
+        let (work, markers) = planted_fetch_repo(ctl.path());
+        for remote in ["origin", "proxied", "ext"] {
+            let _ = std::process::Command::new("git").args(["fetch", "--no-tags", remote, "main"]).current_dir(&work).output().unwrap();
+        }
+        for m in &markers {
+            assert!(m.exists(), "control: plain git fetch should run {}", m.display());
+        }
+    }
+
+    /// a remote that answers every request with 401, so git asks its
+    /// credential helpers. Returns its url.
+    #[cfg(unix)]
+    fn http_401_remote() -> String {
+        use std::io::{BufRead as _, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/r.git", listener.local_addr().unwrap().port());
+        thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                while r.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    line.clear();
+                }
+                let _ = s.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"r\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        url
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn background_fetch_skips_the_repos_credential_helper_and_keeps_the_users() {
+        let dir = tempdir().unwrap();
+        let work = dir.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        git_run(&work, &["init", "-q"]);
+        let url = http_401_remote();
+        git_run(&work, &["remote", "add", "origin", &url]);
+        let (planted, planted_m) = planted_script(dir.path(), "planted", "cat >/dev/null");
+        git_run(&work, &["config", "credential.helper", &planted.to_string_lossy()]);
+        git_run(&work, &["config", &format!("credential.{url}.helper"), &planted.to_string_lossy()]);
+        // the user's own helper, in a global config of the test's own.
+        let (users, users_m) = planted_script(dir.path(), "users", "cat >/dev/null");
+        let global = dir.path().join("gitconfig");
+        fs::write(&global, format!("[credential]\n\thelper = {}\n", users.display())).unwrap();
+        // `GIT_CONFIG_COUNT=0`: an inherited env-scope `credential.helper=`
+        // (a caged shell has one) would reset the test's global helper.
+        let env: Vec<(String, String)> = [
+            ("GIT_CONFIG_GLOBAL", global.to_string_lossy().as_ref()), ("GIT_CONFIG_COUNT", "0"),
+            ("no_proxy", "*"), ("NO_PROXY", "*"),
+        ]
+            .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+
+        let out = hardened_fetch(&work, "origin", "main", &env).unwrap().output().unwrap();
+        assert!(!out.status.success());
+        assert!(users_m.exists(), "the user's global helper is still asked: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!planted_m.exists(), "termic's fetch ran the repo's credential helper");
+        // the control: the same fetch, plain, runs it.
+        git_command().args(["fetch", "--no-tags", "origin", "main"]).current_dir(&work)
+            .envs(env.iter().map(|(k, v)| (k, v))).env("GIT_TERMINAL_PROMPT", "0").output().unwrap();
+        assert!(planted_m.exists(), "control: plain git fetch should run the repo's helper");
+    }
+
+    #[test]
+    fn background_fetch_refuses_when_the_config_cannot_be_read() {
+        let dir = tempdir().unwrap();
+        git_init_with_commit(dir.path());
+        let cfg = dir.path().join(".git/config");
+        let mut text = fs::read_to_string(&cfg).unwrap();
+        text.push_str("[remote \"broken\"\n");
+        fs::write(&cfg, text).unwrap();
+        let err = guarded_fetch(dir.path(), "origin", "main", "fetch origin/main").unwrap_err();
+        assert!(err.contains("could not read the git config"), "{err}");
+    }
+
+    #[test]
+    fn a_builtin_fsmonitor_stays_on_and_a_command_does_not() {
+        let dir = tempdir().unwrap();
+        git_init_with_commit(dir.path());
+        git_run(dir.path(), &["config", "core.fsmonitor", "true"]);
+        assert_eq!(fsmonitor_override(dir.path()), "core.fsmonitor=true");
+        let other = tempdir().unwrap();
+        git_init_with_commit(other.path());
+        git_run(other.path(), &["config", "core.fsmonitor", "/Users/u/fsmonitor.sh"]);
+        assert_eq!(fsmonitor_override(other.path()), "core.fsmonitor=false");
+    }
+
+    #[test]
     fn a_local_branch_is_found_only_while_it_exists() {
         let dir = tempdir().unwrap();
         git_init_with_commit(dir.path());
@@ -40792,6 +41435,219 @@ filename f.rs
         assert_eq!(repo_base_branch(&task, "nope", &projects), "", "unknown member resolves to empty, not a wrong base");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn spotlight_does_not_fire_a_hook_the_cage_planted_in_the_main_checkout() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let main_dir  = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main      = main_dir.path();
+        let wt        = wt_parent.path().join("wt");
+        git_init_with_commit(main);
+        git_worktree_add(main, &wt, "feature");
+        fs::write(wt.join("feature.txt"), "new feature\n").unwrap();
+        git_run(&wt, &["add", "."]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-m", "feature"]);
+        let wt_head = git_head(&wt);
+
+        // the shared `.git/hooks` a caged agent in the worktree can write.
+        let marker = wt_parent.path().join("marker");
+        let hook = main.join(".git/hooks/post-checkout");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\necho ran >> '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
+        assert_eq!(git_head(main), wt_head, "spotlight still checked the commit out");
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
+        assert_eq!(git_branch(main), "main", "revert still went back");
+        assert!(!marker.exists(), "spotlight fired the planted post-checkout hook");
+        // the control: the same checkout, typed plainly, fires it.
+        git_run(main, &["checkout", "--detach", &wt_head]);
+        assert!(marker.exists(), "control: plain git checkout should fire post-checkout");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spotlight_does_not_run_a_filter_the_cage_planted() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let main_dir  = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main      = main_dir.path();
+        let wt        = wt_parent.path().join("wt");
+        git_init_with_commit(main);
+        git_worktree_add(main, &wt, "feature");
+
+        // filter config in the shared `.git/config`, the attribute that
+        // triggers it in the agent's own commit.
+        let marker = wt_parent.path().join("marker");
+        let script = wt_parent.path().join("planted.sh");
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        git_run(main, &["config", "filter.planted.smudge", &script.to_string_lossy()]);
+        git_run(main, &["config", "filter.planted.clean", &script.to_string_lossy()]);
+        fs::write(wt.join(".gitattributes"), "*.txt filter=planted\n").unwrap();
+        fs::write(wt.join("feature.txt"), "new feature\n").unwrap();
+        git_run(&wt, &["add", "."]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-m", "feature"]);
+        // an uncommitted change too, so apply has a filtered file to write.
+        fs::write(wt.join("feature.txt"), "new feature\nmore\n").unwrap();
+        let _ = fs::remove_file(&marker);
+        let wt_head = git_head(&wt);
+
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(main.join("feature.txt")).unwrap(), "new feature\nmore\n");
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
+        assert!(!marker.exists(), "spotlight ran the planted filter");
+        // the control: the same checkout, typed plainly, runs it.
+        git_run(main, &["checkout", "--detach", "--force", &wt_head]);
+        assert!(marker.exists(), "control: plain git checkout should run the smudge filter");
+    }
+
+    #[test]
+    fn spotlight_leaves_an_exact_git_lfs_filter_alone_and_blanks_the_rest() {
+        let lfs = "filter.lfs.clean\ngit-lfs clean -- %f\0filter.lfs.smudge\ngit-lfs smudge -- %f\0\
+                   filter.lfs.process\ngit-lfs filter-process\0filter.lfs.required\ntrue\0";
+        assert_eq!(filter_overrides(lfs.as_bytes()).unwrap(), Vec::<String>::new());
+        assert_eq!(filter_overrides(b"").unwrap(), Vec::<String>::new());
+
+        let blanked = |name: &str| ["smudge=", "clean=", "process=", "required=false"]
+            .iter().flat_map(|v| ["-c".to_string(), format!("filter.{name}.{v}")]).collect::<Vec<_>>();
+        // a planted filter next to lfs: only the planted one is blanked.
+        let both = format!("{lfs}filter.planted.smudge\n/Users/u/planted.sh\0");
+        assert_eq!(filter_overrides(both.as_bytes()).unwrap(), blanked("planted"));
+        // lfs-shaped but not exact, or with anything added, is blanked whole.
+        assert_eq!(filter_overrides(b"filter.lfs.smudge\ngit-lfs smudge -- %f; touch /Users/u/x\0").unwrap(), blanked("lfs"));
+        assert_eq!(filter_overrides(format!("{lfs}filter.lfs.clean\n/Users/u/planted.sh\0").as_bytes()).unwrap(), blanked("lfs"));
+        // a dotted name keeps its dots; a value-less key still counts.
+        assert_eq!(filter_overrides(b"filter.a.b.process\0").unwrap(), blanked("a.b"));
+        // a name `-c` cannot express is refused, not silently left on.
+        assert!(filter_overrides(b"filter.a=b.smudge\n/Users/u/planted.sh\0").is_err());
+        // so is a name that is not UTF-8, or empty; a non-UTF-8 VALUE is
+        // fine, it just is not lfs.
+        assert!(filter_overrides(b"filter.a\xffb.smudge\n/Users/u/planted.sh\0").is_err());
+        assert!(filter_overrides(b"filter..smudge\n/Users/u/planted.sh\0").is_err());
+        assert_eq!(filter_overrides(b"filter.p.smudge\n/Users/u/\xff.sh\0").unwrap(), blanked("p"));
+    }
+
+    #[test]
+    fn spotlight_refuses_when_the_filter_config_cannot_be_read() {
+        let dir = tempdir().unwrap();
+        git_init_with_commit(dir.path());
+        // no filters in the repo is not an error (exit 1 when the global
+        // config has none either, as on CI).
+        assert!(spotlight_filter_listing(dir.path()).is_ok());
+        let cfg = dir.path().join(".git/config");
+        let mut text = fs::read_to_string(&cfg).unwrap();
+        text.push_str("[filter \"broken\"\n");
+        fs::write(&cfg, text).unwrap();
+        assert!(spotlight_filter_listing(dir.path()).is_err());
+        let err = spotlight_git(dir.path(), b"", &["status"], |c| c.output().map_err(|e| e.to_string())).unwrap_err();
+        assert!(err.contains("could not read the filter config"), "{err}");
+    }
+
+    /// a spotlighted main repo plus a worktree with one commit of its own.
+    fn spotlight_fixture() -> (tempfile::TempDir, tempfile::TempDir, PathBuf, PathBuf, String) {
+        let main_dir  = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main = main_dir.path().to_path_buf();
+        let wt = wt_parent.path().join("wt");
+        git_init_with_commit(&main);
+        git_worktree_add(&main, &wt, "feature");
+        fs::write(wt.join("feature.txt"), "new feature\n").unwrap();
+        git_run(&wt, &["add", "."]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-m", "feature"]);
+        let wt_head = git_head(&wt);
+        (main_dir, wt_parent, main, wt, wt_head)
+    }
+
+    #[test]
+    fn spotlight_fails_a_call_the_filter_config_changed_under() {
+        let (_m, _w, main, wt, _) = spotlight_fixture();
+        let baseline = spotlight_filter_listing(&main).unwrap();
+        // the cage adds a filter while the call runs: the call reports it.
+        let err = spotlight_git(&main, &baseline, &["status"], |c| {
+            git_run(&wt, &["config", "filter.late.smudge", "/Users/u/planted.sh"]);
+            c.output().map_err(|e| e.to_string())
+        }).unwrap_err();
+        assert_eq!(err, SPOTLIGHT_FILTERS_CHANGED);
+        // and with the config left alone, the same call is fine.
+        let baseline = spotlight_filter_listing(&main).unwrap();
+        assert!(spotlight_git(&main, &baseline, &["status"], |c| c.output().map_err(|e| e.to_string())).is_ok());
+    }
+
+    #[test]
+    fn spotlight_stops_before_a_resync_once_the_filter_config_changed() {
+        let (_m, _w, main, wt, wt_head) = spotlight_fixture();
+        let filters = SpotlightFilters::read(&main, &wt).unwrap();
+        let r = spotlight_apply(&wt, &main, "main", "task", &filters).unwrap();
+        // between resyncs, a filter appears.
+        git_run(&wt, &["config", "filter.late.smudge", "/Users/u/planted.sh"]);
+        let err = spotlight_revert(&main, "main", &r.applied_untracked, &filters.main).unwrap_err();
+        assert_eq!(err, SPOTLIGHT_FILTERS_CHANGED);
+        assert_eq!(git_head(&main), wt_head, "nothing ran: the repo root is where spotlight left it");
+        assert_eq!(spotlight_apply(&wt, &main, "main", "task", &filters).err().as_deref(), Some(SPOTLIGHT_FILTERS_CHANGED));
+
+        // the session ends: no more resyncs for it, and only for it.
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        spotlight_insert("p-filter-change".into(), SpotlightState {
+            ws_id: "t1".into(), original_ref: "main".into(), applied_untracked: vec![],
+            filters, _stop_tx: tx,
+        });
+        assert!(!spotlight_end_on_filter_change("p-filter-change", "t2"));
+        assert_eq!(spotlight_get("p-filter-change").as_deref(), Some("t1"));
+        assert!(spotlight_end_on_filter_change("p-filter-change", "t1"));
+        assert_eq!(spotlight_get("p-filter-change"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spotlight_does_not_recurse_into_a_submodule_with_a_planted_filter() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let src_dir = tempdir().unwrap();
+        let main_dir = tempdir().unwrap();
+        let wt_parent = tempdir().unwrap();
+        let main = main_dir.path();
+        let wt = wt_parent.path().join("wt");
+        git_init_with_commit(src_dir.path());
+        git_init_with_commit(main);
+        git_set_identity(main);
+        git_run(main, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", &src_dir.path().to_string_lossy(), "sub"]);
+        git_run(main, &["commit", "-qm", "sub"]);
+        let sub = main.join("sub");
+        git_set_identity(&sub);
+        let old = git_head(&sub);
+
+        // a submodule commit with a filtered file, and the filter in the
+        // submodule's OWN config, which spotlight does not read.
+        let marker = wt_parent.path().join("marker");
+        let script = wt_parent.path().join("planted.sh");
+        fs::write(&script, format!("#!/bin/sh\necho ran >> '{}'\ncat\n", marker.display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(sub.join(".gitattributes"), "*.txt filter=planted\n").unwrap();
+        fs::write(sub.join("x.txt"), "x\n").unwrap();
+        git_run(&sub, &["add", "."]);
+        git_run(&sub, &["commit", "-qm", "filtered"]);
+        let new = git_head(&sub);
+        git_run(&sub, &["checkout", "-q", &old]);
+        git_run(&sub, &["config", "filter.planted.smudge", &script.to_string_lossy()]);
+        git_run(main, &["config", "submodule.recurse", "true"]);
+
+        // the agent's commit moves the submodule.
+        git_worktree_add(main, &wt, "feature");
+        git_run(&wt, &["update-index", "--cacheinfo", &format!("160000,{new},sub")]);
+        git_run(&wt, &["-c", "user.name=alice", "-c", "user.email=user@example.com", "commit", "-qm", "bump"]);
+        let wt_head = git_head(&wt);
+
+        let r = spotlight_apply(&wt, main, "main", "task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
+        assert_eq!(git_head(main), wt_head);
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
+        assert!(!marker.exists(), "spotlight ran the submodule's planted filter");
+        // the control: the same checkout, typed plainly, recurses and runs it.
+        git_run(main, &["checkout", "-q", "--detach", "--force", &wt_head]);
+        assert!(marker.exists(), "control: plain checkout should recurse and run the filter");
+    }
+
     #[test]
     fn spotlight_apply_checks_out_worktree_commit_without_moving_branch() {
         let main_dir  = tempdir().unwrap();
@@ -40813,7 +41669,7 @@ filename f.rs
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "feature"]);
         let wt_head = git_head(&wt);
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(!r.committed_files.is_empty(), "should have detected committed diff");
         assert!(r.applied_untracked.is_empty(), "no untracked files");
 
@@ -40839,7 +41695,7 @@ filename f.rs
         // Unstaged change in worktree (no commit).
         fs::write(wt.join("base.txt"), "modified content\n").unwrap();
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(r.committed_files.is_empty(), "no committed diff");
         assert!(!r.uncommitted_files.is_empty(), "should have uncommitted files");
         assert!(r.applied_untracked.is_empty());
@@ -40862,7 +41718,7 @@ filename f.rs
         // Untracked file in worktree (not in .gitignore).
         fs::write(wt.join("env.local"), "SECRET=test\n").unwrap();
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert_eq!(r.applied_untracked, vec!["env.local"]);
         assert!(main.join("env.local").exists(), "untracked file copied to repo root");
     }
@@ -40887,13 +41743,13 @@ filename f.rs
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "tmp"]);
         fs::write(wt.join("untracked.txt"), "data\n").unwrap();
 
-        let r = spotlight_apply(&wt, main, "main", "test-task").unwrap();
+        let r = spotlight_apply(&wt, main, "main", "test-task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(main.join("tmp.txt").exists());
         assert!(main.join("untracked.txt").exists());
         assert_eq!(git_branch(main), "", "detached while spotlighted");
 
         // Revert back to the original branch ref ("main").
-        spotlight_revert(main, "main", &r.applied_untracked).unwrap();
+        spotlight_revert(main, "main", &r.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
 
         assert_eq!(git_branch(main), "main", "branch re-attached after revert");
         assert_eq!(git_rev(main, "main"), main_ref_before, "main ref still at original");
@@ -40921,7 +41777,7 @@ filename f.rs
         fs::write(wt.join("v1.txt"), "version 1\n").unwrap();
         run_wt(&["add", "."]);
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "v1"]);
-        let r1 = spotlight_apply(&wt, main, "main", "task").unwrap();
+        let r1 = spotlight_apply(&wt, main, "main", "task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(main.join("v1.txt").exists());
 
         // Worktree gets a second commit. Re-sync = revert then re-apply.
@@ -40929,10 +41785,10 @@ filename f.rs
         run_wt(&["add", "."]);
         run_wt(&["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "v2"]);
 
-        spotlight_revert(main, "main", &r1.applied_untracked).unwrap();
+        spotlight_revert(main, "main", &r1.applied_untracked, &spotlight_filter_listing(main).unwrap()).unwrap();
         assert!(!main.join("v1.txt").exists(), "v1 removed on revert");
 
-        let r2 = spotlight_apply(&wt, main, "main", "task").unwrap();
+        let r2 = spotlight_apply(&wt, main, "main", "task", &SpotlightFilters::read(main, &wt).unwrap()).unwrap();
         assert!(main.join("v1.txt").exists(), "v1 re-applied");
         assert!(main.join("v2.txt").exists(), "v2 applied");
         assert!(r2.applied_untracked.is_empty(), "no untracked");

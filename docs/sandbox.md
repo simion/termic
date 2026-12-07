@@ -465,6 +465,112 @@ as complete:
   claims an agent cannot see a Keychain secret has to close these
   first, or say "cannot read it directly".
 
+  termic's own background git (status refreshes, diffs, log, blame,
+  grep, spotlight) is no longer one of these handoffs. Everything it
+  runs on a task repo goes through `git_in` / `git_bytes` in `lib.rs`,
+  which force `core.fsmonitor` (to `false`, or to `true` when the repo
+  already uses git's builtin daemon, so a config the cage rewrites in
+  between is never read), set `log.showSignature=false` (a planted
+  `gpg.program` ran on `git log` of a signed commit), and pass
+  `--no-ext-diff --no-textconv` to diff, show and log (`--no-textconv`
+  to blame) so a planted `diff.<x>.textconv` / `diff.external` plus a
+  `.gitattributes` does not run. No read-only call fires a hook (with
+  `GIT_OPTIONAL_LOCKS=0` none writes the index), so those leave
+  `core.hooksPath` alone. Spotlight's checkout, apply and revert in the
+  MAIN checkout do set `core.hooksPath=/dev/null`: they put an agent's
+  commit in the user's checkout as a termic operation, not a command
+  the user typed, so a planted `post-checkout` must not fire. Commit,
+  merge and push stand in for the user's own command and keep hooks.
+  The same calls (and spotlight's `diff --binary` of the worktree) also
+  switch off every filter driver: checkout and apply run smudge / clean
+  / process, and the cage writes both the filter config and the
+  `.gitattributes` in the commit. `spotlight_git` reads
+  `git config --get-regexp '^filter\.'` fresh before each call (no
+  cache, spotlight is rare) and blanks each filter it finds, except one
+  set exactly as `git lfs install` writes it, so LFS still checks out
+  (`git lfs install --skip-smudge` values are blanked, LFS files then
+  check out as pointers). It fails closed: any failure to read the
+  listing other than "no match", a filter name that is not UTF-8, or
+  one `-c` cannot express (holding `=`), and spotlight refuses to run.
+  Every spotlight call also sets `submodule.recurse=false`, and its
+  checkouts pass `--no-recurse-submodules`, so a submodule's own config
+  (whose filters are not read) is never consulted.
+
+  Residual: a filter added in the few ms between that read and the
+  call still runs, but at most once. The listing is read again after
+  every spotlight call and compared with the one the session started
+  with (checked again before each resync touches anything); if it
+  differs, spotlight turns itself off for that task, runs no more git
+  in the repo root (not even the revert), and says so in the task's
+  spotlight log. The agent can win the race once, not retry it. The
+  structural fix, denying the cage writes to the parent repo's
+  `.git/config` and `.git/info/`, is still the maintainer's open
+  decision (below).
+
+  termic's fetches (the base fetch before a task is cut, which a caged
+  agent can trigger through the CLI, PR checkout, Update from base) all
+  go through `guarded_fetch` / `hardened_fetch`, which on top of
+  `git_in` set `core.hooksPath=/dev/null` (a fetch runs
+  `reference-transaction`), `submodule.recurse=false` plus
+  `--no-recurse-submodules`, `gc.auto=0` and `maintenance.auto=false`
+  (auto gc runs `gc.recentObjectsHook`), `protocol.ext.allow=never` (an
+  `ext::` url, or an `insteadOf` rewriting to one) and an empty
+  `GIT_PROXY_COMMAND` (`core.gitProxy` is first-match-wins, so `-c`
+  cannot override it; the env var replaces it). It is left alone when
+  the app's env already sets one, and otherwise a global
+  `core.gitProxy` is dropped for these fetches too (only `git://` urls
+  use it). `core.sshCommand` loses
+  to the `GIT_SSH_COMMAND` it already set. Credential helpers,
+  `core.askPass`, `core.alternateRefsCommand` (it runs during fetch
+  negotiation once the cage adds an alternate) and the remote's
+  `uploadpack` are read fresh with `--show-scope --includes`, and every
+  value from the repo's own scopes (`local`, `worktree`, and what they
+  include) is dropped. Kept scopes are an allowlist (`system`, `global`,
+  `command`, and `unknown`, where Apple git's builtin osxkeychain helper
+  sits): one `credential.helper=` reset, then each of the user's
+  helpers again in order, so osxkeychain and `gh auth git-credential`
+  keep working. The overrides go out on every fetch, not only when the
+  repo sets a key, so there is no read-to-run race. The uploadpack goes
+  as `--upload-pack`, because git takes its FIRST value and `-c` is
+  read last, and the remote follows a `--`: the cage names the remotes,
+  and one called `--upload-pack=<script>` was read as the option. A
+  failed read refuses the fetch, and `--show-scope` needs git 2.26 or
+  newer: an older git refuses every background fetch with a message
+  saying so. A credential helper or a `remote.<name>.uploadpack` (an ssh
+  server with git off its `PATH`, say) the user set in the repo's own
+  config is dropped too, so a repo that relies on one fails its
+  background fetch (non-fatal for the task create path).
+
+  Still open: hooks and fsmonitor for git the USER runs in an
+  AuxTerminal or their own terminal, hooks on termic's commit / merge /
+  push (wanted there; push, run only from the Push / Create PR buttons,
+  also keeps the repo's credential helper, `receivepack` and
+  `core.sshCommand`, as the user's own `git push` would), a remote
+  helper url (`foo::...` runs `git-remote-foo` from `PATH`, so only a
+  cage-writable `PATH` entry makes it a route), `http.<url>.cookieFile`
+  plus `saveCookies` on a fetch (no command, but it can overwrite a file
+  the cage names with a cookie jar; url-scoped `http.*` beats a plain
+  `-c`, so it needs the same scope read), the git `config_sync`
+  runs on termic's own clone, the setup / run scripts, the git that `gh` /
+  `glab` run themselves, and `filter.<x>.clean` / `smudge` / `process`
+  via attributes: termic's `git diff` still runs a planted clean
+  filter. The obvious fixes do not hold:
+  - `--attr-source <empty tree>` or `core.attributesFile=/dev/null`
+    still leave `$GIT_DIR/info/attributes`, which the cage can write.
+  - listing `filter.*.(clean|smudge|process)` and blanking each one
+    races the per-repo cache: a key added after the cached read is
+    never overridden. fsmonitor escapes this only because its value is
+    always forced, whatever the cache says.
+  - reading the list fresh on every call costs about 15ms per
+    background git call.
+
+  The structural fix is denying the cage writes to the parent repo's
+  `.git/config` and `.git/info/attributes`. That breaks `git push -u`
+  from the agent, because upstream tracking is written to the common
+  config. **Open decision for the maintainer**: take that breakage, or
+  keep the filter route open. Turning filters off outright is not an
+  option either, it would break git-lfs repos.
+
 **SecurityServer is not denied.** It was, until 2026-10-23, and that
 broke Secure Transport everywhere in a blocked cage: system curl with
 `CURL_SSL_BACKEND=secure-transport` (or its default; Apple's curl lists
