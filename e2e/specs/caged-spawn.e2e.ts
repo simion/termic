@@ -630,7 +630,8 @@ describe("setup scripts in the cage: the failure banner and rerun uncaged", () =
     await clickPresent('[data-testid="confirm-ok"]');
     // the rerun ran uncaged, so its spawn cleared the cage mark; it fails
     // again (exit 3) under the plain banner
-    await browser.waitUntil(async () => { const r = await live(); return !!r?.failed && r.cage === undefined; },
+    // `!r.cage`: a property set to undefined comes back over WebDriver as null.
+    await browser.waitUntil(async () => { const r = await live(); return !!r?.failed && !r.cage; },
       { timeout: 20_000, timeoutMsg: "the uncaged rerun never ran" });
     expect(await browser.execute(() => !!document.querySelector('[data-testid="setup-cage-failure"]'))).toBe(false);
   });

@@ -163,7 +163,9 @@ pub(crate) fn take(repo: &Path) -> Result<Snapshot, String> {
     let mut modules = Vec::new();
     module_configs(&common.join("modules"), &mut modules);
     for m in modules {
-        let rel = m.strip_prefix(&common).unwrap_or(&m).to_string_lossy().into_owned();
+        // `/` on every platform, so a key reads the same as the fixed ones.
+        let rel = m.strip_prefix(&common).unwrap_or(&m).components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
         files.insert(format!("$GIT_DIR/{rel}"), hash_file(&m));
     }
     // every include target, whether its condition matches here or not: the

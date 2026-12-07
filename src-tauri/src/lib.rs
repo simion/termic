@@ -9281,7 +9281,8 @@ fn remove_partial_worktree(root: &Path, path: &Path) -> std::io::Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
         Ok(m) if m.is_dir() => fs::remove_dir_all(path).map(|()| true),
-        Ok(_) => fs::remove_file(path).map(|()| true),
+        // a file, or a link (a Windows junction refuses `remove_file`).
+        Ok(_) => fs_link::remove_link(path).map(|()| true),
     }
 }
 
