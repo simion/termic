@@ -86,6 +86,7 @@ export const PREF_KEYS: readonly PrefKey[] = [
   { key: "terminalCopyOnSelect", scoped: false, class: "sync" },
   { key: "shareShellHistory", scoped: false, class: "sync" },
   { key: "terminalRenderer", scoped: false, class: "local", reason: "renderer choice follows this machine's GPU" },
+  { key: "demoSeed", scoped: false, class: "local", reason: "website demo only: which one-time seed cleanups ran" },
   { key: "terminalGpuEnabled", scoped: false, class: "local", reason: "hardware: whether this machine's GPU renders terminals" },
 
   // ── Shortcuts ──
