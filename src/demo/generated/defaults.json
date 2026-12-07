@@ -125,14 +125,21 @@
   "used": 0,
   "paused": false,
   "live": 0,
-  "roles": [],
-  "stale": false
+  "pending": [],
+  "serving": [],
+  "role": ""
  },
  "broker_events": {
   "used": [],
   "blocked": [],
   "no_secret": [],
   "suspicious": []
+ },
+ "broker_role_preview": {
+  "live": 0,
+  "now": [],
+  "some": [],
+  "restart": []
  },
  "broker_set_paused": null,
  "broker_unallow": null,

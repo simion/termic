@@ -526,7 +526,8 @@ export function TaskSandboxDialog() {
         {dropsRole && (
           <div data-testid="sandbox-drops-role" className="flex items-start gap-1.5 text-[11.5px] text-[var(--color-warn)]">
             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-            <span>{t("taskSandbox.dropsRole", { role: roleName })}</span>
+            {/* Docker kills and respawns the agents, so no running agent is left to lose them. */}
+            <span>{t(dockerOn ? "taskSandbox.dropsRoleDocker" : "taskSandbox.dropsRole", { role: roleName })}</span>
           </div>
         )}
 

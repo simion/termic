@@ -99,7 +99,8 @@ export function ConfirmDialog() {
       overlayClassName={isAnotherDialogOpen ? "bg-[var(--color-warn)]/12" : undefined}
       onCloseAutoFocus={(e) => e.preventDefault()}
     >
-      <div className="flex flex-col gap-3.5 pt-1">
+      {/* the request's key, so a spec can tell one confirm from another. */}
+      <div data-confirm-key={req.key} className="flex flex-col gap-3.5 pt-1">
         <div className="flex items-start gap-3">
           <AlertTriangle
             className={

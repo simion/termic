@@ -83,6 +83,10 @@ pub struct SandboxBundle {
     /// This spawn's credential broker (gh socket, placeholders, git MITM
     /// state), when its role resolved. Dropping it stops the socket.
     pub broker: Option<crate::broker::BrokerHandle>,
+    /// A Keychain-blocked spawn with no broker, registered so the chip can
+    /// say its task's role waits for a restart.
+    #[allow(dead_code)]
+    pub live_hold: Option<crate::broker::LiveHold>,
     /// EnforceFs only: the proxy the MITM deliveries are pointed at, so they
     /// have somewhere to run. git reaches it through its URL-scoped
     /// `http.<url>.proxy`; an API key's env proxy sets `HTTPS_PROXY` for the
@@ -2368,9 +2372,11 @@ fn provision_with(task: &Task, agent_override: Option<&str>, mode: SandboxMode, 
         .with_context(|| format!("write {}", profile_path.display()))?;
     dlog(&format!("[sandbox/{}] profile written: {}", task.id, profile_path.display()));
 
-    let keychain = KeychainHold::new(&task.id, blocks_keychain(task, mode));
+    let blocked = blocks_keychain(task, mode);
+    let keychain = KeychainHold::new(&task.id, blocked);
+    let live_hold = (blocked && broker.is_none()).then(|| crate::broker::LiveHold::new(&task.id, task.profile.clone()));
     Ok(SandboxBundle {
-        profile_path, filter_path, proxy, path_watcher, mode, keychain, broker, git_proxy,
+        profile_path, filter_path, proxy, path_watcher, mode, keychain, broker, live_hold, git_proxy,
         #[cfg(unix)]
         cli,
     })
@@ -2967,6 +2973,7 @@ mod mode_env_tests {
             mode,
             keychain: KeychainHold { task_id: None },
             broker: None,
+            live_hold: None,
             git_proxy: None,
             #[cfg(unix)]
             cli: None,

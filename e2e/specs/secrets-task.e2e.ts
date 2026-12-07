@@ -7,6 +7,7 @@
 // an uncaged task seeded with a role offers the one-click fix. macOS only: without Seatbelt there are no enforcing modes.
 //
 // Fixtures use the mocks' placeholder names only (alice, acme/widget).
+import fs from "node:fs";
 import path from "node:path";
 import { archiveTask, clickWhenVisible, newTaskSection, openTask, requireTermicApi, snap, textOf, waitForAgentPty, waitForAppShell, waitGone, waitVisible } from "../helpers";
 
@@ -86,6 +87,15 @@ const openMenu = (sel: string) => browser.execute((s) => {
             ] }],
           },
           { id: "maintainer", name: "Maintainer", colour: "blue", description: "Full access.", secrets: ["gh-maintain"], rule_sets: [] },
+          // Maintainer's secret under Reviewer-like rules: a switch to it is
+          // live (same slot) and its deny fallback refuses with no network.
+          {
+            id: "reader", name: "Reader", colour: "green", description: "Read only.",
+            secrets: ["gh-maintain"],
+            rule_sets: [{ secret: "gh-maintain", host: "api.github.com", fallback: "deny", rules: [
+              { effect: "allow", methods: ["GET", "HEAD", "QUERY"], pattern: "/**", note: "read anything" },
+            ] }],
+          },
         ],
       } as any);
       // the task-side mirror reloads when Settings closes, the same moment a
@@ -374,6 +384,48 @@ const openMenu = (sel: string) => browser.execute((s) => {
       window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id)?.role ?? null, taskId!)).toBe("maintainer");
   });
 
+  it("Edit task says when leaving Enforce drops the role, and its save toast says the agents lose it", async () => {
+    const ed = '[role="dialog"]:has(#edit-task-form)';
+    const drop = `${ed} [data-testid="role-dropped-note"]`;
+    await browser.execute((id) => window.__termic!.useUI.getState().openEditTask(id), taskId!);
+    await waitVisible(`${ed} [data-sandbox-option="off"]`);
+    expect(await browser.execute((s) => !!document.querySelector(s), drop)).toBe(false);
+    await clickWhenVisible(`${ed} [data-sandbox-option="off"]`);
+    await waitVisible(drop);
+    expect(await textOf(drop)).toBe("Saving this removes the Maintainer Secrets role from this task (a role needs Enforce and the Keychain block). A running agent loses its secrets from its next request.");
+    // Docker restarts every agent anyway, so its wording drops the "next
+    // request" half. The card is only enabled where Docker is set up.
+    const dockerCard = `${ed} [data-sandbox-option="docker"]`;
+    if (await browser.execute((s) => !(document.querySelector(s) as HTMLButtonElement | null)?.disabled, dockerCard)) {
+      await clickWhenVisible(dockerCard);
+      await browser.waitUntil(async () => (await textOf(drop)).endsWith("A role needs Enforce and the Keychain block."),
+        { timeout: 3_000, timeoutMsg: "the drop note never took the Docker wording" });
+      expect(await textOf(drop)).toBe("Saving this removes the Maintainer Secrets role from this task. A role needs Enforce and the Keychain block.");
+      await clickWhenVisible(`${ed} [data-sandbox-option="off"]`);
+      await browser.waitUntil(async () => (await textOf(drop)).includes("next request"),
+        { timeout: 3_000, timeoutMsg: "the drop note never went back to the Seatbelt wording" });
+    }
+    await browser.execute((s) => document.querySelector(s)?.scrollIntoView({ block: "center" }), drop);
+    await snap("secrets-edit-drops-role.png");
+    await clickWhenVisible(`${ed} button[type="submit"][form="edit-task-form"]`);
+    await waitGone(ed);
+    // the toast that says so, found by its lead so another toast cannot pass.
+    const savedToast = () => browser.execute(() => [...document.querySelectorAll('[data-testid="toast"]')]
+      .map(e => e.textContent ?? "").find(x => x.includes("Sandbox saved")) ?? "");
+    await browser.waitUntil(async () => (await savedToast()) !== "",
+      { timeout: 5_000, timeoutMsg: "the save never toasted" });
+    expect(await savedToast()).toContain("Sandbox saved: running agents keep the old profile until restarted, and lose their secrets from their next request");
+    // a drop is an explicit No secrets, never an inherit. The toast lands
+    // before the store reloads, so wait for it.
+    await browser.waitUntil(() => browser.execute((id) => {
+      const x = window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id);
+      return x?.sandbox_mode === "off" && x?.role === "";
+    }, taskId!), { timeout: 10_000, timeoutMsg: "the save never left the cage with No secrets" });
+    await browser.execute(() => ([...document.querySelectorAll('[data-testid="toast"]')]
+      .find(e => e.textContent?.includes("Sandbox saved"))
+      ?.querySelector('[data-testid="toast-dismiss"]') as HTMLButtonElement | null)?.click());
+  });
+
   it("a task with no role attaches one from the status bar", async () => {
     const chip = `[data-task-id="${taskId}"] [data-testid="cage-chip"]`;
     const settings = '[data-testid="cage-settings"]';
@@ -405,7 +457,7 @@ const openMenu = (sel: string) => browser.execute((s) => {
     await browser.waitUntil(async () => (await state()).role === "maintainer",
       { timeout: 10_000, timeoutMsg: "the role never attached" });
     expect(await state()).toEqual({ mode: "enforce-fs", block: true, role: "maintainer" });
-    await waitVisible(`${chip}[data-saved-role="maintainer"]`);
+    await waitVisible(`${chip}[data-role="maintainer"]`);
     // turning the block off in the draft takes the role with it, and says so.
     await clickWhenVisible(chip);
     await clickWhenVisible('[data-testid="cage-block-stores"]');
@@ -430,8 +482,51 @@ const openMenu = (sel: string) => browser.execute((s) => {
     await clickWhenVisible('[data-testid="cage-save"]');
     await browser.waitUntil(async () => (await role()) === "reviewer",
       { timeout: 10_000, timeoutMsg: "the switch never saved" });
-    await waitVisible(`${chip}[data-saved-role="reviewer"]`);
+    await waitVisible(`${chip}[data-role="reviewer"]`);
   });
+
+  // the broker cases share one caged fakeagent tab on the task (shell tabs
+  // are never caged).
+  const brokerTab = "e2e-broker-agent";
+  let agentPty = "";
+  const chip = () => `[data-task-id="${taskId}"] [data-testid="cage-chip"]`;
+  const cageSettings = '[data-testid="cage-settings"]';
+  const switchNote = `${cageSettings} [data-testid="cage-role-switch-note"]`;
+  const escalation = '[role="dialog"]:has([data-confirm-key="role-switch-escalation"])';
+  const counts = () => browser.execute((id) => window.__termic!.ipc.brokerCounts(id), taskId!);
+  const taskRole = () => browser.execute((id) =>
+    window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id)?.role ?? null, taskId!);
+  const hasPending = () => browser.execute((s) => !!document.querySelector(`${s} [data-testid="cage-chip-pending"]`), chip());
+  const spawnAgent = async (tab: string) => {
+    await browser.execute((id, t) => {
+      window.__termic!.useApp.getState().addTab(id, { id: t, type: "terminal", cli: "fakeagent", title: "broker" } as never);
+    }, taskId!, tab);
+    return await browser.waitUntil(() => browser.execute((id, t) =>
+      (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.id === t)?.ptyId ?? false, taskId!, tab),
+    { timeout: 20_000, timeoutMsg: `the agent in ${tab} never spawned` }) as string;
+  };
+  // a merge through gh's socket, as gh sends it (placeholder in the token),
+  // run inside the cage by the fixture's `#sh`: the peer check, the spawn
+  // dir's profile rules and the placeholder are all the real ones. `out`
+  // also keeps the whole response (status, headers, body) in that file.
+  const sendMerge = (pr: number, out?: string) => {
+    const keep = out ? `-i -o "${out}.part"` : "-o /dev/null";
+    const line = `#sh s=$(sed -n 's/^http_unix_socket: //p' "$GH_CONFIG_DIR/config.yml"); `
+      + `curl -s ${keep} --unix-socket "$s" -X PUT -H "Authorization: token $GH_TOKEN" `
+      + `http://api.github.com/repos/acme/widget/pulls/${pr}/merge${out ? ` && mv "${out}.part" "${out}"` : ""}\r`;
+    return browser.execute((p, l) => window.__termic!.ipc.ptyWrite(p, [...new TextEncoder().encode(l)]), agentPty, line);
+  };
+  const pickInChip = async (role: string) => {
+    await clickWhenVisible(chip());
+    await waitVisible(cageSettings);
+    await openMenu('[data-testid="cage-role"]');
+    await clickWhenVisible(`[role="menu"] [data-role-option="${role}"]`);
+  };
+  const setReviewerSecret = (sid: string) => browser.execute(async (sid) => {
+    const t = window.__termic!;
+    const s = await t.ipc.settingsLoad();
+    await t.ipc.settingsSave({ ...s, roles: s.roles.map((r: any) => r.id === "reviewer" ? { ...r, secrets: [sid] } : r) } as any);
+  }, sid);
 
   it("Activity floats above the task's status bar, blocks nothing, and keeps to one line", async () => {
     const activity = '[data-testid="cage-activity"]';
@@ -465,25 +560,13 @@ const openMenu = (sel: string) => browser.execute((s) => {
   it("Activity lists the block, allows it on the role, and Pause holds until resumed", async () => {
     // an agent tab opened now spawns under the cage with the Reviewer broker
     // (shell tabs are never caged). Through gh's socket it asks for a merge,
-    // which Reviewer's fallback denies before any network: the fixture's
-    // `#sh` runs it inside the cage, so the peer check, the spawn dir's
-    // profile rules and the placeholder are all the real ones.
-    const shellTab = "e2e-broker-agent";
+    // which Reviewer's fallback denies before any network (`sendMerge`).
     const chip = `[data-task-id="${taskId}"] [data-testid="cage-chip"]`;
     const activity = '[data-testid="cage-activity"]';
-    const counts = () => browser.execute((id) => window.__termic!.ipc.brokerCounts(id), taskId!) as Promise<any>;
-    await browser.execute((id, tab) => {
-      window.__termic!.useApp.getState().addTab(id, { id: tab, type: "terminal", cli: "fakeagent", title: "broker" } as never);
-    }, taskId!, shellTab);
-    const pty = await browser.waitUntil(() => browser.execute((id, tab) =>
-      (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.id === tab)?.ptyId ?? false, taskId!, shellTab),
-    { timeout: 20_000, timeoutMsg: "the broker agent never spawned" }) as string;
-    await browser.waitUntil(() => counts().then(c => c.live > 0 && c.roles.includes("reviewer")),
+    agentPty = await spawnAgent(brokerTab);
+    await browser.waitUntil(() => counts().then(c => c.live > 0 && c.pending.length === 0),
       { timeout: 10_000, timeoutMsg: "no live Reviewer broker for the agent" });
-    const merge = `#sh s=$(sed -n 's/^http_unix_socket: //p' "$GH_CONFIG_DIR/config.yml"); `
-      + `curl -s -o /dev/null --unix-socket "$s" -X PUT -H "Authorization: token $GH_TOKEN" `
-      + `http://api.github.com/repos/acme/widget/pulls/1/merge\r`;
-    await browser.execute((p, line) => window.__termic!.ipc.ptyWrite(p, [...new TextEncoder().encode(line)]), pty, merge);
+    await sendMerge(1);
     await browser.waitUntil(() => counts().then(c => c.blocked > 0),
       { timeout: 15_000, timeoutMsg: "the merge was never blocked" });
 
@@ -585,43 +668,216 @@ const openMenu = (sel: string) => browser.execute((s) => {
       { timeout: 5_000, timeoutMsg: "Resume never reached the broker" });
     await clickWhenVisible('[data-testid="activity-close"]');
     await waitGone(activity);
+  });
 
-    // a switch saves the new role but the live broker keeps the old one, so
-    // the chip says so instead of claiming the new role is in force.
-    const pickRole = async (id: string) => {
-      await clickWhenVisible(chip);
-      await openMenu('[data-testid="cage-role"]');
-      await clickWhenVisible(`[role="menu"] [data-role-option="${id}"]`);
+  // a role switch reaches the running agent from its next request when its
+  // spawn has a slot for the new role's secret (plan D1). The cases below
+  // share the Reviewer agent spawned above, judge each request live and
+  // never reach the network: every request is refused by a role first.
+  it("a switch that adds a secret asks first: Cancel puts the role back, Switch now applies it live", async () => {
+    await pickInChip("maintainer");
+    await waitVisible(`${switchNote}[data-kind="now"]`);
+    expect(await textOf(switchNote)).toBe("Applies to the running agent now.");
+    // nothing waits for a restart, so Save is offered alone.
+    await waitVisible('[data-testid="cage-save"][data-primary="true"]');
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="cage-save-restart"]'))).toBe(false);
+    await snap("secrets-switch-note-now.png");
+    await clickWhenVisible('[data-testid="cage-save"]');
+    await waitVisible(escalation);
+    const ask = await textOf(escalation);
+    expect(ask).toContain("Give the running agent gh-maintain now?");
+    expect(ask).toContain("Maintainer applies to it from its next request, with no restart.");
+    expect(ask).not.toContain("\u2014");
+    await snap("secrets-switch-confirm.png");
+    await clickWhenVisible(`${escalation} [data-testid="confirm-cancel"]`);
+    await waitGone(escalation);
+    // the popover stays, back on the saved role, focus on its picker. The
+    // role was the only edit, so there is nothing left to save.
+    await waitVisible(cageSettings);
+    expect(await textOf('[data-testid="cage-role"]')).toContain("Reviewer");
+    await browser.waitUntil(() => browser.execute(() => document.activeElement?.getAttribute("data-testid") === "cage-role"),
+      { timeout: 5_000, timeoutMsg: "focus never reached the role picker" });
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="cage-save"]'))).toBe(false);
+    expect(await taskRole()).toBe("reviewer");
+    expect(await attr(chip(), "data-role")).toBe("reviewer");
+    await browser.keys("Escape");
+    await waitGone(cageSettings);
+    await pickInChip("maintainer");
+    await clickWhenVisible('[data-testid="cage-save"]');
+    await clickWhenVisible(`${escalation} [data-testid="confirm-ok"]`);
+    await browser.waitUntil(async () => (await taskRole()) === "maintainer",
+      { timeout: 10_000, timeoutMsg: "Switch now never saved Maintainer" });
+    await waitVisible(`${chip()}[data-role="maintainer"]`);
+    // Reviewer's slot carries Maintainer's secret, so nothing waits.
+    expect((await counts()).pending).toEqual([]);
+    expect(await hasPending()).toBe(false);
+    await snap("secrets-switch-applied.png");
+  });
+
+  it("a switch onto the same secret applies from Edit task with no confirm, and Reader judges the next request", async () => {
+    const ed = '[role="dialog"]:has(#edit-task-form)';
+    const note = `${ed} [data-testid="role-switch-note"]`;
+    await browser.execute((id) => window.__termic!.useUI.getState().openEditTask(id), taskId!);
+    await clickWhenVisible(`${ed} [data-role-option="reader"]`);
+    await waitVisible(`${note}[data-kind="now"]`);
+    expect(await textOf(note)).toBe("Applies to the running agent now.");
+    await browser.execute((s) => document.querySelector(s)?.scrollIntoView({ block: "center" }), note);
+    await snap("secrets-edit-switch-note.png");
+    // Reader holds no secret Maintainer did not, so Save just saves.
+    await clickWhenVisible(`${ed} button[type="submit"][form="edit-task-form"]`);
+    await browser.waitUntil(async () => (await taskRole()) === "reader",
+      { timeout: 10_000, timeoutMsg: "Edit task never saved Reader" });
+    await waitGone(ed);
+    expect(await browser.execute((s) => !!document.querySelector(s), escalation)).toBe(false);
+    await sendMerge(2);
+    const row = await browser.waitUntil(() => browser.execute(async (id) =>
+      (await window.__termic!.ipc.brokerEvents(id)).blocked.find((b: any) => b.path.endsWith("/pulls/2/merge")) ?? false, taskId!),
+    { timeout: 15_000, timeoutMsg: "Reader never blocked the merge" }) as { role: string; secret: string; method: string };
+    // the agent started on Reviewer with gh-review: the row names the live
+    // role and the live secret.
+    expect([row.role, row.secret, row.method]).toEqual(["reader", "gh-maintain", "PUT"]);
+    await waitVisible(`${chip()}[data-role="reader"]`);
+    await snap("secrets-switch-reader-blocked.png");
+  });
+
+  it("No secrets applies now with no confirm, and a request with the placeholder is refused not-in-role", async () => {
+    const dir = await browser.execute((id) =>
+      window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id)!.path, taskId!) as string;
+    // in the checkout, which the cage lets the agent write; removed below.
+    const out = path.join(dir, ".e2e-not-in-role.txt");
+    try {
+      await pickInChip("none");
+      await waitVisible(`${switchNote}[data-kind="now"]`);
+      expect(await textOf(switchNote)).toBe("Applies to the running agent now.");
+      await snap("secrets-switch-none-note.png");
       await clickWhenVisible('[data-testid="cage-save"]');
-      await waitGone('[data-testid="cage-settings"]');
-    };
-    await pickRole("maintainer");
-    await waitVisible(`${chip}[data-saved-role="maintainer"][data-role="reviewer"] [data-testid="cage-chip-pending"]`);
-    await clickWhenVisible(chip);
-    await waitVisible('[data-testid="cage-settings"] [data-testid="secrets-pending-banner"]');
-    await snap("cage-settings-pending.png");
-    await browser.keys("Escape");
-    await pickRole("reviewer");
-    await waitGone(`${chip} [data-testid="cage-chip-pending"]`);
+      await browser.waitUntil(async () => (await taskRole()) === "",
+        { timeout: 10_000, timeoutMsg: "No secrets never saved" });
+      expect(await browser.execute((s) => !!document.querySelector(s), escalation)).toBe(false);
+      await waitVisible(`${chip()} [data-testid="cage-chip-no-secrets"]`);
+      // the tail still counts what the running agent did (Reader's block).
+      await waitVisible(`${chip()}[data-tail="blocked"]`);
+      await sendMerge(3, out);
+      const resp = await browser.waitUntil(() => fs.existsSync(out) && fs.readFileSync(out, "utf8"),
+        { timeout: 15_000, timeoutMsg: "the refused merge never wrote its response" }) as string;
+      expect(resp).toMatch(/^HTTP\/1\.[01] 403/);
+      expect(resp).toMatch(/^X-Termic-Secrets: not-in-role\r?$/im);
+      expect(resp).toContain("the task has No secrets now");
+      await snap("secrets-switch-none.png");
+    } finally {
+      fs.rmSync(out, { force: true });
+      fs.rmSync(`${out}.part`, { force: true });
+    }
+  });
 
-    // swapping the secret on the role the agent RUNS is the same story with
-    // no switch: bindings are set up at spawn, so it reads as pending until
-    // a restart, and a swap back clears it.
-    const setReviewerSecret = (sid: string) => browser.execute(async (sid) => {
-      const t = window.__termic!;
-      const s = await t.ipc.settingsLoad();
-      await t.ipc.settingsSave({ ...s, roles: s.roles.map((r: any) => r.id === "reviewer" ? { ...r, secrets: [sid] } : r) } as any);
-    }, sid);
+  it("swapping the running role's secret for one of the same shape is live, not pending", async () => {
+    // back on Reviewer: gh-review is new next to No secrets, so it asks.
+    await pickInChip("reviewer");
+    await clickWhenVisible('[data-testid="cage-save"]');
+    await clickWhenVisible(`${escalation} [data-testid="confirm-ok"]`);
+    await browser.waitUntil(async () => (await taskRole()) === "reviewer",
+      { timeout: 10_000, timeoutMsg: "Reviewer never saved" });
     await setReviewerSecret("gh-maintain");
-    await browser.waitUntil(() => counts().then(c => c.stale === true),
-      { timeout: 5_000, timeoutMsg: "the broker never reported the swapped secret as stale" });
-    await waitVisible(`${chip}[data-saved-role="reviewer"][data-role="reviewer"] [data-testid="cage-chip-pending"]`);
-    await clickWhenVisible(chip);
-    expect(await textOf('[data-testid="secrets-pending-banner"]')).toContain("Reviewer changed since the agent started");
+    try {
+      expect((await counts()).pending).toEqual([]);
+      // a negative: outlast one 2s footer poll, which would draw it pending.
+      await browser.pause(2_500);
+      expect(await hasPending()).toBe(false);
+      await waitVisible(`${chip()}[data-role="reviewer"]`);
+      await snap("secrets-swap-secret-live.png");
+    } finally {
+      await setReviewerSecret("gh-review");
+    }
+  });
+
+  it("a role switch and a cage change in one Save still ask before the new secret", async () => {
+    // the preview counts only agents that already block the Keychain, and
+    // the role reaches those from their next request whatever the cage does.
+    await clickWhenVisible(chip());
+    await waitVisible(cageSettings);
+    await clickWhenVisible('[data-testid="cage-mode-enforce"]');
+    await openMenu('[data-testid="cage-role"]');
+    await clickWhenVisible('[role="menu"] [data-role-option="maintainer"]');
+    expect(await attr('[data-testid="cage-mode-enforce"]', "aria-checked")).toBe("true");
+    await waitVisible(`${switchNote}[data-kind="now"]`);
+    await snap("secrets-switch-cage-note.png");
+    await clickWhenVisible('[data-testid="cage-save"]');
+    await waitVisible(escalation);
+    expect(await textOf(escalation)).toContain("Give the running agent gh-maintain now?");
+    await snap("secrets-switch-cage-confirm.png");
+    await clickWhenVisible(`${escalation} [data-testid="confirm-cancel"]`);
+    await waitGone(escalation);
+    // Cancel puts back only the role: the mode picked by hand stays drafted.
+    await waitVisible(cageSettings);
+    expect(await textOf('[data-testid="cage-role"]')).toContain("Reviewer");
+    expect(await attr('[data-testid="cage-mode-enforce"]', "aria-checked")).toBe("true");
+    await waitVisible('[data-testid="cage-save"]');
+    // a pick that turned the cage back on takes it off again on Cancel, and
+    // the role the hand-made Off dropped stays dropped.
+    await clickWhenVisible('[data-testid="cage-mode-off"]');
+    await openMenu('[data-testid="cage-role"]');
+    await clickWhenVisible('[role="menu"] [data-role-option="maintainer"]');
+    expect(await attr('[data-testid="cage-mode-enforce-fs"]', "aria-checked")).toBe("true");
+    await clickWhenVisible('[data-testid="cage-save"]');
+    await waitVisible(escalation);
+    await clickWhenVisible(`${escalation} [data-testid="confirm-cancel"]`);
+    await waitGone(escalation);
+    expect(await attr('[data-testid="cage-mode-off"]', "aria-checked")).toBe("true");
+    expect(await textOf('[data-testid="cage-role"]')).toContain("No secrets");
+    await waitVisible(`${cageSettings} [data-testid="cage-role-dropped"]`);
     await browser.keys("Escape");
-    await setReviewerSecret("gh-review");
-    await waitGone(`${chip} [data-testid="cage-chip-pending"]`);
-    await browser.execute((id, tab) => window.__termic!.useApp.getState().closeTab(id, tab), taskId!, shellTab);
+    await waitGone(cageSettings);
+    // Cancel saves neither the cage nor the role.
+    expect(await browser.execute((id) => {
+      const x = window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id);
+      return [x?.sandbox_mode, x?.role];
+    }, taskId!)).toEqual(["enforce-fs", "reviewer"]);
+  });
+
+  it("an agent started with No secrets waits for a restart, and Restart agents applies the role", async () => {
+    const tab = "e2e-nobroker-agent";
+    try {
+      await browser.execute((id, t) => window.__termic!.useApp.getState().closeTab(id, t), taskId!, brokerTab);
+      await browser.waitUntil(() => counts().then(c => c.live === 0),
+        { timeout: 10_000, timeoutMsg: "the Reviewer agent never left" });
+      await browser.execute(async (id) => {
+        const t = window.__termic!;
+        await t.ipc.taskSetRole(id, "");
+        await t.useApp.getState().loadAll();
+      }, taskId!);
+      agentPty = await spawnAgent(tab);
+      // blocked Keychain and no broker: it still counts as running.
+      await browser.waitUntil(() => counts().then(c => c.live > 0),
+        { timeout: 10_000, timeoutMsg: "the agent with no broker never counted as live" });
+      await pickInChip("reviewer");
+      await waitVisible(`${switchNote}[data-kind="restart"]`);
+      expect(await textOf(switchNote)).toBe("gh-review applies when the agent restarts. Until then the running agent has no secrets.");
+      await waitVisible('[data-testid="cage-save-restart"][data-primary="true"]');
+      await snap("secrets-switch-note-restart.png");
+      // nothing applies now, so nothing to confirm.
+      await clickWhenVisible('[data-testid="cage-save"]');
+      await waitGone(cageSettings);
+      expect(await browser.execute((s) => !!document.querySelector(s), escalation)).toBe(false);
+      await waitVisible(`${chip()}[data-role="reviewer"] [data-testid="cage-chip-pending"]`);
+      expect(await textOf(`${chip()} [data-testid="cage-chip-pending"]`)).toContain("restart to apply");
+      expect((await counts()).pending).toEqual(["gh-review"]);
+      await clickWhenVisible(chip());
+      expect(await textOf(`${cageSettings} [data-testid="secrets-pending-banner"]`))
+        .toBe("Reviewer applies when the agent restarts. The running agent has no secrets.");
+      await snap("secrets-switch-pending-restart.png");
+      const before = agentPty;
+      await clickWhenVisible('[data-testid="cage-restart"]');
+      agentPty = await browser.waitUntil(() => browser.execute((id, t, b) => {
+        const p = (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.id === t)?.ptyId;
+        return p && p !== b ? p : false;
+      }, taskId!, tab, before), { timeout: 20_000, timeoutMsg: "Restart agents never respawned the agent" }) as string;
+      await browser.waitUntil(() => counts().then(c => c.live > 0 && c.pending.length === 0),
+        { timeout: 10_000, timeoutMsg: "the restarted agent still has Reviewer pending" });
+      await waitGone(`${chip()} [data-testid="cage-chip-pending"]`);
+      await snap("secrets-switch-restarted.png");
+    } finally {
+      await browser.execute((id, t) => window.__termic!.useApp.getState().closeTab(id, t), taskId!, tab);
+    }
   });
 
   it("the role menu opens Settings on that role", async () => {
