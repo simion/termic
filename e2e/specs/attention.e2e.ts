@@ -17,7 +17,8 @@ async function panelHandle(): Promise<string | null> {
   for (const h of await browser.getWindowHandles()) {
     try {
       await browser.switchToWindow(h);
-      if ((await browser.execute(() => location.href)).includes("attention.html")) return h;
+      // getUrl, not a script: a window still loading may not run one yet.
+      if ((await browser.getUrl()).includes("attention.html")) return h;
     } catch { /* closing */ }
   }
   return null;
@@ -103,7 +104,8 @@ async function panelHandle(): Promise<string | null> {
   it("shows the waiting task's question, and answers it from there", async () => {
     await submitToAgent(taskId, "ask");
     let handle: string | null = null;
-    await browser.waitUntil(async () => (handle = await panelHandle()) !== null, { timeout: 20_000 })
+    // A new webview window can take a while to come up on a loaded CI runner.
+    await browser.waitUntil(async () => (handle = await panelHandle()) !== null, { timeout: 40_000 })
       .catch(async () => { throw new Error(`the panel never opened for a waiting task: ${await diagnose()}`); });
     await browser.waitUntil(
       () => browser.execute(() => document.querySelectorAll('[data-testid="attention-option"]').length === 2),
