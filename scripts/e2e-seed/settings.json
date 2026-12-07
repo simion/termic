@@ -1,6 +1,7 @@
 {
   "repos_dir": "",
   "welcomed": true,
+  "brand_v5_seen": true,
   "agents": [
     {
       "id": "claude",
