@@ -43174,6 +43174,8 @@ mod setup_cage_tests {
 
     #[test]
     fn a_caged_setup_wider_than_its_creator_does_not_run() {
+        // without Seatbelt the child reads as Off, so its setup is never caged.
+        if !sandbox::available() { return; }
         test_support::with_scratch_data_dir(|data| {
             let kid = wide_child(data);
             let refused = setup_decision(&kid, &["npm ci"]).unwrap_err();

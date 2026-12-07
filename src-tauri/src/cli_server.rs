@@ -15064,7 +15064,7 @@ mod caged_tests {
     #[test]
     fn no_baseline_forces_ask_and_only_the_tick_moves_it() {
         if !crate::sandbox::available() { return; }
-        let (mut h, r, root) = tripwired("trip-none", Some(AskAnswer { allow: true, rebaseline: false, setup_uncaged: false }));
+        let (mut h, r, _root) = tripwired("trip-none", Some(AskAnswer { allow: true, rebaseline: false, setup_uncaged: false }));
         crate::git_tripwire::tests::git(r.path(), &["config", "filter.lfs.smudge", "./lfs.sh %f"]);
         // no person has created a task here: asks, and allowing once blesses nothing.
         assert!(caged_as("trip-none", new_cmd("kid1"), &h).ok);
