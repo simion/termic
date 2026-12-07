@@ -49,13 +49,24 @@ export function ConfirmDialog() {
 
   // ⏎ confirms, Esc cancels. Esc is already handled by Radix Dialog's
   // onOpenChange (false), but the Enter handler is ours.
+  // a focusCancel confirm never confirms on a bare Enter: Enter presses
+  // whichever button has focus (Cancel, until the user moves it), done here
+  // because a synthetic Enter does not reliably activate a focused button.
   useEffect(() => {
-    if (!confirm || confirm.req.focusCancel) return;
+    if (!confirm) return;
+    const focusCancel = !!confirm.req.focusCancel;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        resolve(true, checked, !showEveryTime);
+      if (e.key !== "Enter") return;
+      if (focusCancel) {
+        const el = document.activeElement;
+        if (el instanceof HTMLButtonElement) {
+          e.preventDefault();
+          el.click();
+        }
+        return;
       }
+      e.preventDefault();
+      resolve(true, checked, !showEveryTime);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

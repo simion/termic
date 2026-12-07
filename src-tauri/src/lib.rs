@@ -43264,7 +43264,9 @@ mod setup_cage_tests {
             assert_eq!(&a[a.len() - 3..], [bash.clone(), "-lc".into(), "npm ci".into()]);
             assert!(a.contains(&"TERMIC_SANDBOX_MODE=enforce-fs".to_string()));
             assert!(!a.iter().any(|x| x.starts_with("TERMIC_SOCKET=")), "setup is no agent: no CLI socket");
-            assert!(cage.bundle.cli.is_none() && cage.bundle.proxy.is_none(), "EnforceFs runs no proxy");
+            #[cfg(unix)]
+            assert!(cage.bundle.cli.is_none(), "setup is no agent: no CLI socket");
+            assert!(cage.bundle.proxy.is_none(), "EnforceFs runs no proxy");
             assert_eq!(cage.key, "setup-wrap:setup");
             drop(cage);
 

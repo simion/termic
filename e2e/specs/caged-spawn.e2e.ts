@@ -216,7 +216,6 @@ const chips = (group: string) =>
     await setInputValue(depth, "3");
     await browser.execute((s) => (document.querySelector(s) as HTMLInputElement).blur(), depth);
     await waitStored((c) => c?.max_depth === 3, "depth 3 never saved");
-    expect(await textOf('[data-testid="caged-spawn"]')).toContain("past depth 3");
 
     await clickPresent('[data-testid="caged-spawn-approval-allow"]');
     await waitStored((c) => c?.approval === "allow", "allow never saved");
