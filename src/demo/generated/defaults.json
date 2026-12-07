@@ -213,6 +213,7 @@
   "error": null,
   "revision": 0
  },
+ "caged_spawn_answer": null,
  "cli_add_to_path": "",
  "cli_agent_states": null,
  "cli_install_status": {
@@ -660,6 +661,7 @@
   "agents": []
  },
  "settings_save": null,
+ "setup_rerun_uncaged": null,
  "shown_export": "",
  "shown_hide": null,
  "shown_list": {

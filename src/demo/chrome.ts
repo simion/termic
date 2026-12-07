@@ -37,6 +37,31 @@ try {
   if (localStorage.getItem("terminalFontSize") === null) localStorage.setItem("terminalFontSize", "14");
 } catch { /* storage blocked: the app falls back to its own default */ }
 
+// 3b. Embedded, focus() and scrollIntoView() also scroll the host page to the
+//     element: the app focusing its terminal as a task opens would yank a
+//     visitor who has scrolled past the demo back to it. Never scroll for it.
+if (window !== window.parent) {
+  const focus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (this: HTMLElement, opts?: FocusOptions) {
+    focus.call(this, { ...opts, preventScroll: true });
+  };
+  // scrollIntoView (the tab bar revealing a new tab) scrolls every ancestor,
+  // the host page included. Scroll only the nearest scroller in the app.
+  // shortcut: "nearest" alignment, no smooth option; enough for the demo.
+  Element.prototype.scrollIntoView = function (this: Element) {
+    const r = this.getBoundingClientRect();
+    let p = this.parentElement;
+    for (; p; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (/auto|scroll/.test(cs.overflowX + cs.overflowY)) break;
+    }
+    if (!p) return;
+    const pr = p.getBoundingClientRect();
+    if (r.left < pr.left) p.scrollLeft -= pr.left - r.left; else if (r.right > pr.right) p.scrollLeft += r.right - pr.right;
+    if (r.top < pr.top) p.scrollTop -= pr.top - r.top; else if (r.bottom > pr.bottom) p.scrollTop += r.bottom - pr.bottom;
+  };
+}
+
 // 4. Started from the keyboard on the website (`?kbd`): the app focuses its
 //    terminal whenever a task opens, which in an iframe moves the page's focus
 //    into the demo and strands a keyboard user inside 100+ controls. Ignore

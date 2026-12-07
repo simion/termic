@@ -1129,7 +1129,9 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
     await browser.waitUntil(async () => (await boxState()) !== "inactive", { timeout: 20_000, timeoutMsg: "opening the stopped task did not start its agent" });
     // Send to main runs on the box: the task's committed edit and its
     // untracked files land in the box repo's main checkout, uncommitted.
-    expect(await browser.execute(() => !!document.querySelector('[data-testid="send-to-main"]'))).toBe(true);
+    // The title bar button is opt-in (Settings > Appearance > Window).
+    await browser.execute(() => window.__termic!.usePrefs.getState().setShowSendToMain(true));
+    await browser.waitUntil(() => browser.execute(() => !!document.querySelector('[data-testid="send-to-main"]')), { timeout: 5_000, timeoutMsg: "Send to main did not appear after turning it on" });
     try {
       const sent = await browser.execute((id) => window.__termic!.invoke("task_send_diff_to_main", { id }), task) as any;
       expect(sent.tracked_files).toBe(1);

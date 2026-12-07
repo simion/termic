@@ -631,6 +631,10 @@ export default {
       dark: "Dark",
       light: "Light",
     },
+    sendToMain: {
+      label: "Send to main button",
+      hint: "Show \"Send to main\" in the title bar of worktree tasks. It copies the task's changes into the project's main checkout.",
+    },
     uiZoom: {
       label: "UI zoom",
       hint: "{{scale}}% of native. Scales the whole app (sidebar, tabs, files and git panels, terminals) like browser zoom.\nShortcuts: {{cmd}} +, {{cmd}} -, {{cmd}} 0.",

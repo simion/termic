@@ -84,6 +84,7 @@ export function UnifiedBar() {
   // "use branch as task name" pref is on (GH #260).
   const useBranchAsTaskName = usePrefs(s => s.useBranchAsTaskName);
   const taskCrumb = task ? taskLabel(task, useBranchAsTaskName) : "";
+  const showSendToMain = usePrefs(s => s.showSendToMain);
   const themeMode = usePrefs(s => s.themeMode);
   const setThemeMode = usePrefs(s => s.setThemeMode);
   // When the user picked an explicit theme, show that theme's icon.
@@ -216,8 +217,9 @@ export function UnifiedBar() {
       <div data-testid="task-breadcrumb" className="ml-2 flex min-w-0 flex-1 select-none items-baseline gap-2 text-[14px]">
         {task && proj ? (
           <>
-            <span className="text-[var(--color-fg-faint)]">{proj.name}</span>
-            <span className="text-[var(--color-fg-faint)]">/</span>
+            {/* One line always: the project name truncates instead of wrapping. */}
+            <span className="min-w-0 max-w-[40%] truncate text-[var(--color-fg-faint)]">{proj.name}</span>
+            <span className="shrink-0 text-[var(--color-fg-faint)]">/</span>
             {/* self-center pulls the icon off the baseline so it
                 stays vertically centered next to text — items-baseline
                 on the parent would otherwise stick the icon's bottom
@@ -239,8 +241,9 @@ export function UnifiedBar() {
             ) : (
               <>
                 <span className="min-w-0 truncate pr-0.5 font-medium leading-tight text-[var(--color-fg)]" title={taskCrumb === task.name ? undefined : t("taskNameTitle", { name: task.name })}>{taskCrumb}</span>
-                <span className="leading-tight text-[var(--color-fg-faint)]">{t("unifiedBar.onBranch")}</span>
-                <span className="truncate font-mono text-[12px] leading-tight text-[var(--color-fg-dim)]">{task.branch}</span>
+                <span className="shrink-0 leading-tight text-[var(--color-fg-faint)]">{t("unifiedBar.onBranch")}</span>
+                {/* The branch gives way first: it is the least read part. */}
+                <span className="min-w-0 shrink-[3] truncate font-mono text-[12px] leading-tight text-[var(--color-fg-dim)]">{task.branch}</span>
                 <TaskLocationIcon isMainCheckout={task.is_main_checkout} branch={task.branch} className="self-center" />
               </>
             )}
@@ -324,7 +327,7 @@ export function UnifiedBar() {
                 nothing to send). Hard-blocks on a dirty main checkout
                 rather than risk mixing change sets; the error bubbles
                 up via the alert below. */}
-            {!task.is_main_checkout && <SendToMainButton task={task} rootPath={proj.root_path} crumb={taskCrumb} />}
+            {!task.is_main_checkout && showSendToMain && <SendToMainButton task={task} rootPath={proj.root_path} crumb={taskCrumb} />}
             {!proj.server && <TaskRoleKey task={task} className="h-4 w-4" wrapClassName="px-1.5" />}
             {!proj.server && (() => {
               if (task.docker_sandbox_enabled) {

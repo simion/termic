@@ -116,6 +116,7 @@ const LS_BOARD_ARCHIVE_LIMIT = scoped("boardArchiveLimit");
 const LS_BOARD_PINNED_COLUMNS = scoped("boardPinnedColumns");
 const LS_SHOW_STATUS_SECTION = scoped("showStatusSection");
 const LS_SHOW_REMOTE = "showRemote";
+const LS_SHOW_SEND_TO_MAIN = "showSendToMain";
 const LS_STATUS_SECTION_COLLAPSED = scoped("statusSectionCollapsed");
 const LS_SHOW_BOARD = scoped("showBoard");
 const LS_SHOW_TODOS = scoped("showTodos");
@@ -906,6 +907,10 @@ interface PrefsState {
    *  with nothing in it, the footer's globe). On by default; off for
    *  someone who never uses servers, phones or paired computers. */
   showRemote: boolean;
+  /** Settings > Appearance > Window: the title bar's "Send to main" button
+   *  on worktree tasks. Off by default: it is wide and most people merge
+   *  their own way. */
+  showSendToMain: boolean;
   /** Whether the sidebar's STATUS section is collapsed in place. */
   statusSectionCollapsed: boolean;
   /** The Kanban entry in the sidebar's primary nav, the only way into the
@@ -1152,6 +1157,7 @@ interface PrefsState {
   setBoardPinnedColumns: (cols: readonly BoardStateColumn[]) => void;
   setShowStatusSection: (v: boolean) => void;
   setShowRemote: (v: boolean) => void;
+  setShowSendToMain: (v: boolean) => void;
   setStatusSectionCollapsed: (v: boolean) => void;
   setShowBoard: (v: boolean) => void;
   setShowTodos: (v: boolean) => void;
@@ -1498,6 +1504,7 @@ function readStoredPrefs() {
   const initialBoardPinnedColumns = parseBoardPinnedColumns(lsGet(LS_BOARD_PINNED_COLUMNS, ""));
   const initialShowStatusSection = lsGet(LS_SHOW_STATUS_SECTION, "") === "1";
   const initialShowRemote = lsGetBool(LS_SHOW_REMOTE, true);
+  const initialShowSendToMain = lsGetBool(LS_SHOW_SEND_TO_MAIN, false);
   const initialStatusSectionCollapsed = lsGet(LS_STATUS_SECTION_COLLAPSED, "") === "1";
   const initialShowBoard = lsGet(LS_SHOW_BOARD, "") !== "0";
   const initialShowTodos = lsGet(LS_SHOW_TODOS, "") !== "0";
@@ -1613,6 +1620,7 @@ function readStoredPrefs() {
     boardPinnedColumns: initialBoardPinnedColumns,
     showStatusSection: initialShowStatusSection,
     showRemote: initialShowRemote,
+    showSendToMain: initialShowSendToMain,
     statusSectionCollapsed: initialStatusSectionCollapsed,
     showBoard: initialShowBoard,
     showTodos: initialShowTodos,
@@ -2072,6 +2080,11 @@ export const usePrefs = create<PrefsState>(set => ({
     if (s.showRemote === v) return s;
     try { localStorage.setItem(LS_SHOW_REMOTE, v ? "1" : "0"); } catch {}
     return { showRemote: v };
+  }),
+  setShowSendToMain: (v) => set(s => {
+    if (s.showSendToMain === v) return s;
+    try { localStorage.setItem(LS_SHOW_SEND_TO_MAIN, v ? "1" : "0"); } catch {}
+    return { showSendToMain: v };
   }),
   setShowStatusSection: (v) => set(s => {
     if (s.showStatusSection === v) return s;

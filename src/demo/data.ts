@@ -23,7 +23,7 @@ export const projects: Project[] = [
 export function makeTask(id: string, project_id: string, name: string, cli: string, agoMs = hour): Task {
   const p = projects.find(x => x.id === project_id);
   return {
-    id, project_id, name, branch: `termic/${name}`, base_branch: "main",
+    id, project_id, name, branch: name, base_branch: "main",
     path: `/Users/alice/termic/${p?.name ?? "repo"}/${name}`,
     cli, port: 4100 + (Number(id.replace(/\D/g, "").slice(0, 3)) || 0), created: iso(agoMs), archived: false,
     has_resumable_history: true,

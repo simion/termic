@@ -37,6 +37,8 @@ export function AppearanceSection() {
   // Terminal leads: the embedded terminal is the product, and it is the font
   // stack people come here to change.
   const [subTab, setSubTab] = useState<AppearanceTab>("terminal");
+  const showSendToMain = usePrefs(s => s.showSendToMain);
+  const setShowSendToMain = usePrefs(s => s.setShowSendToMain);
   const [serversOpen, setServersOpen] = useState(false);
   // ...which means the landing tab is the one whose preview spawns a REAL pty
   // (TerminalPreview -> AuxTerminal). Mounting it on arrival would start a
@@ -426,6 +428,12 @@ export function AppearanceSection() {
           label={t("appearance.theme.label")}
           hint={t("appearance.theme.hint")}
           control={<AppThemeSelect />}
+        />
+        <Toggle
+          label={t("appearance.sendToMain.label")}
+          hint={t("appearance.sendToMain.hint")}
+          value={showSendToMain}
+          onChange={setShowSendToMain}
         />
         <Field
           label={t("appearance.uiZoom.label")}
