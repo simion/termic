@@ -1078,6 +1078,24 @@ describe("git history tab", () => {
 // spec pins its own `e2e-compare-base` at the pre-commit HEAD: comparing
 // against a ref that genuinely predates the commit is the whole scenario, and
 // a repo-root task's default base cannot supply one.
+/** Opens a Radix dropdown from its trigger: Radix opens on pointerdown, so a
+ *  bare .click() is not enough. */
+async function openDropdown(trigger: string): Promise<void> {
+  await browser.execute((sel) => {
+    const el = document.querySelector(sel) as HTMLElement;
+    const opts = { bubbles: true, pointerType: "mouse", button: 0 } as any;
+    el.dispatchEvent(new PointerEvent("pointerdown", opts));
+    el.dispatchEvent(new PointerEvent("pointerup", opts));
+    el.click();
+  }, trigger);
+  await waitVisible('[role="menu"]');
+}
+
+/** The names a branch menu shows, in order, by their data attribute. */
+const menuNames = (sel: string, attr: string) =>
+  browser.execute((s, a) =>
+    [...document.querySelectorAll(`[role="menu"] ${s}`)].map(e => e.getAttribute(a)!), sel, attr) as Promise<string[]>;
+
 describe("git compare mode", () => {
   let taskId!: string;
   let headSha = "";
@@ -1206,6 +1224,40 @@ describe("git compare mode", () => {
     expect(seen["compare-untracked.txt"]).toBe("?");
 
     await snap("git-compare.png");
+  });
+
+  it("filters the base picker by a typed query, abbreviations included", async () => {
+    const search = '[data-testid="compare-ref-search"]';
+    await openDropdown('[data-testid="compare-base"]');
+    await waitVisible(search);
+    // The field has the keys: the menu opens with it focused, and a typed
+    // letter lands in it instead of Radix's typeahead.
+    await browser.waitUntil(() => browser.execute((s) => document.activeElement === document.querySelector(s), search),
+      { timeout: 5_000, timeoutMsg: "the filter field never took focus when the menu opened" });
+    await browser.waitUntil(async () => (await menuNames('[data-testid="compare-ref"]', "data-ref")).includes(baseBranch),
+      { timeout: 10_000, timeoutMsg: "the picker never listed the base branch" });
+    await browser.keys("c");
+    await browser.waitUntil(() => browser.execute((s) => (document.querySelector(s) as HTMLInputElement).value === "c", search),
+      { timeout: 5_000, timeoutMsg: "a typed letter did not land in the filter field" });
+    // "cb": compare-base by its word starts; main has neither.
+    await setInputValue(search, "cb");
+    await browser.waitUntil(async () => {
+      const names = await menuNames('[data-testid="compare-ref"]', "data-ref");
+      return names.includes(baseBranch) && !names.some(n => n.endsWith("main"));
+    }, { timeout: 5_000, timeoutMsg: "the picker did not narrow to the abbreviated branch" });
+    await snap("branch-filter-01-compare.png");
+    await setInputValue(search, "zzqq-nothing");
+    await waitVisible('[data-testid="compare-ref-empty"]');
+    expect(await menuNames('[data-testid="compare-ref"]', "data-ref")).toEqual([]);
+    await browser.keys("Escape");
+    await waitGone('[role="menu"]');
+    // A reopened menu starts unfiltered.
+    await openDropdown('[data-testid="compare-base"]');
+    await browser.waitUntil(async () => (await menuNames('[data-testid="compare-ref"]', "data-ref")).length > 1,
+      { timeout: 10_000, timeoutMsg: "the reopened picker kept the old query" });
+    expect(await browser.execute((s) => (document.querySelector(s) as HTMLInputElement).value, search)).toBe("");
+    await browser.keys("Escape");
+    await waitGone('[role="menu"]');
   });
 
   it("groups the changed files into a folder tree, like the Commit tab", async () => {
@@ -2218,6 +2270,33 @@ describe("git branch bar layout", () => {
     // would fail for a machine's accessibility setting rather than a bug.
     expect(m.filter!.top).toBeLessThan(m.chip.bottom);        // same line
     expect(m.branchRow.height).toBeLessThan(m.chip.height * 2);
+  });
+
+  it("filters the branch menu by a typed query and sets the update actions aside", async () => {
+    const search = '[data-testid="branch-search"]';
+    await openDropdown('[data-testid="branch-chip"]');
+    await waitVisible(search);
+    await browser.waitUntil(() => browser.execute((s) => document.activeElement === document.querySelector(s), search),
+      { timeout: 5_000, timeoutMsg: "the filter field never took focus when the menu opened" });
+    await browser.waitUntil(async () => {
+      const names = await menuNames('[data-testid="branch-item"]', "data-branch");
+      return names.includes(longBranch) && names.includes(original);
+    }, { timeout: 10_000, timeoutMsg: "the branch menu never listed both branches" });
+    // "tam": title-authoring-model by its word starts.
+    await setInputValue(search, "tam");
+    await browser.waitUntil(async () =>
+      JSON.stringify(await menuNames('[data-testid="branch-item"]', "data-branch")) === JSON.stringify([longBranch]),
+    { timeout: 5_000, timeoutMsg: "the branch menu did not narrow to the abbreviated branch" });
+    const bold = await browser.execute(() =>
+      [...document.querySelectorAll('[role="menu"] [data-testid="branch-item"] b')].map(b => b.textContent).join(""));
+    expect(bold).toBe("tam");
+    await snap("branch-filter-02-branch-chip.png");
+    await setInputValue(search, "zzqq-nothing");
+    await waitVisible('[data-testid="branch-search-empty"]');
+    await browser.keys("Escape");
+    await waitGone('[role="menu"]');
+    // Nothing was switched by filtering.
+    expect(execGit(`git -C "${fixture}" rev-parse --abbrev-ref HEAD`).toString().trim()).toBe(longBranch);
   });
 
   it("wraps the compare bar to a second row instead of crushing the base ref", async () => {

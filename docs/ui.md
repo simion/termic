@@ -2064,6 +2064,33 @@ vertical space and was getting whatever two file lists left over, so it became
 a sub-tab and the collapse flag, the ratio, the divider and their localStorage
 keys went with it.
 
+## Filter field in the branch menus
+
+The Git panel's branch chip menu and Compare's "Compare against" picker
+open with a filter field as their first row (`DropdownSearch` in
+`src/components/ui/Dropdown.tsx`), because a repo with a few dozen task
+branches made both lists a scroll hunt. Decisions:
+
+- **A strict matcher, not ⌘P's** (`filterNames` / `matchAllTerms` in
+  `src/lib/nameMatch.ts`), over the whole ref (`backup/feature_login_2026`):
+  a case-insensitive substring, or an abbreviation over word starts
+  (camelCase humps, and after `-` `_` `.` `/` or a letter/digit change; each
+  piece a prefix of a word, in order, words may be skipped). Every
+  space-separated term must match. A filtered menu shows every hit with
+  equal weight, so ⌘P's fallback of scattering a term's letters over the
+  whole name would let through refs that only look matched.
+- **Filter, do not reorder.** The lists keep their own order; matched
+  letters are highlighted in accent.
+- **The field has the keys.** It takes focus when the menu opens, and it
+  stops the keys so Radix's typeahead cannot jump to an item. A letter typed
+  while the pointer has focused an item is sent back to the field. ↓ and
+  Enter move into the list (Enter does not pick: switching a branch stashes,
+  so it takes a second, deliberate Enter). Esc closes the menu, as Radix's
+  document-level Escape handler runs before the field sees the key.
+- **The branch chip's update actions step aside while a query is typed**,
+  so the matches sit right under the field. Clear it and they return.
+- **A reopened menu starts unfiltered.**
+
 ## Pinned entries in the file tree
 
 A pinned folder or file is MOVED to the top of the All files tree as an

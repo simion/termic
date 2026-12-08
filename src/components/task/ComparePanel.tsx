@@ -43,8 +43,10 @@ import { useReviewComments } from "@/store/reviewComments";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/Tooltip";
 import {
-  DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel,
+  DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel, DropdownSearch,
 } from "@/components/ui/Dropdown";
+import { filterNames } from "@/lib/nameMatch";
+import { Highlighted } from "@/lib/fuzzy";
 import {
   ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 } from "@/components/ui/ContextMenu";
@@ -121,6 +123,7 @@ export function ComparePanel({ task, repoDir, search, viewMode, reloadToken, onO
   }, [task.id]);
   const [mergeBase, setMergeBase] = useState<boolean>(() => readMergeBase());
   const [refs, setRefs] = useState<{ local: string[]; remote: string[] } | null>(null);
+  const [refQuery, setRefQuery] = useState("");
   const [cmp, setCmp] = useState<GitCompare | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -245,7 +248,7 @@ export function ComparePanel({ task, repoDir, search, viewMode, reloadToken, onO
           same 32px it was. */}
       <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-[var(--color-border-soft)] px-2 py-1 text-[11.5px]">
         <GitCompareIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />
-        <DropdownRoot onOpenChange={o => { if (o) loadRefs(); }}>
+        <DropdownRoot onOpenChange={o => { if (o) { setRefQuery(""); loadRefs(); } }}>
           <DropdownTrigger asChild>
             <button
               data-testid="compare-base"
@@ -264,6 +267,7 @@ export function ComparePanel({ task, repoDir, search, viewMode, reloadToken, onO
             </button>
           </DropdownTrigger>
           <DropdownMenu align="start">
+            <DropdownSearch value={refQuery} onChange={setRefQuery} placeholder={t("compare.filterBranches")} testId="compare-ref-search" />
             <DropdownLabel>{t("compare.compareAgainst")}</DropdownLabel>
             {!refs ? (
               <div className="flex items-center gap-2 px-2 py-1.5 text-[12px] text-[var(--color-fg-faint)]">
@@ -271,13 +275,20 @@ export function ComparePanel({ task, repoDir, search, viewMode, reloadToken, onO
               </div>
             ) : refs.local.length + refs.remote.length === 0 ? (
               <div className="px-2 py-1.5 text-[12px] text-[var(--color-fg-faint)]">{t("compare.noBranches")}</div>
-            ) : (
-              <>
-                {refs.local.map(b => <RefItem key={`l:${b}`} label={b} active={b === base} onSelect={() => setBase(b)} />)}
-                {refs.remote.length > 0 && refs.local.length > 0 && <DropdownSeparator />}
-                {refs.remote.map(b => <RefItem key={`r:${b}`} label={b} active={b === base} onSelect={() => setBase(b)} />)}
-              </>
-            )}
+            ) : (() => {
+              const local = filterNames(refs.local, refQuery);
+              const remote = filterNames(refs.remote, refQuery);
+              if (local.length + remote.length === 0) {
+                return <div data-testid="compare-ref-empty" className="px-2 py-1.5 text-[12px] text-[var(--color-fg-faint)]">{t("compare.noMatchingBranches")}</div>;
+              }
+              return (
+                <>
+                  {local.map(b => <RefItem key={`l:${b.name}`} label={b.name} matches={b.matches} active={b.name === base} onSelect={() => setBase(b.name)} />)}
+                  {remote.length > 0 && local.length > 0 && <DropdownSeparator />}
+                  {remote.map(b => <RefItem key={`r:${b.name}`} label={b.name} matches={b.matches} active={b.name === base} onSelect={() => setBase(b.name)} />)}
+                </>
+              );
+            })()}
             <DropdownSeparator />
             {/* The one real semantic choice this view has, so it lives with
                 the ref rather than in a settings pane. */}
@@ -403,11 +414,11 @@ function Note({ children }: { children: React.ReactNode }) {
   );
 }
 
-function RefItem({ label, active, onSelect }: { label: string; active: boolean; onSelect: () => void }) {
+function RefItem({ label, matches, active, onSelect }: { label: string; matches: number[]; active: boolean; onSelect: () => void }) {
   return (
-    <DropdownItem onSelect={onSelect} className="items-center">
+    <DropdownItem onSelect={onSelect} className="items-center" data-testid="compare-ref" data-ref={label}>
       <Check className={cn("h-3.5 w-3.5 shrink-0", !active && "opacity-0")} />
-      <span className="truncate font-mono text-[12px]">{label}</span>
+      <span className="truncate font-mono text-[12px]"><Highlighted text={label} matches={matches} /></span>
     </DropdownItem>
   );
 }

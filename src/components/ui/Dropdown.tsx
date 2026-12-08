@@ -1,5 +1,6 @@
 import * as DM from "@radix-ui/react-dropdown-menu";
-import { type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Search } from "lucide-react";
 import { MENU_LABEL, MENU_ROW } from "./menuStyle";
 import { Checkbox } from "./Checkbox";
 import { cn } from "@/lib/utils";
@@ -189,3 +190,53 @@ export const DropdownLabel = ({ children }: { children: ReactNode }) => (
     {children}
   </DM.Label>
 );
+
+/** A filter field as the first row of a menu (the branch menus). It takes
+ *  focus when the menu opens, and keeps the keys: Radix's typeahead would
+ *  otherwise jump to the item whose label starts with the typed letter.
+ *  ArrowDown and Enter move into the list, Escape closes the menu as usual.
+ *  Typing while the pointer has focused an item comes back here, so the
+ *  query never splits between the field and the typeahead. */
+export function DropdownSearch({ value, onChange, placeholder, testId }: {
+  value: string; onChange: (v: string) => void; placeholder: string; testId?: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const input = ref.current;
+    const menu = input?.closest('[role="menu"]');
+    if (!input || !menu) return;
+    // Radix focuses the content after mount; take it back once it has.
+    const id = setTimeout(() => input.focus({ preventScroll: true }), 0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target === input || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.length === 1 || e.key === "Backspace") { e.stopPropagation(); input.focus(); }
+    };
+    menu.addEventListener("keydown", onKey as EventListener, true);
+    return () => { clearTimeout(id); menu.removeEventListener("keydown", onKey as EventListener, true); };
+  }, []);
+  const firstItem = () => {
+    const menu = ref.current?.closest('[role="menu"]');
+    menu?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled]), [role="menuitemcheckbox"]:not([data-disabled])')?.focus();
+  };
+  return (
+    <div className="sticky -top-1 z-10 -mx-1 -mt-1 mb-1 border-b border-[var(--color-border-soft)] bg-[var(--color-bg-1)] px-1 pb-1 pt-1">
+      <div className="relative flex items-center">
+        <Search className={cn("pointer-events-none absolute left-2 h-3.5 w-3.5", value ? "text-[var(--color-accent)]" : "text-[var(--color-fg-faint)]")} />
+        <input
+          ref={ref}
+          autoFocus
+          value={value}
+          placeholder={placeholder}
+          data-testid={testId}
+          onChange={e => onChange(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); firstItem(); }
+            else if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
+          }}
+          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          className="h-7 w-full rounded-md border border-[var(--color-border-soft)] bg-transparent pl-7 pr-2 text-[12px] text-[var(--color-fg)] outline-none placeholder:text-[var(--color-fg-faint)] focus:border-[var(--color-accent)]/50"
+        />
+      </div>
+    </div>
+  );
+}
