@@ -2375,6 +2375,23 @@ What a v1 deliberately does not do, and why:
 - **Over 2 MB or not UTF-8**, the editor cannot load the file, so the
   preview has nothing to render and says so after 1.5s.
 
+## Find in a diff
+
+Both sides of a diff tab carry the editor's own find bar (CodeMirror's
+`search({ top: true })` plus `searchKeymap`, `DiffPane.tsx`): ⌘F opens it
+in the side that has focus, Enter / ⇧Enter step through the matches, Esc
+closes it. In side-by-side each side has its own bar, so a query on the
+old side finds only what the old file had. Unchanged runs folded into
+"N unchanged lines" are not searched while folded, the same as any
+CodeMirror fold.
+
+It only works because the diff's editors are locked with
+`EditorState.readOnly` alone. They used to add `EditorView.editable.of(false)`
+as well, and an uneditable content DOM can never take focus, so no
+CodeMirror keymap in the diff ever ran (the trap in docs/gotchas.md, the
+`.claude/` bullet). A click now leaves a caret in the diff; typing still
+changes nothing.
+
 ## Editor path bar (breadcrumb + syntax)
 
 The bar under the tab strip, for `edit` and `diff` tabs with a path (`EditorBreadcrumb` in `components/task/TaskView.tsx`). Each path segment is a click target: a folder reveals/expands that folder in the tree, the filename reveals the file, and every segment right-clicks to a copy menu. On the right: copy path, open the containing folder in Finder, locate in the tree.
