@@ -78,6 +78,7 @@ mod linux_desktop;
 // The other half of being an AppImage: its bundled-library environment
 // (LD_LIBRARY_PATH, GTK_PATH, ...) must not reach the children we spawn.
 mod appimage_env;
+mod accessibility;
 
 mod procmon_common;
 // macOS: real libproc/mach FFI. Linux: /proc. Windows: a ToolHelp snapshot.
@@ -31349,6 +31350,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             relaunch_after_update,
+            accessibility::accessibility_requested,
             shown::shown_list,
             shown::shown_read,
             shown::shown_remove,
@@ -31497,6 +31499,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            // Terminals become readable only once another app asks (accessibility.rs).
+            if matches!(event, tauri::RunEvent::Ready) {
+                let app = app.clone();
+                accessibility::install(move || { let _ = app.emit("termic://accessibility", ()); });
+            }
             // Amber-T dock icon for `make dev`, matching the DEV pill in the
             // unified bar. Three Termics can be running at once (shipped,
             // `make beta`, dev); the dock is the only place you see all three,

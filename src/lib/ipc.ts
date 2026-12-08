@@ -1811,3 +1811,6 @@ export const secretsTestRequest = (role: import("./types").Role, secret: string,
  *  "Add GitHub secret" preset. Never a token. */
 export const secretsGhAccounts = () =>
   invoke<{ host: string; user: string; active: boolean }[]>("secrets_gh_accounts");
+
+/** Whether another app has asked for the accessibility tree (accessibility.rs). */
+export const accessibilityRequested = () => invoke<boolean>("accessibility_requested");

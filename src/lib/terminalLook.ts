@@ -18,6 +18,7 @@ import { Osc52Base64 } from "@/lib/osc52";
 import { openWebUrl } from "@/lib/previewBrowser";
 import { IS_LINUX } from "@/lib/platform";
 import * as ipc from "@/lib/ipc";
+import { accessibilityAddon } from "@/lib/terminalA11y";
 import { usePrefs, currentTerminalStack, currentTerminalTheme, currentMinimumContrastRatio } from "@/store/prefs";
 
 /** Options for `new Terminal({ ...terminalLook(), ... })`. */
@@ -78,6 +79,7 @@ export function loadTerminalAddons(term: Terminal): void {
   useTerminalWidths(term);
   term.loadAddon(new ClipboardAddon(new Osc52Base64(), osc52Clipboard));
   term.loadAddon(new ImageAddon());
+  term.loadAddon(accessibilityAddon());
 }
 
 /** Where an OSC 52 copy lands: the native clipboard, which takes a write
