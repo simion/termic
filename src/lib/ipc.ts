@@ -9,7 +9,7 @@ import type { AgentUsage, StatusLineOwner } from "@/lib/agentUsage";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Project, ProjectMember, Task, CreateTaskArgs, CreateMultiArgs, CreateMultiMember, Settings, DiscoveredRepo,
-  ImportableWorktree, CliInfo, ChangeFile, Changes, GitStatus, CheckoutResult, UpdateMode, UpdateResult, UpdateInfo, UpdateAllItem, FileEntry, Agent, RepoConfig,
+  ImportableWorktree, WorktreeOffer, CliInfo, ChangeFile, Changes, GitStatus, CheckoutResult, UpdateMode, UpdateResult, UpdateInfo, UpdateAllItem, FileEntry, Agent, RepoConfig,
   SandboxMode, TaskDiffSummary, TaskDiffStat, DesktopIntegration, CliInstallStatus, McpStatus, BranchContext, PrPickList, PrScope, BlameFile, GitCommit, GitCompare, GitFile, GitLogPage, GitRef,
   ForgeCliStatus, ForgeProvider, ForgeRateStatus, TaskPrLookup, PeerStatus, PeerGrant, PairingView, PairModeView, PrLookup, MemberPrLookup, PrComment, IssueLookup, IssueScope, AgentHookStatus, HookPlan,
   ProfileView, ProfilesView, ProfileDeletePreview, AgentAccountsView, ExternalAppInfo,
@@ -205,6 +205,21 @@ export const taskOpenRepo = (
     resumeSessionId, resumeOverride, agentArgs, yolo,
     members: memberPaths,
   });
+/** Classify a directory an agent reported against its task: same place, a
+ *  free worktree it could be relinked to, one another task holds, or none of
+ *  the repo's (task_relink.rs). Read-only. */
+export const taskWorktreeOffer = (taskId: string, cwd: string) =>
+  invoke<WorktreeOffer>("task_worktree_offer", { taskId, cwd });
+/** Point a task at another worktree of its repo, or back at the main
+ *  checkout. Only on an explicit user choice. Returns the rewritten task. */
+export const taskRelinkWorktree = (taskId: string, path: string) =>
+  invoke<Task>("task_relink_worktree", { taskId, path });
+/** Remember "Not now" for this task and worktree. */
+export const taskDismissWorktreeOffer = (taskId: string, path: string) =>
+  invoke<Task>("task_dismiss_worktree_offer", { taskId, path });
+/** Where a claude conversation last worked, read from its transcript. */
+export const claudeTranscriptLastCwd = (path: string) =>
+  invoke<string | null>("claude_transcript_last_cwd", { path });
 /** List a project's git worktrees not yet open as tasks (issue #5). */
 export const taskImportableWorktrees = (projectId: string) =>
   invoke<ImportableWorktree[]>("task_importable_worktrees", { projectId });

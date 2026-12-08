@@ -201,6 +201,14 @@ export default {
     onQuit: "Downloaded. It also installs when you quit Termic.",
     restarting: "Restarting…",
   },
+  linkWorktree: {
+    menu: "Link to worktree",
+    mainCheckout: "Main checkout",
+    detached: "detached {{head}}",
+    none: "No other worktree to link to",
+    loading: "Loading worktrees…",
+    failed: "Could not list worktrees: {{error}}",
+  },
   groupActions: {
     defaultColour: "Default",
     renameGroup: "Rename group",

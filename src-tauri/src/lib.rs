@@ -102,6 +102,7 @@ mod profiles;
 mod schedules;
 mod build_dirs;
 mod sudo_touchid;
+mod task_relink;
 mod shown;
 mod updates;
 mod caffeinate;
@@ -817,6 +818,12 @@ pub struct Task {
     /// so existing task files are unchanged. See `schedules.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<schedules::TaskSchedule>,
+    /// Worktrees (canonical paths) the user answered "Not now" for when
+    /// termic offered to relink this task to them, so the offer does not come
+    /// back for the same one. Another worktree is still offered. Written by
+    /// `task_dismiss_worktree_offer`, see task_relink.rs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_worktree_offers: Vec<String>,
     /// Which profile this record was loaded from. IN-MEMORY ONLY
     /// (`serde(skip)`): nothing is written into the JSON on disk, so there is
     /// no schema bump and an existing install's files stay byte-identical.
@@ -8334,6 +8341,7 @@ async fn task_open_repo(
         spawned_by_tab: None,
         created_by: None,
         schedule: None,
+        dismissed_worktree_offers: Vec::new(),
         last_active_at: None,
         artifacts_freed_at: None,
     };
@@ -8819,6 +8827,7 @@ fn task_import_worktree(
         spawned_by_tab: None,
         created_by: None,
         schedule: None,
+        dismissed_worktree_offers: Vec::new(),
         last_active_at: None,
         artifacts_freed_at: None,
     };
@@ -9387,6 +9396,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         spawned_by_tab: None,
         created_by: args.created_by.clone(),
         schedule: None,
+        dismissed_worktree_offers: Vec::new(),
         last_active_at: None,
         artifacts_freed_at: None,
     };
@@ -9909,6 +9919,7 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
         spawned_by_tab: None,
         created_by: args.created_by.clone(),
         schedule: None,
+        dismissed_worktree_offers: Vec::new(),
         last_active_at: None,
         artifacts_freed_at: None,
     };
@@ -31385,7 +31396,7 @@ pub fn run() {
             window_close_if_not_last,
             profiles_list, profiles_disable, profile_create, profile_close, profile_seeded_tasks_path, profile_update, profile_open, profile_delete_preview, profile_delete,
             projects_list, project_add, project_add_multi, project_set_members, project_update, project_remove, project_reorder, project_set_group,
-            tasks_list, task_create, task_create_multi, task_update_members, task_open_repo, task_importable_worktrees, task_import_worktree, task_archive, task_set_cli, task_set_custom_command, task_set_resume_override, task_set_sandbox, task_set_docker, task_set_yolo, task_set_pinned,
+            tasks_list, task_create, task_create_multi, task_update_members, task_open_repo, task_importable_worktrees, task_import_worktree, task_relink::task_worktree_offer, task_relink::task_relink_worktree, task_relink::task_dismiss_worktree_offer, task_relink::claude_transcript_last_cwd, task_archive, task_set_cli, task_set_custom_command, task_set_resume_override, task_set_sandbox, task_set_docker, task_set_yolo, task_set_pinned,
             task_set_role, secret_probe, secret_store, secret_forget, secrets_protected_available, secrets_gh_accounts, secrets_exposed, secrets_test_request, env_guard_list, env_guard_save, agent_set_pass_env,
             broker_counts, broker_events, broker_all_events, broker_set_paused, broker_allow, broker_unallow,
             sandbox_available, sandbox_deny_counts, sandbox_recent_denied_hosts, sandbox_recent_denied_paths, sandbox_access_counts, sandbox_recent_access_hosts, sandbox_recent_access_paths, sandbox_set_monitor_filters, task_sandbox_add_allowed_host, task_sandbox_add_allowed_path, sandbox_remove_allowed, agent_sandbox_add_allowed_path, agent_sandbox_add_allowed_host, task_recent_denials,

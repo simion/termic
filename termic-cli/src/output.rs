@@ -5,7 +5,7 @@
 use serde::Serialize;
 use termic_proto::{GroupData, PeerInfo, PeerPairData, PeersData, 
     send_mode, AgentsData, ApplyData, ArchiveData, DiffData, DiffStat, NewData, OpenData,
-    ProjectInfo, ProjectRemoveData, PromptEntry, QuitData, RenameData, ResultData, SendData,
+    ProjectInfo, ProjectRemoveData, PromptEntry, QuitData, LinkData, RenameData, ResultData, SendData,
     StreamEvent, TabCloseData, TabData, TabStatus, TaskStatus, TaskSummary, WaitData, WaitOutcome,
     WaitResult,
 };
@@ -322,6 +322,19 @@ pub fn new_final_text(n: &NewData) -> String {
 
 pub fn wait_text(w: &WaitData) -> String {
     outcome_text(&w.result)
+}
+
+pub fn link_text(r: &LinkData) -> String {
+    let t = &r.task;
+    if !r.changed {
+        return format!("{}/{} already points at {}", t.project, t.name, t.path);
+    }
+    let where_ = if t.is_main_checkout { "the main checkout".to_string() } else { t.path.clone() };
+    let branch = if t.branch.is_empty() { "detached HEAD".to_string() } else { t.branch.clone() };
+    format!(
+        "linked {}/{} to {} ({}), was {} ({})",
+        t.project, t.name, where_, branch, r.old_path, r.old_branch
+    )
 }
 
 pub fn rename_text(r: &RenameData) -> String {

@@ -2964,9 +2964,16 @@ describe("a stored session that no longer resolves opens the agent's picker (#31
     // tab's old output made it look ready) and lost the keys.
     await waitPickerReady(id, pickersBefore + 1);
     await writeToPicker(id, [...new TextEncoder().encode(`pick ${theirs}\r`)]);
+    // Named in a strip over the tab (WorktreeLinkBanner), which also offers
+    // to continue the conversation in the task that owns it.
     await browser.waitUntil(
-      async () => (await toasts()).some(m => m.includes('belongs to "e2e-picker-sibling"')),
-      { timeout: 10_000, timeoutMsg: "no toast named the task that owns the picked conversation" });
+      () => browser.execute((t) => {
+        const tabId = (window.__termic!.useApp.getState().tabs[t] ?? [])[0]?.id;
+        const strip = document.querySelector(`[data-tab-id="${tabId}"] [data-testid="worktree-link-banner"][data-offer="held-session"]`);
+        return !!strip?.textContent?.includes('belongs to "e2e-picker-sibling"')
+          && !!strip.querySelector('[data-testid="worktree-link-continue"]');
+      }, id),
+      { timeout: 10_000, timeoutMsg: "no strip named the task that owns the picked conversation" });
     expect(await stored(id)).toBe(null);
     expect(await stored(sib)).toBe(theirs);
   });

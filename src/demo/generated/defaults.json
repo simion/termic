@@ -214,6 +214,7 @@
   "revision": 0
  },
  "caged_spawn_answer": null,
+ "claude_transcript_last_cwd": null,
  "cli_add_to_path": "",
  "cli_agent_states": null,
  "cli_install_status": {
@@ -843,6 +844,18 @@
  },
  "task_dir_list": [],
  "task_discard": null,
+ "task_dismiss_worktree_offer": {
+  "id": "",
+  "project_id": "",
+  "name": "",
+  "branch": "",
+  "base_branch": "",
+  "path": "",
+  "cli": "",
+  "port": 0,
+  "created": "",
+  "archived": false
+ },
  "task_ensure_extra_ports": {
   "id": "",
   "project_id": "",
@@ -1003,6 +1016,18 @@
  "task_pr_status_batch": [],
  "task_recent_denials": [],
  "task_record_spawn": 0,
+ "task_relink_worktree": {
+  "id": "",
+  "project_id": "",
+  "name": "",
+  "branch": "",
+  "base_branch": "",
+  "path": "",
+  "cli": "",
+  "port": 0,
+  "created": "",
+  "archived": false
+ },
  "task_rename": null,
  "task_reorder": null,
  "task_restore": {
@@ -1096,6 +1121,9 @@
   "created": "",
   "archived": false
  },
+ "task_worktree_offer": {
+  "kind": "none"
+ },
  "tasks_list": [],
  "tasks_path_conflicts": [],
  "terminal_stage_file": "",
@@ -1109,7 +1137,7 @@
  "update_prepare": null,
  "update_restart": false,
  "usage_status_line_owner": {
-  "owner": "termic",
+  "owner": "none",
   "path": "",
   "command": ""
  },

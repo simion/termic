@@ -29,6 +29,9 @@ serde = "1"
 serde_json = "1"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 dirs = "5"
+# Canonical paths without Windows' `\\?\` prefix, as the server's `canon_str`
+# makes them (`link`).
+dunce = "1"
 
 [target.'cfg(unix)'.dependencies]
 # SIGPIPE restoration (main.rs) and the attach session's termios raw mode.

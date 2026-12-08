@@ -153,6 +153,22 @@ export default {
     tabTitle: "为 sudo 启用 Touch ID",
   },
 
+  worktreeLink: {
+    movedOffer: "{{agent}} 正在 {{where}} 中工作。将此任务关联到该处？",
+    resumeOffer: "此对话上次在 {{where}} 中进行。将此任务关联到该处，并在那里重启 {{agent}}？",
+    whereBranch: "{{dir}}（分支 {{branch}}）",
+    whereDetached: "{{dir}}（分离的 HEAD）",
+    mainCheckout: "主检出目录",
+    link: "关联",
+    linkAndRestart: "关联并重启",
+    notNow: "暂不",
+    heldPath: "{{agent}} 正在 {{dir}} 中工作，该目录已作为任务“{{task}}”打开。",
+    goToTask: "前往任务",
+    heldSession: "此对话属于“{{task}}”。两个标签页使用同一对话会相互锁定。",
+    continueThere: "在那里继续",
+    leftBehind: "工作树 {{dir}} 仍保留在磁盘上，但不再属于任何任务。可通过项目菜单中的“导入工作树”重新打开，或用 git 删除。",
+  },
+
   creating: {
     failed: "创建失败。",
     creating: "正在创建…",

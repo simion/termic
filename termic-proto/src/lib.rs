@@ -152,7 +152,11 @@ use std::io::{self, BufRead, Read, Write};
 ///
 /// v31: the `notify` verb tells the user something (a desktop banner, paired
 /// phones), or reports how they would be reached. A v30 server does not know it.
-pub const PROTOCOL_VERSION: u32 = 32;
+///
+/// v33: the `link` verb points a task at another worktree of its repo (or
+/// back at the main checkout), the task menu's "Link to worktree" as a verb.
+/// A v32 server does not know it.
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -849,6 +853,21 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
     },
+    /// v33: point a task at another worktree of its repo, or back at the
+    /// main checkout: the task menu's "Link to worktree". The worktree must
+    /// be registered with git and not open as another task. cwd-aware when
+    /// `task` absent, like `rename`.
+    Link {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// Absolute path of the worktree's root directory.
+        path: String,
+        /// The CLI's working directory, for worktree-first resolution.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
     /// v26: pin or unpin a task in the sidebar, as the row's Pin does: a
     /// pinned task stays listed whatever the sidebar's filters say. Pins by
     /// default; `pinned: false` unpins. cwd-aware when `task` absent.
@@ -1399,6 +1418,7 @@ pub enum ReplyData {
     Archive(ArchiveData),
     Stop(StopData),
     Rename(RenameData),
+    Link(LinkData),
     Pin(PinData),
     /// `move` (v30).
     Move(MoveData),
@@ -1799,6 +1819,18 @@ pub struct StopData {
     /// Agent PTYs that were running and are now ended.
     pub stopped_agents: u32,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LinkData {
+    /// The task AFTER the link, re-read from disk.
+    pub task: TaskSummary,
+    /// Where the task pointed before, and on which branch.
+    pub old_path: String,
+    pub old_branch: String,
+    /// False when the task already pointed there (nothing was written).
+    pub changed: bool,
+}
+
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RenameData {

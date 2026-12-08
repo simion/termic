@@ -160,6 +160,22 @@ export default {
     tabTitle: "Touch ID for sudo",
   },
 
+  worktreeLink: {
+    movedOffer: "{{agent}} is working in {{where}}. Link this task to it?",
+    resumeOffer: "This conversation last worked in {{where}}. Link this task to it and restart {{agent}} there?",
+    whereBranch: "{{dir}} on {{branch}}",
+    whereDetached: "{{dir}} (detached HEAD)",
+    mainCheckout: "the main checkout",
+    link: "Link",
+    linkAndRestart: "Link and restart",
+    notNow: "Not now",
+    heldPath: "{{agent}} is working in {{dir}}, which is open as the task \"{{task}}\".",
+    goToTask: "Go to task",
+    heldSession: "This conversation belongs to \"{{task}}\". Two tabs on one conversation lock each other out.",
+    continueThere: "Continue there",
+    leftBehind: "The worktree {{dir}} stays on disk with no task. Import worktree in the project menu opens it again, or remove it with git.",
+  },
+
   creating: {
     failed: "Creation failed.",
     creating: "Creating…",

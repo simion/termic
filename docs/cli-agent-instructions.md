@@ -447,6 +447,12 @@ means it could not be reached (nothing ran there).
   issue filed, a PR opened), because the name is what the user reads in
   the sidebar. The label only: the branch and the directory keep theirs,
   and the task id never changes.
+- `"$TERMIC_CLI" link .` - point YOUR OWN task at the worktree you are
+  working in, when you moved into one the task does not know about (an
+  `EnterWorktree`, a resumed conversation from elsewhere). Any directory
+  inside it works; `link <task> <path>` names another task, and the main
+  checkout's path takes the task back there. The task's branch follows and
+  its claude tabs that are not already there restart in it.
 - `"$TERMIC_CLI" archive <task> --yes` - kill the task's agents and
   remove its worktree. Destructive; only when asked to clean up.
 - `"$TERMIC_CLI" project add <path>` - register a repo (needed once
