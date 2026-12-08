@@ -85,22 +85,24 @@ fn install_icons(appdir: &Path, data: &Path, id: &str) -> bool {
     let root = data.join("icons/hicolor");
     let Ok(sizes) = std::fs::read_dir(appdir.join("usr/share/icons/hicolor")) else { return false };
     let mut changed = false;
-    let mut has_256 = false;
     for e in sizes.flatten() {
         let size = e.file_name().to_string_lossy().into_owned();
         let Ok(new) = std::fs::read(e.path().join("apps/termic.png")) else { continue };
-        has_256 |= size == "256x256";
-        let dst = root.join(&size).join("apps").join(format!("{id}.png"));
-        if std::fs::read(&dst).ok().as_deref() == Some(&new[..]) { continue; }
-        // Remove first: overwriting in place leaves the folder's mtime alone,
-        // and that mtime is what icon caches (KDE's included) check.
-        let _ = std::fs::remove_file(&dst);
-        if let Some(parent) = dst.parent() { let _ = std::fs::create_dir_all(parent); }
-        changed |= std::fs::write(&dst, &new).is_ok();
+        // The AppImage files its 256 px picture as 256x256@2. Also write it as
+        // plain 256x256: older builds put an icon there, and a stale icon cache
+        // still points at that path, so it must never go missing (2.5.12
+        // removed it and GNOME drew a blank tile).
+        let dirs: &[&str] = if size == "256x256@2" { &["256x256@2", "256x256"] } else { &[size.as_str()] };
+        for dir in dirs {
+            let dst = root.join(dir).join("apps").join(format!("{id}.png"));
+            if std::fs::read(&dst).ok().as_deref() == Some(&new[..]) { continue; }
+            // Remove first: overwriting in place leaves the folder's mtime alone,
+            // and that mtime is what icon caches (KDE's included) check.
+            let _ = std::fs::remove_file(&dst);
+            if let Some(parent) = dst.parent() { let _ = std::fs::create_dir_all(parent); }
+            changed |= std::fs::write(&dst, &new).is_ok();
+        }
     }
-    // The old 128 px icon filed as 256: gone unless a real 256 replaced it.
-    let old = root.join("256x256/apps").join(format!("{id}.png"));
-    if !has_256 && old.exists() { changed |= std::fs::remove_file(&old).is_ok(); }
     changed
 }
 
@@ -160,7 +162,10 @@ fn refresh_caches(apps_dir: &Path, icons_root: &Path, id: &str, scheme: &str) {
             .status();
     };
     run("update-desktop-database", &[&apps_dir.to_string_lossy()]);
-    run("gtk-update-icon-cache", &["-f", "-t", &icons_root.to_string_lossy()]);
+    // The cache lives in the theme folder: GTK and GNOME Shell read
+    // hicolor/icon-theme.cache, and a stale one there points at icons that
+    // moved, which draws a blank tile. (Earlier builds ran this on icons/.)
+    run("gtk-update-icon-cache", &["-f", "-t", &icons_root.join("hicolor").to_string_lossy()]);
     // KDE reads entries and icons through its own cache (ksycoca).
     run("kbuildsycoca6", &[]);
     run("kbuildsycoca5", &[]);
@@ -247,10 +252,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_icon_size_is_installed_and_the_old_stretched_one_goes() {
+    fn every_icon_size_is_installed_and_256_is_never_left_missing() {
         let t = std::env::temp_dir().join(format!("termic-icons-{}", std::process::id()));
         let (appdir, data) = (t.join("AppDir"), t.join("data"));
-        for (size, bytes) in [("128x128", b"small".as_slice()), ("512x512", b"large".as_slice())] {
+        for (size, bytes) in [("128x128", b"small".as_slice()), ("256x256@2", b"mid".as_slice()), ("512x512", b"large".as_slice())] {
             let d = appdir.join("usr/share/icons/hicolor").join(size).join("apps");
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("termic.png"), bytes).unwrap();
@@ -264,7 +269,9 @@ mod tests {
         let got = |size: &str| std::fs::read(data.join("icons/hicolor").join(size).join("apps/termic.png")).ok();
         assert_eq!(got("512x512").as_deref(), Some(b"large".as_slice()));
         assert_eq!(got("128x128").as_deref(), Some(b"small".as_slice()));
-        assert!(!old.exists());
+        assert_eq!(got("256x256@2").as_deref(), Some(b"mid".as_slice()));
+        // Replaced with the real 256, not deleted: a stale cache points here.
+        assert_eq!(got("256x256").as_deref(), Some(b"mid".as_slice()));
         // Unchanged on the next start: no cache refresh.
         assert!(!install_icons(&appdir, &data, "termic"));
         let _ = std::fs::remove_dir_all(&t);

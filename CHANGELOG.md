@@ -26,6 +26,7 @@ Edit and search in diffs, a file search, more sidebar actions, and readable term
 - macOS: the Dock shows the new icon on the first launch after an update, not only after a quit.
 
 ### Bug fixes
+- Linux (Ubuntu and other GNOME desktops): after updating to 2.5.12 the launcher could show a blank icon. Termic puts the missing icon back and refreshes the icon cache it should have refreshed.
 - A `/rename` inside Claude stands on later relaunches, and renaming the task in Termic still reaches its Claude session. Thanks to [AppsOfUse](https://github.com/AppsOfUse) ([#486](https://github.com/simion/termic/pull/486)).
 - Locking or renaming a tab whose title had an agent's spinner no longer freezes a spinner frame into the title.
 - Remote: a stopped agent opened from another computer gets its terminal at that window's size, without needing Continue here.
