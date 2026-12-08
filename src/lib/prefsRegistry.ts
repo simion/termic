@@ -217,6 +217,7 @@ export const PREF_KEYS: readonly PrefKey[] = [
   // ── Prompt library ──
   { key: "promptLibrary", scoped: true, class: "sync" },
   { key: "diffNewFileView", scoped: false, class: "local", reason: "the last-used mode of a control (a new file's diff: source or preview)" },
+  { key: "diffChangedMdView", scoped: false, class: "local", reason: "the last-used mode of a control (a changed markdown file's diff: source or rendered)" },
   { key: "reviewPrLast", scoped: false, class: "local", reason: "the last-used choices of a control (Review a PR)" },
 
   // ── App install state ──

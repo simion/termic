@@ -62,11 +62,17 @@ function writeMode(m: Mode) {
 const MarkdownPreview = lazy(() =>
   import("./MarkdownPreview").then(m => ({ default: m.MarkdownPreview })),
 );
+const MarkdownDiffPreview = lazy(() =>
+  import("./MarkdownDiffPreview").then(m => ({ default: m.MarkdownDiffPreview })),
+);
 
 /** What a NEW file can be rendered as instead of read as text. A new file's
  *  diff is the whole file, so for a document the useful view is the
- *  document. Files with a before keep the diff only: a rendered page cannot
- *  show what changed. Images already render in the diff (BinaryDiffBody). */
+ *  document. A CHANGED file has a rendered view only when it is markdown
+ *  (MarkdownDiffPreview: both versions side by side, changed blocks tinted);
+ *  a changed HTML or SVG keeps the diff only, since nothing maps a rendered
+ *  page back to the lines that changed. Images already render in the diff
+ *  (BinaryDiffBody). */
 export function newFilePreviewKind(path: string): "markdown" | "html" | "svg" | null {
   const base = path.split("/").pop() ?? path;
   const ext = base.includes(".") ? base.slice(base.lastIndexOf(".") + 1).toLowerCase() : "";
@@ -76,15 +82,29 @@ export function newFilePreviewKind(path: string): "markdown" | "html" | "svg" | 
   return null;
 }
 
-/** Source or rendered, for a new previewable file. One choice for every
- *  file, remembered on this machine; rendered unless the user said source. */
+/** Source or rendered, remembered on this machine, as two choices. A new
+ *  previewable file is the whole file, so it opens rendered unless the user
+ *  said source. A CHANGED markdown file opens on the source diff unless the
+ *  user said rendered: the diff is what it is opened for, and it is where
+ *  ⌘F in the diff and review comments work. Rendered is one click away. */
 const LS_DIFF_NEW_FILE_VIEW = "diffNewFileView";
+const LS_DIFF_CHANGED_MD_VIEW = "diffChangedMdView";
 type NewFileView = "source" | "preview";
-function readNewFileView(): NewFileView {
-  try { return localStorage.getItem(LS_DIFF_NEW_FILE_VIEW) === "source" ? "source" : "preview"; } catch { return "preview"; }
+function readSourceOrPreview(key: string, fallback: NewFileView): NewFileView {
+  try {
+    const v = localStorage.getItem(key);
+    return v === "source" || v === "preview" ? v : fallback;
+  } catch { return fallback; }
 }
 
-export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffTab; active?: boolean }) {
+export function DiffPane({ task, tab, active = false, ownsFind = false }: {
+  task: Task;
+  tab: DiffTab;
+  active?: boolean;
+  /** TaskView's `ownsFind` (docs/gotchas.md, GH #71). Only the rendered
+   *  markdown diff uses it; the source views have CodeMirror's own find. */
+  ownsFind?: boolean;
+}) {
   // `t` is taken by the @lezer/highlight tags import above, so the
   // translation function is `tr`.
   const { t: tr } = useTranslation("panels");
@@ -107,11 +127,11 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
   // A new file's text, labeled with the path it was read for (a recycled
   // tab swaps the path before the next read lands), for the preview.
   const [newText, setNewText] = useState<{ path: string; text: string } | null>(null);
-  const [newView, setNewView] = useState<NewFileView>(() => readNewFileView());
-  const setNewViewAndPersist = (v: NewFileView) => {
-    setNewView(v);
-    try { localStorage.setItem(LS_DIFF_NEW_FILE_VIEW, v); } catch {}
-  };
+  // Both versions of a changed markdown file, labeled the same way, for the
+  // rendered diff.
+  const [mdPair, setMdPair] = useState<{ path: string; before: string; after: string } | null>(null);
+  const [newFileView, setNewFileView] = useState<NewFileView>(() => readSourceOrPreview(LS_DIFF_NEW_FILE_VIEW, "preview"));
+  const [changedMdView, setChangedMdView] = useState<NewFileView>(() => readSourceOrPreview(LS_DIFF_CHANGED_MD_VIEW, "source"));
   // Staleness (GH #266). The pane does not live-update: content moving under
   // a reader mid-review is worse than content being old. Instead the tab says
   // it is out of date and re-reads when asked, which is how GitHub handles a
@@ -300,6 +320,7 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
     setBinary(null);
     setStale(false);
     setNewText(null);
+    setMdPair(null);
     // Grammars come from CodeMirror's registry now, so resolving one is a
     // chunk fetch. It rides ALONGSIDE the diff read rather than after it, and
     // needs no guard of its own: `alive` already covers the whole load, the
@@ -329,6 +350,8 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
       const degenerate = !sides.original_exists || !sides.modified_exists;
       setOneSided(degenerate);
       setNewText(!sides.original_exists && sides.modified_exists ? { path: tab.path, text: sides.modified } : null);
+      setMdPair(!degenerate && newFilePreviewKind(tab.path) === "markdown"
+        ? { path: tab.path, before: sides.original, after: sides.modified } : null);
       // Tear any prior view down before mounting the new one.
       mergeRef.current?.destroy();
       mergeRef.current = null;
@@ -390,17 +413,18 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
           // Per-line washes. Symmetric green/red so an inserted line and a
           // deleted line read at the same weight (the old setup tinted the
           // deleted side lighter, which made added lines look "louder").
+          // The shared @theme tokens, which the rendered markdown diff uses too.
           ".cm-changedLine": {
-            backgroundColor: "rgba(64,160,90,0.13) !important",
+            backgroundColor: "var(--color-diff-insert) !important",
           },
           "ins.cm-insertedLine, .cm-insertedLine": {
-            backgroundColor: "rgba(64,160,90,0.13) !important",
+            backgroundColor: "var(--color-diff-insert) !important",
           },
           ".cm-deletedChunk": {
             backgroundColor: "rgba(239,83,80,0.12)",
           },
           "del.cm-deletedLine, .cm-deletedLine": {
-            backgroundColor: "rgba(239,83,80,0.13) !important",
+            backgroundColor: "var(--color-diff-delete) !important",
           },
           ".cm-deletedText": {
             background: "rgba(239,83,80,0.16) !important",
@@ -518,7 +542,19 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
   const effectiveMode: Mode = oneSided ? "unified" : mode;
 
   const previewKind = newText && newText.path === tab.path ? newFilePreviewKind(tab.path) : null;
-  const showingPreview = !!previewKind && newView === "preview";
+  const mdDiff = mdPair && mdPair.path === tab.path ? mdPair : null;
+  // The switch shows the choice of the kind of file on screen.
+  const newView = mdDiff ? changedMdView : newFileView;
+  const setNewViewAndPersist = (v: NewFileView) => {
+    if (mdDiff) {
+      setChangedMdView(v);
+      try { localStorage.setItem(LS_DIFF_CHANGED_MD_VIEW, v); } catch {}
+    } else {
+      setNewFileView(v);
+      try { localStorage.setItem(LS_DIFF_NEW_FILE_VIEW, v); } catch {}
+    }
+  };
+  const showingPreview = (!!previewKind || !!mdDiff) && newView === "preview";
   const themeDark = !appIsLight;
   const loadRemoteImages = usePrefs(s => s.loadRemoteImages);
   const reader = usePrefs(s => s.markdownReader);
@@ -589,8 +625,9 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
           </span>
         )}
         <div className="ml-auto flex items-center gap-1">
-          {/* Source ⇄ Preview, for a NEW markdown / HTML / SVG file only. */}
-          {previewKind && (
+          {/* Source ⇄ Preview, for a NEW markdown / HTML / SVG file and a
+              CHANGED markdown file. */}
+          {(previewKind || mdDiff) && (
             <div className="mr-1 inline-flex items-stretch rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-[2px]" role="radiogroup">
               {([
                 ["source", Code2, tr("diff.sourceTip")],
@@ -686,6 +723,25 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
           data-selectable
           className={cn("min-h-0 flex-1 overflow-auto", (binary || showingPreview) && "hidden")}
         />
+      )}
+      {/* A changed markdown file, rendered: both versions, changed blocks
+          tinted. Comments stay in Source, where lines are lines. */}
+      {!err && showingPreview && mdDiff && (
+        <div data-testid="diff-md-preview-wrap" className="min-h-0 flex-1 overflow-hidden">
+          <Suspense fallback={<div className="p-4 text-[13px] text-[var(--color-fg-dim)]">{tr("shared.loadingPreview")}</div>}>
+            <MarkdownDiffPreview
+              before={mdDiff.before}
+              after={mdDiff.after}
+              themeDark={themeDark}
+              ctx={{ taskId: task.id, filePath: tab.path, epoch: fsRev, memberDirs }}
+              refPath={tab.path}
+              reader={reader}
+              ownsFind={ownsFind}
+              remoteImagesAllowed={loadRemoteImages}
+              onAlwaysLoadRemoteImages={loadRemoteImages ? undefined : () => usePrefs.getState().setLoadRemoteImages(true)}
+            />
+          </Suspense>
+        </div>
       )}
       {/* The rendered new file. The source editor above stays mounted
           (hidden), so switching back keeps its scroll and comments. */}
