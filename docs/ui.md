@@ -693,7 +693,11 @@ the slot it was asked for (above or below the row, in that row's group, or
 at the top of the group), and `createQuickTask` reorders and joins the group
 BEFORE its reload (`placementPlan` in `src/lib/taskPlacement.ts`, which
 works in display order, not store order), so the row never shows at the
-bottom first. A slot that is no longer on screen (filtered out) draws the
+bottom first. The launcher's other ways to a task carry the placement too:
+Advanced and a multi-repo worktree (which always goes through it) seed the
+New Task dialog with it (`NewTaskSeed.place`), Import worktree passes it to
+`importQuickWorktree`, and each applies it before its reload through
+`applyPlacement` in `src/lib/quickTask.ts`. A slot that is no longer on screen (filtered out) draws the
 prompt at the bottom instead, and a placement that fails leaves the task
 where every create puts it. A pre-link cross-project stray (drawn as a
 plain row, `crossProjectStrays`) counts as one here too, so a task placed

@@ -3982,6 +3982,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                         <ProjectActionsMenuItems
                           projectId={w.project_id}
                           onPick={(cli, mode) => startInlineNewTask(w.project_id, cli, mode, { kind: "beside", anchorId: w.id, side })}
+                          place={{ kind: "beside", anchorId: w.id, side }}
                         />
                       </DropdownSubContent>
                     </DropdownSub>

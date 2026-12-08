@@ -26,7 +26,7 @@ import { seedPromptWhenReady, SETUP_SPAWN_DEADLINE_MS } from "@/lib/seedPrompt";
 import { MAX_PROMPT_CHARS } from "@/lib/deepLink";
 import { withCreateLock } from "@/lib/createLock";
 import { usePendingTasks } from "@/store/pendingTasks";
-import { uniqueBranch, derivedBranch } from "@/lib/quickTask";
+import { applyPlacement, uniqueBranch, derivedBranch } from "@/lib/quickTask";
 import { cn } from "@/lib/utils";
 import { yoloModeName } from "@/lib/yoloModeName";
 import { Check, Loader2, AlertTriangle, GitBranch, Link2, FolderGit2, Plus, CircleDot, Zap, X, GitPullRequest, KeyRound } from "lucide-react";
@@ -1476,6 +1476,7 @@ export function NewTaskDialog() {
     setBusy(true); setErr(null);
     try {
       const splitLines = (s: string) => s.split("\n").map(l => l.trim()).filter(Boolean);
+      const place = useUI.getState().newTaskSeed?.place;
       const w = await withCreateLock(() => taskImportWorktree(
         projectId, importSelected, name.trim(), cli,
         {
@@ -1491,6 +1492,7 @@ export function NewTaskDialog() {
         yoloArg,
         agentArgsArg(),
       ));
+      await applyPlacement(projectId, w.id, place);
       await loadAll();
       setActive(w.id);
       seedFirstMessage(w.id);
@@ -1515,6 +1517,7 @@ export function NewTaskDialog() {
       const splitLines = (s: string) => s.split("\n").map(l => l.trim()).filter(Boolean);
       // Serialized behind the app-wide create lock, same as every
       // other create path (createLock.ts).
+      const place = useUI.getState().newTaskSeed?.place;
       const w = await withCreateLock(() => taskOpenRepo(
         projectId, cli, name.trim(),
         {
@@ -1531,6 +1534,7 @@ export function NewTaskDialog() {
         // checkout. Single-repo takes no member list at all.
         isMulti ? includedMembers.map(m => m.root_path) : undefined,
       ));
+      await applyPlacement(projectId, w.id, place);
       await loadAll();
       setActive(w.id);
       seedFirstMessage(w.id);
@@ -1567,6 +1571,8 @@ export function NewTaskDialog() {
     if (submittingRef.current) return;
     submittingRef.current = true;
     const taskId = crypto.randomUUID();
+    // Read before close() below clears the seed.
+    const place = useUI.getState().newTaskSeed?.place;
     // Worktree path: the id is pre-generated, so the seeder can start
     // polling for the agent immediately and simply waits out the setup
     // script (hence the longer deadline).
@@ -1659,6 +1665,7 @@ export function NewTaskDialog() {
           yolo: yoloArg,
         }));
       }
+      await applyPlacement(projectId, taskId, place);
       await loadAll();
       // The real task now exists — MainArea/Sidebar prefer it over the
       // pending entry the moment `tasks` carries it, so drop the pending

@@ -21,6 +21,7 @@ import { useUI } from "@/store/ui";
 import { useRemote, openNewTaskOnServer } from "@/lib/remote";
 import { defaultCliFirst, isTerminalEntry, visibleCliIds } from "@/lib/agents";
 import { importQuickWorktree, readNewTaskMode, writeNewTaskMode, type NewTaskMode } from "@/lib/quickTask";
+import type { TaskPlacement } from "@/lib/taskPlacement";
 import { launcherLastUsed, launcherVisibilityOf, pinnedFirst, recordLauncherUse, splitLauncher } from "@/lib/launcherUsage";
 import { taskImportableWorktrees, taskRestore, projectBranchContext, projectUpdate } from "@/lib/ipc";
 import { CliIcon, CLI_BRAND_COLOR, resolveIconId } from "@/icons/cli";
@@ -80,9 +81,13 @@ export function ProjectNewTaskRoot({ projectId, onOpenChange, children }: { proj
  *  the caller instead of creating immediately — the sidebar uses this to show
  *  an inline name (+ branch, for worktrees) prompt before create. Without it
  *  (e.g. the dashboard) picks fall back to the full New Task modal. */
-export function ProjectActionsMenuItems({ projectId, onPick }: {
+export function ProjectActionsMenuItems({ projectId, onPick, place }: {
   projectId: string;
   onPick?: (cli: string, mode: NewTaskMode) => void;
+  /** Where a task made from this launcher lands, for the paths that do not
+   *  go through `onPick`: Advanced (and so a multi-repo worktree) and
+   *  Import worktree. `onPick` carries its own. */
+  place?: TaskPlacement;
 }) {
   const M = useMenuKit();
   const { t } = useTranslation("sidebar");
@@ -261,7 +266,7 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
   // preference.
   const openAdvanced = () => {
     if (canWorktree) writeNewTaskMode(mode);
-    requestAnimationFrame(() => openNewTask(projectId));
+    requestAnimationFrame(() => openNewTask(projectId, place ? { place } : undefined));
   };
 
   // Pick an agent / shell in the current mode: inline when the host supports
@@ -634,7 +639,7 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
                 // Failures must be visible: this one-click path has no dialog
                 // to show them, and a silent no-op reads as a broken button
                 // (e.g. the derived-name collision error, GH #169 review).
-                importQuickWorktree(projectId, wt.path)
+                importQuickWorktree(projectId, wt.path, place)
                   .catch(err => useUI.getState().pushToast(String(err), "error"));
               }}>
                 <FolderGit2 className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
@@ -648,7 +653,7 @@ export function ProjectActionsMenuItems({ projectId, onPick }: {
             ))}
             {importable.length > IMPORT_LIMIT && (
               <M.Item onSelect={() => {
-                requestAnimationFrame(() => openNewTask(projectId, { importMode: true }));
+                requestAnimationFrame(() => openNewTask(projectId, { importMode: true, place }));
               }}>
                 {t("projectActions.more")}
               </M.Item>

@@ -213,7 +213,7 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
             // After the menu has closed, so the dialog takes focus. A timer, not
             // a frame: rAF never fires on an occluded window (docs/gotchas.md).
             onBroadcast={() => setTimeout(() => useUI.getState().openTasksBroadcast(memberIds), 0)}
-            newTaskItems={onNewTask && <ProjectActionsMenuItems projectId={projectId} onPick={onNewTask} />}
+            newTaskItems={onNewTask && <ProjectActionsMenuItems projectId={projectId} onPick={onNewTask} place={{ kind: "groupTop", groupId: group.id }} />}
             liveCount={liveMemberIds.length}
             onStopAll={() => {
               const st = useApp.getState();

@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { TaskPlacement } from "@/lib/taskPlacement";
 import { isNoticeMuted, type NoticeKey } from "@/lib/notices";
 // Transient UI-only store (separate from the main app store so re-renders
 // triggered by opening a dialog don't churn the task tree).
@@ -108,6 +109,11 @@ export interface NewTaskSeed {
   /** Multi-repo: pre-checks only these member root_paths — the "Duplicate"
    *  of a subset task keeps the subset. Absent = every member checked. */
   memberPaths?: string[];
+  /** Where the task lands: beside a row or at the top of a group, when the
+   *  dialog was opened from a task row's New task above / below or a
+   *  caption's New task (its Advanced, its Import worktree's More, and a
+   *  multi-repo worktree, which always goes through the dialog). */
+  place?: TaskPlacement;
   /** Bumped by `openNewTask` on every call. The dialog's reset effect keys
    *  on it, so a SECOND open for the same project re-seeds the form instead
    *  of no-op'ing — which is what a second deep link is (GH #192): the

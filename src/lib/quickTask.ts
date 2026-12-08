@@ -221,19 +221,7 @@ export async function createQuickTask(opts: {
     );
   }
 
-  // Placed BEFORE the reload, so the row appears where it was asked for
-  // instead of at the bottom for the frames until a second reload. A failed
-  // placement leaves the task where every create puts it.
-  if (opts.place) {
-    const plan = placementPlan(useApp.getState().tasks, projectId, task.id, opts.place);
-    if (plan) {
-      try {
-        await taskReorder(plan.ids);
-        if (plan.joinVia) await taskGroupJoin(task.id, plan.joinVia);
-      } catch { /* stays at the bottom */ }
-    }
-  }
-
+  await applyPlacement(projectId, task.id, opts.place);
   await useApp.getState().loadAll();
   useApp.getState().setActiveTask(task.id);
   // Worktrees run their setup script in the background (unfocused) so the
@@ -242,11 +230,26 @@ export async function createQuickTask(opts: {
   return task;
 }
 
+/** Moves a just-created task to `place` (beside a row, or the top of a
+ *  group). Every create path that can be asked for a placement calls it
+ *  BEFORE its reload, so the row appears where it was asked for instead of
+ *  at the bottom for the frames until a second reload. A placement that
+ *  no longer fits, or fails, leaves the task where every create puts it. */
+export async function applyPlacement(projectId: string, taskId: string, place: TaskPlacement | undefined): Promise<void> {
+  if (!place) return;
+  const plan = placementPlan(useApp.getState().tasks, projectId, taskId, place);
+  if (!plan) return;
+  try {
+    await taskReorder(plan.ids);
+    if (plan.joinVia) await taskGroupJoin(taskId, plan.joinVia);
+  } catch { /* stays at the bottom */ }
+}
+
 /** Adopt an existing git worktree as a task and focus it, straight from the
  *  launcher menu (issue #92). Name and CLI are left unset so Rust derives
  *  them (branch name / dir basename, and the project's default CLI). No setup
  *  script: the worktree already exists and is presumed set up. */
-export async function importQuickWorktree(projectId: string, path: string): Promise<Task> {
+export async function importQuickWorktree(projectId: string, path: string, place?: TaskPlacement): Promise<Task> {
   // Rust derives the CLI as the project's default, so that is the agent the
   // YOLO default is judged against.
   const project = useApp.getState().projects.find(p => p.id === projectId);
@@ -256,6 +259,7 @@ export async function importQuickWorktree(projectId: string, path: string): Prom
   const task = await withCreateLock(() => taskImportWorktree(
     projectId, path, undefined, undefined, undefined, undefined, undefined, yolo,
   ));
+  await applyPlacement(projectId, task.id, place);
   await useApp.getState().loadAll();
   useApp.getState().setActiveTask(task.id);
   return task;
