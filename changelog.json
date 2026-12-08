@@ -1,7 +1,7 @@
 {
   "versions": [
     {
-      "version": "2.5.13",
+      "version": "2.5.14",
       "date": "2026-12-08",
       "summary": "Edit and search in diffs, a file search, more sidebar actions, and readable terminals."
     },
