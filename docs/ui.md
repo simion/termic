@@ -696,8 +696,11 @@ works in display order, not store order), so the row never shows at the
 bottom first. The launcher's other ways to a task carry the placement too:
 Advanced and a multi-repo worktree (which always goes through it) seed the
 New Task dialog with it (`NewTaskSeed.place`), Import worktree passes it to
-`importQuickWorktree`, and each applies it before its reload through
-`applyPlacement` in `src/lib/quickTask.ts`. A slot that is no longer on screen (filtered out) draws the
+`importQuickWorktree`, Custom command, Review PR and Agent Race open their
+dialogs with it (an Agent Race puts all its racers into the slot, in their
+order), and each applies it before its reload through `applyPlacement` in
+`src/lib/quickTask.ts`. A review group named in the Review PR dialog still
+wins over the slot's group: it is that dialog's explicit choice. A slot that is no longer on screen (filtered out) draws the
 prompt at the bottom instead, and a placement that fails leaves the task
 where every create puts it. A pre-link cross-project stray (drawn as a
 plain row, `crossProjectStrays`) counts as one here too, so a task placed

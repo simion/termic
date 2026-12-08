@@ -26,6 +26,7 @@ import { fetchPrForReview } from "@/lib/prReview";
 import { useApp } from "@/store/app";
 import type { Task } from "@/lib/types";
 import type { Prompt } from "@/store/prompts";
+import type { TaskPlacement } from "@/lib/taskPlacement";
 
 const PROMPT = { id: "builtin:review", title: "Review", body: "review it", builtin: true, enabled: true, modified: false } as Prompt;
 
@@ -33,7 +34,7 @@ function task(over: Partial<Task>): Task {
   return { id: "t", project_id: "p", name: "x", branch: "x", base_branch: "main", path: "/x", cli: "claude", port: 0, created: "", archived: false, ...over } as Task;
 }
 
-function review(over: { name?: string; group?: string } = {}) {
+function review(over: { name?: string; group?: string; place?: TaskPlacement } = {}) {
   return startPrReview({ projectId: "p", number: 7, where: "worktree", cli: "claude", prompt: PROMPT, ...over });
 }
 
@@ -113,5 +114,18 @@ describe("a PR that already has a task", () => {
     expect(existingReviewTask("p", 9)?.id).toBe("b");
     expect(existingReviewTask("p", 11)?.id).toBe("c");
     expect(existingReviewTask("p", 12, "nobody")).toBeUndefined();
+  });
+});
+
+describe("placing a review task", () => {
+  it("hands the launcher's slot to the create, so it lands beside the row", async () => {
+    const place: TaskPlacement = { kind: "beside", anchorId: "a", side: "below" };
+    await review({ place });
+    expect(vi.mocked(createQuickTask).mock.calls[0][0].place).toEqual(place);
+  });
+
+  it("creates at the bottom when no slot was asked for", async () => {
+    await review();
+    expect(vi.mocked(createQuickTask).mock.calls[0][0].place).toBeUndefined();
   });
 });

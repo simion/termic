@@ -5573,11 +5573,46 @@ describe("task and group menus: new task in place, stop all", () => {
   /** No menu left open: the caption menu Stop all opened above can outlive
    *  its Escape in a full run, and a stale menu beside the task menu keeps
    *  the launcher submenu from opening. */
-  const closeMenus = () => browser.waitUntil(async () => {
-    if (await browser.execute(() => !document.querySelector('[role="menu"]'))) return true;
-    await browser.keys("Escape");
-    return false;
-  }, { timeout: 5_000, interval: 300, timeoutMsg: "a menu stayed open" });
+  const closeMenus = async () => {
+    let tries = 0;
+    const openMenus = () => browser.execute(() =>
+      [...document.querySelectorAll('[role="menu"]')]
+        .filter(m => m.getAttribute("data-state") !== "closed")
+        .map(m => m.textContent ?? ""));
+    try {
+      await browser.waitUntil(async () => {
+        if ((await openMenus()).length === 0) return true;
+        // Escape straight at the topmost menu: Radix dismisses on a keydown
+        // reaching the document, and a WebDriver key goes to whatever has
+        // focus, which in a full run is not always inside the menu.
+        // Failing that, a pointerdown outside it, the other way a Radix menu
+        // dismisses (another layer above it can swallow the Escape).
+        await browser.execute((tryOutside) => {
+          const menus = document.querySelectorAll('[role="menu"]');
+          const top = menus[menus.length - 1];
+          if (!tryOutside) {
+            top?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+            return;
+          }
+          document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+        }, (tries++ % 2) === 1);
+        return false;
+      }, { timeout: 5_000, interval: 300 });
+    } catch {
+      const layers = await browser.execute(() => ({
+        body: document.body.style.pointerEvents,
+        active: `${document.activeElement?.tagName}.${(document.activeElement as HTMLElement | null)?.dataset?.testid ?? ""}`,
+        menus: [...document.querySelectorAll('[role="menu"]')].map(m => `${m.getAttribute("data-state")}:${(m.textContent ?? "").slice(0, 30)}`),
+        dialogs: [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].map(d => `${d.getAttribute("data-state")}:${(d.textContent ?? "").slice(0, 30)}`),
+        tooltips: document.querySelectorAll('[role="tooltip"], [data-radix-popper-content-wrapper]').length,
+      }));
+      throw new Error(`a menu stayed open: ${JSON.stringify(layers)}`);
+    }
+    // A closed menu whose exit animation never ran (rAF is frozen in this
+    // window) stays in the DOM, and its modal layer can hold pointer-events
+    // off the body: neutralize it.
+    await dismissOverlays();
+  };
   const waitRightBelow = (anchor: string, id: string, what: string) =>
     browser.waitUntil(async () => {
       const rows = await drawnRows();
@@ -5627,6 +5662,76 @@ describe("task and group menus: new task in place, stop all", () => {
       try { execSync(`git -C "${root}" branch -D ${branch}`, { stdio: "ignore" }); } catch { /* fine */ }
       rmTree(dir, { bestEffort: true });
     }
+  });
+
+  /** Click a launcher entry, opening its More submenu first when the
+   *  entry was folded there (which ones are depends on use). */
+  const clickLauncher = async (text: string) => {
+    const shown = () => browser.execute((t) =>
+      [...document.querySelectorAll('[role="menu"] *')].some(el => el.textContent?.trim() === t), text);
+    if (!(await shown())) await clickInMenu("More");
+    await clickInMenu(text);
+  };
+  /** Settle the open launcher in Main checkout. */
+  const launcherMainCheckout = () => browser.waitUntil(async () => {
+    const text = await browser.execute(() =>
+      [...document.querySelectorAll('[role="menu"]')].map(m => m.textContent ?? "").join("|"));
+    if (text.includes("Main checkout") && !text.includes("Branch from")) return true;
+    await browser.execute(() => {
+      const el = [...document.querySelectorAll('[role="menu"] button')].find(
+        (e) => e.textContent?.trim() === "Main checkout" && e.getBoundingClientRect().width > 0);
+      if (el) (el as HTMLElement).click();
+    });
+    return false;
+  }, { timeout: 8_000, interval: 250, timeoutMsg: "the launcher never settled into main checkout mode" });
+
+  it("Custom command from New task below creates its task under the row", async () => {
+    await closeMenus();
+    await rightClick(row(lead));
+    await clickInMenu("New task below");
+    await launcherMainCheckout();
+    await clickLauncher("Custom command");
+    await waitVisible('input[placeholder="dev-server"]');
+    const name = `e2e-menus-cmd-${Date.now()}`;
+    await setInputValue('input[placeholder="dev-server"]', name);
+    await setInputValue('textarea[placeholder^="npm run dev"]', "true");
+    await browser.execute(() => {
+      const btn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find(b => b.textContent?.trim() === "Launch");
+      btn!.click();
+    });
+    const id = await waitTaskNamed(name);
+    created.push(id);
+    await waitRightBelow(lead, id, "Custom command");
+  });
+
+  // A pull request needs a forge, which this fixture's bare remote is not
+  // (review-pr.e2e.ts), so the review itself is unit-tested
+  // (prReviewTask.test.ts); here, that the dialog opens carrying the slot.
+  it("Review PR from New task above opens its dialog carrying the slot", async () => {
+    await closeMenus();
+    await rightClick(row(member));
+    await clickInMenu("New task above");
+    await withSyncRaf(() => clickLauncher("Review a pull request…"));
+    await waitVisible('[data-testid="review-pr-dialog"]');
+    expect(await browser.execute(() => window.__termic!.useUI.getState().reviewPrSeed?.place))
+      .toEqual({ kind: "beside", anchorId: member, side: "above" });
+    await browser.execute(() => window.__termic!.useUI.getState().closeReviewPr());
+    await waitGone('[data-testid="review-pr-dialog"]');
+  });
+
+  // Racers spawn real agents in their own worktrees; startRace placing them
+  // all, in order, is unit-tested (agentRace.test.ts).
+  it("Agent Race from the caption's New task opens its dialog carrying the slot", async () => {
+    await closeMenus();
+    await rightClick(`[data-testid="task-group-header-${lead}"]`);
+    await clickInMenu("New task");
+    await withSyncRaf(() => clickLauncher("Start a race…"));
+    await waitForText("Start an agent race");
+    expect(await browser.execute(() => window.__termic!.useUI.getState().racePlace))
+      .toEqual({ kind: "groupTop", groupId: lead });
+    await browser.execute(() => window.__termic!.useUI.getState().closeRace());
+    await waitForTextGone("Start an agent race");
   });
 
   it("a multi-repo worktree from New task below goes through the dialog and lands under the row", async () => {

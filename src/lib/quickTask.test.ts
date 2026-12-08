@@ -32,6 +32,13 @@ describe("applyPlacement", () => {
     expect(taskGroupJoin).toHaveBeenCalledWith("new", "g1");
   });
 
+  it("joins every one of several tasks, after one reorder", async () => {
+    await applyPlacement("p", ["r1", "r2"], { kind: "groupTop", groupId: "g1" });
+    expect(taskReorder).toHaveBeenCalledTimes(1);
+    expect(taskReorder).toHaveBeenCalledWith(["a", "r1", "r2", "g1", "g2"]);
+    expect(vi.mocked(taskGroupJoin).mock.calls).toEqual([["r1", "g1"], ["r2", "g1"]]);
+  });
+
   it("does nothing without a placement, or when the anchor is gone", async () => {
     await applyPlacement("p", "new", undefined);
     await applyPlacement("p", "new", { kind: "beside", anchorId: "gone", side: "above" });

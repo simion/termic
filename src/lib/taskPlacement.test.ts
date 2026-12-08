@@ -47,6 +47,11 @@ describe("placementPlan", () => {
     expect(placementPlan(withStray, "p", "new", { kind: "groupTop", groupId: "x" })).toBeNull();
   });
 
+  it("puts several new tasks into the slot together, in their order", () => {
+    expect(placementPlan(tasks, "p", ["r1", "r2"], { kind: "beside", anchorId: "g1", side: "below" }))
+      .toEqual({ ids: ["a", "g1", "r1", "r2", "g2", "b", "new"], joinVia: "g1" });
+  });
+
   it("gives up when the anchor or the group is gone", () => {
     expect(placementPlan(tasks, "p", "new", { kind: "beside", anchorId: "gone", side: "above" })).toBeNull();
     expect(placementPlan(tasks, "p", "new", { kind: "groupTop", groupId: "gone" })).toBeNull();

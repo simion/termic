@@ -3,6 +3,7 @@
 // which shares every step below except the existing-task shortcut and the
 // untracked prompt seed.
 
+import type { TaskPlacement } from "@/lib/taskPlacement";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { i18n } from "@/lib/i18n";
@@ -69,6 +70,10 @@ export async function startPrReview(opts: {
   name?: string;
   /** The sidebar group to put it in; empty or absent = none. */
   group?: string;
+  /** Where the task lands (beside a row, the top of a group). A review
+   *  group named above still wins over the slot's group: it is the
+   *  dialog's explicit choice. */
+  place?: TaskPlacement;
 }): Promise<{ task: Task; reused: boolean }> {
   const { projectId, number, where, cli, prompt } = opts;
   const { pr, branch } = await fetchPrForReview(projectId, number);
@@ -103,6 +108,7 @@ export async function startPrReview(opts: {
     cli,
     name: opts.name?.trim() || branch,
     ...(where === "worktree" ? { branch, checkoutExisting: true } : {}),
+    place: opts.place,
   });
   // A worktree runs its setup script first, so the agent may not spawn for
   // a while: the long deadline, as the issue path uses.

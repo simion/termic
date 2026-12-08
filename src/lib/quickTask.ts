@@ -235,13 +235,14 @@ export async function createQuickTask(opts: {
  *  BEFORE its reload, so the row appears where it was asked for instead of
  *  at the bottom for the frames until a second reload. A placement that
  *  no longer fits, or fails, leaves the task where every create puts it. */
-export async function applyPlacement(projectId: string, taskId: string, place: TaskPlacement | undefined): Promise<void> {
+export async function applyPlacement(projectId: string, taskId: string | string[], place: TaskPlacement | undefined): Promise<void> {
   if (!place) return;
   const plan = placementPlan(useApp.getState().tasks, projectId, taskId, place);
   if (!plan) return;
   try {
     await taskReorder(plan.ids);
-    if (plan.joinVia) await taskGroupJoin(taskId, plan.joinVia);
+    const joinVia = plan.joinVia;
+    if (joinVia) for (const id of typeof taskId === "string" ? [taskId] : taskId) await taskGroupJoin(id, joinVia);
   } catch { /* stays at the bottom */ }
 }
 

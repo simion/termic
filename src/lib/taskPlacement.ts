@@ -10,21 +10,26 @@ export type TaskPlacement =
   | { kind: "beside"; anchorId: string; side: "above" | "below" }
   | { kind: "groupTop"; groupId: string };
 
-/** `ids`: the project's rows in display order with `newId` in its slot, for
+/** `ids`: the project's rows in display order with `newId` (one id, or
+ *  several kept in their order) in its slot, for
  *  `task_reorder`. `joinVia`: a task whose group the new one joins (null =
  *  stays ungrouped). Null when the anchor or group is gone by the time the
  *  create lands; the task then simply stays at the bottom. */
 export function placementPlan(
   tasks: Task[],
   projectId: string,
-  newId: string,
+  newId: string | string[],
   placement: TaskPlacement,
 ): { ids: string[]; joinVia: string | null } | null {
-  const rows = tasks.filter(t => t.project_id === projectId && !t.archived && t.id !== newId);
+  // Several new tasks (an Agent Race's racers) go into the slot together,
+  // in the order given.
+  const newIds = typeof newId === "string" ? [newId] : newId;
+  const fresh = new Set(newIds);
+  const rows = tasks.filter(t => t.project_id === projectId && !t.archived && !fresh.has(t.id));
   // A pre-link stray (crossProjectStrays) is drawn as a plain row, so it is
   // one here too: a task placed beside it joins no group, least of all one
   // whose other members live in another project.
-  const strays = crossProjectStrays(tasks.filter(t => t.id !== newId));
+  const strays = crossProjectStrays(tasks.filter(t => !fresh.has(t.id)));
   const groupOf = (t: Task) => (strays.has(t.id) ? null : t.group ?? null);
   const display = flattenSegments(layoutTaskList(rows, groupOf));
   let at: number;
@@ -40,7 +45,7 @@ export function placementPlan(
     joinVia = display[at].id;
   }
   const ids = display.map(t => t.id);
-  ids.splice(at, 0, newId);
+  ids.splice(at, 0, ...newIds);
   return { ids, joinVia };
 }
 

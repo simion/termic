@@ -156,7 +156,10 @@ export function ReviewPrDialog() {
       const used = prompt
         ? { ...prompt, body: promptText }
         : { id: "review-pr:custom", title: t("reviewPr.title"), body: promptText, builtin: false, enabled: true, modified: false, labels: [CODE_REVIEW_LABEL], forReview: true };
-      await startPrReview({ projectId: project.id, number: n, where, cli: agent.id, prompt: used, name, group });
+      // The slot the launcher was opened from; a placement that names
+      // another project (the dialog switched) simply does not apply.
+      const place = useUI.getState().reviewPrSeed?.place;
+      await startPrReview({ projectId: project.id, number: n, where, cli: agent.id, prompt: used, name, group, place });
       close();
     } catch (e) {
       setErr(String(e).replace(/^Error:\s*/, ""));

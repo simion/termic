@@ -57,6 +57,7 @@ export function CustomCommandDialog() {
         name: n,
         command: c,
         branch: isWorktree ? branch.trim() : undefined,
+        place: useUI.getState().customCommandPlace ?? undefined,
       });
       close();
     } catch (e) {

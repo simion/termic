@@ -14,6 +14,8 @@
 // the settle, race store cohort = N taskIds). The prompt visibly landing in
 // each agent's input box needs eyes (hidden-pane timing probes fabricate).
 
+import type { TaskPlacement } from "@/lib/taskPlacement";
+import { applyPlacement } from "@/lib/quickTask";
 import { taskCreate, taskSetYolo } from "@/lib/ipc";
 import { useApp } from "@/store/app";
 import { useRace } from "@/store/race";
@@ -84,6 +86,9 @@ export async function startRace(opts: {
    *  (git worktree add + files_to_copy, 1-2s+ each on a chunky repo), so
    *  this is what the dialog renders as progress. */
   onProgress?: (n: number, total: number) => void;
+  /** Where the racers land, together and in their order (a task row's New
+   *  task above / below, a caption's New task); absent = the bottom. */
+  place?: TaskPlacement;
 }): Promise<string[]> {
   const { projectId, racers, prompt } = opts;
   const raceId = crypto.randomUUID();
@@ -126,6 +131,7 @@ export async function startRace(opts: {
   // so the record must exist by the time the first TaskView renders.
   useRace.getState().start({ id: raceId, name, prompt: firstLine(prompt), taskIds, createdAt: Date.now() });
 
+  await applyPlacement(projectId, taskIds, opts.place);
   await useApp.getState().loadAll();
   // Mount every racer (without stealing focus N times) so each TaskView seeds
   // its default agent tab and TerminalPane spawns its PTY. Focus the first.

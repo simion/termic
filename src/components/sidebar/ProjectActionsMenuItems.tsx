@@ -85,8 +85,9 @@ export function ProjectActionsMenuItems({ projectId, onPick, place }: {
   projectId: string;
   onPick?: (cli: string, mode: NewTaskMode) => void;
   /** Where a task made from this launcher lands, for the paths that do not
-   *  go through `onPick`: Advanced (and so a multi-repo worktree) and
-   *  Import worktree. `onPick` carries its own. */
+   *  go through `onPick`: Advanced (and so a multi-repo worktree), Import
+   *  worktree, Custom command, Review PR and Agent Race. `onPick` carries
+   *  its own. */
   place?: TaskPlacement;
 }) {
   const M = useMenuKit();
@@ -368,7 +369,7 @@ export function ProjectActionsMenuItems({ projectId, onPick, place }: {
         <M.Item key={id} data-launcher-cli={id} onSelect={() => {
           recordLauncherUse(CUSTOM);
           if (mode === "worktree" && isMulti) { openAdvanced(); return; }
-          openCustomCommand(projectId, mode);
+          openCustomCommand(projectId, mode, place);
         }}>
           <SquareChevronRight className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
           <span className="truncate">{t("projectActions.customCommand")}</span>
@@ -379,7 +380,7 @@ export function ProjectActionsMenuItems({ projectId, onPick, place }: {
       return (
         <M.Item key={id} data-launcher-cli={id} data-testid="project-review-pr" onSelect={() => {
           recordLauncherUse(REVIEW);
-          requestAnimationFrame(() => openReviewPr(projectId));
+          requestAnimationFrame(() => openReviewPr(projectId, place ? { place } : undefined));
         }}>
           <GitPullRequest className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
           <span className="truncate">{t("projectActions.reviewPr")}</span>
@@ -390,7 +391,7 @@ export function ProjectActionsMenuItems({ projectId, onPick, place }: {
     // Defers a frame like openAdvanced so the dropdown's focus teardown
     // doesn't steal the dialog's autofocus.
     return (
-      <M.Item key={id} data-launcher-cli={id} onSelect={() => requestAnimationFrame(() => openRace(projectId))}>
+      <M.Item key={id} data-launcher-cli={id} onSelect={() => requestAnimationFrame(() => openRace(projectId, place))}>
         <Flag className="h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
         <span className="truncate">{t("projectActions.startRace")}</span>
       </M.Item>

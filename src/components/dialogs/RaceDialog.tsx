@@ -100,6 +100,7 @@ export function RaceDialog() {
         // dangerous no-cage variant needs the task flag.
         yolo: !sandbox && yolo,
         onProgress: (n, total) => setProgress({ n, total }),
+        place: useUI.getState().racePlace ?? undefined,
       });
       close();
     } catch (e) {
