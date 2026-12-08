@@ -18,7 +18,7 @@ import { ArrowLeft, Check, CircleMinus, Eraser, Eye, Grid2x2, Maximize2, Moon, P
 import { useApp, type AppState } from "@/store/app";
 import { usePrefs } from "@/store/prefs";
 import {
-  MAX_GRID, addTaskToBoard, autoGrid, awakeSessions, cellKey, closeMatrix, isMatrixSession, moveKey,
+  MAX_GRID, MAX_LIVE_TILES, addAllAwake, addTaskToBoard, autoGrid, cellKey, closeMatrix, isMatrixSession, moveKey,
   moveTrackLine, openSessionInTask, removeTaskFromBoard, sessionsOf, spanOf, toggleSession, trackWeights, useMatrix, useMatrixPanelTaskId, wakeTask,
   type MatrixBoard, type MatrixCell, type MatrixGrid, type MatrixSpan,
 } from "@/store/matrix";
@@ -634,10 +634,10 @@ function MatrixBar({ boards, board, grid, cellCount, dim }: {
           <DimControl dim={dim} />
           <span className="mx-1 h-4 w-px shrink-0 bg-[var(--color-border-soft)]" />
           <AddSession board={board} />
-          <Tip content={t("matrix.addAllTip")}>
+          <Tip content={t("matrix.addAllTip", { max: MAX_LIVE_TILES })}>
             <button
               data-testid="matrix-add-all"
-              onClick={() => useMatrix.getState().addCells(board.id, awakeSessions())}
+              onClick={() => addAllAwake(board.id)}
               className={BAR_BUTTON}
             >
               <Plus className="h-3.5 w-3.5" />

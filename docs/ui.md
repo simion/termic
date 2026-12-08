@@ -1119,6 +1119,22 @@ rename; double-click or the context menu renames. A board's tools: `Add`, `Add a
 session), `Empty grid`. Opening a board wakes the tasks its cells name and
 drops cells whose tab is gone.
 
+**At most 12 tiles on a board** (`MAX_LIVE_TILES`, `src/store/matrix.ts`).
+Every tile is a live xterm with its own WebGL context, and WebKit keeps 16
+per process (`maxActiveContexts`): the 17th force-loses the context drawn
+least recently, which on a full grid is another tile. That tile rebuilds,
+loses the next one, and the grid never settles: Add all with 24 sessions
+left 9 of 26 tiles blank after 8s. 12 leaves room for the terminals on
+screen beside the board (the right panel's) and a renderer rebuilding after
+a loss; hidden panes hold contexts too, but they draw nothing, so WebKit
+takes theirs first and they rebuild when shown. Every way onto a board
+(Add all, the Add list, the sidebar marks, Create matrix) stops at the cap
+and says so in a warning toast; a task that would not fit is not woken.
+The alternatives were worse: a still snapshot past the cap looks live while
+it is not, and a tile on xterm's DOM renderer costs the CPU this app
+guards. A board stored with more (from before the cap) loads with its
+first 12.
+
 **Which tasks are on it, from the sidebar.** While the matrix is on screen,
 every task and tab row carries a mark just left of it
 (`src/components/sidebar/MatrixMark.tsx`): a green check when the board

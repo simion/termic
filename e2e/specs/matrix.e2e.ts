@@ -20,7 +20,9 @@
 //     sizes land on release), a double-click evens them out, and a line
 //     stops where a tile spans across it;
 //   - the right panel opens in the matrix for the focused tile's task, and a
-//     file opened from it goes to that task.
+//     file opened from it goes to that task;
+//   - Add all stops at the live-tile cap with a notice, and every tile it
+//     put up keeps a live WebGL context.
 //
 // Terminal content is a WebGL canvas, so "the terminal is in the tile" is
 // asserted on the host element's position in the DOM, and "typing reached the
@@ -805,5 +807,56 @@ describe("matrix view", () => {
         return document.elementFromPoint(r.left + r.width / 2, r.top + 40)?.closest('[data-testid="matrix-line"]') === line;
       }, LINE("cols")), { timeout: 3_000, timeoutMsg: `round ${round}: no line to grab after the chord` });
     }
+  });
+
+  // Last: it leaves task b with a dozen more sessions.
+  it("Add all stops at the live-tile cap and says so, and every tile it put up draws", async () => {
+    // MAX_LIVE_TILES in src/store/matrix.ts: WebKit keeps 16 WebGL contexts
+    // per process, and every tile is a live terminal with its own.
+    const CAP = 12;
+    const extra = await browser.execute((t, n) => {
+      const app = window.__termic!.useApp.getState();
+      return Array.from({ length: n }, (_, i) => {
+        const tab = { id: crypto.randomUUID(), type: "terminal", cli: "fakeagent", title: `Extra ${i + 1}` };
+        app.addTab(t, tab as never, { focus: false });
+        return tab.id;
+      });
+    }, b, CAP);
+    await browser.waitUntil(() => browser.execute((t, ids) => {
+      const tabs = window.__termic!.useApp.getState().tabs[t] ?? [];
+      return ids.every((x: string) => !!tabs.find((y: any) => y.id === x)?.ptyId);
+    }, b, extra), { timeout: 60_000, timeoutMsg: "the extra sessions never spawned" });
+
+    await browser.execute(() => {
+      window.__termic!.useUI.setState({ toasts: [] });
+      window.__termic!.useMatrix.getState().createBoard("Cap");
+    });
+    await waitVisible('[data-testid="matrix-empty"]');
+    await click('[data-testid="matrix-add-all"]');
+    // The card's text, not its visibility: the toast's entry animation can
+    // sit on its first frame in the occluded e2e window (see waitVisible).
+    await browser.waitUntil(() => browser.execute(() =>
+      [...document.querySelectorAll('[data-testid="toast"]')].some(e => (e.textContent ?? "").includes("This matrix is full"))),
+    { timeout: 5_000, timeoutMsg: "no full-board notice" });
+    expect(await browser.execute(() =>
+      window.__termic!.useUI.getState().toasts.filter((t: any) => t.kind === "warning").length)).toBe(1);
+
+    await browser.waitUntil(async () =>
+      (await browser.execute(() => document.querySelectorAll('[data-testid="matrix-tile"]').length)) === CAP,
+    { timeout: 10_000, timeoutMsg: "the board did not fill to the cap" });
+    expect((await activeBoard())!.cells).toHaveLength(CAP);
+
+    // The reviewer's 24 sessions left 9 tiles blank after 8 s: contexts lost
+    // to the cap. Under it, every tile keeps a live one.
+    await browser.pause(8_000);
+    const blank = await browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid="matrix-tile"]')].filter(tile => {
+        const gls = [...tile.querySelectorAll("canvas")]
+          .map(c => c.getContext("webgl2") as WebGL2RenderingContext | null)
+          .filter((g): g is WebGL2RenderingContext => !!g);
+        return gls.length === 0 || gls.some(g => g.isContextLost());
+      }).map(tile => tile.dataset.matrixTabId));
+    expect(blank).toEqual([]);
+    await snap("matrix-full.png");
   });
 });

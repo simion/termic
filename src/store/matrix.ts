@@ -12,6 +12,8 @@
 import { create } from "zustand";
 import { scoped } from "@/lib/profileScope";
 import { useApp } from "@/store/app";
+import { useUI } from "@/store/ui";
+import { i18n } from "@/lib/i18n";
 import { setMatrixFocus, terminalHost } from "@/lib/matrixHosts";
 import type { Tab, TerminalTab } from "@/lib/types";
 
@@ -71,9 +73,13 @@ function load(): Persisted {
     const activeBoardId = boards.some((b: MatrixBoard) => b.id === v.activeBoardId)
       ? v.activeBoardId as string : boards[0]?.id ?? null;
     return {
-      boards: boards.map((b: MatrixBoard) => ({
-        ...b, grid: validGrid(b.grid), spans: validSpans(b.spans), tracks: validTracks(b.tracks),
-      })),
+      boards: boards.map((b: MatrixBoard) => {
+        // A board saved before the cap existed keeps its first tiles.
+        const cells = dedupeCells(b.cells).slice(0, MAX_LIVE_TILES);
+        return {
+          ...b, cells, grid: validGrid(b.grid), spans: keepSpans(validSpans(b.spans), cells), tracks: validTracks(b.tracks),
+        };
+      }),
       activeBoardId,
       dim: typeof v.dim === "number" ? clampDim(v.dim) : 0,
     };
@@ -144,6 +150,28 @@ export function moveTrackLine(weights: readonly number[], i: number, delta: numb
 }
 
 export const MAX_GRID = 6;
+
+/** The most tiles one matrix holds. Every tile is a live xterm with its own
+ *  WebGL context, and WebKit allows 16 per process (`maxActiveContexts` in
+ *  WebGLRenderingContextBase.cpp): the 17th force-loses the context drawn
+ *  least recently. On a board that is another tile, which recovers by
+ *  re-attaching and so loses the next one, and the grid never settles
+ *  (24 sessions left 9 of 26 tiles blank). 12 leaves 4 for the contexts that
+ *  are on screen beside the board: the right panel's terminal and a
+ *  renderer rebuilding after a loss. Hidden panes hold contexts too, but
+ *  they draw nothing, so WebKit takes theirs first and they rebuild on
+ *  their reveal. Past the cap a session is NOT added and the user is told
+ *  (sayBoardFull): a still snapshot would look live while it is not, and a
+ *  DOM-renderer tile would cost the CPU the cap is there to spare. */
+export const MAX_LIVE_TILES = 12;
+
+/** `incoming` appended to `cells` without repeats, cut at MAX_LIVE_TILES.
+ *  `dropped` counts the new ones that did not fit. */
+export function fitCells(cells: readonly MatrixCell[], incoming: readonly MatrixCell[]): { cells: MatrixCell[]; dropped: number } {
+  const all = dedupeCells([...cells, ...incoming]);
+  const kept = all.slice(0, MAX_LIVE_TILES);
+  return { cells: kept, dropped: all.length - kept.length };
+}
 
 const clampSpan = (sp: MatrixSpan): MatrixSpan => ({
   w: Math.max(1, Math.min(MAX_GRID, Math.round(sp.w))),
@@ -273,7 +301,8 @@ interface MatrixState extends Persisted {
   /** Move a board to where `overId` sits, after a drag in the bar. */
   moveBoard: (id: string, overId: string) => void;
   setActiveBoard: (id: string) => void;
-  addCells: (id: string, cells: MatrixCell[]) => void;
+  /** Up to MAX_LIVE_TILES; returns how many of `cells` did not fit. */
+  addCells: (id: string, cells: MatrixCell[]) => number;
   removeCell: (id: string, cell: MatrixCell) => void;
   clearBoard: (id: string) => void;
   /** Put a board's tiles in this order (cell keys), after a drag. */
@@ -312,7 +341,7 @@ export const useMatrix = create<MatrixState>((set, get) => {
     createBoard: (name, cells = []) => {
       const id = crypto.randomUUID();
       commit({
-        boards: [...get().boards, { id, name: name.trim() || "Matrix", cells: dedupeCells(cells), grid: null }],
+        boards: [...get().boards, { id, name: name.trim() || "Matrix", cells: fitCells([], cells).cells, grid: null }],
         activeBoardId: id,
       });
       return id;
@@ -343,10 +372,15 @@ export const useMatrix = create<MatrixState>((set, get) => {
       if (!get().boards.some(b => b.id === id)) return;
       commit({ activeBoardId: id });
     },
-    addCells: (id, cells) => mapBoard(id, b => {
-      const next = dedupeCells([...b.cells, ...cells]);
-      return next.length === b.cells.length ? b : { ...b, cells: next };
-    }),
+    addCells: (id, cells) => {
+      let dropped = 0;
+      mapBoard(id, b => {
+        const fit = fitCells(b.cells, cells);
+        dropped = fit.dropped;
+        return fit.cells.length === b.cells.length ? b : { ...b, cells: fit.cells };
+      });
+      return dropped;
+    },
     removeCell: (id, cell) => mapBoard(id, b => {
       const next = b.cells.filter(c => !sameCell(c, cell));
       return next.length === b.cells.length ? b : { ...b, cells: next, spans: keepSpans(b.spans, next) };
@@ -455,20 +489,55 @@ export function openSessionInTask(cell: MatrixCell) {
  *  make a board of them and show it. */
 export function createMatrixFrom(name: string, taskIds: string[]) {
   const cells: MatrixCell[] = [];
+  let full = false;
   for (const id of taskIds) {
+    // A task that would not fit is not woken: starting its agents for a
+    // tile it will not get is work for nothing.
+    if (cells.length >= MAX_LIVE_TILES) {
+      const task = useApp.getState().tasks.find(t => t.id === id);
+      if (task && !task.archived) full = true;
+      continue;
+    }
     if (!wakeTask(id)) continue;
     cells.push(...sessionsOf(id, useApp.getState().tabs[id]));
   }
+  if (cells.length > MAX_LIVE_TILES) full = true;
   const boardId = useMatrix.getState().createBoard(name, cells);
   openMatrix(boardId);
+  if (full) sayBoardFull();
+}
+
+/** The notice for a session that did not go on a board because it is full
+ *  (MAX_LIVE_TILES). A toast, not a disabled control: the sidebar marks,
+ *  the Add list and Add all all add, and each must say why nothing came. */
+export function sayBoardFull() {
+  useUI.getState().pushToast(
+    i18n.t("panels:matrix.fullMessage", { max: MAX_LIVE_TILES }),
+    "warning",
+    // Two sentences while the tiles are still coming up: the default 3.2s
+    // is gone before they have settled.
+    { title: i18n.t("panels:matrix.fullTitle"), ttlMs: 8_000 },
+  );
+}
+
+/** Free places on a board before it is full. */
+function roomOn(boardId: string): number {
+  const board = useMatrix.getState().boards.find(b => b.id === boardId);
+  return board ? MAX_LIVE_TILES - board.cells.length : 0;
+}
+
+/** "Add all": every session of every awake task, as many as fit. */
+export function addAllAwake(boardId: string) {
+  if (useMatrix.getState().addCells(boardId, awakeSessions()) > 0) sayBoardFull();
 }
 
 // ── Membership (sidebar marks, the Add list) ───────────────────────────────
 
 /** Put every session of a task on a board, waking the task if it sleeps. */
 export function addTaskToBoard(boardId: string, taskId: string) {
+  if (roomOn(boardId) <= 0) { sayBoardFull(); return; }
   if (!wakeTask(taskId)) return;
-  useMatrix.getState().addCells(boardId, sessionsOf(taskId, useApp.getState().tabs[taskId]));
+  if (useMatrix.getState().addCells(boardId, sessionsOf(taskId, useApp.getState().tabs[taskId])) > 0) sayBoardFull();
 }
 
 /** Take every session of a task off a board. */
@@ -482,6 +551,8 @@ export function toggleSession(boardId: string, cell: MatrixCell) {
   if (!board) return;
   if (board.cells.some(c => sameCell(c, cell))) {
     useMatrix.getState().removeCell(boardId, cell);
+  } else if (board.cells.length >= MAX_LIVE_TILES) {
+    sayBoardFull();
   } else if (wakeTask(cell.taskId)) {
     useMatrix.getState().addCells(boardId, [cell]);
   }

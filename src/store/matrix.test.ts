@@ -21,10 +21,11 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undef
 import { isTabOnScreenIn, useApp } from "@/store/app";
 import { matrixFocus, setMatrixFocus } from "@/lib/matrixHosts";
 import {
-  addTaskToBoard, applyOrder, removeTaskFromBoard, toggleSession, autoGrid, moveKey, awakeSessions, closeMatrix, createMatrixFrom, dedupeCells, isMatrixOpen,
+  MAX_LIVE_TILES, addAllAwake, fitCells, addTaskToBoard, applyOrder, removeTaskFromBoard, toggleSession, autoGrid, moveKey, awakeSessions, closeMatrix, createMatrixFrom, dedupeCells, isMatrixOpen,
   focusMatrixTile, moveTrackLine, openMatrix, sessionsOf, spanOf, toggleMatrix, trackWeights, useMatrix,
 } from "@/store/matrix";
 import { scoped } from "@/lib/profileScope";
+import { useUI } from "@/store/ui";
 import type { Tab, Task, TerminalTab } from "@/lib/types";
 
 function fakeLocalStorage() {
@@ -57,6 +58,7 @@ beforeEach(() => {
     view: { page: "dashboard" },
   });
   setMatrixFocus(null);
+  useUI.setState({ toasts: [] });
 });
 
 describe("sessionsOf", () => {
@@ -319,6 +321,78 @@ describe("membership (sidebar marks, the Add list)", () => {
     addTaskToBoard(id, "gone");
     toggleSession(id, { taskId: "gone", tabId: "x" });
     expect(useMatrix.getState().boards[0].cells).toEqual([]);
+  });
+});
+
+describe("the live-tile cap (WebKit's 16 WebGL contexts)", () => {
+  const cellsOf = (n: number, task = "a") => Array.from({ length: n }, (_, i) => ({ taskId: task, tabId: `${task}${i}` }));
+  const terms = (n: number, task: string) => Array.from({ length: n }, (_, i) => term(`${task}${i}`));
+  const toasts = () => useUI.getState().toasts;
+
+  it("stays under WebKit's context cap with room for the panel's terminal", () => {
+    expect(MAX_LIVE_TILES).toBeLessThanOrEqual(12);
+  });
+
+  it("fitCells keeps the first ones, counts the rest, and ignores repeats", () => {
+    const have = cellsOf(MAX_LIVE_TILES - 1);
+    const fit = fitCells(have, [have[0], ...cellsOf(3, "b")]);
+    expect(fit.cells).toHaveLength(MAX_LIVE_TILES);
+    expect(fit.cells.at(-1)).toEqual({ taskId: "b", tabId: "b0" });
+    expect(fit.dropped).toBe(2);
+    expect(fitCells([], cellsOf(2)).dropped).toBe(0);
+  });
+
+  it("Add all with more awake sessions than fit adds up to the cap and says so", () => {
+    useApp.setState({ tabs: { a: terms(10, "a"), b: terms(10, "b") }, mountedTasks: new Set(["a", "b"]) });
+    const id = useMatrix.getState().createBoard("M");
+    addAllAwake(id);
+    expect(useMatrix.getState().boards[0].cells).toHaveLength(MAX_LIVE_TILES);
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]).toMatchObject({ kind: "warning" });
+    expect(toasts()[0].msg).toContain(String(MAX_LIVE_TILES));
+  });
+
+  it("Add all that fits says nothing", () => {
+    useApp.setState({ tabs: { a: terms(3, "a") }, mountedTasks: new Set(["a"]) });
+    const id = useMatrix.getState().createBoard("M");
+    addAllAwake(id);
+    expect(useMatrix.getState().boards[0].cells).toHaveLength(3);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it("a full board neither adds nor wakes a task, from the Add list or a sidebar mark", () => {
+    useApp.setState({ tabs: { b: terms(2, "b") } });
+    const id = useMatrix.getState().createBoard("M", cellsOf(MAX_LIVE_TILES));
+    addTaskToBoard(id, "b");
+    toggleSession(id, { taskId: "b", tabId: "b0" });
+    expect(useMatrix.getState().boards[0].cells).toHaveLength(MAX_LIVE_TILES);
+    expect(useApp.getState().mountedTasks.has("b")).toBe(false);
+    expect(toasts()).toHaveLength(2);
+    // Taking a tile off still works on a full board.
+    toggleSession(id, { taskId: "a", tabId: "a0" });
+    expect(useMatrix.getState().boards[0].cells).toHaveLength(MAX_LIVE_TILES - 1);
+  });
+
+  it("Create matrix from a big group fills the board and leaves the rest asleep", () => {
+    useApp.setState({
+      tasks: [task("a"), task("b"), task("c")],
+      tabs: { a: terms(8, "a"), b: terms(8, "b"), c: terms(1, "c") },
+    });
+    createMatrixFrom("Big", ["a", "b", "c"]);
+    expect(useMatrix.getState().boards[0].cells).toHaveLength(MAX_LIVE_TILES);
+    expect([...useApp.getState().mountedTasks].sort()).toEqual(["a", "b"]);
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it("a board saved over the cap loads with its first tiles", async () => {
+    localStorage.setItem("matrix", JSON.stringify({
+      boards: [{ id: "x", name: "Old", cells: cellsOf(MAX_LIVE_TILES + 5), grid: null }], activeBoardId: "x", dim: 0,
+    }));
+    vi.resetModules();
+    const fresh = await import("@/store/matrix");
+    const cells = fresh.useMatrix.getState().boards[0].cells;
+    expect(cells).toHaveLength(MAX_LIVE_TILES);
+    expect(cells[0]).toEqual({ taskId: "a", tabId: "a0" });
   });
 });
 
