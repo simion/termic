@@ -140,7 +140,8 @@ const BUILTIN_FALLBACK: Record<string, Pick<Agent, "command" | "args" | "post_la
       // claude's own session picker (GH #311). Mirrors the Rust default.
       resume_picker_args: ["--resume"],
       // Display name surfaces in claude's prompt box, /resume picker, and
-      // terminal title. Stamped on the mint spawn only (gated below).
+      // terminal title. Stamped on the spawn that creates the session, or on
+      // every spawn of a tab whose title is locked (see nameBlock).
       name_args: ["--name", "{WORKSPACE_SLUG}"],
     },
   },
@@ -1267,9 +1268,11 @@ export function spawnResumeShape(opts: {
  *       just works.
  *       - `opts.resume` true → append `resume_args`.
  *
- *    C. name_args (claude `--name`):
- *       - Appended on every primary-tab spawn (worktree or repo-root,
- *         mint or resume) so the task name is always visible.
+ *    C. name_args (claude `--name`), see `nameBlock`:
+ *       - Appended on the primary-tab spawn that creates the session, so
+ *         it starts with the task name, and a later `/rename` inside the
+ *         agent survives relaunches. A locked tab title (`customTitle`)
+ *         instead names every spawn with that title.
  *       - Skipped for secondary "+" tabs (`isPrimary=false`), no-task
  *         spawns (`task` absent), the agent's session picker (it would name
  *         whichever session is picked, a sibling's included), and whenever
@@ -1282,7 +1285,8 @@ export function spawnResumeShape(opts: {
  *         (`codex resume --last <yolo>`) attaches its global flag to
  *         the subcommand instead of the root binary.
  */
-/** Agents whose `name_args` may ONLY go on a spawn that CREATES a session.
+/** Agents whose `name_args` may ONLY go on a spawn that CREATES a session,
+ *  even when the tab's title is locked (see `nameBlock`).
  *
  *  copilot 1.0.86 refuses the name on every resume, and exits 1 before its
  *  TUI draws, which termic reads as "resume failed" and answers with a fresh
@@ -1294,9 +1298,9 @@ export function spawnResumeShape(opts: {
  *    --continue --name x
  *      error: the argument '--continue' cannot be used with '--name <name>'
  *
- *  claude is NOT here: it takes `--name` with `--resume`, and relies on it
- *  to keep the task name on a session resumed across relaunches. Keyed by
- *  the built-in base, so a clone of copilot inherits the rule. */
+ *  claude is NOT here: it takes `--name` with `--resume`, which a locked
+ *  tab title uses to keep its name on a session resumed across relaunches.
+ *  Keyed by the built-in base, so a clone of copilot inherits the rule. */
 export const NAME_ONLY_ON_NEW_SESSION = new Set(["copilot"]);
 
 /** Extra args composed into UNATTENDED spawns only (a prompt will be
@@ -1409,6 +1413,11 @@ export function spawnArgsForCli(
      *  Composes UNATTENDED_SPAWN_ARGS so startup update menus can't
      *  swallow the injection. */
     unattended?: boolean;
+    /** The tab's title when the user locked it (`customTitle`). A locked
+     *  primary tab names the session after it on EVERY spawn, so termic's
+     *  name wins over a rename inside the agent; unlocked, the agent's own
+     *  rename wins and only a spawn that creates the session is named. */
+    lockedTitle?: string;
   },
 ): string[] {
   const { args, caps } = findAgent(cli);
@@ -1435,7 +1444,8 @@ export function spawnArgsForCli(
     // sibling tasks included, and claude applies `--name` to whichever one is
     // picked: a wrong pick renamed the sibling's conversation to this task,
     // which then read as this task's in every later picker. A right pick
-    // gets the name back on the next relaunch, which resumes it by id.
+    // keeps its own name: the next relaunch resumes it by id and names it
+    // only while the tab title is locked (nameBlock).
     resumeBlock = opts.picker;
   } else if (hasIdResume && opts.sessionUuid) {
     if (opts.resumeKnown) {
@@ -1460,21 +1470,46 @@ export function spawnArgsForCli(
     ...(ALWAYS_SPAWN_ARGS[builtinBaseId(cli, useApp.getState().agents)] ?? []),
     ...(opts.unattended ? (UNATTENDED_SPAWN_ARGS[cli] ?? []) : []),
     ...resumeBlock,
-    // name_args on every primary-tab spawn (worktree or repo-root, mint or
-    // resume) so claude always shows the task name. Skipped for
-    // secondary "+" tabs (isPrimary=false), no-task spawns, and whenever a
-    // resumeOverride is active: renaming the session on every relaunch
-    // reassigns its display name out from under the override's target, so
-    // the next `--resume <name>` no longer matches (breaks after 1 relaunch).
-    //
-    // For an agent that only names a NEW session (NAME_ONLY_ON_NEW_SESSION),
-    // only the spawn that creates one: the id mint, or no resume at all.
-    ...(opts.isPrimary && opts.task && !override && !opts.picker?.length
-        && (!nameOnlyOnNew || isFirstIdSpawn || resumeBlock.length === 0)
-      ? (caps.name_args ?? []) : []),
-    ...(opts.yolo ? (caps.yolo_args ?? []) : []),
+  ].map(a => expandArg(a, vars));
+  return [
+    ...composed,
+    ...nameBlock(caps.name_args ?? [], vars, opts, {
+      override: !!override, nameOnlyOnNew, isFirstIdSpawn, resuming: resumeBlock.length > 0,
+    }),
+    ...(opts.yolo ? (caps.yolo_args ?? []) : []).map(a => expandArg(a, vars)),
   ];
-  return composed.map(a => expandArg(a, vars));
+}
+
+/** The expanded name_args for one spawn, or none.
+ *
+ *  Only a primary tab of a task is named: secondary "+" tabs start fresh,
+ *  and a resumeOverride or an open picker skips it (renaming on every
+ *  relaunch moves the display name out from under an override's
+ *  `--resume <name>`; a picker applies it to whichever session is picked).
+ *
+ *  Unlocked, only the spawn that CREATES a session is named: the id mint,
+ *  or no resume at all. Naming every resume used to undo a `/rename` done
+ *  inside claude on the next relaunch, back to the task's slug. A locked
+ *  tab title is the user saying termic's name wins, so it names every
+ *  spawn, with that title, unless the agent refuses a name on a resume
+ *  (NAME_ONLY_ON_NEW_SESSION). Expanded here, apart from the rest of the
+ *  argv, so a title that happens to contain `{...}` stays literal. */
+function nameBlock(
+  nameArgs: string[],
+  vars: Record<string, string>,
+  opts: { isPrimary?: boolean; task?: Task; picker?: string[]; lockedTitle?: string },
+  spawn: { override: boolean; nameOnlyOnNew: boolean; isFirstIdSpawn: boolean; resuming: boolean },
+): string[] {
+  if (!opts.isPrimary || !opts.task || spawn.override || opts.picker?.length) return [];
+  const creates = spawn.isFirstIdSpawn || !spawn.resuming;
+  const locked = opts.lockedTitle?.trim();
+  if (!creates && !(locked && !spawn.nameOnlyOnNew)) return [];
+  if (!locked) return nameArgs.map(a => expandArg(a, vars));
+  const named: Record<string, string> = { ...vars };
+  for (const k of ["WORKSPACE_SLUG", "WORKSPACE_NAME", "task_slug", "task_name", "workspace_slug", "workspace_name"]) {
+    named[k] = locked;
+  }
+  return nameArgs.map(a => expandArg(a, named));
 }
 
 /** Send the live YOLO toggle command if the agent supports it. Today only

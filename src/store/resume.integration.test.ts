@@ -74,7 +74,7 @@ describe("repo-root main agent resumes across a restart", () => {
     useApp.getState().ensureDefaultTab("ws1", "claude");
     const seeded = firstTab();
     expect(seeded.sessionId).toBe(U);
-    expect(argvFor(seeded, useApp.getState().tasks[0])).toEqual(["--resume", U, "--name", "seo-improvements"]);
+    expect(argvFor(seeded, useApp.getState().tasks[0])).toEqual(["--resume", U]);
 
     // The migration was carried into persisted_tabs in memory...
     const persistedAfterSeed = useApp.getState().tasks[0].persisted_tabs!;
@@ -90,7 +90,7 @@ describe("repo-root main agent resumes across a restart", () => {
     const restored = firstTab();
     expect(restored.sessionId).toBe(U);
     expect(restored.is_default).toBe(true);
-    expect(argvFor(restored, useApp.getState().tasks[0])).toEqual(["--resume", U, "--name", "seo-improvements"]);
+    expect(argvFor(restored, useApp.getState().tasks[0])).toEqual(["--resume", U]);
   });
 });
 
@@ -115,7 +115,7 @@ describe("close tab + reopen task resumes (the reported bug)", () => {
     const reopened = firstTab();
     expect(reopened.id).toBe(tab.id);
     expect(reopened.sessionId).toBe(U);
-    expect(argvFor(reopened, useApp.getState().tasks[0])).toEqual(["--resume", U, "--name", "seo-improvements"]);
+    expect(argvFor(reopened, useApp.getState().tasks[0])).toEqual(["--resume", U]);
   });
 
   it("forgetTab → reopen starts fresh (mint), NOT resume", () => {
@@ -175,7 +175,7 @@ describe("worktree main agent resumes across a restart", () => {
     useApp.setState({ tasks: [reloaded], tabs: {}, activeTab: {} });
 
     useApp.getState().ensureDefaultTab("ws1", "claude");
-    expect(argvFor(firstTab(), useApp.getState().tasks[0])).toEqual(["--resume", U, "--name", "seo-improvements"]);
+    expect(argvFor(firstTab(), useApp.getState().tasks[0])).toEqual(["--resume", U]);
   });
 });
 
@@ -217,7 +217,7 @@ describe("a fast-exit resume drops the dead uuid and starts fresh", () => {
     useApp.setState({ tasks: [reloaded], tabs: {}, activeTab: {} });
     useApp.getState().ensureDefaultTab("ws1", "claude");
     expect(firstTab().sessionId).toBe(NEW);
-    expect(argvFor(firstTab(), useApp.getState().tasks[0])).toEqual(["--resume", NEW, "--name", "seo-improvements"]);
+    expect(argvFor(firstTab(), useApp.getState().tasks[0])).toEqual(["--resume", NEW]);
   });
 });
 

@@ -2864,6 +2864,7 @@ const captureArmedRef = useRef(false);
           resumeOverride,
           picker: openPicker ? pickerArgs : undefined,
           unattended: !!(tab as TerminalTab).unattended,
+          lockedTitle: tabNow?.customTitle ? tabNow.title : undefined,
           task,
         });
         // On-the-fly ports (GH #196): names configured after this task
