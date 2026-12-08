@@ -73,7 +73,7 @@ import { wrapWithDotEnv, loadTaskDotEnv } from "@/lib/dotenv";
 import { maybeRebuildDockerImageForLaunch } from "@/lib/dockerDailyRebuild";
 import { commandShell, loginShell, loginShellArgs } from "@/lib/loginShell";
 import { usePrefs, useResolvedThemeFull, currentTerminalStack, currentTerminalTheme, currentColorFgBg, currentMinimumContrastRatio } from "@/store/prefs";
-import { spawnArgsForCli, spawnCommandForCli, tryToggleYoloLive, envForCli, agentDisplayName, cliSupportsIdSession, cliSupportsCaptureResume, postLaunchCaptureForCli, decideResume, spawnResumeShape, resumeIdArgsForCli, resumePickerArgsForCli, workDoneCapable, terminalLaunchCommand, isTerminalCli, classifyAgentTitle, compileSignals, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, STICKY_DONE_MS, ATTENTION_ECHO_MS, workingClearsBell, PERMISSION_PROMPT_TAIL_ROWS, builtinBaseId, BUILTIN_OUTPUT_SIGNALS, resolveAgent } from "@/lib/agents";
+import { spawnArgsForCli, lastSessionName, rememberSessionName, sessionNameFor, spawnCommandForCli, tryToggleYoloLive, envForCli, agentDisplayName, cliSupportsIdSession, cliSupportsCaptureResume, postLaunchCaptureForCli, decideResume, spawnResumeShape, resumeIdArgsForCli, resumePickerArgsForCli, workDoneCapable, terminalLaunchCommand, isTerminalCli, classifyAgentTitle, compileSignals, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, STICKY_DONE_MS, ATTENTION_ECHO_MS, workingClearsBell, PERMISSION_PROMPT_TAIL_ROWS, builtinBaseId, BUILTIN_OUTPUT_SIGNALS, resolveAgent } from "@/lib/agents";
 import { recordTitle, recordHook, noteSubmit, noteDone } from "@/lib/agentSignalLog";
 import { MessageQueueButton } from "./MessageQueueButton";
 import { ReviewCommentsBar } from "./ReviewCommentsBar";
@@ -2864,7 +2864,7 @@ const captureArmedRef = useRef(false);
           resumeOverride,
           picker: openPicker ? pickerArgs : undefined,
           unattended: !!(tab as TerminalTab).unattended,
-          lockedTitle: tabNow?.customTitle ? tabNow.title : undefined,
+          lastName: sessionUuid ? lastSessionName(sessionUuid) : undefined,
           task,
         });
         // On-the-fly ports (GH #196): names configured after this task
@@ -2893,6 +2893,12 @@ const captureArmedRef = useRef(false);
         if (cancelled) return;
         const taskDotEnv = !isAgent ? await loadTaskDotEnv(task?.path) : {};
         if (cancelled) return;
+        // What this session is now called, so the next resume names it only
+        // after a task rename (nameBlock). Unknown sessions are recorded
+        // without being renamed: they keep the name they already have.
+        if (isAgent && isPrimaryTab && sessionUuid && !openPicker && !resumeOverride) {
+          rememberSessionName(sessionUuid, sessionNameFor(tab.cli, task));
+        }
         const spawn = await ipc.ptySpawn({
           cwd: task.path,
           cmd: spawnCmd,

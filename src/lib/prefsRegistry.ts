@@ -244,6 +244,7 @@ export const PREF_KEYS: readonly PrefKey[] = [
   // Both spellings, `prMergeHandled:<task>:<provider>:<number>` and the
   // pre-provider `prMergeHandled:<task>:<number>` that pr.ts still reads.
   { key: "prMergeHandled:", family: true, scoped: false, class: "local", reason: "notification bookkeeping for this machine's tasks" },
+  { key: "sessionName:", family: true, scoped: false, class: "local", reason: "keyed by an agent session id: the name termic last gave it, so only a task rename renames it again" },
   { key: "hideRunPrompt:", family: true, scoped: false, class: "local", reason: "keyed by a member repo path or project id, dismisses a hint" },
 
   // ── Renamed by src/lib/lsMigration.ts (workspace -> task) ──

@@ -140,8 +140,8 @@ const BUILTIN_FALLBACK: Record<string, Pick<Agent, "command" | "args" | "post_la
       // claude's own session picker (GH #311). Mirrors the Rust default.
       resume_picker_args: ["--resume"],
       // Display name surfaces in claude's prompt box, /resume picker, and
-      // terminal title. Stamped on the spawn that creates the session, or on
-      // every spawn of a tab whose title is locked (see nameBlock).
+      // terminal title. Stamped on the spawn that creates the session, and
+      // on a resume after the task was renamed (see nameBlock).
       name_args: ["--name", "{WORKSPACE_SLUG}"],
     },
   },
@@ -1269,10 +1269,9 @@ export function spawnResumeShape(opts: {
  *       - `opts.resume` true → append `resume_args`.
  *
  *    C. name_args (claude `--name`), see `nameBlock`:
- *       - Appended on the primary-tab spawn that creates the session, so
- *         it starts with the task name, and a later `/rename` inside the
- *         agent survives relaunches. A locked tab title (`customTitle`)
- *         instead names every spawn with that title.
+ *       - Appended on the primary-tab spawn that creates the session, and
+ *         on a resume only when the task was renamed since: the last
+ *         rename wins, termic's or the agent's own `/rename`.
  *       - Skipped for secondary "+" tabs (`isPrimary=false`), no-task
  *         spawns (`task` absent), the agent's session picker (it would name
  *         whichever session is picked, a sibling's included), and whenever
@@ -1286,7 +1285,7 @@ export function spawnResumeShape(opts: {
  *         the subcommand instead of the root binary.
  */
 /** Agents whose `name_args` may ONLY go on a spawn that CREATES a session,
- *  even when the tab's title is locked (see `nameBlock`).
+ *  even after the task was renamed (see `nameBlock`).
  *
  *  copilot 1.0.86 refuses the name on every resume, and exits 1 before its
  *  TUI draws, which termic reads as "resume failed" and answers with a fresh
@@ -1298,8 +1297,8 @@ export function spawnResumeShape(opts: {
  *    --continue --name x
  *      error: the argument '--continue' cannot be used with '--name <name>'
  *
- *  claude is NOT here: it takes `--name` with `--resume`, which a locked
- *  tab title uses to keep its name on a session resumed across relaunches.
+ *  claude is NOT here: it takes `--name` with `--resume`, which carries a
+ *  task rename to a session resumed across relaunches.
  *  Keyed by the built-in base, so a clone of copilot inherits the rule. */
 export const NAME_ONLY_ON_NEW_SESSION = new Set(["copilot"]);
 
@@ -1413,11 +1412,11 @@ export function spawnArgsForCli(
      *  Composes UNATTENDED_SPAWN_ARGS so startup update menus can't
      *  swallow the injection. */
     unattended?: boolean;
-    /** The tab's title when the user locked it (`customTitle`). A locked
-     *  primary tab names the session after it on EVERY spawn, so termic's
-     *  name wins over a rename inside the agent; unlocked, the agent's own
-     *  rename wins and only a spawn that creates the session is named. */
-    lockedTitle?: string;
+    /** The name termic last gave this session (`lastSessionName`), or
+     *  undefined when it never named it. A resume is named only when the
+     *  task's name differs from it: a rename in termic reaches the agent
+     *  once, and a rename inside the agent survives every other relaunch. */
+    lastName?: string;
   },
 ): string[] {
   const { args, caps } = findAgent(cli);
@@ -1444,8 +1443,8 @@ export function spawnArgsForCli(
     // sibling tasks included, and claude applies `--name` to whichever one is
     // picked: a wrong pick renamed the sibling's conversation to this task,
     // which then read as this task's in every later picker. A right pick
-    // keeps its own name: the next relaunch resumes it by id and names it
-    // only while the tab title is locked (nameBlock).
+    // keeps its own name: the next relaunch resumes it by id, and termic
+    // never named it, so it stays unnamed (nameBlock).
     resumeBlock = opts.picker;
   } else if (hasIdResume && opts.sessionUuid) {
     if (opts.resumeKnown) {
@@ -1475,6 +1474,7 @@ export function spawnArgsForCli(
     ...composed,
     ...nameBlock(caps.name_args ?? [], vars, opts, {
       override: !!override, nameOnlyOnNew, isFirstIdSpawn, resuming: resumeBlock.length > 0,
+      lastName: opts.lastName,
     }),
     ...(opts.yolo ? (caps.yolo_args ?? []) : []).map(a => expandArg(a, vars)),
   ];
@@ -1487,29 +1487,38 @@ export function spawnArgsForCli(
  *  relaunch moves the display name out from under an override's
  *  `--resume <name>`; a picker applies it to whichever session is picked).
  *
- *  Unlocked, only the spawn that CREATES a session is named: the id mint,
- *  or no resume at all. Naming every resume used to undo a `/rename` done
- *  inside claude on the next relaunch, back to the task's slug. A locked
- *  tab title is the user saying termic's name wins, so it names every
- *  spawn, with that title, unless the agent refuses a name on a resume
- *  (NAME_ONLY_ON_NEW_SESSION). Expanded here, apart from the rest of the
- *  argv, so a title that happens to contain `{...}` stays literal. */
+ *  The last rename wins, whichever side made it. The spawn that CREATES a
+ *  session (the id mint, or no resume at all) is named. A resume is named
+ *  only when the task's name changed since termic last named the session;
+ *  naming every resume undid a `/rename` done inside claude. A session
+ *  termic never named (adopted, picked, or from before this rule) keeps its
+ *  own name. An agent that refuses a name on a resume
+ *  (NAME_ONLY_ON_NEW_SESSION) never gets one there. */
 function nameBlock(
   nameArgs: string[],
   vars: Record<string, string>,
-  opts: { isPrimary?: boolean; task?: Task; picker?: string[]; lockedTitle?: string },
-  spawn: { override: boolean; nameOnlyOnNew: boolean; isFirstIdSpawn: boolean; resuming: boolean },
+  opts: { isPrimary?: boolean; task?: Task; picker?: string[] },
+  spawn: { override: boolean; nameOnlyOnNew: boolean; isFirstIdSpawn: boolean; resuming: boolean; lastName?: string },
 ): string[] {
   if (!opts.isPrimary || !opts.task || spawn.override || opts.picker?.length) return [];
-  const creates = spawn.isFirstIdSpawn || !spawn.resuming;
-  const locked = opts.lockedTitle?.trim();
-  if (!creates && !(locked && !spawn.nameOnlyOnNew)) return [];
-  if (!locked) return nameArgs.map(a => expandArg(a, vars));
-  const named: Record<string, string> = { ...vars };
-  for (const k of ["WORKSPACE_SLUG", "WORKSPACE_NAME", "task_slug", "task_name", "workspace_slug", "workspace_name"]) {
-    named[k] = locked;
-  }
-  return nameArgs.map(a => expandArg(a, named));
+  const named = nameArgs.map(a => expandArg(a, vars));
+  if (spawn.isFirstIdSpawn || !spawn.resuming) return named;
+  if (spawn.nameOnlyOnNew || spawn.lastName === undefined) return [];
+  return spawn.lastName === named.join(" ") ? [] : named;
+}
+
+/** The name a spawn of `cli` gives this task's session, as `lastName` compares it. */
+export function sessionNameFor(cli: string, task: Task): string {
+  const vars = taskVars(task);
+  return (findAgent(cli).caps.name_args ?? []).map(a => expandArg(a, vars)).join(" ");
+}
+
+// shortcut: kept in localStorage, so a wiped profile names each session once more; move to persisted_tabs if that matters.
+export function lastSessionName(sessionId: string): string | undefined {
+  try { return localStorage.getItem(`sessionName:${sessionId}`) ?? undefined; } catch { return undefined; }
+}
+export function rememberSessionName(sessionId: string, name: string): void {
+  try { localStorage.setItem(`sessionName:${sessionId}`, name); } catch { /* best effort */ }
 }
 
 /** Send the live YOLO toggle command if the agent supports it. Today only

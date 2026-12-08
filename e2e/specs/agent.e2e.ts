@@ -2719,11 +2719,10 @@ describe("a claude session that moves after /clear is the one resumed", () => {
   });
 
   // `--name` on a resume put the task slug back over a `/rename` done inside
-  // claude on every relaunch. Now only a LOCKED tab title names a resumed
-  // session, with that title; unlocked, the session keeps its own name.
-  it("names a resumed session only while the main tab's title is locked, and with that title", async () => {
+  // claude on every relaunch. Now the last rename wins: a resume is named
+  // only when the task was renamed in termic since it last named the session.
+  it("names a resumed session only after the task is renamed, and only once", async () => {
     const id = taskId!;
-    const primary = tabIds[0];
     /** The argv of the main tab's next spawn after a stop and reopen. */
     async function relaunchPrimary(): Promise<string> {
       const before = spawnArgv(id).length;
@@ -2741,13 +2740,18 @@ describe("a claude session that moves after /clear is the one resumed", () => {
       return spawnArgv(id).slice(before).find(l => l.includes(`--resume ${CLEARED[0]}`))!;
     }
 
-    // Unlocked (the state every case above ran in): resumed with no name.
+    // The task name hasn't changed since termic last named the session (or
+    // termic never named this one, the /clear moved it): resumed with no name.
     expect(await relaunchPrimary()).not.toContain("--name");
 
-    await browser.execute((t, tb) => window.__termic!.useApp.getState().renameTab(t, tb, "Locked name (e2e)"), id, primary);
-    expect(await relaunchPrimary()).toContain("--name Locked name (e2e)");
+    // A rename in termic reaches the session on the next resume...
+    await browser.execute(async (t) => {
+      await window.__termic!.ipc.taskRename(t, "renamed for claude");
+      await window.__termic!.useApp.getState().loadAll();
+    }, id);
+    expect(await relaunchPrimary()).toContain("--name renamed-for-claude");
 
-    await browser.execute((t, tb) => window.__termic!.useApp.getState().clearTabCustomTitle(t, tb), id, primary);
+    // ...once: after that, a /rename inside claude would stand again.
     expect(await relaunchPrimary()).not.toContain("--name");
   });
 });

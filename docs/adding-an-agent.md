@@ -243,9 +243,9 @@ another terminal", exit 1), which cleared its id and opened its picker in turn.
   task that owns it.
 - **The picker spawn carries no `name_args`.** claude applies `--name` to the
   session PICKED, so a wrong pick renamed the sibling's conversation to this
-  task. A right pick keeps the session's own name; only a tab whose title is
-  locked names it again, on the next relaunch, which resumes it by id with
-  `--name <locked title>` (`nameBlock` in `lib/agents.ts`).
+  task. A right pick keeps the session's own name: termic never named it, so
+  the next relaunch resumes it by id with no `--name`, until the task is
+  renamed in termic (`nameBlock` in `lib/agents.ts`).
 
 **The id is not always a UUID.** devin's is a slug (`brassy-polish`). The TS
 parser (`hookOscSessionId`) and the hook's charset guard both have to accept

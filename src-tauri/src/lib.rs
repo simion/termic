@@ -27266,8 +27266,8 @@ fn default_agents() -> Vec<Agent> {
                 resume_picker_args: vec!["--resume".into()],
                 // Surface termic's task name in claude's /resume
                 // picker + prompt box + terminal title. Stamped on the spawn
-                // that creates the session, or on every spawn of a tab whose
-                // title is locked (`nameBlock` in src/lib/agents.ts).
+                // that creates the session, and on a resume after the task
+                // was renamed (`nameBlock` in src/lib/agents.ts).
                 name_args: vec!["--name".into(), "{WORKSPACE_SLUG}".into()],
                 signals: AgentSignals::default(),
                 match_output: false,
