@@ -742,6 +742,43 @@ describe("diff: edit the working side", () => {
     await browser.execute(() => (document.querySelector('[data-testid="diff-mode-unified"]') as HTMLElement).click());
   });
 
+  it("keeps a CRLF file CRLF on ⌘S after an edit and a mode switch", async () => {
+    const file = path.join(dir, "README.md");
+    const onDisk = readme();
+    const crlf = onDisk.replace(/\r?\n/g, "\r\n");
+    writeFileSync(file, crlf);
+    try {
+      // A fresh load, so the view is built from the CRLF file.
+      const old = await diffTab("unstaged");
+      if (old) await browser.execute((id, tid) => window.__termic!.useApp.getState().closeTab(id, tid), taskId, old.id);
+      await openDiff("unstaged");
+      const tab = await diffTab("unstaged");
+      await browser.waitUntil(async () => (await pane()).readOnly === false, { timeout: 5_000, timeoutMsg: "the CRLF diff never became editable" });
+      await edit("start", "crlf kept ");
+      await browser.waitUntil(() => dirtyDot(tab.id), { timeout: 5_000, timeoutMsg: "no dirty dot after an edit" });
+
+      // The switch rebuilds the view from the carried buffer, which is where
+      // the separator used to be lost.
+      await browser.execute(() => (document.querySelector('[data-testid="diff-mode-side"]') as HTMLElement).click());
+      await browser.waitUntil(async () => browser.execute(() =>
+        !![...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null)?.querySelector(".cm-merge-b")),
+        { timeout: 8_000, timeoutMsg: "the side-by-side view never mounted" });
+      await browser.waitUntil(async () => (await pane()).right.startsWith("crlf kept "),
+        { timeout: 5_000, timeoutMsg: "switching to side by side lost the unsaved edit" });
+      // Still one line per line: the carried text must not run together.
+      expect((await pane()).right.split("\n").length).toBe(crlf.split("\r\n").length);
+
+      await save();
+      await browser.waitUntil(async () => readme().startsWith("crlf kept "), { timeout: 8_000, timeoutMsg: "⌘S did not write the file" });
+      expect(readme()).toBe("crlf kept " + crlf);
+      await browser.waitUntil(async () => !(await dirtyDot(tab.id)), { timeout: 5_000, timeoutMsg: "the dirty dot stayed after saving" });
+      await browser.execute(() => (document.querySelector('[data-testid="diff-mode-unified"]') as HTMLElement).click());
+    } finally {
+      writeFileSync(file, onDisk);
+      await browser.execute((id) => window.__termic!.useApp.getState().bumpFsRevision(id), taskId);
+    }
+  });
+
   it("keeps a staged diff and a historical one read-only, and says why", async () => {
     execGit(`git -C "${dir}" add README.md`);
     writeFileSync(path.join(dir, "README.md"), readme() + "\nunstaged on top\n");

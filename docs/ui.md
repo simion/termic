@@ -2492,7 +2492,10 @@ as it stands). Typing re-diffs live in both modes, because MergeView and
   the stale banner rather than replacing the text. That holds when the
   file is gone or no longer writable, too: the edits stay, read-only under
   the banner, as the editor keeps a dirty buffer, and the banner loses its
-  dismiss button, since its Refresh is then the only way out. Undo history does not
+  dismiss button, since its Refresh is then the only way out. A CRLF file
+  stays CRLF through the rebuild: the line separator is decided from the
+  file on disk, never from the carried buffer, which CodeMirror holds with
+  `\n` breaks whatever the file uses. Undo history does not
   survive the rebuild. Re-opening a dirty diff from the Git panel does not
   bump `reloadNonce` (`openPreviewTab`), and the banner's Refresh asks before
   discarding.

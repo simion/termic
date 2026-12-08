@@ -397,8 +397,14 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
       // written too (the file was deleted, or the writable check failed):
       // the edits stay, read-only under the stale banner, as the editor
       // keeps a dirty buffer, and Refresh is the one way to drop them.
+      // The line separator comes from the file on disk, never from the doc:
+      // a carried buffer is held with `\n` breaks whatever the file uses, so
+      // judging it would drop CRLF and ⌘S would rewrite the whole file as LF.
+      // A CRLF buffer is carried back with `\r\n` breaks for the same reason
+      // the other way round: split on `\r\n` alone, `\n` would be one line.
+      const crlf = editable && isPureCrlf(sides.modified);
       const carried = dirtyRef.current && bufRef.current?.path === tab.path
-        ? bufRef.current.doc.toString() : null;
+        ? bufRef.current.doc.sliceString(0, undefined, crlf ? "\r\n" : "\n") : null;
       if (carried === null) {
         if (dirtyRef.current) setDirty(false);
         diskTextRef.current = normalizeEol(sides.modified);
@@ -533,7 +539,7 @@ export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffT
           },
         }])),
         // Keep a CRLF file CRLF on save, as the editor does (lib/lineEndings).
-        ...(editable && isPureCrlf(modifiedDoc) ? [EditorState.lineSeparator.of("\r\n")] : []),
+        ...(crlf ? [EditorState.lineSeparator.of("\r\n")] : []),
         EditorView.updateListener.of(u => {
           if (!u.docChanged) return;
           bufRef.current = { path: tab.path, doc: u.state.doc };
