@@ -241,10 +241,15 @@ function snapshotForUndo(taskId: string, tab: Tab): ClosedSnapshot {
  *  - a scratch pad: its close already asked Save / Discard, and either
  *    answer leaves no pad to put back;
  *  - the "shown" tab: its close is recorded on the Rust side (`shown_hide`)
- *    and it comes back by itself the next time an agent shows something. */
+ *    and it comes back by itself the next time an agent shows something;
+ *  - a shell: the close killed its process, and with it the running job,
+ *    the exported variables and the directory it was in. A fresh shell in
+ *    the slot is not that shell, so an Undo would promise what it cannot
+ *    give. A shell close stays silent, as it was before the undo. */
 function toastUndoClose(taskId: string, snap: ClosedSnapshot) {
   const { tab } = snap;
   if (tab.type === "scratch" || tab.type === "shown") return;
+  if (tab.type === "terminal" && tab.cli === "shell") return;
   // Bind THIS close's entry now (we run synchronously right after closeTab)
   // rather than "the latest entry" at click time, so a second close within
   // the toast's life cannot make this one reopen the wrong tab.
@@ -310,13 +315,9 @@ export function undoClose(taskId: string, snap: ClosedSnapshot, entryId: string 
     : snap.prevId && now.some(t => t.id === snap.prevId) ? { afterTabId: snap.prevId } : {};
   const tab = snap.tab;
   if (tab.type === "terminal") {
-    if (entryId) { st.resumeClosedTab(taskId, entryId, at); return; }
-    // A shell has no session to resume: undo opens a fresh one in its place.
-    if (tab.cli !== "shell") return;
-    st.addTab(taskId, {
-      id: crypto.randomUUID(), type: "terminal", cli: "shell",
-      title: tab.title, customTitle: tab.customTitle,
-    }, at);
+    // Shells never get here (no toast); an agent without an entry has
+    // nothing left to resume.
+    if (entryId) st.resumeClosedTab(taskId, entryId, at);
     return;
   }
   // File, diff, folder and outside-file tabs reopen as they were. A dirty

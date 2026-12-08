@@ -278,15 +278,17 @@ describe("undo toast after a close", () => {
     expect(h.mountTasks).toHaveBeenCalledWith(["t1"]);
   });
 
-  it("opens a fresh shell where a closed shell was", async () => {
+  it("offers no undo for a shell: its process, variables and directory are gone", async () => {
     h.tabs = [agentTab({ id: "a" }), agentTab({ id: "s", cli: "shell", title: "Terminal" })];
     await requestCloseTab("t1", "s");
-    clickUndo();
-    const [task, tab, at] = h.addTab.mock.calls[0];
-    expect(task).toBe("t1");
-    expect(tab).toMatchObject({ type: "terminal", cli: "shell", title: "Terminal" });
-    expect(tab.id).not.toBe("s");
-    expect(at).toEqual({ afterTabId: "a" });
+    expect(h.closeTab).toHaveBeenCalledWith("t1", "s");
+    expect(h.pushToast).not.toHaveBeenCalled();
+  });
+
+  it("offers no undo for a shell whose close put the task to sleep", async () => {
+    h.tabs = [agentTab({ id: "s", cli: "shell", is_default: false })];
+    await requestCloseTab("t1", "s");
+    expect(h.pushToast).not.toHaveBeenCalled();
   });
 
   it("reopens a discarded file as it is on disk", async () => {

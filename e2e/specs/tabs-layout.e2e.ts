@@ -268,23 +268,21 @@ describe("undo a tab close", () => {
     expect(await toasts()).toEqual([]);
   });
 
-  it("opens a fresh shell where a closed shell was", async () => {
-    const before = await strip();
-    const shell = before[before.length - 1];
-    const title = await browser.execute((id, t) => (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.id === t)!.title, taskId, shell);
+  it("offers no undo for a shell", async () => {
+    await clearToasts();
+    const shell = await add("shell", "Plain Shell");
     await middleClick(shell);
-    await waitToast(`Closed "${title}". Undo`);
-    await clickToast(`Closed "${title}". Undo`);
-    await browser.waitUntil(async () => (await strip()).length === before.length, { timeout: 5_000, timeoutMsg: "Undo opened no shell" });
-    const after = await strip();
-    expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
-    // A shell has no session to resume, so it is a new one in the same slot.
-    expect(after[after.length - 1]).not.toBe(shell);
+    await browser.waitUntil(async () => !(await strip()).includes(shell), { timeout: 5_000, timeoutMsg: "the middle click did not close the shell" });
+    // Read the toast store, not the DOM: the toast is pushed in the same tick
+    // as the close, but it paints a frame later, so an empty DOM right now
+    // would prove nothing. A shell's process, variables and directory died
+    // with it, and a fresh shell is not what Undo promises: no toast at all.
+    expect(await browser.execute(() => window.__termic!.useUI.getState().toasts.length)).toBe(0);
   });
 
   it("is gone after five seconds, and the close stays", async () => {
     await clearToasts();
-    const t = await add("shell", "Short Lived");
+    const t = await add("fakeagent", "Short Lived");
     await middleClick(t);
     await waitToast('Closed "Short Lived". Undo');
     const shown = Date.now();

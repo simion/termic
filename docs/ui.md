@@ -1968,14 +1968,21 @@ click does depends on the tab:
   task or the view, because the view at click time cannot tell that empty
   view from coming back to the dashboard from task B. Someone who has moved
   on stays put, and the task wakes in the background (`mountTasks`);
-- a shell has no session, so the undo opens a fresh shell in its slot;
 - file, diff, folder and outside-file tabs come back as they were (a dirty
   buffer was discarded on purpose and comes back as the file on disk).
 
 The tab returns in its old place (before its old right neighbour, else after
 its left one). Not offered for a scratchpad (its close already asked Save or
 Discard), the shown tab (it returns by itself when an agent next shows
-something), a pane tab, or a bulk close ("Close others").
+something), a shell, a pane tab, or a bulk close ("Close others"). A shell
+close kills its process, and with it the running job, the exported variables
+and the working directory; a fresh shell in the slot is not that shell, so an
+Undo would promise more than it gives. Keeping the PTY alive for the 5 seconds
+and reattaching it was weighed and not done: TerminalPane spawns on every
+mount and kills on every unmount, Tauri drops output emitted while no listener
+exists, and the closed tab's xterm (its screen) is disposed, so a reattach
+needs a parked-PTY path through both, plus a replay buffer for the gap. A
+shell close stays silent, as it was before the undo.
 
 Copy follows what is actually recoverable, and only a genuinely one-way action
 gets `destructive: true` (the red button). An archive keeps the task in History
