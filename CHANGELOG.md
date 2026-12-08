@@ -4,6 +4,23 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.13] - 2026-12-08
+
+Termic's text is readable by screen readers and other apps, and the icons are the right size everywhere.
+
+### Features
+- Terminals are readable by VoiceOver and by apps that read Termic's accessibility tree. When one turns up, every terminal's rows, the agent's prompt box and the text being typed become readable text; until then it costs nothing.
+
+### Improvements
+- macOS: the menu bar t_ is now as tall as the icons beside it.
+- Windows and Linux: the taskbar icon fills its square like its neighbours instead of sitting in the macOS margin.
+- macOS: the Dock shows the new icon on the first launch after an update, not only after a quit.
+
+### Bug fixes
+- Renaming a task in Termic reaches its Claude session again, and a `/rename` inside Claude still stands on later relaunches.
+- Remote: a stopped agent opened from another computer gets its terminal at that window's size, without needing Continue here.
+- With screen-reader mode on, Backspace deleted two characters. It deletes one.
+
 ## [2.5.12] - 2026-12-07
 
 A new t_ icon, and sandboxed agents can start and follow their own tasks.
