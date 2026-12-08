@@ -4,7 +4,7 @@
 // - Clicking a file opens/selects an edit tab in the task.
 // - Indentation reflects depth; chevrons rotate to indicate expansion state.
 
-import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Pencil, Trash2, Play, Plus, Minus, Pin, PinOff } from "lucide-react";
 import type { FileEntry } from "@/lib/types";
@@ -22,6 +22,8 @@ import { startPathDrag } from "@/lib/terminalDrop";
 import { absUnder } from "@/lib/osPath";
 import { launchCustomRun } from "@/lib/runTabs";
 import { resolveCustomCommands, removeCommandByCommand, defaultCommandFor } from "@/lib/runCommands";
+import { FileSearchContext, orderForSearch } from "@/lib/fileSearch";
+import { Highlighted } from "@/lib/fuzzy";
 
 interface Props {
   taskId: string;
@@ -118,6 +120,8 @@ export function FileTree({ taskId, reloadToken = 0, refreshToken = 0 }: Props) {
   const pinRecord = usePinnedFolders(s => s.byProject[projectId] ?? EMPTY_PINS);
   const togglePin = usePinnedFolders(s => s.toggle);
   const pins = useMemo(() => new Set(pinRecord), [pinRecord]);
+  // The search field's marks (FileSearch), null while it is empty.
+  const marks = useContext(FileSearchContext);
 
   // Load root on mount / taskId change. Restore this task's previously
   // expanded folders (empty on first visit) and re-fetch them so they show
@@ -340,7 +344,7 @@ export function FileTree({ taskId, reloadToken = 0, refreshToken = 0 }: Props) {
       })}
       {/* MOVED to the top, not copied: a pinned entry leaves its place in the
           listing (here for a root entry, in TreeNode for a nested one). */}
-      {rootEntries.filter(e => !pins.has(e.name)).map(e => (
+      {orderForSearch(rootEntries.filter(e => !pins.has(e.name)), "", marks).map(e => (
         <TreeNode
           key={e.name} taskId={taskId} entry={e} depth={0} rel={e.name} root={root}
           expanded={expanded} children_={children} toggle={toggle} revealed={revealedRel} refetch={refetchDir}
@@ -395,6 +399,11 @@ function TreeNode({ taskId, entry, depth, rel, root, expanded, children_, toggle
   const activeTabId = useApp(s => s.activeTab[taskId]);
   const isOpen = expanded.has(rel);
   const kids = children_[rel];
+  // Search marks: a direct hit (its name carries the match) is marked
+  // strongly, a folder holding hits faintly; neither opens anything.
+  const marks = useContext(FileSearchContext);
+  const hitIdx = marks?.hits.get(rel);
+  const holdsHits = !hitIdx && !!marks?.within.has(rel);
 
   // Inline rename state. While renaming the row swaps to a text input.
   const [renaming, setRenaming] = useState(false);
@@ -559,8 +568,14 @@ function TreeNode({ taskId, entry, depth, rel, root, expanded, children_, toggle
         title={rel}
         data-pinned-root={pinnedRoot || undefined}
         data-path={rel}
+        data-search={hitIdx ? "hit" : holdsHits ? "within" : undefined}
         className={cn(
-          "group flex h-[26px] w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-[13px] transition-colors duration-150 select-none",
+          "group flex h-[26px] w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-[13px] select-none",
+          // No colour transition while a search is on: a transitioned colour
+          // that React state flips freezes at its old value in WKWebView
+          // (docs/gotchas.md "transition-colors freezes"), and the marks are
+          // exactly such a flip. The hover fade comes back with the tree.
+          !marks && "transition-colors duration-150",
           rel === revealed && "ring-1 ring-inset ring-[var(--color-accent)]",
           // While this row's context menu is open, keep it visibly marked so
           // it's clear which item the actions apply to (Radix sets
@@ -573,7 +588,14 @@ function TreeNode({ taskId, entry, depth, rel, root, expanded, children_, toggle
             // genuine muted text; on a long file list it reads as
             // "brown". terax dims its file tree the same way — the
             // plain foreground knocked back, hue untouched.
-            : "text-[var(--color-fg)]/85 hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]"
+            : "text-[var(--color-fg)]/85 hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]",
+          // Search marks (see FileSearch). Strong: a tinted row with an accent
+          // bar on its left edge, the matched letters in accent. Faint: a
+          // lighter tint and the name at full strength, no bar. 5% was
+          // measurably there and invisible on the dark themes. The active
+          // file's selection wins over both.
+          !isActive && hitIdx && "bg-[var(--color-accent)]/[0.16] text-[var(--color-fg)] shadow-[inset_2px_0_0_var(--color-accent)]",
+          !isActive && holdsHits && "bg-[var(--color-accent)]/[0.08] text-[var(--color-fg)]",
         )}
         style={{ paddingLeft: 6 + depth * 12 }}
       >
@@ -588,7 +610,11 @@ function TreeNode({ taskId, entry, depth, rel, root, expanded, children_, toggle
           <span className="h-4 w-4 shrink-0" />
         )
       }
-        <span className="truncate flex-1 min-w-0 font-medium">{pinnedRoot ? rel : entry.name}</span>
+        <span className="truncate flex-1 min-w-0 font-medium">
+          {hitIdx
+            ? <Highlighted text={pinnedRoot ? rel : entry.name} matches={pinnedRoot ? hitIdx.map(i => i + rel.length - entry.name.length) : hitIdx} />
+            : pinnedRoot ? rel : entry.name}
+        </span>
         {projectId && (
           // Pin affordance, not a <button>: nested buttons are invalid HTML,
           // and the row's own handlers own keyboard focus anyway (the context
@@ -665,7 +691,7 @@ function TreeNode({ taskId, entry, depth, rel, root, expanded, children_, toggle
       </ContextMenuRoot>
       )}
       {/* A pinned child is drawn at the top of the tree instead, never here too. */}
-      {entry.is_dir && isOpen && kids && kids.filter(c => !pins.has(`${rel}/${c.name}`)).map(c => (
+      {entry.is_dir && isOpen && kids && orderForSearch(kids.filter(c => !pins.has(`${rel}/${c.name}`)), rel, marks).map(c => (
         <TreeNode
           key={c.name} taskId={taskId} entry={c} depth={depth + 1} rel={`${rel}/${c.name}`} root={root}
           expanded={expanded} children_={children_} toggle={toggle} revealed={revealed} refetch={refetch}
