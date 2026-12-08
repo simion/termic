@@ -387,10 +387,11 @@ describe("git dirty tree", () => {
       expect((await inVisible('[data-testid="diff-new-preview"] iframe'))?.sandbox).toBe("");
       // The control: a file with a before keeps its washes in Source, and is
       // never shown as a NEW file. README is markdown, so it has the switch
-      // too; its rendered view is the two-sided one ("diff: rendered
-      // markdown" below). A changed HTML file has none (asserted there).
+      // too, on its own choice, which starts on Source; its rendered view is
+      // the two-sided one ("diff: rendered markdown" below). A changed HTML
+      // file has none (asserted there).
       await open("README.md");
-      await clickWhenVisible('[data-testid="diff-new-view-source"]');
+      await waitVisible('[data-testid="diff-new-view-source"][aria-checked="true"]');
       await browser.waitUntil(async () => (await washes()).inserted > 0,
         { timeout: 8_000, timeoutMsg: "a changed file lost its add/remove washes" });
       expect(await inVisible('[data-testid="diff-new-preview"]')).toBe(null);
@@ -509,15 +510,32 @@ describe("diff: rendered markdown", () => {
   after(async () => {
     execGit(`git -C "${dir}" reset -q -- README.md`);
     writeFileSync(path.join(dir, "README.md"), original);
-    await browser.execute(() => localStorage.removeItem("diffNewFileView"));
+    await browser.execute(() => { localStorage.removeItem("diffNewFileView"); localStorage.removeItem("diffChangedMdView"); });
     if (taskId) await archiveTask(taskId);
   });
 
-  it("shows both versions rendered, the changed paragraph tinted on each side and the unchanged one not", async () => {
-    await browser.execute(() => localStorage.removeItem("diffNewFileView"));
+  it("opens on the source diff, whatever new files open as, with the rendered view one click away", async () => {
+    // Nothing chosen: a new file would open rendered, a changed one does not.
+    await browser.execute(() => { localStorage.removeItem("diffNewFileView"); localStorage.removeItem("diffChangedMdView"); });
     await browser.execute((id) => {
       window.__termic!.useApp.getState().openPreviewTab(id, { type: "diff", path: "README.md", title: "README.md", scope: "unstaged", permanent: true });
     }, taskId);
+    await browser.waitUntil(async () => browser.execute(() => {
+      const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
+      const host = pane?.querySelector<HTMLElement>(".cm-editor");
+      return !!host && host.offsetParent !== null && (pane?.querySelectorAll(".cm-changedLine, .cm-insertedLine, .cm-deletedLine").length ?? 0) > 0;
+    }), { timeout: 8_000, timeoutMsg: "a changed markdown file did not open on the source diff" });
+    expect(await sideFacts("after")).toBe(null);
+    await waitVisible('[data-testid="diff-new-view-source"][aria-checked="true"]');
+    await clickWhenVisible('[data-testid="diff-new-view-preview"]');
+    await browser.waitUntil(async () => (await sideFacts("after")) !== null,
+      { timeout: 8_000, timeoutMsg: "Preview did not render the changed markdown file" });
+    // Remembered on its own key; the new-file choice is left alone.
+    expect(await browser.execute(() => [localStorage.getItem("diffChangedMdView"), localStorage.getItem("diffNewFileView")]))
+      .toEqual(["preview", null]);
+  });
+
+  it("shows both versions rendered, the changed paragraph tinted on each side and the unchanged one not", async () => {
     await browser.waitUntil(async () => {
       const a = await sideFacts("before"), b = await sideFacts("after");
       return !!a && !!b && a.tinted.length > 0 && b.tinted.length > 0;
@@ -629,7 +647,8 @@ describe("diff: rendered markdown", () => {
     await clickWhenVisible('[data-testid="diff-new-view-source"]');
     await browser.waitUntil(async () => (await sideFacts("after")) === null,
       { timeout: 5_000, timeoutMsg: "Source did not leave the rendered diff" });
-    expect(await browser.execute(() => localStorage.getItem("diffNewFileView"))).toBe("source");
+    expect(await browser.execute(() => [localStorage.getItem("diffChangedMdView"), localStorage.getItem("diffNewFileView")]))
+      .toEqual(["source", null]);
     await browser.waitUntil(async () => browser.execute(() => {
       const pane = [...document.querySelectorAll<HTMLElement>('[data-testid="diff-pane"]')].find(el => el.offsetParent !== null);
       const host = pane?.querySelector<HTMLElement>(".cm-editor");
@@ -1965,7 +1984,7 @@ describe("review comment alignment", () => {
         original,
       );
     }
-    await browser.execute(() => localStorage.removeItem("diffNewFileView"));
+    await browser.execute(() => localStorage.removeItem("diffChangedMdView"));
     if (taskId) await archiveTask(taskId);
   });
 
@@ -2052,9 +2071,9 @@ describe("review comment alignment", () => {
     await waitForAppShell();
     await requireTermicApi();
     taskId = await openTask("e2e-comment-align");
-    // README is markdown, and a changed markdown file opens rendered; this
-    // case measures the SOURCE diff's gutter.
-    await browser.execute(() => localStorage.setItem("diffNewFileView", "source"));
+    // README is markdown, and this case measures the SOURCE diff's gutter:
+    // pinned, so a rendered choice left by another spec cannot take it over.
+    await browser.execute(() => localStorage.setItem("diffChangedMdView", "source"));
 
     // A diff long enough that drift below the comments is unmistakable. Append
     // rather than rewrite: an added-only diff keeps @codemirror/merge's own

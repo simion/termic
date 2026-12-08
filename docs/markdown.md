@@ -416,8 +416,12 @@ forge (see Trust).
 ## Rendered diff
 
 A changed `.md` file in the diff pane has the same Source / Preview switch a
-new markdown, HTML or SVG file has (one choice for all of them, remembered in
-`diffNewFileView`). Its Preview is `MarkdownDiffPreview`: two ordinary
+new markdown, HTML or SVG file has, on a choice of its own: a changed file
+opens on the source diff unless the user picked Preview for one
+(`diffChangedMdView`), while a new file opens rendered unless the user
+picked Source for one (`diffNewFileView`). The diff is what a changed file
+is opened for, and it is where ⌘F in the diff and review comments work; the
+rendered view is one click away. Its Preview is `MarkdownDiffPreview`: two ordinary
 `MarkdownPreview`s, the old version left and the new one right. A changed
 HTML or SVG file keeps the source diff only, since nothing maps a rendered
 page back to its lines.

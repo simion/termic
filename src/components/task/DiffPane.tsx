@@ -82,14 +82,19 @@ export function newFilePreviewKind(path: string): "markdown" | "html" | "svg" | 
   return null;
 }
 
-/** Source or rendered, for a new previewable file and a changed markdown
- *  one. One choice for every file, remembered on this machine; rendered
- *  unless the user said source. (The key predates the changed-markdown view
- *  and keeps its name, so an existing choice carries over.) */
+/** Source or rendered, remembered on this machine, as two choices. A new
+ *  previewable file is the whole file, so it opens rendered unless the user
+ *  said source. A CHANGED markdown file opens on the source diff unless the
+ *  user said rendered: the diff is what it is opened for, and it is where
+ *  ⌘F in the diff and review comments work. Rendered is one click away. */
 const LS_DIFF_NEW_FILE_VIEW = "diffNewFileView";
+const LS_DIFF_CHANGED_MD_VIEW = "diffChangedMdView";
 type NewFileView = "source" | "preview";
-function readNewFileView(): NewFileView {
-  try { return localStorage.getItem(LS_DIFF_NEW_FILE_VIEW) === "source" ? "source" : "preview"; } catch { return "preview"; }
+function readSourceOrPreview(key: string, fallback: NewFileView): NewFileView {
+  try {
+    const v = localStorage.getItem(key);
+    return v === "source" || v === "preview" ? v : fallback;
+  } catch { return fallback; }
 }
 
 export function DiffPane({ task, tab, active = false, ownsFind = false }: {
@@ -125,11 +130,8 @@ export function DiffPane({ task, tab, active = false, ownsFind = false }: {
   // Both versions of a changed markdown file, labeled the same way, for the
   // rendered diff.
   const [mdPair, setMdPair] = useState<{ path: string; before: string; after: string } | null>(null);
-  const [newView, setNewView] = useState<NewFileView>(() => readNewFileView());
-  const setNewViewAndPersist = (v: NewFileView) => {
-    setNewView(v);
-    try { localStorage.setItem(LS_DIFF_NEW_FILE_VIEW, v); } catch {}
-  };
+  const [newFileView, setNewFileView] = useState<NewFileView>(() => readSourceOrPreview(LS_DIFF_NEW_FILE_VIEW, "preview"));
+  const [changedMdView, setChangedMdView] = useState<NewFileView>(() => readSourceOrPreview(LS_DIFF_CHANGED_MD_VIEW, "source"));
   // Staleness (GH #266). The pane does not live-update: content moving under
   // a reader mid-review is worse than content being old. Instead the tab says
   // it is out of date and re-reads when asked, which is how GitHub handles a
@@ -541,6 +543,17 @@ export function DiffPane({ task, tab, active = false, ownsFind = false }: {
 
   const previewKind = newText && newText.path === tab.path ? newFilePreviewKind(tab.path) : null;
   const mdDiff = mdPair && mdPair.path === tab.path ? mdPair : null;
+  // The switch shows the choice of the kind of file on screen.
+  const newView = mdDiff ? changedMdView : newFileView;
+  const setNewViewAndPersist = (v: NewFileView) => {
+    if (mdDiff) {
+      setChangedMdView(v);
+      try { localStorage.setItem(LS_DIFF_CHANGED_MD_VIEW, v); } catch {}
+    } else {
+      setNewFileView(v);
+      try { localStorage.setItem(LS_DIFF_NEW_FILE_VIEW, v); } catch {}
+    }
+  };
   const showingPreview = (!!previewKind || !!mdDiff) && newView === "preview";
   const themeDark = !appIsLight;
   const loadRemoteImages = usePrefs(s => s.loadRemoteImages);
