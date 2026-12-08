@@ -317,7 +317,7 @@ export function App() {
           }}
         >
           <SidebarSlot />
-          <main className="flex min-w-0 flex-col bg-[var(--color-bg)]">
+          <main data-testid="main-column" className="flex min-w-0 flex-col bg-[var(--color-bg)]">
             <RaceBoard />
             <ErrorBoundary label="MainArea"><MainArea /></ErrorBoundary>
           </main>

@@ -16,6 +16,8 @@ import { discardScratchPad } from "@/lib/scratchTabs";
 import { isScheduled } from "@/lib/scheduledQueue";
 import { kbd } from "@/lib/platform";
 import { shownHide } from "@/lib/ipc";
+import { formatTerminalTitle } from "@/lib/terminalTitle";
+import { resolveIconId } from "@/icons/cli";
 
 /** Scheduled queue messages (GH #300) this close would delete. They live on
  *  the tab's durable record, so a close that keeps the record (the MAIN strip
@@ -125,8 +127,8 @@ async function confirmTabClose(taskId: string, tab: Tab | undefined, paneTab: bo
     // Fast path: the user opted out by unticking "Show this every time" in
     // the dialog below. The "+" menu's Resume section (backed by closedTabs)
     // makes undoing a close one click away, so a blocking modal on every
-    // close is no longer the only safety net. requestCloseTab /
-    // requestClosePaneTab toast a Resume shortcut once the close lands.
+    // close is no longer the only safety net. requestCloseTab toasts an
+    // Undo once the close lands.
     if (!usePrefs.getState().confirmBeforeCloseAgentTab) return true;
     const label = tab.cli === "custom"
       ? (tab.title || i18n.t("backend:closeTab.thisCommand"))
@@ -205,48 +207,122 @@ async function confirmBulkClose(tabs: Tab[]): Promise<boolean> {
   return ok === true;
 }
 
-/** After a fast-path close (confirm skipped, see above), tell the user
- *  where the tab went. Secondary tabs snapshot into `closedTabs` on close
- *  (see app.ts's closeTab) so the toast's action can reopen the exact one
- *  that was just closed; the main tab already auto-resumes on its own, so
- *  it gets an explanatory toast with no action. No-op for shells (closed
- *  silently, nothing to report) and edit tabs (own confirm path, unrelated
- *  to this pref). */
-function toastClosedTab(taskId: string, tab: Tab, paneTab: boolean) {
+/** After a fast-path close of a PANE agent tab (confirm skipped, see above),
+ *  confirm it landed. Pane tabs are never snapshotted into closedTabs (see
+ *  app.ts's closeTab), so there is nothing to undo or point back to. Main
+ *  strip closes get the undo toast instead (`toastUndoClose`). */
+function toastClosedPaneTab(tab: Tab) {
   if (tab.type !== "terminal" || tab.cli === "shell") return;
   const label = tab.cli === "custom"
     ? (tab.title || i18n.t("backend:closeTab.thisCommand"))
     : agentDisplayName(tab.cli, useApp.getState().agents);
-  // Pane tabs are never snapshotted into closedTabs (see app.ts's closeTab) —
-  // there's nothing to point the user back to, so just confirm the close.
-  if (paneTab) {
-    useUI.getState().pushToast(i18n.t("backend:closeTab.closedToast", { label }), "info");
-    return;
-  }
-  // Same split as the confirm dialog's copy: only a close that emptied the
-  // task auto-resumes. `toastClosedTab` runs AFTER the close, so an empty main
-  // strip now IS "it slept". Anything else went into the Resume list, main tab
-  // included, and the toast has to point there or it sends the user to a wake
-  // that will never happen.
-  const slept = !(useApp.getState().tabs[taskId] ?? [])
-    .some(t => !(t as { paneId?: string }).paneId);
-  if (slept) {
-    useUI.getState().pushToast(i18n.t("backend:closeTab.closedSleptToast", { label }), "info");
-    return;
-  }
-  // Bind THIS close's entry now (toastClosedTab runs synchronously right
-  // after closeTab, so closedTabs[taskId][0] is guaranteed to be it) rather
-  // than re-deriving "the latest entry" at click time — otherwise a second
-  // close (or a menu Resume) within the toast's ttl would make this button
-  // reopen the wrong tab. resumeClosedTab no-ops if the id is already gone.
-  const entryId = useApp.getState().closedTabs[taskId]?.[0]?.id;
-  useUI.getState().pushToast(i18n.t("backend:closeTab.closedResumeToast", { label }), "info", {
-    ttlMs: 6000,
+  useUI.getState().pushToast(i18n.t("backend:closeTab.closedToast", { label }), "info");
+}
+
+const UNDO_TTL_MS = 5000;
+
+/** What a closed main-strip tab needs to come back where it was: the tab
+ *  itself, its neighbours, and whether its task was the one on screen, all
+ *  read BEFORE the close. `stayed` is true while the user has not left the
+ *  empty view that closing the on-screen task left behind (`watchStay`). */
+interface ClosedSnapshot { tab: Tab; prevId?: string; nextId?: string; wasActive: boolean; stayed?: boolean }
+
+function snapshotForUndo(taskId: string, tab: Tab): ClosedSnapshot {
+  const st = useApp.getState();
+  const main = (st.tabs[taskId] ?? []).filter(t => !(t as { paneId?: string }).paneId);
+  const i = main.findIndex(t => t.id === tab.id);
+  return { tab, prevId: main[i - 1]?.id, nextId: main[i + 1]?.id, wasActive: st.activeTaskId === taskId };
+}
+
+/** Bottom-left "Closed "X". Undo" for every single main-strip close. It
+ *  replaces the stack's old fast-path notices for a main-strip agent close
+ *  ("Resume it from the + menu", "It resumes automatically"), so a close
+ *  reports itself once, in one place. Left out:
+ *  - a scratch pad: its close already asked Save / Discard, and either
+ *    answer leaves no pad to put back;
+ *  - the "shown" tab: its close is recorded on the Rust side (`shown_hide`)
+ *    and it comes back by itself the next time an agent shows something;
+ *  - a shell: the close killed its process, and with it the running job,
+ *    the exported variables and the directory it was in. A fresh shell in
+ *    the slot is not that shell, so an Undo would promise what it cannot
+ *    give. A shell close stays silent, as it was before the undo. */
+function toastUndoClose(taskId: string, snap: ClosedSnapshot) {
+  const { tab } = snap;
+  if (tab.type === "scratch" || tab.type === "shown") return;
+  if (tab.type === "terminal" && tab.cli === "shell") return;
+  // Bind THIS close's entry now (we run synchronously right after closeTab)
+  // rather than "the latest entry" at click time, so a second close within
+  // the toast's life cannot make this one reopen the wrong tab.
+  const entryId = tab.type === "terminal"
+    ? useApp.getState().closedTabs[taskId]?.find(e => e.tabId === tab.id)?.id
+    : undefined;
+  // What the sidebar row shows: a locked title as written, else the live
+  // title with claude's brand and spinner glyphs stripped the same way.
+  const label = tab.type === "terminal" && !tab.customTitle
+    ? formatTerminalTitle(tab.liveTitle || tab.title || "", resolveIconId(tab.cli, useApp.getState().agents), usePrefs.getState().workingIndicator)
+    : tab.title;
+  const stopWatching = watchStay(snap);
+  useUI.getState().pushToast(i18n.t("backend:closeTab.closedToast", { label }), "info", {
+    corner: "undo",
+    ttlMs: UNDO_TTL_MS,
     action: {
-      label: i18n.t("backend:closeTab.resume"),
-      onClick: () => { if (entryId) useApp.getState().resumeClosedTab(taskId, entryId); },
+      label: i18n.t("backend:closeTab.undo"),
+      onClick: () => { stopWatching(); undoClose(taskId, snap, entryId); },
     },
   });
+}
+
+/** Mark `snap.stayed` while the user stays on the empty view a close of the
+ *  on-screen task left, and clear it for good on the first change of the
+ *  active task or the view. Comparing the view at click time cannot tell
+ *  that empty view from coming back to it (away to task B and back to the
+ *  dashboard reads the same), so the first move is what counts. The
+ *  listener drops itself on that move or on the click; one whose toast
+ *  expired untouched goes at the user's next move. */
+function watchStay(snap: ClosedSnapshot): () => void {
+  if (!snap.wasActive) return () => {};
+  snap.stayed = true;
+  const stop = useApp.subscribe((s, prev) => {
+    if (s.activeTaskId === prev.activeTaskId && s.view === prev.view) return;
+    snap.stayed = false;
+    stop();
+  });
+  return stop;
+}
+
+export function undoClose(taskId: string, snap: ClosedSnapshot, entryId: string | undefined) {
+  const st = useApp.getState();
+  const task = st.tasks.find(w => w.id === taskId);
+  if (!task) return;
+  const list = st.tabs[taskId] ?? [];
+  // Already back (the + menu's Resume beat the toast to it): nothing to do.
+  if (list.some(t => t.id === snap.tab.id)) return;
+  // A close that emptied the main strip put the task to sleep. Waking it
+  // restores the durable main agent, which for a closed main tab IS the undo.
+  // It goes back on screen only if the user is on it, or has not moved off
+  // the empty view its close left behind (`watchStay`); someone who went
+  // elsewhere stays where they are and the task wakes in the background.
+  if (!list.some(t => !(t as { paneId?: string }).paneId)) {
+    const stillHere = st.activeTaskId === taskId || snap.stayed === true;
+    if (stillHere) st.setActiveTask(taskId);
+    else st.mountTasks([taskId]);
+    st.ensureDefaultTab(taskId, task.cli || "claude");
+  }
+  const now = useApp.getState().tabs[taskId] ?? [];
+  if (now.some(t => t.id === snap.tab.id)) return;
+  const at = snap.nextId && now.some(t => t.id === snap.nextId)
+    ? { beforeTabId: snap.nextId }
+    : snap.prevId && now.some(t => t.id === snap.prevId) ? { afterTabId: snap.prevId } : {};
+  const tab = snap.tab;
+  if (tab.type === "terminal") {
+    // Shells never get here (no toast); an agent without an entry has
+    // nothing left to resume.
+    if (entryId) st.resumeClosedTab(taskId, entryId, at);
+    return;
+  }
+  // File, diff, folder and outside-file tabs reopen as they were. A dirty
+  // buffer was discarded on purpose, so it comes back as the file on disk.
+  st.addTab(taskId, (tab.type === "edit" ? { ...tab, dirty: false } : tab), at);
 }
 
 /** Close a main-pane tab, asking first when closing is destructive.
@@ -254,11 +330,11 @@ function toastClosedTab(taskId: string, tab: Tab, paneTab: boolean) {
 export async function requestCloseTab(taskId: string, tabId: string) {
   const tab = useApp.getState().tabs[taskId]?.find(t => t.id === tabId);
   if (!(await confirmTabClose(taskId, tab, false))) return;
-  const fastClose = tab?.type === "terminal" && tab.cli !== "shell" && !usePrefs.getState().confirmBeforeCloseAgentTab;
+  const snap = tab && snapshotForUndo(taskId, tab);
   useApp.getState().closeTab(taskId, tabId);
   // Closed stays closed until something new is shown.
   if (tab?.type === "shown") void shownHide(taskId, true).catch(() => {});
-  if (fastClose && tab) toastClosedTab(taskId, tab, false);
+  if (snap) toastUndoClose(taskId, snap);
 }
 
 /** Close a split-pane tab with the same confirm gate as the main path.
@@ -270,7 +346,7 @@ export async function requestClosePaneTab(taskId: string, paneId: string, tabId:
   if (!(await confirmTabClose(taskId, tab, true))) return false;
   const fastClose = tab?.type === "terminal" && tab.cli !== "shell" && !usePrefs.getState().confirmBeforeCloseAgentTab;
   useApp.getState().closePaneTab(taskId, paneId, tabId);
-  if (fastClose && tab) toastClosedTab(taskId, tab, true);
+  if (fastClose && tab) toastClosedPaneTab(tab);
   return true;
 }
 
