@@ -29564,6 +29564,37 @@ fn set_dev_dock_icon() {
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
+/// First launch of a new version (an update relaunches into it): the Dock
+/// still draws the icon it cached for the old bundle until the app quits.
+/// Set the running tile from the new bundle's icon and re-register the bundle
+/// so LaunchServices drops the stale one. Once per version, so the Dock draws
+/// its own (tintable) tile on every other launch.
+#[cfg(all(target_os = "macos", not(debug_assertions)))]
+fn refresh_dock_icon_after_update() {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let Ok(dir) = global_dir() else { return };
+    let marker = dir.join("dock-icon-version");
+    let version = env!("CARGO_PKG_VERSION");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(version) { return; }
+    let _ = std::fs::write(&marker, version);
+    // .../Termic.app/Contents/MacOS/termic -> .../Termic.app
+    let Some(bundle) = std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.to_path_buf())) else { return };
+    let Ok(bytes) = std::fs::read(bundle.join("Contents/Resources/icon.icns")) else { return };
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes)) else { return };
+    // SAFETY: main thread (MainThreadMarker); AppKit retains the image.
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+    std::thread::spawn(move || {
+        let _ = crate::proc_ctl::command("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
+            .arg("-f").arg(&bundle)
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .status();
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 // ───────────────────────── windowless mode ─────────────────
 //
@@ -31479,6 +31510,10 @@ pub fn run() {
             #[cfg(all(target_os = "macos", debug_assertions))]
             if matches!(event, tauri::RunEvent::Ready) {
                 set_dev_dock_icon();
+            }
+            #[cfg(all(target_os = "macos", not(debug_assertions)))]
+            if matches!(event, tauri::RunEvent::Ready) {
+                refresh_dock_icon_after_update();
             }
             // App-level teardown. (An older comment here claimed a last-window
             // close does not fire this; that was wrong - it did, which is why
