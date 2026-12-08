@@ -282,6 +282,9 @@ const hostSaw: any[] = [];
 /** The fake host's sender for the open terminal, to play it taking the
  *  size back (its own window worked in). */
 let hostSend: (msg: unknown) => void = () => {};
+/** How long the fake host takes to answer an open, as a real one does while
+ *  it wakes a stopped agent; 0 answers at once. */
+let wakeMs = 0;
 /** Push a new task snapshot down the live stream, as the host does when a
  *  task's state moves. Set once the desktop subscribes to tasks. */
 let pushTasks: ((tasks: unknown[]) => void) | null = null;
@@ -342,10 +345,17 @@ function serveStream(server: http.Server, remote: Fake, onCall: (req: any) => un
           send({ t: "ack", id: m.id, ok: m.question === remoteTask.question.id, message: m.question === remoteTask.question.id ? undefined : "stale" });
         } else if (m.t === "term_open") {
           hostSend = send;
-          send({ t: "term_reset", task: m.task, cols: 80, rows: 10, data: Buffer.from("hello from the other machine\r\n").toString("base64") });
+          const reset = () => {
+            waking = false;
+            send({ t: "term_reset", task: m.task, cols: 80, rows: 10, data: Buffer.from("hello from the other machine\r\n").toString("base64") });
+          };
+          waking = wakeMs > 0;
+          if (waking) setTimeout(reset, wakeMs);
+          else reset();
         } else if (m.t === "term_size") {
-          // A real host sizes the PTY and confirms it.
-          send({ t: "term_resize", cols: m.cols, rows: m.rows });
+          // A real host sizes the PTY and confirms it; while it wakes the
+          // agent it has no terminal yet, and drops the size.
+          if (!waking) send({ t: "term_resize", cols: m.cols, rows: m.rows });
         } else if (m.t === "transcript") {
           send({ t: "transcript", id: m.id, task: m.task, turns: [{ role: "user", text: "fix the login bug" }, { role: "tool", tool: "Bash", text: "npm test" }, { role: "assistant", text: "Found it." }] });
         }
@@ -354,6 +364,7 @@ function serveStream(server: http.Server, remote: Fake, onCall: (req: any) => un
     sock.on("error", () => {});
   });
 }
+let waking = false;
 
 // ── the app ─────────────────────────────────────────────────────────
 
@@ -1280,6 +1291,29 @@ describe("LAN pairing", () => {
       await clickPresent('[data-testid="remote-task-close"]');
       await waitGone('[data-testid="remote-task-view"]');
       // Back to where the cases after this one work.
+      await browser.execute(() => window.__termic!.useApp.getState().openSettings("remote"));
+      await waitVisible('[data-testid="peers-section"]');
+    });
+
+    // Waking a stopped agent, the host answers the open seconds later and
+    // drops the claim the open sent meanwhile: the terminal arrived at the
+    // host's size, and the window that woke it needed Continue here.
+    it("a terminal that arrives late, its agent woken, still belongs to the window that opened it", async () => {
+      await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
+      wakeMs = 2500;
+      try {
+        await clickPresent(`[data-testid="remote-task-${remoteTask.id}"]`);
+        await waitVisible('[data-testid="remote-task-view"]');
+        await browser.waitUntil(() => browser.execute(() => !!document.querySelector('[data-testid="remote-terminal"]')?.getAttribute("data-size")),
+          { timeout: 10_000, timeoutMsg: "the late terminal never arrived" });
+        await browser.waitUntil(() => browser.execute(() => document.querySelector('[data-testid="remote-terminal"]')?.getAttribute("data-owner") === "true"),
+          { timeout: 5_000, timeoutMsg: "the window that opened it did not take the woken terminal" });
+        expect(await browser.execute(() => !!document.querySelector('[data-testid="terminal-elsewhere"]'))).toBe(false);
+      } finally {
+        wakeMs = 0;
+      }
+      await clickPresent('[data-testid="remote-task-close"]');
+      await waitGone('[data-testid="remote-task-view"]');
       await browser.execute(() => window.__termic!.useApp.getState().openSettings("remote"));
       await waitVisible('[data-testid="peers-section"]');
     });

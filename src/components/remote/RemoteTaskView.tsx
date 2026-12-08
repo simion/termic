@@ -263,6 +263,8 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
       el.style.display = away ? "none" : "";
       setElsewhere(away);
     };
+    // A claim that never lands (an older computer) still ends opening.
+    const endOpening = () => setTimeout(() => { opening = false; draw(); }, 1500);
     let claimed = false;
     const claim = () => {
       const d = own();
@@ -292,6 +294,13 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
         sized(e.cols, e.rows);
         term.write(b64decodeBytes(e.data));
         setClosed(null);
+        // The terminal is here now: claim it. Waking a stopped agent, the host
+        // answers seconds after the open, and drops the open's own claim while
+        // it has no terminal yet, so the host's window kept the size and this
+        // one needed Continue here.
+        opening = true;
+        claim();
+        endOpening();
       } else if (e.t === "term_data") {
         term.write(b64decodeBytes(e.data));
       } else if (e.t === "term_resize") {
@@ -353,8 +362,7 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
         // Already at this size (no resize will come back): open is done.
         const d = own();
         if (d && d.cols === term.cols && d.rows === term.rows) opening = false;
-        // A claim that never lands (an older computer) still ends opening.
-        setTimeout(() => { opening = false; draw(); }, 1500);
+        endOpening();
       })
       .catch(err => setClosed(String(err)));
     return () => {
