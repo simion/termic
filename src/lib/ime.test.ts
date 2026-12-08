@@ -301,6 +301,22 @@ describe("setupImeReplacementBridge", () => {
     host.remove();
   });
 
+  it("does not send a Backspace xterm already sent, when the key also edits the textarea (screen-reader mode)", () => {
+    const { host, ta } = mountTerminal();
+    const write = vi.fn();
+    setupImeReplacementBridge(host, () => PID, write);
+    fireInput(ta, "insertText", "xyz", "z");
+    write.mockClear();
+    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", keyCode: 8, bubbles: true }));
+    fireInput(ta, "deleteContentBackward", "xy", null);
+    ta.dispatchEvent(new KeyboardEvent("keyup", { key: "Backspace", keyCode: 8, bubbles: true }));
+    expect(write).not.toHaveBeenCalled();
+    // An IME's own delete (no plain key behind it) is still forwarded.
+    fireInput(ta, "deleteContentBackward", "x", null);
+    expect(write.mock.calls.map(c => c[1])).toEqual([[DEL]]);
+    host.remove();
+  });
+
   it("stops forwarding after cleanup", () => {
     const { host, ta } = mountTerminal();
     const write = vi.fn();

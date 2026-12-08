@@ -62,6 +62,10 @@ export function setupImeReplacementBridge(
 
   let prevVal = "";
   let imeKeyDown = false;
+  // A plain Backspace / Delete held down. xterm already sent it; with its
+  // screen-reader mode on (terminalA11y) it lets the key edit the textarea
+  // too, and forwarding that edit deleted twice.
+  let deleteKeyDown = false;
   let nativeComposition: "idle" | "active" | "pending" = "idle";
 
   const onInput = (ev: Event) => {
@@ -71,7 +75,8 @@ export function setupImeReplacementBridge(
     // then drops composed insertText until keyup. `composed` is a DOM flag,
     // not isComposing. Missing that insert makes the next DEL erase old text.
     const droppedInsert = imeKeyDown && e.composed && e.inputType === "insertText";
-    if (nativeComposition === "idle" && !e.isComposing
+    const keyDelete = deleteKeyDown && (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward");
+    if (nativeComposition === "idle" && !e.isComposing && !keyDelete
       && (droppedInsert || isForwardedInputType(e.inputType))) {
       const bytes = computeImeDelta(prevVal, newVal);
       const pid = getPty();
@@ -86,13 +91,14 @@ export function setupImeReplacementBridge(
     const e = ev as KeyboardEvent;
     if (nativeComposition !== "active" && !e.isComposing) nativeComposition = "idle";
     imeKeyDown = e.keyCode === 229 && !e.isComposing;
+    deleteKeyDown = e.keyCode !== 229 && (e.key === "Backspace" || e.key === "Delete");
     const isEnter = e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter";
     const isCtrlC = e.ctrlKey && (e.key === "c" || e.key === "C");
     // xterm wipes the textarea on these unless its custom IME guard skips
     // the key. An IME confirmation Enter must keep the existing baseline.
     if (!e.isComposing && e.keyCode !== 229 && (isEnter || isCtrlC)) prevVal = "";
   };
-  const onKeyup = () => { imeKeyDown = false; };
+  const onKeyup = () => { imeKeyDown = false; deleteKeyDown = false; };
   const onCompositionStart = () => {
     nativeComposition = "active";
     imeKeyDown = false;
