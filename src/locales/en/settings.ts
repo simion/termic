@@ -276,7 +276,7 @@ export default {
   sandbox: {
     defaultKind: {
       title: "Sandbox new tasks by default",
-      hint: "The New task dialog's sandbox picker starts here for every project, unless the project sets its own default or you've already picked something for a previous task (that habit wins). Individual projects can still override (Settings → Repositories).",
+      hint: "The New task dialog's sandbox picker starts here for every project, unless the project sets its own default or you've already picked something for a previous task (that habit wins). Individual projects can still override (Settings → Projects).",
       dockerUnavailable: "Enable Docker sandbox and build the image in Settings → Docker Sandbox first.",
     },
     bypass: {
@@ -285,7 +285,7 @@ export default {
     },
     yoloDefault: {
       label: "Start new tasks in YOLO",
-      hint: "For a machine that is already the sandbox, like a dedicated Mac mini or a VM. New tasks start with the agent's own permission prompts skipped, and for codex and muse that also turns off their built-in sandbox. The New task dialog shows it before you create, and a project can override it (Settings → Repositories). Agents creating tasks through the CLI still need <1>--yolo</1>.",
+      hint: "For a machine that is already the sandbox, like a dedicated Mac mini or a VM. New tasks start with the agent's own permission prompts skipped, and for codex and muse that also turns off their built-in sandbox. The New task dialog shows it before you create, and a project can override it (Settings → Projects). Agents creating tasks through the CLI still need <1>--yolo</1>.",
     },
     global: {
       title: "Global sandbox defaults",
@@ -377,7 +377,7 @@ export default {
     },
     agents: {
       title: "Agents can drive it too",
-      hint: "A task's terminals are handed the command's path and the task's own id, so an agent working in one can create more tasks, wait for them to finish, and read what they produced. That is how one agent farms work out to several in parallel. Agents in an enforced sandbox are refused, so this applies to unsandboxed tasks only.",
+      hint: "A task's terminals are handed the command's path and the task's own id, so an agent working in one can create more tasks, wait for them to finish, and read what they produced. That is how one agent farms work out to several in parallel. Agents in an enforced sandbox can create tasks only as far as Settings → Sandbox → Agents creating tasks allows (off by default).",
       foot: "No setup on the agent's side: it finds everything from <1>$TERMIC_CLI</1> and <3>{{helpJson}}</3>.",
     },
   },
@@ -1585,7 +1585,7 @@ export default {
     spotlightHeading: "Spotlight",
     spotlightUnsupported: "Spotlight is not supported for multi-repo projects.",
     spotlightEnable: "Enable spotlight for this project",
-    spotlightHint: "When enabled, you can spotlight a task from its settings menu. Spotlight syncs that task's changes to your main checkout automatically so you can run and test from there. Committed changes appear as a checkpoint commit on main; uncommitted edits sync as working-tree changes; untracked files are copied (.gitignore respected). Main must be clean to start. Stopping spotlight removes the checkpoint commit and restores main. While spotlight is active, the run script executes at the repo root.",
+    spotlightHint: "When enabled, you can spotlight a task from its settings menu. Spotlight syncs that task's changes to your main checkout automatically so you can run and test from there. The task's latest commit is checked out at the repo root (a detached HEAD, so your branch is untouched); uncommitted edits sync as working-tree changes; untracked files are copied (.gitignore respected). Main must be clean to start. Stopping spotlight puts main back on its branch. While spotlight is active, the run script executes at the repo root.",
     spotlightActive: "<1>{{name}}</1> is spotlighted right now",
     spotlightNone: "No task is spotlighted right now.",
     statusLineLabel: "Claude status line",
