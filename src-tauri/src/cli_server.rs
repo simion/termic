@@ -4774,6 +4774,11 @@ fn handle_notify(id: &str, host: &dyn CliHost, message: Option<&str>, asked: boo
     let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let idle = crate::push::idle_ms(v.get("appIdleMs").and_then(|x| x.as_u64()));
     let title = get("title");
+    // Which task the call resolved to and the title phones get: a push titled
+    // plain "Termic" means no task was known, and this says why.
+    if text.is_some() {
+        crate::dlog(&format!("[notify] asked task={} project={} resolved={} title={title:?}", task.unwrap_or("-"), project.unwrap_or("-"), if task_id.is_empty() { "-" } else { &task_id }));
+    }
     let node = crate::peers::node();
     let (needs, done) = node.as_ref().map(|n| n.notify_prefs()).unwrap_or(crate::peers::NOTIFY_DEFAULTS);
     let phones = node
