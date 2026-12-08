@@ -2159,6 +2159,17 @@ reason, to be revisited:
   whose value only changes with the query or the list. An empty field is a
   `null` context and `orderForSearch` hands back the same array, so an idle
   tree neither re-renders nor allocates because of the search.
+- **Matched when typing pauses, not per keystroke.** One pass over a
+  60k-file repo took 100 to 130 ms, spiking past a second, and running it
+  on every key made the field itself lag. The marks follow the query once
+  it has been still for `SEARCH_SETTLE_MS` (120 ms, `src/lib/fileSearch.ts`);
+  the field updates at once. A debounce rather than `useDeferredValue`: a
+  deferred render still runs the whole synchronous pass and only lets React
+  drop it afterwards, so on the slow repo every key still paid for one.
+  Clearing does not wait (Esc puts the tree back at once), Enter typed
+  before the pause matches what is in the field now, and the folder set
+  derived from the list is computed once per list read, not per query.
+  Pinned by `src/components/task/FileSearch.test.ts`.
 - **The list is read when a search starts and on every tree reload while
   one is open**, never while idle: the panel is open all day.
 - **Enter keeps the best-scoring file hit open**, as ⌘P would. Clicks in the

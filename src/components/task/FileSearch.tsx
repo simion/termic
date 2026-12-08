@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { Search, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import { taskListFilesForFinder } from "@/lib/ipc";
-import { FileSearchContext, searchMarks } from "@/lib/fileSearch";
+import { FileSearchContext, SEARCH_SETTLE_MS, folderPaths, searchMarks } from "@/lib/fileSearch";
 import { cn } from "@/lib/utils";
 
 export function FileSearch({ taskId, reloadToken, children }: {
@@ -24,11 +24,22 @@ export function FileSearch({ taskId, reloadToken, children }: {
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<string[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // The query the marks are computed for: `query` once typing has paused
+  // for SEARCH_SETTLE_MS. Clearing does not wait (see `matched` below).
+  const [settled, setSettled] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const searching = query.trim() !== "";
 
   // A query belongs to the task it was typed in: switching tasks clears it.
-  useEffect(() => { setQuery(""); setFiles(null); setErr(null); }, [taskId]);
+  useEffect(() => { setQuery(""); setSettled(""); setFiles(null); setErr(null); }, [taskId]);
+
+  useEffect(() => {
+    // Emptied: forget the old query, or the next first letter would briefly
+    // show its marks again.
+    if (!searching) { setSettled(""); return; }
+    const id = setTimeout(() => setSettled(query), SEARCH_SETTLE_MS);
+    return () => clearTimeout(id);
+  }, [query, searching]);
 
   // Read the list when a search starts, and again on every tree reload
   // while one is open. Never while idle: the panel is open all day and the
@@ -42,13 +53,19 @@ export function FileSearch({ taskId, reloadToken, children }: {
     return () => { alive = false; };
   }, [taskId, reloadToken, searching]);
 
-  // Once per query (and per list read), never per row: the tree reads the
-  // result through context, and an unchanged value re-renders nothing.
-  const marks = useMemo(() => (files && searching ? searchMarks(files, query) : null), [files, query, searching]);
+  // An empty field clears the marks at once: Esc puts the tree back without
+  // waiting out the pause.
+  const matched = searching ? settled : "";
+  const dirs = useMemo(() => (files ? folderPaths(files) : null), [files]);
+  // Once per settled query (and per list read), never per row or keystroke:
+  // the tree reads the result through context, and an unchanged value
+  // re-renders nothing.
+  const marks = useMemo(() => (files && dirs && matched.trim() ? searchMarks(files, matched, dirs) : null), [files, dirs, matched]);
 
-  /** Enter keeps the best hit, like ⌘P. */
+  /** Enter keeps the best hit, like ⌘P. Pressed before the pause is over,
+   *  it matches what is in the field now, not the last settled query. */
   const openBest = () => {
-    const path = marks?.best;
+    const path = matched === query ? marks?.best : files && dirs ? searchMarks(files, query, dirs)?.best : null;
     if (!path) return;
     const st = useApp.getState();
     const existing = (st.tabs[taskId] || []).find(x => x.type === "edit" && x.path === path);
@@ -98,7 +115,7 @@ export function FileSearch({ taskId, reloadToken, children }: {
           ><X className="h-3.5 w-3.5" /></button>
         )}
       </div>
-      {searching && (err || (marks && marks.hits.size === 0)) && (
+      {searching && (err || (marks && matched === query && marks.hits.size === 0)) && (
         <div
           data-testid={err ? "file-search-error" : "file-search-empty"}
           className={cn("shrink-0 px-3 pb-1 text-[12px]", err ? "text-[var(--color-err)]" : "text-[var(--color-fg-faint)]")}

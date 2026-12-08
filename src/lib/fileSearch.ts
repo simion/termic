@@ -8,6 +8,12 @@ import { createContext } from "react";
 import { matchPath } from "@/lib/nameMatch";
 import type { FileEntry } from "@/lib/types";
 
+/** How long typing has to pause before the tree is matched. One pass over a
+ *  60k-file repo took 100 to 130 ms (spikes past a second), so matching on
+ *  every keystroke made the field itself lag. The field stays instant; only
+ *  the marks wait for the pause. */
+export const SEARCH_SETTLE_MS = 120;
+
 export interface SearchMarks {
   /** Direct hits, file or folder, by task-relative path: a term matches the
    *  entry's own name. The value indexes into the NAME, for highlighting. */
@@ -31,15 +37,24 @@ function directMatch(path: string, query: string): { score: number; name: number
   return m && { score: m.score, name: m.matches };
 }
 
-export function searchMarks(files: readonly string[], query: string): SearchMarks | null {
-  const q = query.trim();
-  if (!q) return null;
-  // Folders are not in the list (it is `git ls-files`), so they are derived
-  // from the file paths: every ancestor of a listed file.
+/** Folders are not in the list (it is `git ls-files`), so they are derived
+ *  from the file paths: every ancestor of a listed file. Depends on the list
+ *  only, so the field computes it once per list read, not per query. */
+export function folderPaths(files: readonly string[]): ReadonlySet<string> {
   const dirs = new Set<string>();
   for (const f of files) {
     for (let i = f.indexOf("/"); i !== -1; i = f.indexOf("/", i + 1)) dirs.add(f.slice(0, i));
   }
+  return dirs;
+}
+
+export function searchMarks(
+  files: readonly string[],
+  query: string,
+  dirs: ReadonlySet<string> = folderPaths(files),
+): SearchMarks | null {
+  const q = query.trim();
+  if (!q) return null;
   const hits = new Map<string, number[]>();
   let best: string | null = null;
   let bestScore = -Infinity;
