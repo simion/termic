@@ -31,7 +31,7 @@ import { useIsArchiving } from "@/store/archivingTasks";
 import { cn } from "@/lib/utils";
 import { Expand } from "@/components/ui/Expand";
 import { useRemote, openNewTaskOnServer } from "@/lib/remote";
-import { formatTerminalTitle } from "@/lib/terminalTitle";
+import { formatTerminalTitle, lockableTitle } from "@/lib/terminalTitle";
 import { requestCloseTab } from "@/lib/closeTab";
 import { reportBug } from "@/lib/reportBug";
 import { taskRename, taskReorder, taskSetPinned, taskGroupJoin, taskGroupLeave, taskGroupNew, projectRename, openPath, projectReorder, taskSetYolo, projectRemove, projectUpdate, projectSetGroup, procmonOpenWindow, ptyKill } from "@/lib/ipc";
@@ -4442,7 +4442,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                   </DropdownItem>
                   <DropdownItem
                     data-testid="sidebar-tab-menu-rename"
-                    onSelect={() => { setTabMenuId(null); setTabRenaming({ id: tab.id, value: title }); }}
+                    onSelect={() => { setTabMenuId(null); setTabRenaming({ id: tab.id, value: tab.customTitle ? title : lockableTitle(rawTitle, resolveIconId(tab.cli, agents)) }); }}
                   >
                     <Pencil className="h-4 w-4" />
                     <span>{t("tabMenuRename")}</span>
@@ -4450,14 +4450,14 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                   {/* A locked title (`customTitle`) ignores the agent's OSC
                       title, so a session renamed inside the agent never shows.
                       Unlock is the same as submitting an empty rename; lock
-                      freezes the name shown right now. */}
+                      freezes the name shown right now, minus any spinner frame. */}
                   <DropdownItem
                     data-testid="sidebar-tab-menu-title-lock"
                     data-locked={tab.customTitle ? "" : undefined}
                     onSelect={() => {
                       setTabMenuId(null);
                       if (tab.customTitle) clearTabCustomTitle(w.id, tab.id);
-                      else renameTab(w.id, tab.id, title);
+                      else renameTab(w.id, tab.id, lockableTitle(rawTitle, resolveIconId(tab.cli, agents)));
                     }}
                   >
                     {tab.customTitle ? <LockOpen className="h-4 w-4" /> : <Lock className="h-4 w-4" />}

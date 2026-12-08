@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatTerminalTitle, isConsoleHostTitle } from "./terminalTitle";
+import { formatTerminalTitle, isConsoleHostTitle, lockableTitle } from "./terminalTitle";
 
 describe("formatTerminalTitle", () => {
   it("removes Claude's idle brand glyph while Termic shows work", () => {
@@ -82,5 +82,17 @@ describe("isConsoleHostTitle", () => {
     expect(isConsoleHostTitle("vim C:\\notes\\a.md")).toBe(false);
     expect(isConsoleHostTitle("C:\\repo")).toBe(false);
     expect(isConsoleHostTitle("~/src/app")).toBe(false);
+  });
+});
+
+describe("lockableTitle", () => {
+  it("drops a spinner frame even when the title on screen still shows it", () => {
+    expect(lockableTitle("⠋ Busy agent", "claude")).toBe("Busy agent");
+    expect(lockableTitle("✳ Idle agent", "claude")).toBe("Idle agent");
+    expect(lockableTitle("⠙ codex task", "codex")).toBe("codex task");
+  });
+  it("leaves a shell's own title alone, and a title of nothing but frames", () => {
+    expect(lockableTitle("→ deploy", "terminal")).toBe("→ deploy");
+    expect(lockableTitle("⠋", "claude")).toBe("⠋");
   });
 });

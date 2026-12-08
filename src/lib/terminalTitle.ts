@@ -37,6 +37,14 @@ export function formatTerminalTitle(
   return out || title;
 }
 
+/** The name Lock freezes a title to, and Rename starts from: never a spinner
+ *  frame or claude's ✳, whatever the working-indicator pref says, since a
+ *  frozen frame would read "working" forever. codex and grok spin with the
+ *  same Braille frames, so those go for every agent. */
+export function lockableTitle(title: string, iconId: string): string {
+  return formatTerminalTitle(title, iconId, true).replace(/^\s*(?:[\u2800-\u28FF]\s+)+/u, "") || title;
+}
+
 /**
  * True for the title Windows' console host announces on its own: ConPTY
  * sets the window title to the spawned program's path
