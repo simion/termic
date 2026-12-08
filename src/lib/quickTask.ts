@@ -8,7 +8,8 @@
 // last choice. It has to go through `scoped()` like the dialog's: read bare,
 // a non-root profile window remembered one mode here and another there.
 
-import { taskCreate, taskOpenRepo, taskImportWorktree, settingsLoad } from "@/lib/ipc";
+import { taskCreate, taskOpenRepo, taskImportWorktree, settingsLoad, taskReorder, taskGroupJoin } from "@/lib/ipc";
+import { placementPlan, type TaskPlacement } from "@/lib/taskPlacement";
 import { projectSandboxDefault, projectYoloDefault, yoloForCreate, mergeLists } from "@/lib/projectSandboxDefault";
 import { selectionToFields } from "@/lib/types";
 import { isTerminalCli } from "@/lib/agents";
@@ -164,6 +165,8 @@ export async function createQuickTask(opts: {
   checkoutExisting?: boolean;
   command?: string;
   id?: string;
+  /** Beside a row or at the top of a group, instead of the bottom. */
+  place?: TaskPlacement;
 }): Promise<Task> {
   const { projectId, mode, cli, name } = opts;
   const trimmedName = name.trim();
@@ -218,6 +221,7 @@ export async function createQuickTask(opts: {
     );
   }
 
+  await applyPlacement(projectId, task.id, opts.place);
   await useApp.getState().loadAll();
   useApp.getState().setActiveTask(task.id);
   // Worktrees run their setup script in the background (unfocused) so the
@@ -226,11 +230,27 @@ export async function createQuickTask(opts: {
   return task;
 }
 
+/** Moves a just-created task to `place` (beside a row, or the top of a
+ *  group). Every create path that can be asked for a placement calls it
+ *  BEFORE its reload, so the row appears where it was asked for instead of
+ *  at the bottom for the frames until a second reload. A placement that
+ *  no longer fits, or fails, leaves the task where every create puts it. */
+export async function applyPlacement(projectId: string, taskId: string | string[], place: TaskPlacement | undefined): Promise<void> {
+  if (!place) return;
+  const plan = placementPlan(useApp.getState().tasks, projectId, taskId, place);
+  if (!plan) return;
+  try {
+    await taskReorder(plan.ids);
+    const joinVia = plan.joinVia;
+    if (joinVia) for (const id of typeof taskId === "string" ? [taskId] : taskId) await taskGroupJoin(id, joinVia);
+  } catch { /* stays at the bottom */ }
+}
+
 /** Adopt an existing git worktree as a task and focus it, straight from the
  *  launcher menu (issue #92). Name and CLI are left unset so Rust derives
  *  them (branch name / dir basename, and the project's default CLI). No setup
  *  script: the worktree already exists and is presumed set up. */
-export async function importQuickWorktree(projectId: string, path: string): Promise<Task> {
+export async function importQuickWorktree(projectId: string, path: string, place?: TaskPlacement): Promise<Task> {
   // Rust derives the CLI as the project's default, so that is the agent the
   // YOLO default is judged against.
   const project = useApp.getState().projects.find(p => p.id === projectId);
@@ -240,6 +260,7 @@ export async function importQuickWorktree(projectId: string, path: string): Prom
   const task = await withCreateLock(() => taskImportWorktree(
     projectId, path, undefined, undefined, undefined, undefined, undefined, yolo,
   ));
+  await applyPlacement(projectId, task.id, place);
   await useApp.getState().loadAll();
   useApp.getState().setActiveTask(task.id);
   return task;

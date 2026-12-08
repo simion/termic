@@ -686,6 +686,33 @@ the chevron and hide what it tidied. Every fold they flip goes through the
 same `Expand` wrapper as a chevron click, so the rows open and shut with the
 usual animation, all at once.
 
+New task in place. A task row's menu has New task above and New task below,
+and the caption menu has New task: each is the project `+`'s launcher as a
+submenu. The pick opens the same inline name prompt as the `+`, but drawn in
+the slot it was asked for (above or below the row, in that row's group, or
+at the top of the group), and `createQuickTask` reorders and joins the group
+BEFORE its reload (`placementPlan` in `src/lib/taskPlacement.ts`, which
+works in display order, not store order), so the row never shows at the
+bottom first. The launcher's other ways to a task carry the placement too:
+Advanced and a multi-repo worktree (which always goes through it) seed the
+New Task dialog with it (`NewTaskSeed.place`), Import worktree passes it to
+`importQuickWorktree`, Custom command, Review PR and Agent Race open their
+dialogs with it (an Agent Race puts all its racers into the slot, in their
+order), and each applies it before its reload through `applyPlacement` in
+`src/lib/quickTask.ts`. A review group named in the Review PR dialog still
+wins over the slot's group: it is that dialog's explicit choice. A slot that is no longer on screen (filtered out) draws the
+prompt at the bottom instead, and a placement that fails leaves the task
+where every create puts it. A pre-link cross-project stray (drawn as a
+plain row, `crossProjectStrays`) counts as one here too, so a task placed
+beside it joins no group and no folded caption in the other project opens
+(`placementGroupId`). Not on a server task's row: that launcher
+creates on the box. The caption's launcher sits inside a RIGHT-CLICK menu,
+and Radix's dropdown items throw outside a dropdown, so the launcher body
+takes its primitives from `src/components/ui/MenuKit.tsx` and the caption
+menu provides the context-menu set, styled like the dropdown one so it looks
+the same in both. The caption menu also has Stop all tasks for the running
+members, left out while none are, like the project menu's.
+
 A click anywhere on the caption COLLAPSES / expands the group (it hovers like
 a task row), and a double-click renames. A double-click arrives as click(1),
 click(2), dblclick: the second click is ignored and the dblclick undoes the

@@ -7,20 +7,22 @@
 // item components are not interchangeable, and right-clicking a folder means
 // the same thing in both views, so one set serves both. (`ProjectActionsMenuItems`
 // is the precedent for sharing a menu BODY, not for the primitives - it is a
-// Dropdown and is only ever mounted in one.)
+// Dropdown by default; a task group's New task submenu mounts it here through
+// ui/MenuKit.tsx, which swaps in the context-menu primitives.)
 //
 // `onRename` is optional because renaming is an INLINE edit on the header that
 // owns it, and only the sidebar has one. Omitting the prop drops the item
 // rather than offering an action that would do nothing.
 
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator } from "@/components/ui/ContextMenu";
+import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from "@/components/ui/ContextMenu";
+import { CONTEXT_MENU_KIT, MenuKitProvider } from "@/components/ui/MenuKit";
 import { ACCENTS } from "@/lib/accents";
 import { cn } from "@/lib/utils";
-import { ChevronsDownUp, ChevronsUpDown, FolderMinus, Pencil, Megaphone } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, CircleStop, FolderMinus, Pencil, Megaphone, Plus } from "lucide-react";
 
-export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, onExpandAll, onCollapseAll, ungroupLabel = "Ungroup projects", noDefaultColour = false, broadcastCount = 0, onBroadcast }: {
-
+export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, onExpandAll, onCollapseAll, newTaskItems, liveCount = 0, onStopAll, ungroupLabel = "Ungroup projects", noDefaultColour = false, broadcastCount = 0, onBroadcast }: {
   name: string;
   /** The group's resolved accent CSS (`accentCss(groupColors[name])`), or
    *  undefined for an uncoloured folder. */
@@ -36,6 +38,13 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
    *  item it is disabled at 0 or 1, where a single-task broadcast does it. */
   broadcastCount?: number;
   onBroadcast?: () => void;
+  /** Task groups: the body of the "New task" submenu, the project `+`'s
+   *  launcher (ProjectActionsMenuItems), which opens beside the item. */
+  newTaskItems?: ReactNode;
+  /** Task groups: stop the members that are running. The item is left out
+   *  while `liveCount` is 0, like the project menu's. */
+  liveCount?: number;
+  onStopAll?: () => void;
   /** Task groups reuse this menu; the word is theirs to pick. */
   ungroupLabel?: string;
   /** No "default colour" swatch: a paired computer's `group` verb takes an
@@ -87,6 +96,27 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
         ))}
       </div>
       <ContextMenuSeparator />
+      {newTaskItems && (
+        <ContextMenuSub>
+          <ContextMenuSubTrigger data-testid="group-menu-new-task">
+            <Plus />
+            {t("ctxNewTask")}
+          </ContextMenuSubTrigger>
+          {/* The launcher body is written against Dropdown primitives by
+              default; inside this right-click menu it has to render the
+              context-menu set (Radix's two kinds throw when mixed). */}
+          <ContextMenuSubContent className="w-[276px]">
+            <MenuKitProvider value={CONTEXT_MENU_KIT}>{newTaskItems}</MenuKitProvider>
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+      )}
+      {onStopAll && liveCount > 0 && (
+        <ContextMenuItem data-testid="group-menu-stop-all" onSelect={onStopAll}>
+          <CircleStop />
+          {t("stopAll", { count: liveCount })}
+        </ContextMenuItem>
+      )}
+      {(newTaskItems || (onStopAll && liveCount > 0)) && <ContextMenuSeparator />}
       {onExpandAll && (
         <ContextMenuItem data-testid="group-menu-expand-all" onSelect={onExpandAll}>
           <ChevronsUpDown />

@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { TaskPlacement } from "@/lib/taskPlacement";
 import { isNoticeMuted, type NoticeKey } from "@/lib/notices";
 // Transient UI-only store (separate from the main app store so re-renders
 // triggered by opening a dialog don't churn the task tree).
@@ -108,6 +109,11 @@ export interface NewTaskSeed {
   /** Multi-repo: pre-checks only these member root_paths — the "Duplicate"
    *  of a subset task keeps the subset. Absent = every member checked. */
   memberPaths?: string[];
+  /** Where the task lands: beside a row or at the top of a group, when the
+   *  dialog was opened from a task row's New task above / below or a
+   *  caption's New task (its Advanced, its Import worktree's More, and a
+   *  multi-repo worktree, which always goes through the dialog). */
+  place?: TaskPlacement;
   /** Bumped by `openNewTask` on every call. The dialog's reset effect keys
    *  on it, so a SECOND open for the same project re-seeds the form instead
    *  of no-op'ing — which is what a second deep link is (GH #192): the
@@ -135,6 +141,9 @@ interface UIState {
    *  checkout (the sidebar `+` menu toggle drives it). */
   customCommandProjectId: string | null;
   customCommandMode: "worktree" | "repo_root";
+  /** Where the dialog's task lands (a task row's New task above / below, a
+   *  caption's New task); null = the bottom, like every create. */
+  customCommandPlace: TaskPlacement | null;
   /** "Edit launch command" dialog — task id to edit the custom
    *  launch command for, null = closed. Only opened for cli==="custom"
    *  tasks. Lives in UI store so opening doesn't churn the
@@ -214,11 +223,13 @@ interface UIState {
   /** Agent Race launcher: project id to start a race for, null = closed.
    *  UI-store (not app) so opening it doesn't churn the task tree. */
   raceProjectId: string | null;
+  /** Where the racers land, in their order; null = the bottom. */
+  racePlace: TaskPlacement | null;
   /** Review a PR dialog: the project it opens on, null = closed. The dialog
    *  can switch project itself. */
   reviewPrProjectId: string | null;
   /** Optional PR seed (number or url) for ReviewPrDialog. */
-  reviewPrSeed: { number?: number; url?: string } | null;
+  reviewPrSeed: { number?: number; url?: string; place?: TaskPlacement } | null;
   /** Agent Race compare surface: race id whose racers' worktree diffs are
    *  shown N-up, null = closed. Separate from the launcher so a finished
    *  race can be re-compared without relaunching. */
@@ -371,7 +382,7 @@ interface UIState {
   closeNewProject: () => void;
   openNewTask: (projectId: string, seed?: NewTaskSeed) => void;
   closeNewTask: () => void;
-  openCustomCommand: (projectId: string, mode?: "worktree" | "repo_root") => void;
+  openCustomCommand: (projectId: string, mode?: "worktree" | "repo_root", place?: TaskPlacement) => void;
   closeCustomCommand: () => void;
   openEditCommand: (taskId: string) => void;
   closeEditCommand: () => void;
@@ -397,8 +408,8 @@ interface UIState {
    *  multi-selection). */
   openTasksBroadcast: (taskIds: readonly string[]) => void;
   closeBroadcast: () => void;
-  openRace: (projectId: string) => void;
-  openReviewPr: (projectId: string, seed?: { number?: number; url?: string }) => void;
+  openRace: (projectId: string, place?: TaskPlacement) => void;
+  openReviewPr: (projectId: string, seed?: { number?: number; url?: string; place?: TaskPlacement }) => void;
   closeReviewPr: () => void;
   closeRace: () => void;
   openRaceCompare: (raceId: string) => void;
@@ -596,6 +607,7 @@ export const useUI = create<UIState>((set, get) => ({
   newTaskSeed: null,
   customCommandProjectId: null,
   customCommandMode: "repo_root",
+  customCommandPlace: null,
   editCommandTaskId: null,
   runCommandsDialog: null,
   resumeOverrideTaskId: null,
@@ -617,6 +629,7 @@ export const useUI = create<UIState>((set, get) => ({
   broadcastForProjectId: null,
   broadcastForTaskIds: null,
   raceProjectId: null,
+  racePlace: null,
   reviewPrProjectId: null,
   reviewPrSeed: null,
   raceCompareId: null,
@@ -674,8 +687,8 @@ export const useUI = create<UIState>((set, get) => ({
     newTaskSeed: { ...(seed ?? {}), nonce: (s.newTaskSeed?.nonce ?? 0) + 1 },
   })),
   closeNewTask: () => set({ newTaskProjectId: null, newTaskSeed: null }),
-  openCustomCommand:  (projectId, mode = "repo_root") => set({ customCommandProjectId: projectId, customCommandMode: mode }),
-  closeCustomCommand: () => set({ customCommandProjectId: null }),
+  openCustomCommand:  (projectId, mode = "repo_root", place) => set({ customCommandProjectId: projectId, customCommandMode: mode, customCommandPlace: place ?? null }),
+  closeCustomCommand: () => set({ customCommandProjectId: null, customCommandPlace: null }),
   openEditCommand:    (taskId) => set({ editCommandTaskId: taskId }),
   closeEditCommand:   () => set({ editCommandTaskId: null }),
   openRunCommands:    (projectId, initialAdd) => set({ runCommandsDialog: { projectId, initialAdd } }),
@@ -715,10 +728,10 @@ export const useUI = create<UIState>((set, get) => ({
     s.broadcastForTaskId === null && s.broadcastForProjectId === null && s.broadcastForTaskIds === null
       ? s
       : { broadcastForTaskId: null, broadcastForProjectId: null, broadcastForTaskIds: null }),
-  openRace:          (projectId) => set({ raceProjectId: projectId }),
+  openRace:          (projectId, place) => set({ raceProjectId: projectId, racePlace: place ?? null }),
   openReviewPr:      (projectId, seed) => set({ reviewPrProjectId: projectId, reviewPrSeed: seed ?? null }),
   closeReviewPr:     () => set({ reviewPrProjectId: null, reviewPrSeed: null }),
-  closeRace:         () => set({ raceProjectId: null }),
+  closeRace:         () => set({ raceProjectId: null, racePlace: null }),
   openRaceCompare:   (raceId) => set({ raceCompareId: raceId }),
   closeRaceCompare:  () => set({ raceCompareId: null }),
   openSandbox:       (taskId) => set({ sandboxForTaskId: taskId }),
