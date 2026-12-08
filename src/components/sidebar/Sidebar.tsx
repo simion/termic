@@ -17,7 +17,7 @@ import { Tip } from "@/components/ui/Tooltip";
 import { Spinner } from "@/components/ui/Spinner";
 import { RemoteSidebarSection, RemoteFooterButton } from "@/components/remote/RemoteMachines";
 import { stopRemoteAgent } from "@/components/remote/RemoteTaskView";
-import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot } from "lucide-react";
+import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot, Lock, LockOpen } from "lucide-react";
 import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel, DropdownSub, DropdownSubTrigger, DropdownSubContent } from "@/components/ui/Dropdown";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuLabel, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from "@/components/ui/ContextMenu";
 import { ProjectActionsMenuItems, ProjectNewTaskRoot } from "./ProjectActionsMenuItems";
@@ -4100,6 +4100,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
               // the row's kebab on hover, so the state has to be on the name
               // to be reachable at all.
               <span
+                data-testid="sidebar-tab-title"
                 className="min-w-0 flex-1 truncate"
                 title={tab.delegatedWork ? delegatedTitle(tab.delegatedWork, tChrome) : undefined}
               >{title}</span>
@@ -4243,6 +4244,29 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                   >
                     <CircleDot className="h-4 w-4" />
                     <span>{t("tabMenuMarkUnread")}</span>
+                  </DropdownItem>
+                  <DropdownItem
+                    data-testid="sidebar-tab-menu-rename"
+                    onSelect={() => { setTabMenuId(null); setTabRenaming({ id: tab.id, value: title }); }}
+                  >
+                    <Pencil className="h-4 w-4" />
+                    <span>{t("tabMenuRename")}</span>
+                  </DropdownItem>
+                  {/* A locked title (`customTitle`) ignores the agent's OSC
+                      title, so a session renamed inside the agent never shows.
+                      Unlock is the same as submitting an empty rename; lock
+                      freezes the name shown right now. */}
+                  <DropdownItem
+                    data-testid="sidebar-tab-menu-title-lock"
+                    data-locked={tab.customTitle ? "" : undefined}
+                    onSelect={() => {
+                      setTabMenuId(null);
+                      if (tab.customTitle) clearTabCustomTitle(w.id, tab.id);
+                      else renameTab(w.id, tab.id, title);
+                    }}
+                  >
+                    {tab.customTitle ? <LockOpen className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                    <span>{t(tab.customTitle ? "tabMenuUnlockTitle" : "tabMenuLockTitle")}</span>
                   </DropdownItem>
                   <DropdownSeparator />
                   <DropdownItem

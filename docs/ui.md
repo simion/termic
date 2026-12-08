@@ -480,7 +480,7 @@ listener has to be attached first, and rAF is frozen on an occluded window (see
 ## The sidebar's tab rows
 
 Each expanded task lists its main-pane terminal tabs as child rows. Click
-activates, double-click renames, and right-click opens a menu with four
+activates, double-click renames, and right-click opens a menu with these
 entries:
 
 - **New above** is New below with `addTab(..., { beforeTabId })`, so the
@@ -519,6 +519,16 @@ entries:
   it from. It is persisted (`marked_unread`), so it survives a relaunch,
   and only agent tabs persist at all. The one exception is the open tab of
   the task on screen: the relaunch shows it again, which reads it.
+- **Rename** starts the same inline edit as a double-click.
+- **Lock title / Unlock title** toggles `customTitle`. Any rename locks
+  the title, and a locked tab drops the agent's OSC 0/2 title in
+  `setTabLiveTitle`, so a session renamed inside the agent (claude's
+  `/rename`) never reached the tab and the only way out was to submit an
+  empty rename. Unlock is `clearTabCustomTitle`, the same path; Lock is
+  `renameTab` with the name shown right now, spinner glyphs stripped.
+  After an unlock the tab shows the last OSC title from before the lock,
+  or the automatic title after a relaunch, until the agent next writes
+  one: titles that arrive while locked are dropped, not kept.
 - **Close** is `requestCloseTab`, so a running agent still asks first.
 
 It is a Radix `DropdownMenu` opened on `contextmenu`, the task row's
