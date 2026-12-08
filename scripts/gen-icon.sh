@@ -20,6 +20,7 @@
 #   Square*Logo.png      — Windows Store sizes (created by `tauri icon`)
 #   icon.icns            — macOS bundle icon (iconutil; 16/32 from icon-small.svg)
 #   icon.ico             — Windows bundle icon (16/24/32 from icon-small.svg)
+#   (all but icon.icns use the taskbar crop: see bleed() below)
 #
 # Requires: rsvg-convert (brew install librsvg), node, the Tauri CLI from
 # devDeps, and iconutil (ships with macOS).
@@ -45,6 +46,17 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 render() { rsvg-convert -w "$2" -h "$2" "$1" -o "$3"; }
+
+# Windows and Linux draw icons edge to edge, so the macOS grid's 88px inset
+# made the taskbar icon ~17% smaller than its neighbours. Their rasters (PNGs,
+# ico, Square*Logo) use this crop: tile at ~96% of the canvas, no Dock shadow.
+# icns keeps the macOS grid.
+#   bleed <in.svg> <out.svg>
+bleed() {
+  sed -e 's/viewBox="0 0 1024 1024"/viewBox="72 72 880 880"/' \
+      -e 's/ filter="url(#tileShadow)"//' "$1" > "$2"
+  grep -q 'viewBox="72 72 880 880"' "$2" || { echo "error: $1 has no 1024 viewBox to crop"; exit 1; }
+}
 
 # icns via iconutil, so 16/32 can come from the small optical size.
 #   pack_icns <big.svg> <small.svg> <out.icns>
@@ -74,8 +86,11 @@ pack_ico() {
   node scripts/pack-ico.mjs "$out" "$d"/*.png
 }
 
-echo "→ Rendering $SVG @ 1024×1024 → $MASTER"
-render "$SVG" 1024 "$MASTER"
+bleed "$SVG" "$TMP/bleed.svg"
+bleed "$SMALL" "$TMP/bleed-small.svg"
+
+echo "→ Rendering $SVG (taskbar crop) @ 1024×1024 → $MASTER"
+render "$TMP/bleed.svg" 1024 "$MASTER"
 
 echo "→ Running tauri icon to fan out to all platform sizes"
 # `tauri icon` writes 32/64/128/128@2x, icon.icns, icon.ico, the Windows Store
@@ -84,10 +99,10 @@ echo "→ Running tauri icon to fan out to all platform sizes"
 npx --yes @tauri-apps/cli icon "$MASTER" -o "$OUT_DIR"
 
 echo "→ Small optical size (<= 32px) from $SMALL"
-render "$SMALL" 32 "$OUT_DIR/32x32.png"
-render "$SMALL" 30 "$OUT_DIR/Square30x30Logo.png"
+render "$TMP/bleed-small.svg" 32 "$OUT_DIR/32x32.png"
+render "$TMP/bleed-small.svg" 30 "$OUT_DIR/Square30x30Logo.png"
 pack_icns "$SVG" "$SMALL" "$OUT_DIR/icon.icns"
-pack_ico  "$SVG" "$SMALL" "$OUT_DIR/icon.ico"
+pack_ico  "$TMP/bleed.svg" "$TMP/bleed-small.svg" "$OUT_DIR/icon.ico"
 
 echo "→ iOS from $OUT_DIR/icon-ios.svg"
 render "$OUT_DIR/icon-ios.svg" 1024 "$TMP/ios.png"
@@ -149,7 +164,10 @@ for variant in beta dev; do
   cp "$TMP/$variant.png" "$VARIANT_DIR/icon.png"
   pack_icns "$VARIANT_SVG" "$VARIANT_SVG" "$VARIANT_DIR/icon.icns"
   # Only beta ships a Windows bundle (tauri.beta.conf.json); dev never gets an .ico.
-  if [[ "$variant" == beta ]]; then pack_ico "$VARIANT_SVG" "$VARIANT_SVG" "$VARIANT_DIR/icon.ico"; else rm -f "$VARIANT_DIR/icon.ico"; fi
+  if [[ "$variant" == beta ]]; then
+    bleed "$VARIANT_SVG" "$TMP/bleed-$variant.svg"
+    pack_ico "$TMP/bleed-$variant.svg" "$TMP/bleed-$variant.svg" "$VARIANT_DIR/icon.ico"
+  else rm -f "$VARIANT_DIR/icon.ico"; fi
 done
 
 echo "✓ Done. Regenerated icons in $OUT_DIR/ (+ beta/, dev/, ios/, android/, tray/)"
