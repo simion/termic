@@ -275,8 +275,11 @@ describe("setupImeReplacementBridge", () => {
     write.mockClear();
 
     // Enter: xterm sends \r and clears the textarea WITHOUT an input event.
-    ta.value = "";
+    vi.useFakeTimers();
     ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    ta.value = "";
+    vi.runAllTimers();
+    vi.useRealTimers();
 
     // Next composition starts fresh.
     fireInput(ta, "insertReplacementText", "하", "하");
@@ -314,6 +317,36 @@ describe("setupImeReplacementBridge", () => {
     // An IME's own delete (no plain key behind it) is still forwarded.
     fireInput(ta, "deleteContentBackward", "x", null);
     expect(write.mock.calls.map(c => c[1])).toEqual([[DEL]]);
+    host.remove();
+  });
+
+  it("never retypes a line that a handled key, paste or blur changed without an input event (screen-reader mode)", () => {
+    // Screen-reader mode leaves typed keys in the textarea, so it holds the
+    // line. Shift+Enter taken by another handler leaves it there; paste and
+    // blur empty it. A stale baseline then sent the line again.
+    const { host, ta } = mountTerminal();
+    const write = vi.fn();
+    setupImeReplacementBridge(host, () => PID, write);
+    vi.useFakeTimers();
+    fireInput(ta, "insertText", "hello", "o");
+    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
+    vi.runAllTimers(); // the textarea kept "hello"
+    fireInput(ta, "insertReplacementText", "hellp", "p");
+    expect(write.mock.calls.map(c => c[1])).toEqual([[DEL, ...enc("p")]]);
+    write.mockClear();
+    ta.dispatchEvent(new Event("paste"));
+    ta.value = ""; // xterm sent the paste and emptied the textarea
+    vi.runAllTimers();
+    fireInput(ta, "insertReplacementText", "é", "é");
+    expect(write.mock.calls.map(c => c[1])).toEqual([[...enc("é")]]);
+    write.mockClear();
+    fireInput(ta, "insertText", "éab", "b");
+    ta.dispatchEvent(new Event("blur"));
+    ta.value = "";
+    vi.runAllTimers();
+    fireInput(ta, "insertReplacementText", "x", "x");
+    expect(write.mock.calls.map(c => c[1])).toEqual([[...enc("x")]]);
+    vi.useRealTimers();
     host.remove();
   });
 

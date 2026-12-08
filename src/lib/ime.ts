@@ -87,16 +87,20 @@ export function setupImeReplacementBridge(
     prevVal = newVal;
   };
 
+  // Re-read the textarea once a non-IME key, a paste or a blur is done with
+  // it. xterm empties it on Enter, Ctrl+C, paste and blur without an input
+  // event, and with screen-reader mode on it otherwise holds the whole typed
+  // line: a baseline that missed one of those diffed against the wrong text
+  // and retyped what was already sent.
+  const resyncSoon = () => setTimeout(() => { if (nativeComposition === "idle") prevVal = ta.value; }, 0);
+
   const onKeydown = (ev: Event) => {
     const e = ev as KeyboardEvent;
     if (nativeComposition !== "active" && !e.isComposing) nativeComposition = "idle";
     imeKeyDown = e.keyCode === 229 && !e.isComposing;
     deleteKeyDown = e.keyCode !== 229 && (e.key === "Backspace" || e.key === "Delete");
-    const isEnter = e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter";
-    const isCtrlC = e.ctrlKey && (e.key === "c" || e.key === "C");
-    // xterm wipes the textarea on these unless its custom IME guard skips
-    // the key. An IME confirmation Enter must keep the existing baseline.
-    if (!e.isComposing && e.keyCode !== 229 && (isEnter || isCtrlC)) prevVal = "";
+    // An IME's own keys (229, e.g. a confirmation Enter) keep the baseline.
+    if (!e.isComposing && e.keyCode !== 229) resyncSoon();
   };
   const onKeyup = () => { imeKeyDown = false; deleteKeyDown = false; };
   const onCompositionStart = () => {
@@ -113,11 +117,15 @@ export function setupImeReplacementBridge(
   ta.addEventListener("keyup", onKeyup, true);
   ta.addEventListener("compositionstart", onCompositionStart, true);
   ta.addEventListener("compositionend", onCompositionEnd, true);
+  ta.addEventListener("paste", resyncSoon, true);
+  ta.addEventListener("blur", resyncSoon, true);
   return () => {
     ta.removeEventListener("input", onInput, true);
     ta.removeEventListener("keydown", onKeydown, true);
     ta.removeEventListener("keyup", onKeyup, true);
     ta.removeEventListener("compositionstart", onCompositionStart, true);
     ta.removeEventListener("compositionend", onCompositionEnd, true);
+    ta.removeEventListener("paste", resyncSoon, true);
+    ta.removeEventListener("blur", resyncSoon, true);
   };
 }
