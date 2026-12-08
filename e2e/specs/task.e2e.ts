@@ -4898,3 +4898,133 @@ describe("renaming a task", () => {
     }
   });
 });
+
+describe("expand all and collapse all on a project and a task group", () => {
+  let lead: string;
+  let member: string;
+  let loose: string;
+  let pid: string;
+  const ids = () => [lead, member, loose];
+  const rightClick = (sel: string) =>
+    browser.execute((s) => {
+      const el = document.querySelector(s) as HTMLElement;
+      if (!el) throw new Error(`nothing at ${s}`);
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 5,
+      }));
+    }, sel);
+  const clickMenuTestId = async (testId: string) => {
+    await waitVisible(`[data-testid="${testId}"]`);
+    await browser.execute((s) => (document.querySelector(s) as HTMLElement).click(), `[data-testid="${testId}"]`);
+  };
+  /** Each task row's chevron, as drawn: "true" open, "false" folded, null
+   *  when the row is not on screen. */
+  const expanded = (xs: string[]) => browser.execute((list) => list.map((x: string) =>
+    document.querySelector(`[data-sidebar-task-id="${x}"] button[aria-expanded]`)?.getAttribute("aria-expanded") ?? null), xs);
+  const storedFolds = (xs: string[]) => browser.execute((list) =>
+    list.map((x: string) => window.__termic!.useApp.getState().collapsedTasks[x] ?? null), xs);
+  const groupFolded = () => browser.execute((g) =>
+    document.querySelector(`[data-testid="task-group-toggle-${g}"]`)?.getAttribute("aria-expanded") === "false", lead);
+  /** Snap once the folds have finished animating: an Expand mid-exit draws
+   *  its rows half faded (ui/Expand.tsx holds them for the animation). */
+  const settledSidebarSnap = async (name: string) => {
+    await browser.waitUntil(() => browser.execute(() =>
+      !document.querySelector(".termic-expand-in, .termic-expand-out")), {
+      timeout: 5_000, timeoutMsg: "a sidebar fold never finished animating",
+    });
+    await snap(name);
+  };
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    // Activated one after another so each gets its terminal tab, which is
+    // what draws the chevron the menus fold.
+    lead = await openTask(`fold-lead-${Date.now()}`, true);
+    member = await openTask(`fold-member-${Date.now()}`, true);
+    loose = await openTask(`fold-loose-${Date.now()}`, true);
+    pid = await browser.execute(async (m, l) => {
+      const t = window.__termic!;
+      await t.ipc.taskGroupJoin(m, l);
+      await t.useApp.getState().loadAll();
+      const p = t.useApp.getState().tasks.find((x: any) => x.id === l)!.project_id as string;
+      t.useApp.getState().setProjectCollapsed(p, false);
+      t.useApp.getState().setTaskGroupCollapsed(l, false);
+      return p;
+    }, member, lead);
+    await dismissOverlays();
+    await waitVisible(`[data-task-group-id="${lead}"]`);
+    await browser.waitUntil(async () => (await expanded(ids())).every(v => v !== null), {
+      timeout: 15_000, timeoutMsg: "a task row never drew its tab chevron",
+    });
+  });
+
+  after(async () => {
+    for (const id of [member, lead, loose]) if (id) await archiveTask(id);
+  });
+
+  it("the group's Collapse all folds its members' tabs, keeps the group open and leaves other tasks alone", async () => {
+    await browser.execute((xs) => window.__termic!.useApp.getState().setTasksCollapsed(xs, false), ids());
+    await browser.waitUntil(async () => (await expanded(ids())).every(v => v === "true"), { timeout: 5_000 });
+    await rightClick(`[data-testid="task-group-header-${lead}"]`);
+    await waitVisible('[data-testid="group-menu-collapse-all"]');
+    await snap("fold-01-group-menu.png");
+    await clickMenuTestId("group-menu-collapse-all");
+    await browser.waitUntil(async () => {
+      const [l, m, x] = await expanded(ids());
+      return l === "false" && m === "false" && x === "true";
+    }, { timeout: 5_000, timeoutMsg: "Collapse all folded the wrong rows" });
+    expect(await groupFolded()).toBe(false);
+  });
+
+  it("the group's Expand all opens a folded group and its members' tabs", async () => {
+    await browser.execute((g) => window.__termic!.useApp.getState().setTaskGroupCollapsed(g, true), lead);
+    await browser.waitUntil(groupFolded, { timeout: 5_000, timeoutMsg: "setup: the group never folded" });
+    await rightClick(`[data-testid="task-group-header-${lead}"]`);
+    await clickMenuTestId("group-menu-expand-all");
+    await browser.waitUntil(async () => !(await groupFolded()) && (await expanded([lead, member])).every(v => v === "true"), {
+      timeout: 5_000, timeoutMsg: "the group or a member stayed folded",
+    });
+    await settledSidebarSnap("fold-02-group-expanded.png");
+  });
+
+  it("the project's Collapse all folds its tasks and groups and keeps the project open", async () => {
+    await rightClick(`[data-project-id="${pid}"]`);
+    await waitVisible('[data-testid="project-menu-collapse-all"]');
+    await snap("fold-03-project-menu.png");
+    await clickMenuTestId("project-menu-collapse-all");
+    await browser.waitUntil(groupFolded, { timeout: 5_000, timeoutMsg: "the project's task group stayed open" });
+    // The project stays open: the caption and the loose row are on screen.
+    await waitVisible(`[data-testid="task-group-header-${lead}"]`);
+    await browser.waitUntil(async () => (await expanded([loose]))[0] === "false", {
+      timeout: 5_000, timeoutMsg: "the loose task's tabs stayed open",
+    });
+    // The members are hidden behind the folded group, so their fold is read
+    // from the store.
+    expect(await storedFolds([lead, member])).toEqual([true, true]);
+    await settledSidebarSnap("fold-04-project-collapsed.png");
+  });
+
+  it("the project's Expand all opens a folded project, its groups and its tasks", async () => {
+    await browser.execute((p) => window.__termic!.useApp.getState().setProjectCollapsed(p, true), pid);
+    await waitGone(`[data-testid="task-group-header-${lead}"]`);
+    await rightClick(`[data-project-id="${pid}"]`);
+    await clickMenuTestId("project-menu-expand-all");
+    await browser.waitUntil(async () => !(await groupFolded()) && (await expanded(ids())).every(v => v === "true"), {
+      timeout: 5_000, timeoutMsg: "Expand all left the project, the group or a task folded",
+    });
+  });
+
+  it("Expand all twice writes nothing the second time", async () => {
+    const before = await browser.execute(() => {
+      (window as any).__foldRef = window.__termic!.useApp.getState().collapsedTasks;
+      return true;
+    });
+    expect(before).toBe(true);
+    await rightClick(`[data-project-id="${pid}"]`);
+    await clickMenuTestId("project-menu-expand-all");
+    await dismissOverlays();
+    expect(await browser.execute(() => window.__termic!.useApp.getState().collapsedTasks === (window as any).__foldRef)).toBe(true);
+  });
+});

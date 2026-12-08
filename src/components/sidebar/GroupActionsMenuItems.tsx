@@ -17,9 +17,9 @@ import { useTranslation } from "react-i18next";
 import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator } from "@/components/ui/ContextMenu";
 import { ACCENTS } from "@/lib/accents";
 import { cn } from "@/lib/utils";
-import { FolderMinus, Pencil } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, FolderMinus, Pencil } from "lucide-react";
 
-export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, ungroupLabel = "Ungroup projects", noDefaultColour = false }: {
+export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, onExpandAll, onCollapseAll, ungroupLabel = "Ungroup projects", noDefaultColour = false }: {
   name: string;
   /** The group's resolved accent CSS (`accentCss(groupColors[name])`), or
    *  undefined for an uncoloured folder. */
@@ -27,6 +27,9 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
   onSetColor: (key: string | null) => void;
   onUngroup: () => void;
   onRename?: () => void;
+  /** Task groups: Expand / Collapse all for the members. */
+  onExpandAll?: () => void;
+  onCollapseAll?: () => void;
   /** Task groups reuse this menu; the word is theirs to pick. */
   ungroupLabel?: string;
   /** No "default colour" swatch: a paired computer's `group` verb takes an
@@ -78,6 +81,19 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
         ))}
       </div>
       <ContextMenuSeparator />
+      {onExpandAll && (
+        <ContextMenuItem data-testid="group-menu-expand-all" onSelect={onExpandAll}>
+          <ChevronsUpDown />
+          {t("expandAll")}
+        </ContextMenuItem>
+      )}
+      {onCollapseAll && (
+        <ContextMenuItem data-testid="group-menu-collapse-all" onSelect={onCollapseAll}>
+          <ChevronsDownUp />
+          {t("collapseAll")}
+        </ContextMenuItem>
+      )}
+      {(onExpandAll || onCollapseAll) && <ContextMenuSeparator />}
       {onRename && (
         <ContextMenuItem onSelect={onRename}>
           <Pencil />
