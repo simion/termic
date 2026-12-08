@@ -484,6 +484,15 @@ list opens the FILE rather than its diff. The context menu's "Open file" is
 the discoverable half of the same action; see docs/ui.md, "Two readings of one
 changed file", for why the diff is not always the right reader.
 
+## ⌘S in a diff
+
+Not a `useShortcuts` entry: a CodeMirror keymap on the RIGHT side of a diff
+whose right side is the file on disk (`unstaged`, `base:`, no scope). It
+writes the file like the editor's ⌘S. On a read-only side (`staged`,
+`commit:`, the left side, or while an editor tab holds unsaved changes to the
+file) the binding returns false and the key falls through as before. See
+docs/ui.md, "Editing in a diff (the right side)".
+
 ## Glyphs
 
 `bindingGlyphs(b)` returns `["⌥","⇧","⌘", key]`. Help modal uses raw glyphs (⌘

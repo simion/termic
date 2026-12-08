@@ -44,6 +44,16 @@ export default {
     markViewedAdvance: "标记为已查看，然后跳到下一个未查看的文件",
     viewed: "已查看",
     comparingWithParent: "正在将 {{sha}} 与其父提交比较",
+    readOnly: "只读",
+    readOnlyStaged: "只读：右侧是暂存区中的版本，而不是磁盘上的文件",
+    readOnlyCommit: "只读：两侧都是已提交的版本",
+    readOnlyEditorDirty: "只读：此文件在编辑器标签页中有未保存的修改。请先在那里保存或放弃。",
+    discardTitle: "放弃未保存的修改？",
+    discardMessage: "重新加载 {{name}} 会丢弃你在此差异视图中所做的修改。",
+    discardConfirm: "放弃并重新加载",
+    overwriteTitle: "文件已在磁盘上被修改",
+    overwriteMessage: "{{name}} 在此差异视图读取后已在磁盘上被修改。保存会用你的版本替换它。",
+    overwriteConfirm: "覆盖",
   },
 
   binaryDiff: {
