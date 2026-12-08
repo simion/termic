@@ -3952,6 +3952,12 @@ mod tests {
         assert_eq!(next_non_tasks(&mut c), ServerMsg::Notice { title: "web · fix".into(), body: "the build is green".into(), task: Some("solo".into()) });
         // Their own choice while at the computer, and a "never" nobody overrides.
         assert_eq!(crate::push::agent_notify(&m.node, Some(("t", "b")), "", false, Some(0))[0].result.as_deref(), Some("held"));
+        // "Work done" turned off on the phone stops finished-turn pushes only:
+        // an agent's own message still goes, on the needs-you setting.
+        m.node.set_notify_prefs(30, -1);
+        let r = crate::push::agent_notify(&m.node, Some(("t", "b")), "", false, Some(u64::MAX));
+        assert_eq!((r[0].reach.as_str(), r[0].result.as_deref()), ("open", Some("sent")));
+        assert_eq!(next_non_tasks(&mut c), ServerMsg::Notice { title: "t".into(), body: "b".into(), task: None });
         m.node.set_notify_prefs(-1, 120);
         let r = crate::push::agent_notify(&m.node, Some(("t", "b")), "", true, Some(u64::MAX));
         assert_eq!((r[0].reach.as_str(), r[0].result.as_deref()), ("never", Some("skipped")));
