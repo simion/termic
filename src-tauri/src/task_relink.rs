@@ -537,7 +537,12 @@ mod tests {
             run_git(&other, &["commit", "-q", "--allow-empty", "-m", "init"]);
             let entry = root.join(".git/worktrees/evil");
             std::fs::create_dir_all(&entry).unwrap();
-            std::fs::write(entry.join("gitdir"), format!("{}\n", other.join(".git").to_string_lossy())).unwrap();
+            // Forward slashes, as git itself writes `gitdir` on every platform:
+            // git turns `<dir>/.git` into the listed path by stripping a
+            // trailing `/.git`, so a Windows `\.git` would be listed as the
+            // `.git` directory itself and test nothing.
+            let gitdir = other.join(".git").to_string_lossy().replace('\\', "/");
+            std::fs::write(entry.join("gitdir"), format!("{gitdir}\n")).unwrap();
             std::fs::write(entry.join("HEAD"), "ref: refs/heads/develop\n").unwrap();
             std::fs::write(entry.join("commondir"), "../..\n").unwrap();
             let listed = git(&["worktree", "list", "--porcelain"], &root).unwrap();
