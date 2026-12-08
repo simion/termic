@@ -28,6 +28,7 @@ import { HistoryView } from "@/components/views/History";
 import { BoardView } from "@/components/views/BoardView";
 import { ScheduledView } from "@/components/views/Scheduled";
 import { TodosView } from "@/components/views/TodosView";
+import { MatrixView } from "@/components/views/MatrixView";
 import { TaskView } from "@/components/task/TaskView";
 import { CreatingTaskPane } from "@/components/task/CreatingTaskPane";
 import { RemoteTaskOverlay, ServerCloseDialog } from "@/components/remote/RemoteTaskView";
@@ -71,6 +72,7 @@ export function MainArea() {
     view === "board" && !task ? <BoardView /> :
     view === "scheduled" && !task ? <ScheduledView /> :
     view === "todos" && !task ? <TodosView /> :
+    view === "matrix" && !task ? <MatrixView /> :
     pending ? <CreatingTaskPane id={pending.id} /> :
     !task ? <Dashboard /> :
     null;

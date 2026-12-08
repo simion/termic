@@ -43,6 +43,7 @@ import { useProfiles } from "@/store/profiles";
 import { focusMainTab, focusPaneTab } from "@/lib/tabFocus";
 import { jumpToNextWaiting } from "@/lib/waitingAgents";
 import { newScratchTab } from "@/lib/scratchTabs";
+import { toggleMatrix } from "@/store/matrix";
 import { dirHistoryTarget, goDirHistory } from "@/lib/dirTabs";
 import {
   bindingMatches, shiftedCmdAlias, eventCode, eventKeyToken, holdHeld, holdReleased, IS_MAC, mouseAsKeydown, SHORTCUT_DEFS,
@@ -255,6 +256,13 @@ export function useShortcuts() {
           }
           return;
         }
+
+        // ⇧⌘M → the Matrix view, or back to the task it was opened from.
+        // From anywhere, a focused terminal included (TerminalPane passes it).
+        case "open-matrix":
+          e.preventDefault();
+          toggleMatrix();
+          return;
 
         // ⇧⌘P → toggle the command palette (open, or close if already open),
         // the VS Code / Sublime convention. MUST fire from anywhere, including

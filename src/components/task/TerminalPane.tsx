@@ -35,6 +35,7 @@ import { loadTerminalAddons, openTerminalLink, terminalLinkHandler, terminalLook
 import { SearchAddon } from "@xterm/addon-search";
 import { loadTerminalRenderer, awaitTerminalFonts } from "@/lib/terminalRenderer";
 import { resyncViewportAfterReveal } from "@/lib/xtermViewportSync";
+import { registerTerminalHost } from "@/lib/matrixHosts";
 import { IS_MAC } from "@/lib/shortcuts";
 import { registerTerminalDropTarget } from "@/lib/terminalDrop";
 import { HOOK_OSC_TITLE, HOOK_OSC_READY_BODY, HOOK_OSC_SESSION_PREFIX, HOOK_OSC_WORKING_BODY, HOOK_OSC_DONE_BODY, HOOK_OSC_DELEGATED_PREFIX, hookOscSessionId, sessionHolder } from "@/lib/agentHooks";
@@ -1305,6 +1306,8 @@ const captureArmedRef = useRef(false);
     const disposeLinkOpener = wireTerminalLinks(term, host, openLink("capture"), (target, x, y) => handlePathTarget(target, x, y));
     termRef.current = term;
     fitRef.current = fit;
+    // Lets a Matrix tile borrow this terminal (lib/matrixHosts.ts).
+    const unregisterMatrixHost = registerTerminalHost(tab.id, host);
 
     // WebKit's Korean path can compose through textarea input events without
     // compositionstart/end. The bridge forwards replacement deltas and the
@@ -3644,6 +3647,7 @@ const captureArmedRef = useRef(false);
       unclaim();
       endReclaim();
       overlay.remove();
+      unregisterMatrixHost();
       // This PTY's conversation is over (closed, or restarted into a new one),
       // so its context reading describes nothing any more.
       useAgentContext.getState().clearTab(task.id, tab.cli ?? "claude", tab.id);
@@ -4195,7 +4199,14 @@ const captureArmedRef = useRef(false);
       {/* data-* hooks: the terminal renders to a WebGL canvas, so e2e has no
           text to select this pane by (see the drop spec in files.e2e.ts). */}
       <TerminalContextMenu termRef={termRef}>
-        <div ref={hostRef} data-terminal-host={tab.id} className="min-h-0 flex-1 bg-[var(--color-bg)]" />
+        {/* Two nodes, not one: a Matrix tile borrows the inner one (the
+            node xterm opens into, lib/matrixHosts.ts), and the outer one
+            stays put as the anchor React inserts the banners above before.
+            When the host itself was the anchor, that insertBefore threw
+            NotFoundError as a borrowed agent exited and took down MainArea. */}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div ref={hostRef} data-terminal-host={tab.id} className="min-h-0 flex-1 bg-[var(--color-bg)]" />
+        </div>
       </TerminalContextMenu>
       {pathMenu && (
         <TerminalPathMenu

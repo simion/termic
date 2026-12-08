@@ -52,6 +52,12 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
     why: "a settle window against IPC still in flight from the case before, plus "
       + "two 'the task did not change' negatives after a shortcut",
   },
+  "matrix.e2e.ts": {
+    count: 1,
+    why: "a negative: under the live-tile cap no tile may lose its WebGL context. "
+      + "WebKit takes the oldest context when the 17th is made, with no event to "
+      + "wait on, so it needs the window the review saw tiles go blank in (8s)",
+  },
   "toasts.e2e.ts": {
     count: 1,
     why: "a negative: with the stack hovered, a card whose 4s timer has run out "

@@ -17,7 +17,7 @@ import { Tip } from "@/components/ui/Tooltip";
 import { Spinner } from "@/components/ui/Spinner";
 import { RemoteSidebarSection, RemoteFooterButton } from "@/components/remote/RemoteMachines";
 import { stopRemoteAgent } from "@/components/remote/RemoteTaskView";
-import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot, Lock, LockOpen } from "lucide-react";
+import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot, Lock, LockOpen, Grid2x2 } from "lucide-react";
 import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel, DropdownSub, DropdownSubTrigger, DropdownSubContent } from "@/components/ui/Dropdown";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuLabel, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from "@/components/ui/ContextMenu";
 import { ProjectActionsMenuItems, ProjectNewTaskRoot } from "./ProjectActionsMenuItems";
@@ -26,6 +26,8 @@ import { newScratchTab, openOrCreateScopedScratchTab } from "@/lib/scratchTabs";
 import { UpdateCard } from "./UpdateCard";
 import { CliIcon, CLI_BRAND_COLOR, resolveIconId } from "@/icons/cli";
 import { useUI } from "@/store/ui";
+import { createMatrixFrom, focusMatrixTile, toggleMatrix, useMatrixFocusTab } from "@/store/matrix";
+import { MatrixMark } from "./MatrixMark";
 import { usePendingTasks } from "@/store/pendingTasks";
 import { useIsArchiving } from "@/store/archivingTasks";
 import { cn } from "@/lib/utils";
@@ -177,6 +179,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     useTaskSelection.getState().prune(new Set(tasks.filter(t => !t.archived).map(t => t.id)));
   }, [tasks, hasTaskSelection]);
   const currentView = useApp(s => s.view.page);
+  // The condition MainArea shows the matrix overlay on (store/matrix.ts).
+  const matrixOpen = currentView === "matrix" && !activeTask;
   // NOT the `tabs` map: that re-rendered the whole sidebar, every row with
   // it, on each `lastOutputAt` stamp of each streaming terminal. The body
   // reads only these per-task facts (src/store/sidebarTabs.ts); rows
@@ -1327,6 +1331,15 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
             onClick={() => setView("scheduled")} testId="nav-scheduled"
           />
         )}
+        {/* A toggle, like its chord: in the matrix it shows the single view
+            it goes back to. Both icon and action read the one condition the
+            overlay itself is shown on, so they cannot disagree with it. */}
+        <NavItem
+          icon={matrixOpen ? <Square className={iconSize(compact)} /> : <Grid2x2 className={iconSize(compact)} />}
+          label={matrixOpen ? t("navMatrixBack") : t("navMatrix")}
+          active={matrixOpen} compact={compact}
+          onClick={toggleMatrix} testId="nav-matrix"
+        />
       </nav>
 
       {/* The filter bar: above STATUS and PROJECTS, outside their scroller,
@@ -3231,6 +3244,12 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // whose answer changed.
   const multiSelected = useTaskSelection(s => s.ids.includes(w.id));
   const [multiMenuOpen, setMultiMenuOpen] = useState(false);
+  // In the matrix no task is active; the tile holding the keyboard stands in
+  // for it, so the rows light up the same way. Drawing only: what a click
+  // does still follows isActive.
+  const matrixFocusTab = useMatrixFocusTab(w.id);
+  const isLit = isActive || matrixFocusTab !== null;
+  const litTabId = matrixFocusTab ?? activeTabId;
   // Live this session = mounted (its TaskView is rendered and owns PTYs).
   // Gates the Stop menu item; a never-visited or already-stopped task has
   // nothing to stop.
@@ -3267,7 +3286,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // those (or there's no active tab), no child row carries the selection,
   // so the task HEADER must show it instead.
   const activeTabIsTerminalChild = terminalTabs.some(
-    t => t.id === activeTabId,
+    t => t.id === litTabId,
   );
 
   // Task actions menu — controlled so a right-click on the row can
@@ -3573,6 +3592,8 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
         // open here, else the box's own reading (e2e reads this).
         data-remote-state={serverId ? (hasAttention ? "waiting" : hasDone ? "done" : hasWorking ? "working" : isLoaded ? "idle" : "inactive") : undefined}
         data-guide={isActive ? "active-task-row" : undefined}
+        // The header carries the selection (see the className below).
+        data-selected={isLit && (collapsed || !activeTabIsTerminalChild) ? "" : undefined}
         style={dragging ? { transform: `translateY(${dragTy}px)`, position: "relative", zIndex: 20 } : undefined}
         onPointerDown={onDragPointerDown ? (e) => onDragPointerDown(e, w) : undefined}
         onClick={(e) => {
@@ -3596,6 +3617,8 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             return;
           }
           useTaskSelection.getState().clear();
+          // In the matrix, a task the board holds goes to its tile.
+          if (focusMatrixTile(w.id)) return;
           setActive(w.id);
           // Picked here, so used here: no "Continue here" to click.
           claimTerminal(w.id);
@@ -3642,9 +3665,9 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
           // carries it: collapsed (children hidden) OR the active tab is an
           // edit/diff view (no row). Expanded with an active terminal tab
           // delegates the highlight to that child row instead.
-          isActive && (collapsed || !activeTabIsTerminalChild)
+          isLit && (collapsed || !activeTabIsTerminalChild)
             ? "bg-[var(--color-sel)] text-[var(--color-fg)]"
-            : isActive
+            : isLit
             ? "text-[var(--color-fg)] hover:bg-[var(--color-hover)]"
             // Idle (not loaded) rows take their own token instead of
             // `opacity-60` over fg-dim: an opacity multiplies whatever the
@@ -3656,13 +3679,14 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
           // transition: WKWebView left some rows parked part way through the
           // fade (measured 0.03 of 0.1 alpha), so a selected row looked
           // unselected.
-          multiSelected && !(isActive && (collapsed || !activeTabIsTerminalChild))
+          multiSelected && !(isLit && (collapsed || !activeTabIsTerminalChild))
             && "transition-none bg-[var(--color-accent)]/10 text-[var(--color-fg)] hover:bg-[var(--color-accent)]/15",
           // Lifted look while dragging, mirroring the project header.
           dragging && "bg-[var(--color-accent)]/15 text-[var(--color-accent)] shadow-lg",
         )}
       >
         {multiMenuOpen && <MultiTaskMenu onClose={() => setMultiMenuOpen(false)} />}
+        <MatrixMark taskId={w.id} variant="task" />
         {terminalTabs.length === 0
           ? <Moon className="shrink-0 h-3.5 w-3.5 mx-0.5 text-[var(--color-mark-idle)]" />
           : <button
@@ -4012,6 +4036,16 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                 <Pencil className="h-4 w-4" />
                 <span>{t("rename", { ns: "common" })}</span>
               </DropdownItem>
+              {!serverId && (
+                <DropdownItem
+                  className="items-center [&>svg]:mt-0"
+                  data-testid="task-create-matrix"
+                  onSelect={() => createMatrixFrom(label, [w.id])}
+                >
+                  <Grid2x2 className="h-4 w-4" />
+                  <span>{t("createMatrix")}</span>
+                </DropdownItem>
+              )}
               {/* Custom-command tasks carry an editable launch
                   script (agent / shell tasks resolve their command
                   from the registry, so there's nothing to edit). */}
@@ -4199,7 +4233,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
 
       {/* Tab children — terminal tabs only; edit/diff are transient file views */}
       <Expand open={!collapsed}>{terminalTabs.map(tab => {
-        const isTabActive = isActive && tab.id === activeTabId;
+        const isTabActive = isLit && tab.id === litTabId;
         const isTabHot = isTabActive;
         const showBell    = attentionIndicator && tab.unread?.reason === "attention";
         const showDone    = settledHighlight && !showBell && tab.workState === "done";
@@ -4233,6 +4267,8 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             onClick={() => {
               // The click that trails a drop is not a selection.
               if (tabDrag.clickSuppressed.current) { tabDrag.clickSuppressed.current = false; return; }
+              // In the matrix, a session the board holds goes to its tile.
+              if (focusMatrixTile(w.id, tab.id)) return;
               // Tab first: activating the task reads its CURRENT active tab
               // as seen, which must be this row's tab, not the one the task
               // last showed (a manual unread mark on that one would go).
@@ -4262,6 +4298,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
                   : "text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]",
             )}
           >
+            <MatrixMark taskId={w.id} tabId={tab.id} variant="tab" />
             {/* Brand icon stays at the start; the work-state badge moves
                 to the end of the row (after the title) per iTerm2's
                 tab-bullet placement. */}
