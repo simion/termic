@@ -141,6 +141,7 @@ XML
 echo "→ Menu-bar template from $OUT_DIR/tray.svg"
 mkdir -p "$OUT_DIR/tray"
 render "$OUT_DIR/tray.svg" 32 "$OUT_DIR/tray/tray.png"
+rsvg-convert -w 44 -h 32 "$OUT_DIR/tray-mac.svg" -o "$OUT_DIR/tray/tray-mac.png"
 
 # Variant icon sets (beta/, dev/): same tile plus a BETA / DEV band in the UI's
 # pill colour, so the three Termics that can run at once are told apart in the

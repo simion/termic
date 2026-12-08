@@ -29651,10 +29651,17 @@ const CLOSE_PROMPT_ACK_GRACE: Duration = Duration::from_secs(5);
 /// The glyph is 30px wide inside 32×32 (1px side padding), close to the old
 /// pixel "T" (24×28, ~34% ink) that was checked in a real menu bar. Verify
 /// in an actual menu bar before changing its size.
-fn paint_t_mark(rgba: &mut [u8], w: usize, color: [u8; 4]) {
-    const TRAY_PNG: &[u8] = include_bytes!("../icons/tray/tray.png");
-    let Ok(mark) = tauri::image::Image::from_bytes(TRAY_PNG) else { return };
-    if mark.width() as usize != w || mark.height() as usize != w { return }
+/// macOS gets a wider canvas (icons/tray-mac.svg): it scales a status item to
+/// 18pt tall keeping the aspect, and the square one left the glyph small.
+/// Windows and Linux trays are square.
+#[cfg(target_os = "macos")]
+const TRAY_MARK: (&[u8], usize, usize) = (include_bytes!("../icons/tray/tray-mac.png"), 44, 32);
+#[cfg(not(target_os = "macos"))]
+const TRAY_MARK: (&[u8], usize, usize) = (include_bytes!("../icons/tray/tray.png"), 32, 32);
+
+fn paint_t_mark(rgba: &mut [u8], color: [u8; 4]) {
+    let Ok(mark) = tauri::image::Image::from_bytes(TRAY_MARK.0) else { return };
+    if mark.width() as usize != TRAY_MARK.1 || mark.height() as usize != TRAY_MARK.2 { return }
     for (dst, src) in rgba.chunks_exact_mut(4).zip(mark.rgba().chunks_exact(4)) {
         let a = (src[3] as u16 * color[3] as u16 / 255) as u8;
         if a > 0 {
@@ -29673,15 +29680,15 @@ fn paint_t_mark(rgba: &mut [u8], w: usize, color: [u8; 4]) {
 /// 3:1 contrast on a #1e1e1e panel (4.2), a #f0f0f0 one (3.4), white and
 /// black. The accent itself fell to 2.7 on the light panel.
 fn tray_icon_image() -> tauri::image::Image<'static> {
-    const W: usize = 32;
     const MARK: [u8; 4] = if cfg!(target_os = "macos") { [0, 0, 0, 255] } else { [191, 105, 77, 255] }; // #bf694d
-    let mut rgba = vec![0u8; W * W * 4];
-    paint_t_mark(&mut rgba, W, MARK);
-    tauri::image::Image::new_owned(rgba, W as u32, W as u32)
+    let (_, w, h) = TRAY_MARK;
+    let mut rgba = vec![0u8; w * h * 4];
+    paint_t_mark(&mut rgba, MARK);
+    tauri::image::Image::new_owned(rgba, w as u32, h as u32)
 }
 
-fn fill_circle(rgba: &mut [u8], w: usize, cx: i32, cy: i32, r: i32, color: [u8; 4]) {
-    for y in (cy - r).max(0)..=(cy + r).min(w as i32 - 1) {
+fn fill_circle(rgba: &mut [u8], w: usize, h: usize, cx: i32, cy: i32, r: i32, color: [u8; 4]) {
+    for y in (cy - r).max(0)..=(cy + r).min(h as i32 - 1) {
         for x in (cx - r).max(0)..=(cx + r).min(w as i32 - 1) {
             let (dx, dy) = (x - cx, y - cy);
             if dx * dx + dy * dy <= r * r {
@@ -29738,7 +29745,7 @@ fn tray_row_icon(state: &str) -> tauri::image::Image<'static> {
         // --color-info (Sidebar.tsx's TabBadge), darkened ~25% to match.
         if dark { [74, 163, 255, 255] } else { [55, 122, 191, 255] }
     };
-    fill_circle(&mut rgba, W, W as i32 / 2, W as i32 / 2, 28, color);
+    fill_circle(&mut rgba, W, W, W as i32 / 2, W as i32 / 2, 28, color);
     tauri::image::Image::new_owned(rgba, W as u32, W as u32)
 }
 
@@ -29759,7 +29766,7 @@ const DIGIT_ROWS: [[u8; 5]; 10] = [
 ];
 
 /// Draws one digit (0-9), scaled, centered at (cx, cy).
-fn draw_digit(rgba: &mut [u8], w: usize, cx: i32, cy: i32, digit: usize, scale: i32, color: [u8; 4]) {
+fn draw_digit(rgba: &mut [u8], w: usize, h: usize, cx: i32, cy: i32, digit: usize, scale: i32, color: [u8; 4]) {
     let rows = DIGIT_ROWS[digit.min(9)];
     let (gw, gh) = (3 * scale, 5 * scale);
     let (x0, y0) = (cx - gw / 2, cy - gh / 2);
@@ -29770,7 +29777,7 @@ fn draw_digit(rgba: &mut [u8], w: usize, cx: i32, cy: i32, digit: usize, scale: 
             for dy in 0..scale {
                 for dx in 0..scale {
                     let (x, y) = (px0 + dx, py0 + dy);
-                    if x < 0 || y < 0 || x >= w as i32 || y >= w as i32 { continue; }
+                    if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 { continue; }
                     let i = (y as usize * w + x as usize) * 4;
                     rgba[i..i + 4].copy_from_slice(&color);
                 }
@@ -29788,19 +29795,19 @@ fn draw_digit(rgba: &mut [u8], w: usize, cx: i32, cy: i32, digit: usize, scale: 
 /// than menu-bar text next to it. Counts above 9 still show "9" — a
 /// two-digit badge doesn't fit legibly at this size.
 fn tray_icon_image_badge(count: usize) -> tauri::image::Image<'static> {
-    const W: usize = 32;
     const ACCENT: [u8; 4] = [217, 135, 82, 255]; // #d98752
     const BADGE: [u8; 4] = [255, 59, 48, 255]; // alert red
     const WHITE: [u8; 4] = [255, 255, 255, 255];
 
-    let mut rgba = vec![0u8; W * W * 4];
-    paint_t_mark(&mut rgba, W, ACCENT);
+    let (_, w, h) = TRAY_MARK;
+    let mut rgba = vec![0u8; w * h * 4];
+    paint_t_mark(&mut rgba, ACCENT);
 
-    let (bcx, bcy, br) = (W as i32 - 8, 8, 8);
-    fill_circle(&mut rgba, W, bcx, bcy, br, BADGE);
-    draw_digit(&mut rgba, W, bcx, bcy, count, 2, WHITE);
+    let (bcx, bcy, br) = (w as i32 - 8, 8, 8);
+    fill_circle(&mut rgba, w, h, bcx, bcy, br, BADGE);
+    draw_digit(&mut rgba, w, h, bcx, bcy, count, 2, WHITE);
 
-    tauri::image::Image::new_owned(rgba, W as u32, W as u32)
+    tauri::image::Image::new_owned(rgba, w as u32, h as u32)
 }
 
 
