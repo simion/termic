@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.13",
+      "date": "2026-12-08",
+      "summary": "Edit and search in diffs, a file search, more sidebar actions, and readable terminals."
+    },
+    {
       "version": "2.5.12",
       "date": "2026-12-07",
       "summary": "A new t_ icon, and sandboxed agents can start and follow their own tasks."
