@@ -33,7 +33,8 @@ import {
 } from "@/lib/taskWorkState";
 import { boardTaskFacts, type BoardTaskFacts } from "@/lib/taskBoardState";
 import { groupBadgeKinds } from "@/lib/taskGroups";
-import type { Tab, TerminalTab } from "@/lib/types";
+import type { Tab } from "@/lib/types";
+import { isLiveMainAgent } from "@/lib/broadcastTargets";
 
 // ─── Sidebar body: per-task facts ───────────────────────────────────────
 
@@ -46,7 +47,8 @@ export interface SidebarTaskFacts extends TaskFilterFacts {
   /** A terminal tab settled. Raw: the Sidebar gates it on `settledHighlight`,
    *  so a pref flip never has to re-run this selector. */
   readonly done: boolean;
-  /** A live main agent, i.e. something the project broadcast would reach. */
+  /** A live main agent, i.e. something a project, group or selection
+   *  broadcast would reach (lib/broadcastTargets.ts). */
   readonly liveDefault: boolean;
 }
 
@@ -64,9 +66,7 @@ export function computeSidebarTaskFacts(tabs: Tab[]): SidebarTaskFacts {
     ...taskFilterFacts(tabs),
     attention: taskNeedsAttention(tabs, RAW),
     done: taskWorkDone(tabs, RAW),
-    liveDefault: tabs.some(t => t.type === "terminal"
-      && !!(t as TerminalTab).is_default && !(t as TerminalTab).paneId
-      && !(t as TerminalTab).runTab && !!(t as TerminalTab).ptyId),
+    liveDefault: tabs.some(isLiveMainAgent),
   });
 }
 

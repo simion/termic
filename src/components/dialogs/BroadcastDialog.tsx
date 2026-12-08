@@ -2,12 +2,17 @@
 // at once. Same injection path as the prompt library (agentSend): write the
 // text + a carriage return straight to each PTY.
 //
-// Two modes, driven by the UI store:
-//   - task  (broadcastForTaskId)      → every live agent/shell tab of ONE
-//                                           task.
-//   - project    (broadcastForProjectId) → the MAIN agent (the default,
-//                                           main-pane tab) of every task
-//                                           in the project.
+// Three modes, driven by the UI store:
+//   - task     (broadcastForTaskId)    → every live agent/shell tab of ONE
+//                                        task.
+//   - project  (broadcastForProjectId) → the MAIN agent (the default,
+//                                        main-pane tab) of every task in
+//                                        the project.
+//   - tasks    (broadcastForTaskIds)   → the MAIN agent of each listed task:
+//                                        a task group, or the sidebar's
+//                                        multi-selection.
+// Project and tasks mode share one target rule (lib/broadcastTargets.ts);
+// project mode just picks its task list live from the project.
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,6 +27,7 @@ import { cn } from "@/lib/utils";
 import { usePrefs } from "@/store/prefs";
 import { taskLabel } from "@/lib/taskLabel";
 import { Check, Megaphone } from "lucide-react";
+import { liveMainAgent, taskBroadcastTabs } from "@/lib/broadcastTargets";
 import type { Tab, TerminalTab } from "@/lib/types";
 
 // Stable empty map so a CLOSED dialog's tabs selector keeps returning the same
@@ -41,42 +47,43 @@ export function BroadcastDialog() {
   const { t } = useTranslation("dialogs");
   const taskId = useUI(s => s.broadcastForTaskId);
   const projectId = useUI(s => s.broadcastForProjectId);
+  const taskIds = useUI(s => s.broadcastForTaskIds);
   const close = useUI(s => s.closeBroadcast);
   const pushToast = useUI(s => s.pushToast);
   const agents = useApp(s => s.agents);
   // Only subscribe to the live tab map while OPEN; closed → stable empty ref,
   // so unrelated tab churn never re-renders this dialog.
-  const allTabs = useApp(s => (taskId || projectId) ? s.tabs : EMPTY_TABS);
+  const allTabs = useApp(s => (taskId || projectId || taskIds) ? s.tabs : EMPTY_TABS);
   const tasks = useApp(s => s.tasks);
   const useBranchAsTaskName = usePrefs(s => s.useBranchAsTaskName);
   const patchTab = useApp(s => s.patchTab);
 
-  const open = !!taskId || !!projectId;
+  const open = !!taskId || !!projectId || !!taskIds;
+  // Project and tasks mode: one main agent per task, all checked by default.
+  const mainMode = !!projectId || !!taskIds;
 
   // Targets. Task mode = every live terminal tab (agents + shells, but
   // never Run/Setup — text typed into a dev server's stdin is never what a
-  // broadcast means). Project mode = the main agent of each task: the
-  // default, main-pane (non-split) terminal tab with a live PTY.
+  // broadcast means). Project and tasks mode = the main agent of each task
+  // (lib/broadcastTargets.ts), in sidebar order.
   const targets = useMemo<BTarget[]>(() => {
     if (taskId) {
-      return (allTabs[taskId] || [])
-        .filter((t): t is TerminalTab => t.type === "terminal" && !!t.ptyId && !(t as TerminalTab).runTab)
+      return taskBroadcastTabs(allTabs[taskId])
         .map(t => ({ tab: t, taskId, label: tabLabel(t) }));
     }
-    if (projectId) {
+    if (projectId || taskIds) {
+      const wanted = taskIds ? new Set(taskIds) : null;
       const out: BTarget[] = [];
       for (const w of tasks) {
-        if (w.project_id !== projectId || w.archived) continue;
-        const main = (allTabs[w.id] || []).find(
-          (t): t is TerminalTab => t.type === "terminal" && !!(t as TerminalTab).is_default
-            && !(t as TerminalTab).paneId && !(t as TerminalTab).runTab && !!t.ptyId,
-        );
+        if (w.archived) continue;
+        if (wanted ? !wanted.has(w.id) : w.project_id !== projectId) continue;
+        const main = liveMainAgent(allTabs[w.id]);
         if (main) out.push({ tab: main, taskId: w.id, label: taskLabel(w, useBranchAsTaskName) });
       }
       return out;
     }
     return [];
-  }, [taskId, projectId, allTabs, tasks, useBranchAsTaskName]);
+  }, [taskId, projectId, taskIds, allTabs, tasks, useBranchAsTaskName]);
 
   const [msg, setMsg] = useState("");
   // Per-tab checkbox OVERRIDES of the default. A tab with no override falls
@@ -84,10 +91,10 @@ export function BroadcastDialog() {
   // still comes up at its default, and only explicit toggles deviate.
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
 
-  // Default checked: project mode targets are all main agents, so all on.
-  // Task mode keeps the old rule (agents on, raw shells / custom off).
+  // Default checked: project/tasks mode targets are all main agents, so all
+  // on. Task mode keeps the old rule (agents on, raw shells / custom off).
   function defaultOn(t: TerminalTab): boolean {
-    return projectId ? true : !isTerminalCli(t.cli, agents);
+    return mainMode ? true : !isTerminalCli(t.cli, agents);
   }
   function isSelected(t: TerminalTab): boolean {
     return overrides[t.id] ?? defaultOn(t);
@@ -98,7 +105,7 @@ export function BroadcastDialog() {
     if (!open) return;
     setMsg("");
     setOverrides({});
-  }, [taskId, projectId, open]);
+  }, [taskId, projectId, taskIds, open]);
 
   // Auto-grow the textarea: reset to its `rows`-based height (the 5-row
   // minimum), then expand to fit the content. max-height CSS caps it and
@@ -139,23 +146,26 @@ export function BroadcastDialog() {
       title={t("broadcast.title")}
       description={projectId
         ? t("broadcast.descProject")
-        : t("broadcast.descTask")}
+        : taskIds ? t("broadcast.descTasks") : t("broadcast.descTask")}
       className="max-w-2xl"
     >
       {targets.length === 0 ? (
         <p className="mt-2 text-[13.5px] text-[var(--color-fg-dim)]">
           {projectId
             ? t("broadcast.emptyProject")
-            : t("broadcast.emptyTask")}
+            : taskIds ? t("broadcast.emptyTasks") : t("broadcast.emptyTask")}
         </p>
       ) : (
         <>
           <div className="mt-2 flex flex-col gap-0.5">
-            {targets.map(({ tab: t, label }) => {
+            {targets.map(({ tab: t, taskId: targetTaskId, label }) => {
               const on = isSelected(t);
               return (
                 <button
                   key={t.id}
+                  data-testid="broadcast-target"
+                  data-task-id={targetTaskId}
+                  data-selected={on ? "" : undefined}
                   onClick={() => toggle(t)}
                   className={cn(
                     "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors",

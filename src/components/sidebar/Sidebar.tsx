@@ -39,6 +39,8 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { copyAgentBriefing } from "@/lib/agentBriefing";
 import { groupOf, projectSections } from "@/lib/projectGroups";
 import { createQuickTask, derivedBranch, type NewTaskMode } from "@/lib/quickTask";
+import { selectionWith, useTaskSelection } from "@/store/taskSelection";
+import { liveMainAgentTaskIds } from "@/lib/broadcastTargets";
 import { withCreateLock } from "@/lib/createLock";
 import { confirmAndArchive } from "@/lib/archiveTask";
 import { startSpotlight, stopSpotlight } from "@/lib/spotlight";
@@ -157,6 +159,23 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
   const activeTask = useApp(s => s.activeTaskId);
   const setActive = useApp(s => s.setActiveTask);
   const setView = useApp(s => s.setView);
+  // Esc ends a task multi-selection. Listening only while there is one, in
+  // the capture phase (a focused terminal stops the key before it bubbles to
+  // the window), and without preventDefault, so Esc still reaches whatever
+  // has focus.
+  const hasTaskSelection = useTaskSelection(s => s.ids.length > 0);
+  useEffect(() => {
+    if (!hasTaskSelection) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") useTaskSelection.getState().clear(); };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [hasTaskSelection]);
+  // An archived or deleted task leaves the selection, or a right-click on
+  // the last row still selected would open the selection menu for one.
+  useEffect(() => {
+    if (!hasTaskSelection) return;
+    useTaskSelection.getState().prune(new Set(tasks.filter(t => !t.archived).map(t => t.id)));
+  }, [tasks, hasTaskSelection]);
   const currentView = useApp(s => s.view.page);
   // NOT the `tabs` map: that re-rendered the whole sidebar, every row with
   // it, on each `lastOutputAt` stamp of each streaming terminal. The body
@@ -431,10 +450,12 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
   // Persistence differs from projects too: projects.json is one array whose
   // order IS the order, while tasks are a file each, so the drop writes an
   // explicit index per task via `task_reorder`.
-  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  // Every row the drag carries: the grabbed one, or the whole multi-selection
+  // it belongs to (src/store/taskSelection.ts). They move as one run.
+  const [dragTaskIds, setDragTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const [dragTaskTy, setDragTaskTy] = useState(0);
   const taskDragArmed = useRef<
-    { id: string; projectId: string; x: number; y: number; started: boolean; grabOffsetY: number; appliedTy: number; pointerY: number; origGroupId: string | null } | null
+    { id: string; ids: string[]; projectId: string; x: number; y: number; started: boolean; grabOffsetY: number; appliedTy: number; pointerY: number; origGroups: Map<string, string | null> } | null
   >(null);
   // Task GROUP the dragged row is over (src/lib/taskGroups.ts). `undefined`
   // until the drag has hit-tested once, so a drag that never moved keeps its
@@ -452,7 +473,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
   // rows (taskGroups.ts crossProjectStrays).
   const groupStrays = useMemo(() => crossProjectStrays(tasks), [tasks]);
   const groupFor = (t: Task): TaskGroup | null =>
-    t.id === dragTaskId && dragTaskGroup !== undefined
+    dragTaskIds.has(t.id) && dragTaskGroup !== undefined
       ? dragTaskGroup
       : groupStrays.has(t.id) ? null : t.group ?? null;
   const taskDragListenersRef = useRef<{ move: (e: PointerEvent) => void; up: (e: PointerEvent) => void } | null>(null);
@@ -484,7 +505,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     const wasStarted = armed?.started ?? false;
     const target = dragTaskGroupRef.current;
     taskDragArmed.current = null;
-    setDragTaskId(null);
+    setDragTaskIds(new Set());
     setDragTaskTy(0);
     setDragTaskGroup(undefined);
     if (commit && wasStarted && armed) {
@@ -505,10 +526,11 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       // until the IPC round-trip lands. The ids are then taken in DISPLAY
       // order (groups gathered into blocks), so what is stored is what the
       // user saw.
-      const joining = target !== undefined && (target?.id ?? null) !== armed.origGroupId;
+      const moved = target === undefined ? [] : armed.ids.filter(id => (target?.id ?? null) !== armed.origGroups.get(id));
+      const joining = moved.length > 0;
       let all = useApp.getState().tasks;
       if (joining) {
-        all = all.map(t => (t.id === armed.id ? { ...t, group: target ?? undefined } : t));
+        all = all.map(t => (moved.includes(t.id) ? { ...t, group: target ?? undefined } : t));
         useApp.setState({ tasks: all });
       }
       const projectRows = all.filter(t => t.project_id === armed.projectId && !t.archived);
@@ -519,7 +541,9 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
         // task id, and the lead may be archived or gone entirely.
         // In THIS project: a group that spans projects from before groups stayed
         // in one has members elsewhere, and Rust refuses a join across.
-        const via = target && all.find(t => t.group?.id === target.id && t.id !== armed.id && !t.archived && t.project_id === armed.projectId)?.id;
+        // A member this drop does not move (a carried row already in the
+        // group counts), so every moved row joins through the same one.
+        const via = target && all.find(t => t.group?.id === target.id && !moved.includes(t.id) && !t.archived && t.project_id === armed.projectId)?.id;
         // Dropped into a collapsed group: open it, or the task you just
         // placed disappears from view the moment you let go.
         if (target) setTreeFold("taskGroup", target.id, false, compact);
@@ -527,10 +551,15 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
         // whose order moved, the dropped one included, from a list it loaded
         // before the join landed, so a concurrent join could be written and
         // then overwritten with the old group. Lost on the Windows runner.
-        const armedId = armed.id;
         void reorder.catch(() => {})
-          .then(() => (via ? taskGroupJoin(armedId, via) : taskGroupLeave(armedId)))
-          .catch(() => {})
+          .then(async () => {
+            for (const id of moved) {
+              try {
+                if (!target) await taskGroupLeave(id);
+                else if (via) await taskGroupJoin(id, via);
+              } catch { /* the reload shows what landed */ }
+            }
+          })
           .then(() => useApp.getState().loadAll());
       } else {
         reorder.catch(() => { void useApp.getState().loadAll(); });
@@ -546,13 +575,14 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       const dy = e.clientY - armed.y;
       if (dx * dx + dy * dy < 16) return;
       armed.started = true;
-      setDragTaskId(armed.id);
+      setDragTaskIds(new Set(armed.ids));
     }
     // Stashed for the post-reorder re-anchor effect, which has no event to
     // read the cursor from. Set BEFORE the hit-test, which has early returns.
     armed.pointerY = e.clientY;
     setDragTaskTy(computeTaskTy(e.clientY));
     const dragId = armed.id;
+    const carried = new Set(armed.ids);
     const all = useApp.getState().tasks;
     if (!all.some(t => t.id === dragId)) return;
 
@@ -560,14 +590,14 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     // First midpoint below the cursor wins; none = past the last sibling,
     // so the row lands at the bottom of its own project.
     const rows = Array.from(dragRoot().querySelectorAll<HTMLElement>("[data-sidebar-task-id]"))
-      .filter(el => el.dataset.sidebarTaskProjectId === armed.projectId && el.dataset.sidebarTaskId !== dragId);
+      .filter(el => el.dataset.sidebarTaskProjectId === armed.projectId && !carried.has(el.dataset.sidebarTaskId!));
     let beforeId: string | null = null;
     for (const el of rows) {
       const r = el.getBoundingClientRect();
       if (e.clientY < (r.top + r.bottom) / 2) { beforeId = el.dataset.sidebarTaskId!; break; }
     }
 
-    const rest = all.filter(t => t.id !== dragId);
+    const rest = all.filter(t => !carried.has(t.id));
     let insertAt: number;
     if (beforeId) {
       insertAt = rest.findIndex(t => t.id === beforeId);
@@ -581,7 +611,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       insertAt = last + 1;
     }
     const next = [...rest];
-    next.splice(insertAt, 0, all.find(t => t.id === dragId)!);
+    next.splice(insertAt, 0, ...all.filter(t => carried.has(t.id)));
     hitTestTaskGroup(e.clientY, armed.projectId, dragId);
     if (next.every((t, i) => t.id === all[i].id)) return; // no visible change
     useApp.setState({ tasks: next });
@@ -730,10 +760,16 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     // inside a portaled Radix menu/dialog (those bubble synthetic pointer
     // events back up the React tree to this row).
     if (target.closest('button, input, a, [data-no-drag], [role="menu"], [role="dialog"]')) return;
+    // Grabbing a row of a multi-selection carries the whole selection, in
+    // its display order (the order the rows will keep once they are one run).
+    const sel = selectionWith(w.id);
+    const all = useApp.getState().tasks;
+    const ids = sel ? all.filter(t => sel.includes(t.id) && !t.archived).map(t => t.id) : [w.id];
     taskDragArmed.current = {
-      id: w.id, projectId: w.project_id, x: e.clientX, y: e.clientY, started: false,
+      id: w.id, ids, projectId: w.project_id, x: e.clientX, y: e.clientY, started: false,
       grabOffsetY: e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top,
-      appliedTy: 0, pointerY: e.clientY, origGroupId: w.group?.id ?? null,
+      appliedTy: 0, pointerY: e.clientY,
+      origGroups: new Map(ids.map(id => [id, all.find(t => t.id === id)?.group?.id ?? null])),
     };
     const onUp = () => endTaskDrag(true);
     taskDragListenersRef.current = { move: onTaskDragPointerMove, up: onUp };
@@ -2106,10 +2142,10 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       key={w.id}
                       w={w}
                       compact={compact}
-                      dragging={dragTaskId === w.id}
-                      // Only the dragged row reads it; a shared value would
+                      dragging={dragTaskIds.has(w.id)}
+                      // Only the dragged rows read it; a shared value would
                       // re-render every memoized row on every pointermove.
-                      dragTy={dragTaskId === w.id ? dragTaskTy : 0}
+                      dragTy={dragTaskIds.has(w.id) ? dragTaskTy : 0}
                       onDragPointerDown={onTaskDragPointerDownStable}
                       clickSuppressed={taskClickSuppressed}
                     />
@@ -2140,7 +2176,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                   // (And the row being dragged: it must not vanish from under
                   // the cursor while it hovers a collapsed group.)
                   const shown = rowsHidden
-                    ? seg.tasks.filter(t => t.id === activeTask || t.id === dragTaskId)
+                    ? seg.tasks.filter(t => t.id === activeTask || dragTaskIds.has(t.id))
                     : seg.tasks;
                   return (
                     <TaskGroupBlock
@@ -2154,6 +2190,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       // Collapse all keeps the group open, like the project's.
                       onExpandAll={() => setSubtreeFolded(seg.tasks.map(t => t.id), [seg.group.id], false)}
                       onCollapseAll={() => setSubtreeFolded(seg.tasks.map(t => t.id), [], true)}
+                      broadcastCount={seg.tasks.filter(t => tabFacts[t.id]?.liveDefault).length}
                       collapsed={groupCollapsed}
                       summarized={rowsHidden}
                       onToggleCollapsed={() => {
@@ -2824,6 +2861,90 @@ function iconSize(compact: boolean) {
 // `data-testid="work-badge"` + `data-work-state` are the DOM hook the e2e
 // suite asserts on: this badge is what a user actually sees, so specs read it
 // instead of peeking at `tab.workState` in the store.
+/** The right-click menu of a multi-selection: what applies to every selected
+ *  task at once. Mounted only while open, anchored on the row that was
+ *  right-clicked; reads the selection and the stores when it opens rather
+ *  than subscribing every row to them. */
+function MultiTaskMenu({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation("sidebar");
+  const [ids] = useState(() => {
+    const sel = useTaskSelection.getState().ids;
+    return useApp.getState().tasks.filter(x => sel.includes(x.id) && !x.archived).map(x => x.id);
+  });
+  const st = useApp.getState();
+  const live = ids.filter(id => st.mountedTasks.has(id));
+  // The selected tasks a broadcast reaches: those with a live main agent.
+  const broadcastIds = liveMainAgentTaskIds(ids, st.tabs);
+  // The tasks markTaskUnread would mark: it picks the active terminal tab,
+  // else the first. Tasks never opened have none, and one already marked
+  // has nothing left to mark; both are left out of the count.
+  const unreadIds = ids.filter(id => {
+    const list = st.tabs[id] ?? [];
+    const tab = list.find(x => x.id === st.activeTab[id] && x.type === "terminal") ?? list.find(x => x.type === "terminal");
+    return !!tab && tab.type === "terminal" && !tab.markedUnread;
+  });
+  const done = () => { useTaskSelection.getState().clear(); onClose(); };
+  return (
+    <DropdownRoot open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DropdownTrigger asChild>
+        <span aria-hidden className="pointer-events-none absolute inset-0" />
+      </DropdownTrigger>
+      <DropdownMenu side="right" align="start" onCloseAutoFocus={(e) => e.preventDefault()}>
+        {/* Portal events bubble through the React tree to the row's click,
+            which would end the selection and open the task. */}
+        <div data-testid="multi-task-menu" onClick={(e) => e.stopPropagation()}>
+          <DropdownLabel>{t("statusBucketCount", { count: ids.length })}</DropdownLabel>
+          <DropdownItem
+            className="items-center [&>svg]:mt-0"
+            data-testid="multi-task-mark-unread"
+            disabled={unreadIds.length === 0}
+            onSelect={() => {
+              const app = useApp.getState();
+              for (const id of unreadIds) app.markTaskUnread(id);
+              done();
+            }}
+          >
+            <CircleDot className="h-4 w-4" />
+            <span>{t("multiMarkUnread", { count: unreadIds.length })}</span>
+          </DropdownItem>
+          {/* Disabled at 0 or 1 like the project's: one main agent is the
+              single-task broadcast's job. */}
+          <DropdownItem
+            className="items-center [&>svg]:mt-0"
+            data-testid="multi-task-broadcast"
+            disabled={broadcastIds.length <= 1}
+            onSelect={() => {
+              done();
+              // After the menu has closed, so the dialog takes focus. A timer,
+              // not a frame: rAF never fires on an occluded window
+              // (docs/gotchas.md).
+              setTimeout(() => useUI.getState().openTasksBroadcast(broadcastIds), 0);
+            }}
+          >
+            <Megaphone className="h-4 w-4" />
+            <span>{t("broadcast", { count: broadcastIds.length })}</span>
+          </DropdownItem>
+          {live.length > 0 && (
+            <DropdownItem
+              className="items-center [&>svg]:mt-0"
+              data-testid="multi-task-stop"
+              onSelect={() => {
+                const app = useApp.getState();
+                for (const id of live) app.stopTask(id);
+                useUI.getState().pushToast(t("stoppedMany", { count: live.length }), "success");
+                done();
+              }}
+            >
+              <CircleStop className="h-4 w-4" />
+              <span>{t("multiStopTasks", { count: live.length })}</span>
+            </DropdownItem>
+          )}
+        </div>
+      </DropdownMenu>
+    </DropdownRoot>
+  );
+}
+
 /** Picks the row a real task gets: the normal one, or the inert "Archiving…"
  *  placeholder while its background archive runs (GH #246). A component, not
  *  a branch inside the project section's map, so the archiving subscription is
@@ -3106,6 +3227,10 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // one (it stayed highlighted underneath: two active rows).
   const remoteOpen = useRemote(s => s.open !== null);
   const isActive = activeTaskId === w.id && !remoteOpen;
+  // In a multi-selection. A boolean, so a ⌘-click re-renders only the rows
+  // whose answer changed.
+  const multiSelected = useTaskSelection(s => s.ids.includes(w.id));
+  const [multiMenuOpen, setMultiMenuOpen] = useState(false);
   // Live this session = mounted (its TaskView is rendered and owns PTYs).
   // Gates the Stop menu item; a never-visited or already-stopped task has
   // nothing to stop.
@@ -3450,9 +3575,27 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
         data-guide={isActive ? "active-task-row" : undefined}
         style={dragging ? { transform: `translateY(${dragTy}px)`, position: "relative", zIndex: 20 } : undefined}
         onPointerDown={onDragPointerDown ? (e) => onDragPointerDown(e, w) : undefined}
-        onClick={() => {
+        onClick={(e) => {
           // The click that trails a drop is not a selection.
           if (clickSuppressed?.current) { clickSuppressed.current = false; return; }
+          // ⌘-click toggles the row in the multi-selection, ⇧-click takes the
+          // range from the last ⌘-clicked row (or the task you are on). Neither
+          // opens the task. A plain click ends the selection. A server task
+          // stays out: what the menu does is the desktop's own.
+          if ((e.metaKey || e.shiftKey) && !serverId) {
+            const st = useApp.getState();
+            const seed = st.tasks.find(t => t.id === st.activeTaskId)?.project_id === w.project_id ? st.activeTaskId : null;
+            if (e.metaKey) {
+              useTaskSelection.getState().toggle(w.project_id, w.id, seed);
+            } else {
+              const ordered = Array.from(document.querySelectorAll<HTMLElement>(
+                `[data-sidebar-task-id][data-sidebar-task-project-id="${CSS.escape(w.project_id)}"]`,
+              )).map(el => el.dataset.sidebarTaskId!);
+              useTaskSelection.getState().range(w.project_id, w.id, ordered, seed);
+            }
+            return;
+          }
+          useTaskSelection.getState().clear();
           setActive(w.id);
           // Picked here, so used here: no "Continue here" to click.
           claimTerminal(w.id);
@@ -3479,12 +3622,20 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
         }}
         // Right-click anywhere on the row opens the same actions menu as
         // the kebab button (which it anchors to).
-        onContextMenu={(e) => { e.preventDefault(); setMenuOpen(true); }}
+        // On a row of a multi-selection it opens the selection's menu instead;
+        // on any other row it ends the selection, as the Finder does.
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (selectionWith(w.id)) { setMultiMenuOpen(true); return; }
+          useTaskSelection.getState().clear();
+          setMenuOpen(true);
+        }}
+        data-multi-selected={multiSelected ? "" : undefined}
         className={cn(
           // Fixed height rather than padding around a line box: the line box
           // is the system's to decide (see --task-row-h) and the rows have to
           // stay level with each other and with the empty-project placeholder.
-          "group/wsrow ml-3 flex items-center gap-1 rounded-md px-1 text-[13px] cursor-pointer select-none transition-colors",
+          "group/wsrow relative ml-3 flex items-center gap-1 rounded-md px-1 text-[13px] cursor-pointer select-none transition-colors",
           // "Below" is a two-line row by choice; every other row keeps the fixed height.
           branchBelow ? "min-h-[var(--task-row-h)] py-1" : "h-[var(--task-row-h)]",
           // Strong selection on the header when active AND no child row
@@ -3501,10 +3652,17 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             : !isLoaded
             ? "text-[var(--color-fg-idle)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]"
             : "text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]",
+          // A softer tint than the active row's, so the two read apart. No
+          // transition: WKWebView left some rows parked part way through the
+          // fade (measured 0.03 of 0.1 alpha), so a selected row looked
+          // unselected.
+          multiSelected && !(isActive && (collapsed || !activeTabIsTerminalChild))
+            && "transition-none bg-[var(--color-accent)]/10 text-[var(--color-fg)] hover:bg-[var(--color-accent)]/15",
           // Lifted look while dragging, mirroring the project header.
           dragging && "bg-[var(--color-accent)]/15 text-[var(--color-accent)] shadow-lg",
         )}
       >
+        {multiMenuOpen && <MultiTaskMenu onClose={() => setMultiMenuOpen(false)} />}
         {terminalTabs.length === 0
           ? <Moon className="shrink-0 h-3.5 w-3.5 mx-0.5 text-[var(--color-mark-idle)]" />
           : <button

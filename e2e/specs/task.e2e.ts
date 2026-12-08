@@ -4032,6 +4032,308 @@ describe("task groups", () => {
 // also joins the agent's group; in ANOTHER project it joins none (the sidebar
 // is split by project, so a group spanning two drew as two unrelated groups
 // of one), and the link shows as a mark on the child and as lines on hover.
+// ⌘-click / ⇧-click select several task rows, which then share a
+// right-click menu and drag as one.
+describe("task multi-selection", () => {
+  let a: string, b: string, c: string, g1: string, g2: string;
+  const row = (id: string) => `[data-sidebar-task-id="${id}"]`;
+  const click = (id: string, mods: { metaKey?: boolean; shiftKey?: boolean } = {}) =>
+    browser.execute((sel, m) => {
+      (document.querySelector(sel) as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...m }));
+    }, row(id), mods);
+  const selected = () =>
+    browser.execute(() => [...document.querySelectorAll<HTMLElement>("[data-multi-selected]")]
+      .map(el => el.dataset.sidebarTaskId!)) as Promise<string[]>;
+  const active = () => browser.execute(() => window.__termic!.useApp.getState().activeTaskId as string | null);
+  const rightClick = (id: string) =>
+    browser.execute((s) => {
+      const el = document.querySelector(s) as HTMLElement;
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 5,
+      }));
+    }, row(id));
+  const menuText = () => browser.execute(() => document.querySelector('[data-testid="multi-task-menu"]')?.textContent ?? null);
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    a = await openTask("multi-a", false);
+    b = await openTask("multi-b", false);
+    c = await openTask("multi-c", false);
+    g1 = await openTask("multi-g1", false);
+    g2 = await openTask("multi-g2", false);
+    await browser.execute(async (m, l) => {
+      const t = window.__termic!;
+      await t.ipc.taskGroupJoin(m, l);
+      await t.useApp.getState().loadAll();
+      const p = t.useApp.getState().tasks.find((x: any) => x.id === l)!.project_id;
+      t.useApp.getState().setProjectCollapsed(p, false);
+    }, g2, g1);
+    await dismissOverlays();
+    await waitVisible(row(c));
+  });
+
+  after(async () => {
+    await browser.keys("Escape");
+    for (const id of [a, b, c, g1, g2].filter(Boolean)) await archiveTask(id);
+  });
+
+  it("⌘-click adds rows to a selection that starts with the task you are on, without opening them", async () => {
+    await ensureActiveTask(a);
+    await click(c, { metaKey: true });
+    await browser.waitUntil(async () => (await selected()).sort().join() === [a, c].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⌘-click did not select the active task and the clicked one",
+    });
+    expect(await active()).toBe(a);
+    expect(await selected()).not.toContain(b);
+    await snap("task-multi-01-cmd-click.png");
+    // ⌘-click again takes it back out; one row left is no selection to show.
+    await click(c, { metaKey: true });
+    await browser.waitUntil(async () => (await selected()).length === 0, {
+      timeout: 5_000, timeoutMsg: "⌘-clicking a selected row did not take it out",
+    });
+  });
+
+  it("⇧-click takes the range, and Esc ends it", async () => {
+    await click(c, { shiftKey: true });
+    await browser.waitUntil(async () => (await selected()).sort().join() === [a, b, c].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⇧-click did not span the rows between",
+    });
+    expect(await active()).toBe(a);
+    await browser.keys("Escape");
+    await browser.waitUntil(async () => (await selected()).length === 0, {
+      timeout: 5_000, timeoutMsg: "Esc did not end the selection",
+    });
+  });
+
+  it("right-click on the selection opens its menu, and Mark as unread marks each task", async () => {
+    await click(c, { shiftKey: true });
+    await browser.waitUntil(async () => (await selected()).length === 3, { timeout: 5_000 });
+    await rightClick(b);
+    await browser.waitUntil(async () => (await menuText()) !== null, {
+      timeout: 5_000, timeoutMsg: "the selection's menu never opened",
+    });
+    // Only the task you were on has a terminal tab to mark; the others were
+    // never opened.
+    expect(await menuText()).toContain("Mark as unread (1)");
+    // Every selected row carries the tint, read as the computed colour (a
+    // row stuck mid-fade looked unselected in a screenshot).
+    const tints = await browser.execute((ids) => ids.map((id: string) =>
+      getComputedStyle(document.querySelector(`[data-sidebar-task-id="${id}"]`)!).backgroundColor), [b, c]);
+    expect(tints[0]).toBe(tints[1]);
+    expect(tints[0]).not.toBe("rgba(0, 0, 0, 0)");
+    expect(await menuText()).toContain("Stop tasks (1)");
+    await snap("task-multi-02-menu.png");
+    await clickPresent('[data-testid="multi-task-mark-unread"]');
+    await browser.waitUntil(() => browser.execute((id) => {
+      const s = window.__termic!.useApp.getState();
+      return !!(s.tabs[id] ?? []).find((t: any) => t.id === s.activeTab[id])?.markedUnread;
+    }, a), { timeout: 5_000, timeoutMsg: "the active task's tab was not marked unread" });
+    // The action ends the selection.
+    await browser.waitUntil(async () => (await selected()).length === 0, { timeout: 5_000 });
+  });
+
+  it("right-click on a row outside the selection ends it and opens that row's own menu", async () => {
+    await click(b, { shiftKey: true });
+    await browser.waitUntil(async () => (await selected()).length === 2, { timeout: 5_000 });
+    await rightClick(g1);
+    await waitVisible('[data-testid="task-menu-mark-unread"]');
+    expect(await selected()).toEqual([]);
+    expect(await menuText()).toBeNull();
+    await browser.keys("Escape");
+    await dismissOverlays();
+  });
+
+  it("archiving a selected task drops it, so the last row left gets its own menu", async () => {
+    const d = await openTask("multi-d", false);
+    await waitVisible(row(d));
+    await ensureActiveTask(a);
+    await click(d, { metaKey: true });
+    await browser.waitUntil(async () => (await selected()).sort().join() === [a, d].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⌘-click did not select the two tasks",
+    });
+    await archiveTask(d);
+    // One row left is no selection: a stays unmarked, and its right-click
+    // opens its own menu rather than the selection's for one.
+    await browser.waitUntil(async () => (await selected()).length === 0, {
+      timeout: 5_000, timeoutMsg: "the archived task's id kept the selection alive",
+    });
+    await rightClick(a);
+    await waitVisible('[data-testid="task-menu-mark-unread"]');
+    expect(await menuText()).toBeNull();
+    await browser.keys("Escape");
+    await dismissOverlays();
+  });
+
+  it("dragging a selected row carries the whole selection into a group, in order", async () => {
+    await ensureActiveTask(a);
+    await click(c, { metaKey: true });
+    await browser.waitUntil(async () => (await selected()).length === 2, { timeout: 5_000 });
+    await pointerDrag(row(a), row(g2), { land: "bottom" });
+    const blockRows = () => browser.execute(
+      (g) => [...document.querySelectorAll<HTMLElement>(`[data-task-group-id="${g}"] [data-sidebar-task-id]`)]
+        .map(el => el.dataset.sidebarTaskId!), g1) as Promise<string[]>;
+    await browser.waitUntil(async () => (await blockRows()).join() === [g1, g2, a, c].join(), {
+      timeout: 8_000, timeoutMsg: "the selection did not land in the group as one run",
+    });
+    // The rows move at once; the joins land one after the other behind them.
+    const diskGroups = () => browser.execute(async (ids) => {
+      const all: any[] = await window.__termic!.ipc.tasksList();
+      return ids.map((id: string) => all.find(t => t.id === id)?.group?.id ?? null).join();
+    }, [a, c]) as unknown as Promise<string>;
+    await browser.waitUntil(async () => (await diskGroups()) === [g1, g1].join(), {
+      timeout: 8_000, timeoutMsg: "the carried tasks did not both join the group on disk",
+    });
+    // b stayed where it was, outside.
+    expect(await blockRows()).not.toContain(b);
+    await snap("task-multi-03-dragged.png");
+  });
+});
+// The same broadcast the project menu offers, for a task group's members and
+// for the multi-selection. Both reach the MAIN agent of each task that has one
+// running, and both stay disabled at 0 or 1 such task. A task row's own menu
+// opens that one task's broadcast.
+describe("broadcast to a task group, a selection and a task row", () => {
+  let g1: string, g2: string, x: string, y: string;
+  const row = (id: string) => `[data-sidebar-task-id="${id}"]`;
+  const rightClick = (sel: string) =>
+    browser.execute((s) => {
+      const el = document.querySelector(s) as HTMLElement;
+      if (!el) throw new Error(`nothing at ${s}`);
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + 5,
+      }));
+    }, sel);
+  const metaClick = (id: string) =>
+    browser.execute((sel) => {
+      (document.querySelector(sel) as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+    }, row(id));
+  const selected = () =>
+    browser.execute(() => [...document.querySelectorAll<HTMLElement>("[data-multi-selected]")]
+      .map(el => el.dataset.sidebarTaskId!)) as Promise<string[]>;
+  /** The menu item as the user sees it: its text and whether it is greyed. */
+  const item = (testid: string) => browser.execute((t) => {
+    const el = document.querySelector(`[data-testid="${t}"]`);
+    return el ? { text: el.textContent?.trim() ?? "", disabled: el.hasAttribute("data-disabled") } : null;
+  }, testid);
+  /** The tasks the open dialog lists, sorted. */
+  const targets = () => browser.execute(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="broadcast-target"]')]
+      .map(el => el.dataset.taskId!).sort()) as Promise<string[]>;
+  /** lastInputAt of each task's main agent tab (0 when never typed into). */
+  const inputAt = (ids: string[]) => browser.execute((xs) => {
+    const s = window.__termic!.useApp.getState();
+    return xs.map((id: string) => (s.tabs[id] ?? []).find((t: any) =>
+      t.type === "terminal" && t.is_default && !t.paneId && t.ptyId)?.lastInputAt ?? 0);
+  }, ids) as unknown as Promise<number[]>;
+  /** Type into the open dialog and press Send. */
+  const sendFromDialog = async (msg: string) => {
+    await setInputValue('[role="dialog"] textarea', msg);
+    await browser.execute(() => {
+      const b = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find(el => el.textContent?.trim() === "Send");
+      if (!b) throw new Error("no Send button");
+      b.click();
+    });
+    await waitGone('[data-testid="broadcast-target"]');
+  };
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    g1 = await openTask("bcast-g1", false);
+    g2 = await openTask("bcast-g2", false);
+    x = await openTask("bcast-x", false);
+    y = await openTask("bcast-y", false);
+    // g1, g2 and x get a running main agent; y is never opened, so has none.
+    for (const id of [g1, g2, x]) {
+      await ensureActiveTask(id);
+      await waitForAgentPty(id);
+    }
+    await browser.execute(async (m, l) => {
+      const t = window.__termic!;
+      await t.ipc.taskGroupJoin(m, l);
+      await t.useApp.getState().loadAll();
+      const p = t.useApp.getState().tasks.find((q: any) => q.id === l)!.project_id;
+      t.useApp.getState().setProjectCollapsed(p, false);
+    }, g2, g1);
+    await dismissOverlays();
+    await waitVisible(`[data-task-group-id="${g1}"]`);
+    await waitVisible(row(y));
+  });
+
+  after(async () => {
+    await browser.keys("Escape");
+    await browser.execute(() => window.__termic!.useUI.getState().closeBroadcast());
+    for (const id of [g1, g2, x, y].filter(Boolean)) await archiveTask(id);
+  });
+
+  it("the group menu counts the members' main agents, and the dialog lists exactly the members", async () => {
+    await rightClick(`[data-testid="task-group-header-${g1}"]`);
+    await waitVisible('[data-testid="group-menu-broadcast"]');
+    expect(await item("group-menu-broadcast")).toEqual({ text: "Broadcast message (2)", disabled: false });
+    await snap("broadcast-groups-01-group-menu.png");
+    await clickPresent('[data-testid="group-menu-broadcast"]');
+    await browser.waitUntil(async () => (await targets()).length > 0, {
+      timeout: 5_000, timeoutMsg: "the broadcast dialog never listed a target",
+    });
+    expect(await targets()).toEqual([g1, g2].sort());
+    await snap("broadcast-groups-02-group-dialog.png");
+  });
+
+  it("Send reaches the members' agents and nobody else", async () => {
+    const before = await inputAt([g1, g2, x]);
+    await sendFromDialog("hello group");
+    await browser.waitUntil(async () => {
+      const now = await inputAt([g1, g2]);
+      return now[0] > before[0] && now[1] > before[1];
+    }, { timeout: 5_000, timeoutMsg: "a member's agent never got the broadcast" });
+    expect((await inputAt([x]))[0]).toBe(before[2]);
+  });
+
+  it("the selection's menu broadcasts to the selected tasks only", async () => {
+    await ensureActiveTask(x);
+    await metaClick(g2);
+    await browser.waitUntil(async () => (await selected()).sort().join() === [x, g2].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⌘-click did not select the two tasks",
+    });
+    await rightClick(row(x));
+    await waitVisible('[data-testid="multi-task-broadcast"]');
+    expect(await item("multi-task-broadcast")).toEqual({ text: "Broadcast message (2)", disabled: false });
+    await snap("broadcast-groups-03-selection-menu.png");
+    await clickPresent('[data-testid="multi-task-broadcast"]');
+    await browser.waitUntil(async () => (await targets()).length > 0, {
+      timeout: 5_000, timeoutMsg: "the broadcast dialog never listed a target",
+    });
+    expect(await targets()).toEqual([x, g2].sort());
+    // The action ends the selection, like the menu's others.
+    expect(await selected()).toEqual([]);
+    const before = await inputAt([x, g2, g1]);
+    await sendFromDialog("hello selection");
+    await browser.waitUntil(async () => {
+      const now = await inputAt([x, g2]);
+      return now[0] > before[0] && now[1] > before[1];
+    }, { timeout: 5_000, timeoutMsg: "a selected agent never got the broadcast" });
+    expect((await inputAt([g1]))[0]).toBe(before[2]);
+  });
+
+  it("is disabled when only one selected task has a running main agent", async () => {
+    await ensureActiveTask(x);
+    await metaClick(y);
+    await browser.waitUntil(async () => (await selected()).sort().join() === [x, y].sort().join(), {
+      timeout: 5_000, timeoutMsg: "⌘-click did not select the two tasks",
+    });
+    await rightClick(row(x));
+    await waitVisible('[data-testid="multi-task-broadcast"]');
+    expect(await item("multi-task-broadcast")).toEqual({ text: "Broadcast message (1)", disabled: true });
+    await browser.keys("Escape");
+    await browser.keys("Escape");
+    await dismissOverlays();
+  });
+});
+
 describe("spawn links across projects", () => {
   let fixtureProjectId: string;
   let orch: string;

@@ -20,6 +20,7 @@ export function ConfirmDialog() {
   const welcomeOpen = useUI(s => s.welcomeOpen);
   const changelogOpen = useUI(s => s.changelogOpen);
   const broadcastForTaskId = useUI(s => s.broadcastForTaskId);
+  const broadcastForTaskIds = useUI(s => s.broadcastForTaskIds);
   const sandboxForTaskId = useUI(s => s.sandboxForTaskId);
 
   const isAnotherDialogOpen =
@@ -28,6 +29,7 @@ export function ConfirmDialog() {
     welcomeOpen ||
     changelogOpen ||
     broadcastForTaskId !== null ||
+    broadcastForTaskIds !== null ||
     sandboxForTaskId !== null;
 
   const [checked, setChecked] = useState(false);

@@ -17,9 +17,10 @@ import { useTranslation } from "react-i18next";
 import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator } from "@/components/ui/ContextMenu";
 import { ACCENTS } from "@/lib/accents";
 import { cn } from "@/lib/utils";
-import { ChevronsDownUp, ChevronsUpDown, FolderMinus, Pencil } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, FolderMinus, Pencil, Megaphone } from "lucide-react";
 
-export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, onExpandAll, onCollapseAll, ungroupLabel = "Ungroup projects", noDefaultColour = false }: {
+export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onRename, onExpandAll, onCollapseAll, ungroupLabel = "Ungroup projects", noDefaultColour = false, broadcastCount = 0, onBroadcast }: {
+
   name: string;
   /** The group's resolved accent CSS (`accentCss(groupColors[name])`), or
    *  undefined for an uncoloured folder. */
@@ -30,6 +31,11 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
   /** Task groups: Expand / Collapse all for the members. */
   onExpandAll?: () => void;
   onCollapseAll?: () => void;
+  /** Task groups: broadcast one message to the members' main agents.
+   *  `broadcastCount` is how many have one running; like the project menu's
+   *  item it is disabled at 0 or 1, where a single-task broadcast does it. */
+  broadcastCount?: number;
+  onBroadcast?: () => void;
   /** Task groups reuse this menu; the word is theirs to pick. */
   ungroupLabel?: string;
   /** No "default colour" swatch: a paired computer's `group` verb takes an
@@ -94,6 +100,15 @@ export function GroupActionsMenuItems({ name, accent, onSetColor, onUngroup, onR
         </ContextMenuItem>
       )}
       {(onExpandAll || onCollapseAll) && <ContextMenuSeparator />}
+      {onBroadcast && (
+        <>
+          <ContextMenuItem data-testid="group-menu-broadcast" disabled={broadcastCount <= 1} onSelect={onBroadcast}>
+            <Megaphone />
+            {t("broadcast", { count: broadcastCount })}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      )}
       {onRename && (
         <ContextMenuItem onSelect={onRename}>
           <Pencil />

@@ -207,6 +207,10 @@ interface UIState {
    *  of every task in this project. null = closed. Mutually exclusive
    *  with broadcastForTaskId (both cleared by closeBroadcast). */
   broadcastForProjectId: string | null;
+  /** The same dialog for an explicit set of tasks (a task group, or the
+   *  sidebar's multi-selection): the MAIN agent of each. null = closed.
+   *  Mutually exclusive with the two above. */
+  broadcastForTaskIds: readonly string[] | null;
   /** Agent Race launcher: project id to start a race for, null = closed.
    *  UI-store (not app) so opening it doesn't churn the task tree. */
   raceProjectId: string | null;
@@ -389,6 +393,9 @@ interface UIState {
   closeCreatePr: () => void;
   openBroadcast: (taskId: string) => void;
   openProjectBroadcast: (projectId: string) => void;
+  /** Broadcast to the main agent of each of these tasks (a task group or the
+   *  multi-selection). */
+  openTasksBroadcast: (taskIds: readonly string[]) => void;
   closeBroadcast: () => void;
   openRace: (projectId: string) => void;
   openReviewPr: (projectId: string, seed?: { number?: number; url?: string }) => void;
@@ -608,6 +615,7 @@ export const useUI = create<UIState>((set, get) => ({
   createPrForTaskId: null,
   broadcastForTaskId: null,
   broadcastForProjectId: null,
+  broadcastForTaskIds: null,
   raceProjectId: null,
   reviewPrProjectId: null,
   reviewPrSeed: null,
@@ -694,9 +702,19 @@ export const useUI = create<UIState>((set, get) => ({
   closeChangelog:    () => set({ changelogOpen: false }),
   openCreatePr:      (taskId) => set({ createPrForTaskId: taskId }),
   closeCreatePr:     () => set({ createPrForTaskId: null }),
-  openBroadcast:     (taskId) => set({ broadcastForTaskId: taskId, broadcastForProjectId: null }),
-  openProjectBroadcast: (projectId) => set({ broadcastForProjectId: projectId, broadcastForTaskId: null }),
-  closeBroadcast:    () => set({ broadcastForTaskId: null, broadcastForProjectId: null }),
+  openBroadcast:     (taskId) => set({ broadcastForTaskId: taskId, broadcastForProjectId: null, broadcastForTaskIds: null }),
+  openProjectBroadcast: (projectId) => set({ broadcastForProjectId: projectId, broadcastForTaskId: null, broadcastForTaskIds: null }),
+  openTasksBroadcast: (taskIds) => set(s => {
+    const cur = s.broadcastForTaskIds;
+    // Unchanged (same ids, same order, nothing else open): no write.
+    if (cur && cur.length === taskIds.length && cur.every((id, i) => id === taskIds[i])
+      && s.broadcastForTaskId === null && s.broadcastForProjectId === null) return s;
+    return { broadcastForTaskIds: [...taskIds], broadcastForTaskId: null, broadcastForProjectId: null };
+  }),
+  closeBroadcast:    () => set(s =>
+    s.broadcastForTaskId === null && s.broadcastForProjectId === null && s.broadcastForTaskIds === null
+      ? s
+      : { broadcastForTaskId: null, broadcastForProjectId: null, broadcastForTaskIds: null }),
   openRace:          (projectId) => set({ raceProjectId: projectId }),
   openReviewPr:      (projectId, seed) => set({ reviewPrProjectId: projectId, reviewPrSeed: seed ?? null }),
   closeReviewPr:     () => set({ reviewPrProjectId: null, reviewPrSeed: null }),
