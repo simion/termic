@@ -734,6 +734,11 @@
    own `.xterm-cursor-pointer { cursor: pointer }` rule. */
 .xterm.xterm-cursor-pointer,
 .xterm .xterm-cursor-pointer { cursor: text; }
+/* Screen-reader mode (lib/terminalA11y): keep the rows, drop xterm's live
+   region. An agent that draws with cursor moves (Claude Code) reaches it as
+   words with no spaces, and a dictation app (Wispr Flow) read that as the
+   text box instead of the rows. */
+.xterm .xterm-accessibility .live-region { display: none; }
 html.termic-mod-held .xterm.xterm-cursor-pointer,
 html.termic-mod-held .xterm .xterm-cursor-pointer { cursor: pointer; }
 
