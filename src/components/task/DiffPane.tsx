@@ -84,7 +84,7 @@ function readNewFileView(): NewFileView {
   try { return localStorage.getItem(LS_DIFF_NEW_FILE_VIEW) === "source" ? "source" : "preview"; } catch { return "preview"; }
 }
 
-export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
+export function DiffPane({ task, tab, active = false }: { task: Task; tab: DiffTab; active?: boolean }) {
   // `t` is taken by the @lezer/highlight tags import above, so the
   // translation function is `tr`.
   const { t: tr } = useTranslation("panels");
@@ -152,6 +152,25 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
   // Only one of these is mounted at a time depending on `mode`.
   const mergeRef = useRef<MergeView | null>(null);
   const editorRef = useRef<EditorView | null>(null);
+  // Focus the diff when its tab comes to the front, as the editor does, so
+  // ⌘F finds it straight after a click in the Git panel. Once per arrival:
+  // a later rebuild (Refresh, mode switch) must not pull focus from wherever
+  // the user went since. Timers, not rAF: WebKit freezes rAF while occluded.
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const wantFocusRef = useRef(false);
+  const focusOnArrival = () => {
+    const v = mergeRef.current?.b ?? editorRef.current;
+    if (!v || !activeRef.current || !wantFocusRef.current) return;
+    wantFocusRef.current = false;
+    v.focus();
+  };
+  useEffect(() => {
+    if (!active) return;
+    wantFocusRef.current = true;
+    const timer = window.setTimeout(focusOnArrival, 0);
+    return () => window.clearTimeout(timer);
+  }, [active]);
   const addTab = useApp(s => s.addTab);
   const editorFontSize = usePrefs(s => s.editorFontSize);
 
@@ -487,6 +506,7 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
         });
         setCommentable(!isCommitScope);
       }
+      window.setTimeout(focusOnArrival, 0);
     }).catch(e => alive && setErr(String(e)));
     return () => {
       alive = false;
