@@ -72,6 +72,25 @@ fn path_within(inner: &str, outer: &str) -> bool {
     Path::new(inner).starts_with(Path::new(outer))
 }
 
+/// The repository a checkout belongs to: its absolute, canonical
+/// `--git-common-dir`. `git worktree list` alone is no proof, because it
+/// reads `.git/worktrees/*/gitdir`, which an agent caged to the main checkout
+/// can write: a forged entry can name a checkout of ANOTHER repo, and a
+/// relink would carry the task, and its sandbox, there. A real worktree of
+/// this repo shares its common dir, a forged one does not.
+fn common_dir(dir: &Path) -> Option<String> {
+    git(&["rev-parse", "--path-format=absolute", "--git-common-dir"], dir).ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| canon_str(&s))
+}
+
+/// Does `target` share the project repo's common dir? False when either side
+/// cannot be read, so an unreadable target is refused rather than trusted.
+fn same_repo(target: &Path, repo: &Path) -> bool {
+    matches!((common_dir(target), common_dir(repo)), (Some(a), Some(b)) if a == b)
+}
+
 /// Pure half of `task_worktree_offer`. Every path is already canonical.
 ///
 /// The worktree a cwd belongs to is the LONGEST listed path containing it:
@@ -138,7 +157,17 @@ fn offer_sync(task_id: &str, cwd: &str) -> Result<WorktreeOffer, String> {
         .filter(|t| !t.archived && t.project_id == proj.id)
         .map(|t| (t.id.clone(), t.name.clone(), canon_str(&t.path)))
         .collect();
-    Ok(classify_offer(task_id, &task_canon, &cwd_canon, &canon_str(&proj.root_path), &worktrees, &live))
+    let offer = classify_offer(task_id, &task_canon, &cwd_canon, &canon_str(&proj.root_path), &worktrees, &live);
+    // Listed is not enough (`common_dir`): a checkout of another repo is
+    // not offered at all, the same answer as a directory outside the repo.
+    let offered = match &offer {
+        WorktreeOffer::Free { path, .. } | WorktreeOffer::Held { path, .. } => Some(path),
+        _ => None,
+    };
+    if let Some(p) = offered {
+        if !same_repo(Path::new(p), &repo) { return Ok(WorktreeOffer::Foreign); }
+    }
+    Ok(offer)
 }
 
 /// Classify a directory the agent reported (its live cwd, or where a resumed
@@ -172,6 +201,9 @@ fn relink_sync(task_id: &str, path: &str) -> Result<Task, String> {
     // arbitrary directory an agent-controlled string named.
     if !crate::worktree_listed(&listed, &target) {
         return Err("that path is not a worktree of this repo".into());
+    }
+    if !same_repo(&target, &repo) {
+        return Err("that path is a checkout of another repository".into());
     }
     let target_canon = canon_str(&target.to_string_lossy());
     let main_canon = canon_str(&proj.root_path);
@@ -487,6 +519,35 @@ mod tests {
             let t = relink_sync("t1", &root.to_string_lossy()).unwrap();
             assert!(t.is_main_checkout && !t.checkout_existing);
             assert_eq!(t.branch, "develop");
+        });
+    }
+
+    /// What a caged agent can do with write access to the main checkout: add a
+    /// `.git/worktrees/<name>` whose `gitdir` names a checkout of ANOTHER
+    /// repo. `git worktree list` then lists it like any worktree.
+    #[test]
+    fn a_forged_worktree_entry_naming_another_repo_is_neither_offered_nor_linked() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = PathBuf::from(canon_str(&repo.path().to_string_lossy()));
+        let foreign = tempfile::tempdir().unwrap();
+        let other = PathBuf::from(canon_str(&foreign.path().to_string_lossy()));
+        crate::test_support::with_scratch_data_dir(|_| {
+            fixture(&root, false);
+            run_git(&other, &["init", "-q", "-b", "main"]);
+            run_git(&other, &["commit", "-q", "--allow-empty", "-m", "init"]);
+            let entry = root.join(".git/worktrees/evil");
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::write(entry.join("gitdir"), format!("{}\n", other.join(".git").to_string_lossy())).unwrap();
+            std::fs::write(entry.join("HEAD"), "ref: refs/heads/develop\n").unwrap();
+            std::fs::write(entry.join("commondir"), "../..\n").unwrap();
+            let listed = git(&["worktree", "list", "--porcelain"], &root).unwrap();
+            assert!(crate::worktree_listed(&listed, &other), "the forgery must be listed for this to test anything: {listed}");
+
+            assert_eq!(offer_sync("t1", &other.join("src").to_string_lossy()).unwrap(), WorktreeOffer::Foreign);
+            let err = relink_sync("t1", &other.to_string_lossy()).unwrap_err();
+            assert!(err.contains("another repository"), "{err}");
+            let t1 = load_tasks_all().into_iter().find(|t| t.id == "t1").unwrap();
+            assert_eq!(t1.path, root.to_string_lossy());
         });
     }
 

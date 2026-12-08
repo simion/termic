@@ -15,6 +15,7 @@ import { pathWithin } from "@/lib/agentHooks";
 import { isAgentTab } from "@/lib/footerAgents";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
+import { i18n } from "@/lib/i18n";
 import type { Tab, Task, WorktreeOffer } from "@/lib/types";
 
 /** Fired on `window` after a relink landed. TerminalPane listens. */
@@ -80,12 +81,26 @@ export function offerToBanner(offer: WorktreeOffer, task: Pick<Task, "dismissed_
 /** The last path segment, which is what a banner can fit. */
 export const shortDir = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
 
+/** Is `task` on a worktree Termic cut for it? Relinking away leaves that
+ *  worktree on disk with no task (nothing deletes it unasked), so the user is
+ *  told where it is. claude's own worktrees (`checkout_existing`, the task
+ *  was linked into them) and the main checkout are not Termic's to mention. */
+export const leavesWorktreeBehind = (task: Pick<Task, "is_main_checkout" | "checkout_existing">) =>
+  !task.is_main_checkout && !task.checkout_existing;
+
 /** Rewrite the task, mirror it into the store, and tell its tabs. Errors are
  *  shown as a toast and returned as false; nothing is half-applied, because
  *  Rust writes the record in one save. */
 export async function relinkTask(taskId: string, path: string): Promise<boolean> {
+  const before = useApp.getState().tasks.find(t => t.id === taskId);
   try {
     await relinkTaskOrThrow(taskId, path);
+    if (before && leavesWorktreeBehind(before)) {
+      useUI.getState().pushToast(
+        i18n.t("task:worktreeLink.leftBehind", { dir: shortDir(before.path) }),
+        "info",
+      );
+    }
     return true;
   } catch (e) {
     useUI.getState().pushToast(String(e), "error");

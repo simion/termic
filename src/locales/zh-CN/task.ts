@@ -166,6 +166,7 @@ export default {
     goToTask: "前往任务",
     heldSession: "此对话属于“{{task}}”。两个标签页使用同一对话会相互锁定。",
     continueThere: "在那里继续",
+    leftBehind: "工作树 {{dir}} 仍保留在磁盘上，但不再属于任何任务。可通过项目菜单中的“导入工作树”重新打开，或用 git 删除。",
   },
 
   creating: {

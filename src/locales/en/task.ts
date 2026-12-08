@@ -173,6 +173,7 @@ export default {
     goToTask: "Go to task",
     heldSession: "This conversation belongs to \"{{task}}\". Two tabs on one conversation lock each other out.",
     continueThere: "Continue there",
+    leftBehind: "The worktree {{dir}} stays on disk with no task. Import worktree in the project menu opens it again, or remove it with git.",
   },
 
   creating: {

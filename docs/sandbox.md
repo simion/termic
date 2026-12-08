@@ -1399,6 +1399,22 @@ deny the cage writes to `.git/config` and `.git/info/` outright; that
 breaks an agent's own `git config` and `git remote` use inside its task,
 so it is still an open decision.
 
+## Relinking: `git worktree list` is cage-writable
+
+A relink (`task_relink.rs`, see [data-model.md](data-model.md)
+"Relinking a task") moves a task, and with it its sandbox, to another
+worktree of its repo. `git worktree list` is not proof of that: it reads
+`.git/worktrees/*/gitdir`, which a cage with rw on the shared `.git/`
+can write, and a forged entry naming a checkout of ANOTHER repo is
+listed like any worktree. Accepting it would move the task and its cage
+into that repo. So both the offer and the relink also require the
+target's `git rev-parse --git-common-dir` (absolute, canonical) to be
+the project repo's: a forged entry is not offered at all, and a relink
+to it is refused ("a checkout of another repository"). That covers the
+banner, the task menu and `termic link` / MCP `task_link`, which all
+end in `relink_sync`. Pinned by
+`a_forged_worktree_entry_naming_another_repo_is_neither_offered_nor_linked`.
+
 ## Paired machines (LAN sharing)
 
 [peers.md](peers.md). A caged agent has no control plane, so it has no

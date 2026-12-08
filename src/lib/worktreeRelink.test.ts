@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mustMoveAfterRelink, offerToBanner, shortDir, setAgentCwd, getAgentCwd, forgetAgentCwd, tabMayOfferRelink } from "@/lib/worktreeRelink";
+import { mustMoveAfterRelink, offerToBanner, shortDir, setAgentCwd, getAgentCwd, forgetAgentCwd, tabMayOfferRelink, leavesWorktreeBehind } from "@/lib/worktreeRelink";
 import { isSubagentWorktree, taskCanRelink } from "@/components/sidebar/LinkWorktreeMenu";
 import { useApp } from "@/store/app";
 import type { Tab, Task } from "@/lib/types";
@@ -138,5 +138,15 @@ describe("tabMayOfferRelink", () => {
   it("does not let a tab that is no agent tab, or not in the task, ask", () => {
     expect(tabMayOfferRelink("s", [agent("a1"), shell("s")])).toBe(false);
     expect(tabMayOfferRelink("gone", [agent("a1", true)])).toBe(false);
+  });
+});
+
+describe("leavesWorktreeBehind", () => {
+  it("names only a worktree Termic cut, which nothing removes after a relink away", () => {
+    expect(leavesWorktreeBehind({ is_main_checkout: false, checkout_existing: false })).toBe(true);
+    expect(leavesWorktreeBehind({ is_main_checkout: false })).toBe(true);
+    // claude's own worktree the task was linked into, and the main checkout.
+    expect(leavesWorktreeBehind({ is_main_checkout: false, checkout_existing: true })).toBe(false);
+    expect(leavesWorktreeBehind({ is_main_checkout: true })).toBe(false);
   });
 });
