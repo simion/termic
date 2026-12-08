@@ -6,7 +6,7 @@ are generated from it. See the `release` skill for how entries are added.
 
 ## [2.5.15] - 2026-12-08
 
-Edit and search in diffs, a file search, more sidebar actions, and readable terminals.
+Edit and search in diffs, a file search, more sidebar actions.
 
 ### Features
 - A diff of a file on disk is editable on its right side, and ⌘S saves it, keeping the file's line endings. Thanks to [AppsOfUse](https://github.com/AppsOfUse) ([#493](https://github.com/simion/termic/pull/493)).
@@ -17,7 +17,6 @@ Edit and search in diffs, a file search, more sidebar actions, and readable term
 - Sidebar: New task above or below a task, and New task and Stop all on a group. Thanks to [AppsOfUse](https://github.com/AppsOfUse) ([#490](https://github.com/simion/termic/pull/490)).
 - Sidebar: Expand all and Collapse all on a project and on a task group. Thanks to [AppsOfUse](https://github.com/AppsOfUse) ([#491](https://github.com/simion/termic/pull/491)).
 - A tab row's menu has Rename and Lock / Unlock title. Thanks to [AppsOfUse](https://github.com/AppsOfUse) ([#485](https://github.com/simion/termic/pull/485)).
-- Terminals are readable by VoiceOver and by apps that read Termic's accessibility tree. When one turns up, every terminal's rows, the agent's prompt box and the text being typed become readable text; until then it costs nothing.
 
 ### Improvements
 - A diff takes the keyboard when its tab comes to the front, so ⌘F works at once.
@@ -26,12 +25,11 @@ Edit and search in diffs, a file search, more sidebar actions, and readable term
 - macOS: the Dock shows the new icon on the first launch after an update, not only after a quit.
 
 ### Bug fixes
-- macOS: with an app such as Wispr Flow or Raycast reading Termic, typing in a terminal could send text twice. The input bridge now re-reads the terminal's text box after every key, paste and focus change.
+- macOS: with an app such as Wispr Flow or Raycast running, typing in a terminal could send text twice. Terminal accessibility, new in 2.5.13, is turned off for now.
 - Linux (Ubuntu and other GNOME desktops): after updating to 2.5.12 the launcher could show a blank icon. Termic puts the missing icon back and refreshes the icon cache it should have refreshed.
 - A `/rename` inside Claude stands on later relaunches, and renaming the task in Termic still reaches its Claude session. Thanks to [AppsOfUse](https://github.com/AppsOfUse) ([#486](https://github.com/simion/termic/pull/486)).
 - Locking or renaming a tab whose title had an agent's spinner no longer freezes a spinner frame into the title.
 - Remote: a stopped agent opened from another computer gets its terminal at that window's size, without needing Continue here.
-- With screen-reader mode on, Backspace deleted two characters. It deletes one.
 
 ## [2.5.12] - 2026-12-07
 

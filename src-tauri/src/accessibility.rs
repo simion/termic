@@ -1,3 +1,4 @@
+#![allow(dead_code)] // off for now: see the note at its old install site in lib.rs
 //! Terminals readable by other apps, on demand.
 //!
 //! A terminal draws its text as pixels, so an assistive app (VoiceOver, an

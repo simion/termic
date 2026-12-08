@@ -31506,11 +31506,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // Terminals become readable only once another app asks (accessibility.rs).
-            if matches!(event, tauri::RunEvent::Ready) {
-                let app = app.clone();
-                accessibility::install(move || { let _ = app.emit("termic://accessibility", ()); });
-            }
+            // Terminal accessibility (accessibility.rs) is off: apps like Wispr
+            // Flow and Raycast turned it on and typed text was sent twice.
             // Amber-T dock icon for `make dev`, matching the DEV pill in the
             // unified bar. Three Termics can be running at once (shipped,
             // `make beta`, dev); the dock is the only place you see all three,
