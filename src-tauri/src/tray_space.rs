@@ -41,6 +41,7 @@
 //! and `set_tray_visible` all call it.
 
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -62,6 +63,9 @@ const AGAIN_AFTER: f64 = 0.3;
 /// anyway, so a menu that never opens cannot leave Termic without its Dock
 /// icon.
 const GIVE_UP_AFTER: f64 = 2.0;
+/// How long the answer `menuNeedsUpdate:` worked out stays good for the
+/// `menuWillOpen:` of the same opening. AppKit sends the two a few ms apart.
+const SAME_OPENING: Duration = Duration::from_millis(500);
 
 /// Whether this opening has to be dismissed and presented again under the
 /// accessory policy. Pure, so the rule is unit-tested.
@@ -87,6 +91,17 @@ pub(crate) fn should_hold(
     own_fullscreen: bool,
 ) -> bool {
     regular && !active && !desktop_everywhere && !window_here && !own_fullscreen
+}
+
+/// The answer `menuWillOpen:` may reuse instead of checking again, so one
+/// click checks and logs once. Only `menuNeedsUpdate:`'s answer, and only
+/// for the opening it was worked out for (within [`SAME_OPENING`]);
+/// `menuNeedsUpdate:` itself always checks afresh. Pure, so unit-tested.
+pub(crate) fn reused(asked: Option<(Instant, bool)>, will_open: bool, now: Instant) -> Option<bool> {
+    match asked {
+        Some((at, hold)) if will_open && now.saturating_duration_since(at) < SAME_OPENING => Some(hold),
+        _ => None,
+    }
 }
 
 /// One menu opening's path through the hold. A pure state machine, so its
@@ -173,6 +188,9 @@ struct Ivars {
     turn: Cell<Turn>,
     /// Whether the hold changed the policy, and so owes the change back.
     flipped: Cell<bool>,
+    /// What `menuNeedsUpdate:` answered for a fresh opening, and when, for
+    /// that opening's `menuWillOpen:` (see [`reused`]).
+    asked: Cell<Option<(Instant, bool)>>,
 }
 
 define_class!(
@@ -194,16 +212,17 @@ define_class!(
     unsafe impl NSMenuDelegate for TrayMenuDelegate {
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
-            self.opening(menu);
+            self.opening(menu, false);
         }
 
         #[unsafe(method(menuWillOpen:))]
         fn menu_will_open(&self, menu: &NSMenu) {
-            self.opening(menu);
+            self.opening(menu, true);
         }
 
         #[unsafe(method(menuDidClose:))]
         fn menu_did_close(&self, _menu: &NSMenu) {
+            self.ivars().asked.set(None);
             let (turn, step) = self.ivars().turn.get().closed();
             self.ivars().turn.set(turn);
             if step == Step::Release {
@@ -256,33 +275,30 @@ impl TrayMenuDelegate {
             app,
             turn: Cell::new(Turn::Idle),
             flipped: Cell::new(false),
+            asked: Cell::new(None),
         });
         // SAFETY: NSObject's designated initialiser, on an allocated instance
         // whose ivars are set.
         unsafe { msg_send![super(this), init] }
     }
 
-    fn opening(&self, menu: &NSMenu) {
+    /// AppKit asks twice per opening: `menuNeedsUpdate:`, then
+    /// `menuWillOpen:` (`will_open`). The second reuses the first's answer.
+    fn opening(&self, menu: &NSMenu, will_open: bool) {
         let mtm = MainThreadMarker::from(self);
         let before = self.ivars().turn.get();
-        // The rest is only worth asking about for a fresh opening of a
-        // regular app that is not in front.
-        let hold = before == Turn::Idle && {
-            let ns_app = NSApplication::sharedApplication(mtm);
-            let regular = ns_app.activationPolicy() == NSApplicationActivationPolicy::Regular;
-            let active = ns_app.isActive();
-            regular && !active && {
-                let (here, fullscreen) = windows_state(&self.ivars().app);
-                let started = std::time::Instant::now();
-                let (desktop, seen) = every_display_shows_its_desktop();
-                let took = started.elapsed().as_micros();
-                let hold = should_hold(regular, active, desktop, here, fullscreen);
-                dlog(&format!(
-                    "[tray] menu opened with Termic behind: {seen}, desktop_everywhere={desktop} ({took} us), window_here={here}, own_full_screen={fullscreen}, hold={hold}"
-                ));
-                hold
-            }
-        };
+        let asked = self.ivars().asked.take();
+        let hold = before == Turn::Idle
+            && match reused(asked, will_open, Instant::now()) {
+                Some(hold) => hold,
+                None => {
+                    let hold = self.decide(mtm);
+                    if !will_open {
+                        self.ivars().asked.set(Some((Instant::now(), hold)));
+                    }
+                    hold
+                }
+            };
         let (turn, step) = before.opening(hold);
         self.ivars().turn.set(turn);
         match step {
@@ -299,6 +315,26 @@ impl TrayMenuDelegate {
             Step::Dismiss => menu.cancelTrackingWithoutAnimation(),
             Step::Nothing | Step::Release => {}
         }
+    }
+
+    /// Whether a fresh opening has to be held: only worth asking about for a
+    /// regular app that is not in front.
+    fn decide(&self, mtm: MainThreadMarker) -> bool {
+        let ns_app = NSApplication::sharedApplication(mtm);
+        let regular = ns_app.activationPolicy() == NSApplicationActivationPolicy::Regular;
+        let active = ns_app.isActive();
+        if !regular || active {
+            return false;
+        }
+        let (here, fullscreen) = windows_state(&self.ivars().app);
+        let started = Instant::now();
+        let (desktop, seen) = every_display_shows_its_desktop();
+        let took = started.elapsed().as_micros();
+        let hold = should_hold(regular, active, desktop, here, fullscreen);
+        dlog(&format!(
+            "[tray] menu opened with Termic behind: {seen}, desktop_everywhere={desktop} ({took} us), window_here={here}, own_full_screen={fullscreen}, hold={hold}"
+        ));
+        hold
     }
 
     fn window_focused(&self) {
@@ -544,6 +580,21 @@ mod tests {
         assert!(!should_hold(true, true, false, false, false), "Termic in front: its menu shows");
         assert!(!should_hold(true, false, false, true, false), "a Termic window on this Space: its menu shows");
         assert!(!should_hold(true, false, false, false, true), "a full-screen Termic window keeps today's behaviour");
+    }
+
+    #[test]
+    fn menu_will_open_reuses_the_answer_for_its_own_opening_only() {
+        let t0 = Instant::now();
+        let just = t0 + Duration::from_millis(3);
+        let late = t0 + SAME_OPENING + Duration::from_millis(1);
+        // The pair for one click: the second call reuses either answer.
+        assert_eq!(reused(Some((t0, false)), true, just), Some(false));
+        assert_eq!(reused(Some((t0, true)), true, just), Some(true));
+        // menuNeedsUpdate: always checks afresh.
+        assert_eq!(reused(Some((t0, false)), false, just), None);
+        // Nothing asked, or asked for an earlier opening: check again.
+        assert_eq!(reused(None, true, just), None);
+        assert_eq!(reused(Some((t0, false)), true, late), None);
     }
 
     #[test]

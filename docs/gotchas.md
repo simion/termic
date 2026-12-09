@@ -1584,7 +1584,10 @@ when that menu closes, or after 2 s if it never opens. Traps:
   display, and a full-screen Space showed none. The read takes about
   0.5 ms. Only a sighting on EVERY display skips the hold; no list, no
   sighting, or a macOS where another process draws the desktop picture
-  all hold. Two displays were not tried: a full-screen app on either one
+  all hold. That includes macOS 12 and 13, which Termic still supports:
+  the wallpaper agent arrived in macOS 14, so there every click with
+  Termic behind holds, as before this check (not measured, no older Mac
+  here). Two displays were not tried: a full-screen app on either one
   makes every click hold. Matched by bundle id, since window owner names
   are localized ("Notification Centre").
 - **tray-icon resets the menu's delegate on every `set_menu`** (it makes
