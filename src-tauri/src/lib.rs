@@ -4675,6 +4675,66 @@ impl Serialize for PtyChunk {
 }
 
 #[cfg(test)]
+mod worktree_trash_tests {
+    use super::*;
+
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git").args(args).current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t")
+            .output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    #[test]
+    fn an_archived_worktree_moves_out_of_its_slot_and_git_forgets_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_in(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("a"), "a").unwrap();
+        git_in(&repo, &["add", "a"]);
+        git_in(&repo, &["commit", "-qm", "i"]);
+        let wt = app.join("tasks").join("proj").join("feat");
+        fs::create_dir_all(wt.parent().unwrap()).unwrap();
+        git_in(&repo, &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "feat"]);
+        fs::create_dir_all(wt.join("node_modules/x")).unwrap();
+        fs::write(wt.join("node_modules/x/i.js"), "x").unwrap();
+
+        let trash = move_worktree_to_trash_in(&app, &wt).expect("moved");
+        assert!(!wt.exists(), "the slot is free at once");
+        assert!(trash.starts_with(app.join(".trash")) && trash.join("node_modules/x/i.js").exists());
+        // What archive does next: prune, then the branch can go.
+        git_in(&repo, &["worktree", "prune"]);
+        assert!(!git_in(&repo, &["worktree", "list"]).contains("feat"));
+        git_in(&repo, &["branch", "-D", "feat"]);
+        fs_link::remove_dir_all_settled(&trash).unwrap();
+        assert!(!trash.exists());
+    }
+
+    #[test]
+    fn what_the_trash_cannot_take_stays_for_the_old_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        fs::create_dir_all(&app).unwrap();
+        let outside = tmp.path().join("elsewhere");
+        fs::create_dir_all(&outside).unwrap();
+        assert_eq!(move_worktree_to_trash_in(&app, &outside), None, "a worktree kept outside the app's folder");
+        assert_eq!(move_worktree_to_trash_in(&app, &app), None, "the app's folder itself");
+        assert_eq!(move_worktree_to_trash_in(&app, &app.join("missing")), None);
+        #[cfg(unix)]
+        {
+            let link = app.join("link");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert_eq!(move_worktree_to_trash_in(&app, &link), None, "a symlink is never moved");
+            assert!(outside.exists());
+        }
+        assert!(outside.exists());
+    }
+}
+
+#[cfg(test)]
 mod pty_chunk_tests {
     #[test]
     fn pty_output_goes_out_as_one_base64_string() {
@@ -14008,6 +14068,51 @@ fn remove_dir_if_empty_ignoring_hidden(dir: &Path) -> bool {
 /// (never the home itself, which also holds `projects/`, nor anything outside
 /// it such as an imported worktree), and each step is the empty-only rmdir
 /// above, so it stops the moment a directory still has content.
+/// Where archived worktrees wait to be deleted: hidden, inside the app's
+/// own folder (where worktrees live, so a rename is a move on one disk),
+/// and skipped by `prune_empty_worktree_ancestors`, which ignores hidden
+/// entries and stops at that folder.
+fn worktree_trash_dir() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(APP_DIR).join(".trash"))
+}
+
+fn move_worktree_to_trash(path: &Path) -> Option<PathBuf> {
+    move_worktree_to_trash_in(&dirs::home_dir()?.join(APP_DIR), path)
+}
+
+/// Move an archived task's worktree into the trash, returning where it went.
+/// Only a real directory under the app's folder: a symlink, a worktree the
+/// user keeps elsewhere, another disk or a held file (Windows) returns None,
+/// and the caller removes it in place as before.
+fn move_worktree_to_trash_in(app_home: &Path, path: &Path) -> Option<PathBuf> {
+    if !fs::symlink_metadata(path).ok()?.is_dir() || !path.starts_with(app_home) || path == app_home {
+        return None;
+    }
+    let trash = app_home.join(".trash");
+    fs::create_dir_all(&trash).ok()?;
+    let tail = Uuid::new_v4().to_string();
+    let dest = trash.join(format!("{}-{}", path.file_name()?.to_string_lossy(), &tail[..8]));
+    fs::rename(path, &dest).ok()?;
+    Some(dest)
+}
+
+/// Delete `dir` from the trash off the archive's thread, then anything an
+/// earlier run left there over an hour ago (the app quit mid-delete).
+fn empty_trash_in_background(dir: PathBuf) {
+    std::thread::spawn(move || {
+        if let Err(e) = fs_link::remove_dir_all_settled(&dir) {
+            dlog(&format!("[archive] deleting {} failed: {e}", dir.display()));
+        }
+        let Some(trash) = worktree_trash_dir() else { return };
+        let Ok(entries) = fs::read_dir(&trash) else { return };
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for e in entries.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < hour_ago);
+            if old { let _ = fs_link::remove_dir_all_settled(&e.path()); }
+        }
+    });
+}
+
 fn prune_empty_worktree_ancestors(worktree_path: &Path) {
     let Some(home) = dirs::home_dir() else { return };
     let app_home = home.join(APP_DIR);
@@ -14245,6 +14350,19 @@ fn task_archive_sync(id: String, delete_branch: bool, skip_scripts: bool) -> Res
     // there afterwards: on Windows it fails while a just-killed process still
     // holds the tree, and the patient delete below finishes the job.
     let mut git_remove_err: Option<String> = None;
+    // Out of its slot first, and deleted on a thread: removing a worktree
+    // is a delete of every file in it, node_modules and build output
+    // included, which held the archive (and the phone's and CLI's wait on
+    // it) for seconds; a rename is one syscall. The dir being gone, git's
+    // record is pruned NOW, before `branch -D` (git refuses to delete a
+    // branch it still sees checked out), and the steps below find nothing
+    // left to remove. Anything the rename cannot take keeps the old path.
+    if let Some(trash) = move_worktree_to_trash(Path::new(&w.path)) {
+        if let Some(p) = proj.as_ref().filter(|p| !p.non_git) {
+            let _ = git(&["worktree", "prune"], Path::new(&p.root_path));
+        }
+        empty_trash_in_background(trash);
+    }
     if let Some(p) = &proj {
         if !p.non_git {
             // A dir that's already gone has nothing for `remove` to take —
