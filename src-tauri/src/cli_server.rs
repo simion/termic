@@ -759,6 +759,10 @@ pub(crate) trait CliHost: Send + Sync {
     fn set_clipboard_image(&self, _png: &[u8]) -> Result<(), String> {
         Err("this host has no clipboard".into())
     }
+    /// Save a pasted image where agents read pasted images; its path.
+    fn save_pasted_image(&self, _png: &[u8]) -> Result<String, String> {
+        Err("this host cannot save images".into())
+    }
     /// Tell live attach sessions on this task why they are ending,
     /// BEFORE the PTYs are killed.
     fn notify_detach(&self, task_id: &str, reason: &str);
@@ -968,10 +972,25 @@ pub(crate) fn dispatch_authenticated(
         };
     }
     match &req.cmd {
-        Command::ClipboardImage { png } => {
+        Command::ClipboardImage { png, task } => {
             let Some(bytes) = termic_remote::unb64(png) else {
                 return Reply::err(&req.id, ErrorCode::BadRequest, "not base64");
             };
+            // An ordinary local task: a file and its path, as the window's own
+            // image paste does for Docker. The agent reads a file whether or
+            // not this app is in front, and the user's clipboard is left alone.
+            let local = task.as_deref().and_then(|id| {
+                let (projects, tasks) = host.projects_tasks();
+                let t = tasks.into_iter().find(|t| t.id == id)?;
+                let p = projects.iter().find(|p| p.id == t.project_id)?;
+                (!t.docker_sandbox_enabled && p.server.is_none()).then_some(())
+            });
+            if local.is_some() {
+                return match host.save_pasted_image(&bytes) {
+                    Ok(path) => Reply::ok(&req.id, ReplyData::ClipboardImage(proto::ClipboardImageData { paste: paste_path_text(&path) })),
+                    Err(e) => Reply::err(&req.id, ErrorCode::Internal, e),
+                };
+            }
             match host.set_clipboard_image(&bytes) {
                 Ok(()) => Reply { id: req.id.clone(), ok: true, data: None, error: None },
                 Err(e) => Reply::err(&req.id, ErrorCode::Internal, e),
@@ -6241,6 +6260,9 @@ impl CliHost for TauriHost {
     fn notify_detach(&self, task_id: &str, reason: &str) {
         crate::notify_task_detach(&self.app.state::<crate::PtyManager>(), task_id, reason);
     }
+    fn save_pasted_image(&self, png: &[u8]) -> Result<String, String> {
+        crate::save_clipboard_image(png, &crate::clipboard_dir()?)
+    }
     fn set_clipboard_image(&self, png: &[u8]) -> Result<(), String> {
         let (rgba, w, h) = crate::decode_png_rgba(png)?;
         use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -6265,6 +6287,23 @@ impl CliHost for TauriHost {
     fn peers(&self) -> Option<Arc<crate::peers::Node>> {
         crate::peers::node()
     }
+}
+
+/// A saved image's path as typed into an agent, then a space: escaped the
+/// way macOS escapes a file dragged into a terminal (src/lib/osPath.ts
+/// `shellEscapePath`), quoted on Windows, whose separators are backslashes.
+fn paste_path_text(path: &str) -> String {
+    if cfg!(windows) {
+        let needs = path.chars().any(|c| c.is_whitespace() || "\"&|<>^%()'`;,".contains(c));
+        return if needs { format!("\"{}\" ", path.replace('"', "\"\"")) } else { format!("{path} ") };
+    }
+    let mut out = String::with_capacity(path.len() + 8);
+    for c in path.chars() {
+        if !(c.is_ascii_alphanumeric() || "._/-".contains(c)) { out.push('\\'); }
+        out.push(c);
+    }
+    out.push(' ');
+    out
 }
 
 /// Cheap diff stat vs the base branch: one `git diff --numstat` plus one
@@ -8626,16 +8665,39 @@ mod tests {
     // human still has to confirm. If this ever needed auth, a deep link
     // would silently do nothing on Windows/Linux.
     #[test]
+    #[cfg(not(windows))]
+    fn pasted_image_path_is_escaped_like_a_dragged_file() {
+        assert_eq!(paste_path_text("/Users/a/Library/Application Support/x/pasted-1.png"),
+            "/Users/a/Library/Application\\ Support/x/pasted-1.png ");
+        assert_eq!(paste_path_text("/tmp/it's(1).png"), "/tmp/it\\'s\\(1\\).png ");
+    }
+
+    #[test]
     fn clipboard_image_reaches_the_host_and_refuses_bad_input() {
         let host = StubHost::default();
         let tok = Some(host.token());
         // Not base64: refused before the host is asked.
-        let bad = handle(&req(Command::ClipboardImage { png: "%%%".into() }, tok), &host);
+        let bad = handle(&req(Command::ClipboardImage { png: "%%%".into(), task: None }, tok), &host);
         assert_eq!(bad.error.as_ref().map(|e| e.code), Some(ErrorCode::BadRequest));
         // Valid base64 reaches the host's clipboard (the stub has none, so
         // its own error comes back: the routing is what is checked here).
-        let ok = handle(&req(Command::ClipboardImage { png: termic_remote::b64(b"png") }, tok), &host);
+        let ok = handle(&req(Command::ClipboardImage { png: termic_remote::b64(b"png"), task: None }, tok), &host);
         assert_eq!(ok.error.map(|e| e.message), Some("this host has no clipboard".into()));
+    }
+
+    #[test]
+    fn a_phone_image_for_a_local_task_is_saved_not_put_on_the_clipboard() {
+        let mut docker = task("t2", "caged", "p1", "/r/caged");
+        docker.docker_sandbox_enabled = true;
+        let host = StubHost { projects: vec![project("p1", "repo", "/r")], tasks: vec![task("t1", "plain", "p1", "/r/plain"), docker], ..Default::default() };
+        let tok = Some(host.token());
+        let send = |t: Option<&str>| handle(&req(Command::ClipboardImage { png: termic_remote::b64(b"png"), task: t.map(Into::into) }, tok), &host).error.map(|e| e.message);
+        // A local task goes to the file (the stub cannot save: its error proves the route).
+        assert_eq!(send(Some("t1")), Some("this host cannot save images".into()));
+        // Docker, an unknown task, or none: the clipboard, as before.
+        assert_eq!(send(Some("t2")), Some("this host has no clipboard".into()));
+        assert_eq!(send(Some("nope")), Some("this host has no clipboard".into()));
+        assert_eq!(send(None), Some("this host has no clipboard".into()));
     }
 
     #[test]

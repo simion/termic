@@ -208,6 +208,13 @@ image and the keystroke goes as always. A server: a headless box has no
 clipboard, so the image is copied into a temp file there
 (`server_paste_image`, over `exec`) and that path is pasted, the Docker
 route.
+A phone sends `clipboard_image` with its `task`: for an ordinary local
+task the host saves the image as a file instead and replies
+`{ kind: "clipboard_image", paste }`, the escaped path to paste (bracketed)
+into the agent. Its clipboard read worked reliably only while the app was
+in front; a file does not care, and the user's clipboard is left alone.
+No `paste` in the reply (an older host, a Docker or server task): the
+clipboard and Ctrl+V, as above.
 
 **One screen draws a terminal at a time; the last to take it owns its
 size** (tmux's "latest"). One program draws for one width, so a terminal

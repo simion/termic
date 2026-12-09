@@ -1114,7 +1114,17 @@ pub enum Command {
     /// Put an image (base64 PNG) on this computer's clipboard. A paired
     /// computer sends it before forwarding a Ctrl+V to an agent here, which
     /// then reads the image from the clipboard natively, as a local paste.
-    ClipboardImage { png: String },
+    ///
+    /// With `task` (additive: an older computer ignores it), for an ordinary local task, the image is
+    /// saved as a file instead and the reply's `ClipboardImage.paste` is its
+    /// path, to paste into the agent: no clipboard, which an agent read only
+    /// reliably while this app was in front. Absent `paste`: fall back to
+    /// Ctrl+V (an older computer, or a Docker or server task).
+    ClipboardImage {
+        png: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+    },
     /// List recurring schedules across projects, optionally filtered to one project.
     ScheduleList {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1422,6 +1432,15 @@ pub enum ReplyData {
     /// `peer pair` (v22).
     PeerPair(PeerPairData),
     PeerCodeShown(PeerCodeShownData),
+    /// `clipboard_image` with a task: the text to paste for the saved image.
+    ClipboardImage(ClipboardImageData),
+}
+
+/// A pasted image saved for a task: what to paste into its agent (the
+/// escaped path, then a space), which the agent turns into an attachment.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipboardImageData {
+    pub paste: String,
 }
 
 /// One property as a tab carries it (GH #358).
