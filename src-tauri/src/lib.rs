@@ -4656,8 +4656,32 @@ pub struct PtyManager {
     inner: Arc<Mutex<HashMap<String, PtySlot>>>,
 }
 
-#[derive(Clone, Serialize)]
+/// One `pty://<id>` event. The bytes go out as ONE base64 string, not as
+/// serde's default for `Vec<u8>` (a JSON array with a number per byte): the
+/// array was ~3.6x the output's size, formatted byte by byte here and parsed
+/// back number by number in the webview, on the busiest path in the app.
+/// Base64 is 1.33x and decodes in one call (`ipc.ts` `ptyListen`).
+#[derive(Clone)]
 pub(crate) struct PtyChunk { pub(crate) data: Vec<u8> }
+
+impl Serialize for PtyChunk {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use base64::Engine as _;
+        use serde::ser::SerializeStruct as _;
+        let mut st = s.serialize_struct("PtyChunk", 1)?;
+        st.serialize_field("b64", &base64::engine::general_purpose::STANDARD.encode(&self.data))?;
+        st.end()
+    }
+}
+
+#[cfg(test)]
+mod pty_chunk_tests {
+    #[test]
+    fn pty_output_goes_out_as_one_base64_string() {
+        let v = serde_json::to_value(super::PtyChunk { data: b"hi\x1b[0m\xff".to_vec() }).unwrap();
+        assert_eq!(v, serde_json::json!({ "b64": "aGkbWzBt/w==" }));
+    }
+}
 
 #[derive(Clone, Serialize)]
 pub(crate) struct PtyExit {

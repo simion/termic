@@ -1316,13 +1316,20 @@ export const defaultShell = () => invoke<string>("default_shell");
 // `bash` off Windows, Git for Windows' own bash on Windows.
 export const scriptShell = () => invoke<string>("script_shell");
 
+/** Base64 to bytes: the engine's own decoder where it has one (WebKit 18.2+,
+ *  Chromium 140+), else atob. */
+const fromB64: (s: string) => Uint8Array =
+  typeof (Uint8Array as unknown as { fromBase64?: unknown }).fromBase64 === "function"
+    ? s => (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64(s)
+    : s => { const bin = atob(s); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
+
 /**
- * Listen for PTY output chunks. Rust emits a `PtyChunk { data: Vec<u8> }`
- * struct — NOT a bare byte array — so the payload is `{ data: number[] }`
- * and we have to peel `.data` off before constructing the Uint8Array.
+ * Listen for PTY output chunks. Rust's `PtyChunk` serializes its bytes as one
+ * base64 string, `{ b64 }`: the default `Vec<u8>` encoding was a JSON number
+ * per byte, ~3.6x the output and the slowest thing on this path (lib.rs).
  */
 export function onPtyData(ptyId: string, cb: (data: Uint8Array) => void): Promise<UnlistenFn> {
-  return listen<{ data: number[] }>(`pty://${ptyId}`, ev => cb(new Uint8Array(ev.payload.data)));
+  return listen<{ b64: string }>(`pty://${ptyId}`, ev => cb(fromB64(ev.payload.b64)));
 }
 /** Touch ID for sudo offer (sudo_touchid.rs): `show` flips true when the PTY
  *  sits at a sudo password prompt on a Mac that could use Touch ID for it,

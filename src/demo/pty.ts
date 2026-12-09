@@ -36,7 +36,7 @@ interface Pty {
 const ptys = new Map<string, Pty>();
 let n = 0;
 
-const write = (id: string, s: string) => { if (ptys.has(id)) void emit(`pty://${id}`, { data: [...enc.encode(s)] }); };
+const write = (id: string, s: string) => { if (ptys.has(id)) void emit(`pty://${id}`, { b64: btoa(String.fromCharCode(...enc.encode(s))) }); };
 const later = (p: Pty, ms: number, fn: () => void) => { p.timers.push(window.setTimeout(fn, ms)); };
 function stream(p: Pty, chunks: string[], gap = 450, after?: () => void) {
   p.busy = true;
