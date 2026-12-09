@@ -1952,6 +1952,25 @@ describe("recentTasks", () => {
     expect(useApp.getState().recentTasks).toBe(before);
   });
 
+  it("a loadAll that read the same data keeps the same arrays, so nothing re-renders", async () => {
+    const ipc = await import("@/lib/ipc");
+    vi.mocked(ipc.tasksList).mockResolvedValueOnce([task("a"), task("b")]);
+    await useApp.getState().loadAll();
+    const { tasks, projects, agents } = useApp.getState();
+    // A fresh parse of the same records, as every window focus delivers.
+    vi.mocked(ipc.tasksList).mockResolvedValueOnce([task("a"), task("b")]);
+    await useApp.getState().loadAll();
+    expect(useApp.getState().tasks).toBe(tasks);
+    expect(useApp.getState().projects).toBe(projects);
+    expect(useApp.getState().agents).toBe(agents);
+    // One task changed: a new array, but the untouched task keeps its object.
+    vi.mocked(ipc.tasksList).mockResolvedValueOnce([task("a"), { ...task("b"), name: "renamed" }]);
+    await useApp.getState().loadAll();
+    expect(useApp.getState().tasks).not.toBe(tasks);
+    expect(useApp.getState().tasks[0]).toBe(tasks[0]);
+    expect(useApp.getState().tasks[1].name).toBe("renamed");
+  });
+
   it("an older loadAll that resolves last does not put stale tasks back", async () => {
     const ipc = await import("@/lib/ipc");
     let resolveOld!: (v: import("@/lib/types").Task[]) => void;

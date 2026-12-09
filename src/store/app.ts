@@ -32,6 +32,7 @@ import { unreadClearsOnSight } from "@/lib/taskWorkState";
 import { scoped } from "@/lib/profileScope";
 import { pruneMemberSets } from "@/components/dialogs/memberModes";
 import { updateMainCheckoutBranches } from "@/lib/taskLocation";
+import { shareArray } from "@/lib/structuralShare";
 
 /** An agent tab closed via the "X", snapshotted just before its session
  *  becomes unreachable. Powers the "+" menu's Resume section — in-memory
@@ -977,7 +978,16 @@ export const useApp = create<AppState>((set, get) => ({
       );
       try { localStorage.setItem(LS_COLLAPSED_TASK_GRP, JSON.stringify(collapsedTaskGroups)); } catch {}
     }
-    set({ projects, tasks, collapsedGroups, collapsedTaskGroups, groupColors, recentTasks, agents: (settings.agents as import("@/lib/types").Agent[]) ?? [], previewBrowser: settings.preview_browser ?? "" });
+    // Unchanged data keeps its references: on a no-op refresh (most window
+    // focuses) nothing subscribed to tasks/projects/agents re-renders.
+    const prev = get();
+    set({
+      projects: shareArray(prev.projects, projects, p => p.id),
+      tasks: shareArray(prev.tasks, tasks, t => t.id),
+      collapsedGroups, collapsedTaskGroups, groupColors, recentTasks,
+      agents: shareArray(prev.agents, (settings.agents as import("@/lib/types").Agent[]) ?? [], a => a.id),
+      previewBrowser: settings.preview_browser ?? "",
+    });
     // Same housekeeping for Agent Race cohorts: once every task in a race is
     // archived or deleted, drop the race so the board and its localStorage
     // don't accumulate dead entries.

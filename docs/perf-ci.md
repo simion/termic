@@ -424,6 +424,40 @@ And a null slope (too few samples, a run that lost a spec) skips the check
 instead of failing it, because a partial report is still worth having, which
 is also why the upload step is `if: always()`.
 
+### What loadAll's growth actually was (2026-12-09)
+
+The "~1 MiB per `loadAll`" above was blamed on payload size. It was not the
+payload. Probing the three halves separately on a local perf build, 60 calls
+each, WebKit helper RSS slope:
+
+| Arm | MiB/call | median ms |
+|---|---|---|
+| the three IPC calls alone, results dropped | 0.003 | 2 |
+| `loadAll` (IPC + `set`) | 0.548 | 6 |
+| `set` with fresh copies of the same arrays, no IPC | 0.374 | 3 |
+
+The cost was the `set`: every refresh handed back new `tasks`/`projects`
+arrays, so all ~50 components selecting either re-rendered even when nothing
+on disk had changed, and every window focus is such a refresh. `loadAll` now
+keeps the previous arrays (and each unchanged item) via
+`lib/structuralShare.ts`: **0.548 → 0.017 MiB/call, 6 → 3 ms**. With 180
+tasks seeded (a real profile's size), one refresh that replaced the arrays
+cost ~13 ms of render work; keeping them costs ~1.
+
+It did NOT move `slopeHelpersMiBPerCycle` (1.5-1.9 before and after,
+locally), because the Dashboard/History swap's remaining growth is the views
+mounting, not the refetch. That growth is not retention either: patching
+`addEventListener`/`setInterval`/every store's `subscribe` and churning 30
+cycles left **zero** net window/document listeners, intervals, subscriptions
+or DOM nodes, and over 150 cycles the curve flattens (+30 MiB in the first
+10 cycles, ~+4 MiB per 10 after 100), which is a heap sizing itself, not a
+leak. The probes live nowhere in the repo; the method is the point.
+
+Also on this date: the nightly "failed" with zero steps run because no
+macos-26 runner picked the job up within GitHub's 15-minute queue limit.
+`perf-retry.yml` reruns a scheduled run that never started (up to 3
+attempts); a run that started and failed is left alone.
+
 ### Tier 3: local only, real hardware
 
 Idle CPU, WindowServer cost, GPU utilisation, renderer A/B. Needs a real
