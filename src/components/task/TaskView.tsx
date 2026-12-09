@@ -16,7 +16,7 @@
 // painted-but-invisible one costs a composite, not a WebGL draw loop. Do NOT
 // widen this to terminals.
 
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DockerBuildPane } from "@/components/task/DockerBuildPane";
 import type { Task, Tab, TerminalTab } from "@/lib/types";
@@ -318,7 +318,13 @@ function EditorBreadcrumb({ task }: { task: Task }) {
   );
 }
 
-export function TaskView({ task }: { task: Task }) {
+// Memoized: MainArea re-renders on every task switch and keeps every visited
+// task mounted, so without this each hidden TaskView re-rendered its whole
+// tree on each switch. Its `task` prop is the store's object, which loadAll
+// keeps stable while unchanged; everything else it reads, it subscribes to.
+export const TaskView = memo(TaskViewInner);
+
+function TaskViewInner({ task }: { task: Task }) {
   const { t } = useTranslation("task");
   const ensureDefaultTab = useApp(s => s.ensureDefaultTab);
   const tabs = useTaskTabs(task.id);
