@@ -12,12 +12,19 @@
 //! reports a status item's popover hidden over a full-screen app until its
 //! app turned accessory, with a flip at the moment of opening not enough.
 //!
-//! So when the menu opens with Termic regular, not in front, and no profile
-//! window on the Space the person is on, this module dismisses that opening,
-//! holds the accessory policy, and presents the menu again [`AGAIN_AFTER`]
-//! later through the item's own button. The hold ends when that menu closes.
-//! On a desktop that shows a Termic window, or with Termic in front, nothing
+//! So when the menu opens with Termic regular, not in front, no profile window
+//! on the Space the person is on, and not every display showing an ordinary
+//! desktop, this module dismisses that opening, holds the accessory policy,
+//! and presents the menu again [`AGAIN_AFTER`] later through the item's own
+//! button. The hold ends when that menu closes. On an ordinary desktop, on a
+//! desktop that shows a Termic window, or with Termic in front, nothing
 //! changes and the menu opens at once.
+//!
+//! "An ordinary desktop" is seen, not asked: macOS has no public call that
+//! says a Space is full screen (`currentSystemPresentationOptions` reads 0
+//! from here over another app's full screen). An ordinary desktop shows its
+//! desktop picture, a window of the wallpaper agent below every app window;
+//! a full-screen Space does not. See [`every_display_shows_its_desktop`].
 //!
 //! The evidence that this works: another Tauri app on the same Mac had the
 //! same bug, and this hold (flip plus delayed re-presentation, together) made
@@ -25,7 +32,7 @@
 //! separated. No automated test can see the menu bar: e2e never draws the
 //! item (see `set_tray_visible`).
 //!
-//! The price, only away from Termic's windows: the menu opens [`AGAIN_AFTER`]
+//! The price, only over a full-screen app: the menu opens [`AGAIN_AFTER`]
 //! late, and the Dock icon is gone while it is open.
 //!
 //! tray-icon owns the status item, REPLACES the menu's delegate on every
@@ -39,10 +46,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuDelegate, NSStatusItem, NSWindow,
-    NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuDelegate, NSRunningApplication,
+    NSStatusItem, NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString};
 use tauri::AppHandle;
 
 use crate::dlog;
@@ -62,14 +69,24 @@ const GIVE_UP_AFTER: f64 = 2.0;
 /// - `regular`: Termic currently has the regular policy (an accessory
 ///   Termic, as in a headless launch, already gets its menu shown).
 /// - `active`: Termic is the frontmost app. Its menu shows then.
+/// - `desktop_everywhere`: every display shows an ordinary desktop (see
+///   [`every_display_shows_its_desktop`]). The menu shows there, so holding
+///   would only cost the delay and a Dock icon blink on every click. Anything
+///   short of seeing that holds.
 /// - `window_here`: a Termic window is visible on the Space the person is on.
 ///   The menu shows then too, and that is the everyday case.
 /// - `own_fullscreen`: a Termic window is in native full screen. Accessory
 ///   apps are not expected to own a full-screen Space, and flipping the policy
 ///   under one is untested, so that case keeps today's behaviour rather than
 ///   risk the window.
-pub(crate) fn should_hold(regular: bool, active: bool, window_here: bool, own_fullscreen: bool) -> bool {
-    regular && !active && !window_here && !own_fullscreen
+pub(crate) fn should_hold(
+    regular: bool,
+    active: bool,
+    desktop_everywhere: bool,
+    window_here: bool,
+    own_fullscreen: bool,
+) -> bool {
+    regular && !active && !desktop_everywhere && !window_here && !own_fullscreen
 }
 
 /// One menu opening's path through the hold. A pure state machine, so its
@@ -248,18 +265,22 @@ impl TrayMenuDelegate {
     fn opening(&self, menu: &NSMenu) {
         let mtm = MainThreadMarker::from(self);
         let before = self.ivars().turn.get();
-        // The windows are only worth asking about for a fresh opening of a
-        // regular app that is not in front, which is the rare case.
+        // The rest is only worth asking about for a fresh opening of a
+        // regular app that is not in front.
         let hold = before == Turn::Idle && {
             let ns_app = NSApplication::sharedApplication(mtm);
             let regular = ns_app.activationPolicy() == NSApplicationActivationPolicy::Regular;
             let active = ns_app.isActive();
             regular && !active && {
                 let (here, fullscreen) = windows_state(&self.ivars().app);
-                if !here && fullscreen {
-                    dlog("[tray] menu opened away from Termic's windows, one of them full screen: no hold");
-                }
-                should_hold(regular, active, here, fullscreen)
+                let started = std::time::Instant::now();
+                let (desktop, seen) = every_display_shows_its_desktop();
+                let took = started.elapsed().as_micros();
+                let hold = should_hold(regular, active, desktop, here, fullscreen);
+                dlog(&format!(
+                    "[tray] menu opened with Termic behind: {seen}, desktop_everywhere={desktop} ({took} us), window_here={here}, own_full_screen={fullscreen}, hold={hold}"
+                ));
+                hold
             }
         };
         let (turn, step) = before.opening(hold);
@@ -269,7 +290,7 @@ impl TrayMenuDelegate {
                 let flipped = set_accessory(mtm, true);
                 self.ivars().flipped.set(flipped);
                 dlog(&format!(
-                    "[tray] menu opened away from Termic's windows: accessory policy held (changed={flipped}), presenting again in {} ms",
+                    "[tray] menu opened away from an ordinary desktop: accessory policy held (changed={flipped}), presenting again in {} ms",
                     (AGAIN_AFTER * 1000.0) as u32
                 ));
                 menu.cancelTrackingWithoutAnimation();
@@ -336,10 +357,10 @@ fn set_accessory(mtm: MainThreadMarker, accessory: bool) -> bool {
 /// Whether any profile window is visible on the active Space, and whether any
 /// is in native full screen. Main thread.
 ///
-/// Profile windows only. The "needs you" panel joins every Space, so counting
-/// it would call every Space "here" and skip the hold exactly while agents
-/// are waiting, which is when the menu gets clicked. A stray hold costs a
-/// 300 ms delay; a missed one is the bug.
+/// Profile windows only. The "needs you" panel joins every Space, full-screen
+/// ones included, so counting it would call every Space "here" and skip the
+/// hold exactly while agents are waiting, which is when the menu gets
+/// clicked.
 fn windows_state(app: &AppHandle) -> (bool, bool) {
     let mut here = false;
     let mut fullscreen = false;
@@ -359,6 +380,111 @@ fn windows_state(app: &AppHandle) -> (bool, bool) {
         }
     }
     (here, fullscreen)
+}
+
+/// The wallpaper agent's bundle id. Matched by bundle id, not by owner name:
+/// owner names are localized.
+const WALLPAPER_AGENT: &str = "com.apple.wallpaper.agent";
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct CGRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> *mut AnyObject;
+    fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> CGRect;
+}
+
+/// `kCGWindowListOptionOnScreenOnly`: windows on the Spaces being shown now.
+const ON_SCREEN_ONLY: u32 = 1;
+
+/// Whether every display shows an ordinary desktop, read from the window
+/// list: a window of the wallpaper agent, below every app window, on screen
+/// and covering that display. A full-screen Space has none. Also returns
+/// what it saw, for the log.
+///
+/// Only a positive sighting on every display says "ordinary". No window
+/// list, no display list, or a macOS where something else draws the desktop
+/// picture all answer `false`, which holds: the behaviour that was tested
+/// over a full-screen app, at the cost of a delay. A wrong `true` would be the
+/// bug back.
+///
+/// Reads window layers, owners and bounds only, which need no screen
+/// recording permission (window titles would).
+fn every_display_shows_its_desktop() -> (bool, String) {
+    let mut ids = [0u32; 16];
+    let mut count = 0u32;
+    // SAFETY: a buffer of `ids.len()` display ids and a count to fill.
+    let err = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    if err != 0 || count == 0 {
+        return (false, format!("no display list (error {err})"));
+    }
+    let displays: Vec<CGRect> = ids[..count as usize]
+        .iter()
+        // SAFETY: a display id the call above just returned.
+        .map(|&id| unsafe { CGDisplayBounds(id) })
+        .collect();
+
+    // SAFETY: a Copy-rule CFArrayRef of CFDictionaryRef, toll-free bridged to
+    // NSArray of NSDictionary, owned by us (+1), so `from_raw` takes it over.
+    // Null when the window server cannot be reached.
+    let list = unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY, 0) };
+    let Some(list) = (unsafe { Retained::<NSArray<NSDictionary<NSString, AnyObject>>>::from_raw(list.cast()) })
+    else {
+        return (false, "no window list".into());
+    };
+    let number = |dict: &NSDictionary<NSString, AnyObject>, key: &str| -> Option<Retained<NSNumber>> {
+        dict.objectForKey(&NSString::from_str(key))?.downcast::<NSNumber>().ok()
+    };
+    let mut wallpapers: Vec<CGRect> = Vec::new();
+    for window in list.iter() {
+        // App windows sit at layer 0 and up; the desktop picture far below.
+        let Some(layer) = number(&window, "kCGWindowLayer") else { continue };
+        if layer.intValue() >= 0 {
+            continue;
+        }
+        let Some(pid) = number(&window, "kCGWindowOwnerPID") else { continue };
+        let owner = NSRunningApplication::runningApplicationWithProcessIdentifier(pid.intValue())
+            .and_then(|app| app.bundleIdentifier());
+        if owner.map(|id| id.to_string()).as_deref() != Some(WALLPAPER_AGENT) {
+            continue;
+        }
+        let Some(bounds) = window
+            .objectForKey(&NSString::from_str("kCGWindowBounds"))
+            .and_then(|b| b.downcast::<NSDictionary>().ok())
+        else {
+            continue;
+        };
+        // SAFETY: kCGWindowBounds is a dictionary of NSString to NSNumber.
+        let bounds: Retained<NSDictionary<NSString, AnyObject>> = unsafe { Retained::cast_unchecked(bounds) };
+        let field = |key: &str| number(&bounds, key).map(|n| n.doubleValue());
+        if let (Some(x), Some(y), Some(width), Some(height)) =
+            (field("X"), field("Y"), field("Width"), field("Height"))
+        {
+            wallpapers.push(CGRect { x, y, width, height });
+        }
+    }
+    let covers = |d: &CGRect, w: &CGRect| {
+        (d.x - w.x).abs() < 1.0
+            && (d.y - w.y).abs() < 1.0
+            && (d.width - w.width).abs() < 1.0
+            && (d.height - w.height).abs() < 1.0
+    };
+    let shown = displays.iter().filter(|d| wallpapers.iter().any(|w| covers(d, w))).count();
+    let rect = |r: &CGRect| format!("{},{} {}x{}", r.x, r.y, r.width, r.height);
+    let seen = format!(
+        "displays [{}], desktop pictures on screen [{}]",
+        displays.iter().map(rect).collect::<Vec<_>>().join("; "),
+        wallpapers.iter().map(rect).collect::<Vec<_>>().join("; ")
+    );
+    (shown == displays.len(), seen)
 }
 
 thread_local! {
@@ -412,12 +538,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn holds_only_for_a_regular_app_away_from_its_windows() {
-        assert!(should_hold(true, false, false, false), "the full-screen case: regular, behind, no window here");
-        assert!(!should_hold(false, false, false, false), "an accessory Termic already gets its menu shown");
-        assert!(!should_hold(true, true, false, false), "Termic in front: its menu shows");
-        assert!(!should_hold(true, false, true, false), "a Termic window on this Space: its menu shows");
-        assert!(!should_hold(true, false, false, true), "a full-screen Termic window keeps today's behaviour");
+    fn holds_only_for_a_regular_app_away_from_an_ordinary_desktop() {
+        assert!(should_hold(true, false, false, false, false), "the bug: regular, behind, over a full-screen app");
+        assert!(!should_hold(false, false, false, false, false), "an accessory Termic already gets its menu shown");
+        assert!(!should_hold(true, true, false, false, false), "Termic in front: its menu shows");
+        assert!(!should_hold(true, false, false, true, false), "a Termic window on this Space: its menu shows");
+        assert!(!should_hold(true, false, false, false, true), "a full-screen Termic window keeps today's behaviour");
+    }
+
+    #[test]
+    fn an_ordinary_desktop_is_never_held() {
+        // Windowless (or with its windows on another Space) and behind an
+        // ordinary app: the menu shows, so no delay and no Dock icon blink.
+        assert!(!should_hold(true, false, true, false, false));
+        assert!(!should_hold(true, false, true, true, false));
+        assert!(!should_hold(true, false, true, false, true));
     }
 
     #[test]

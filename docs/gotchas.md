@@ -1565,12 +1565,28 @@ flip, or the delayed re-presentation) is necessary. It is not reproducible
 in a test: e2e never draws the menu-bar item.
 
 `tray_space.rs` does that hold. When the menu opens with Termic regular,
-not in front, no profile window on the active Space and none in native
-full screen, it dismisses that opening, sets the accessory policy, and
-presents the menu again 300 ms later through the status item's own button.
-The hold ends when that menu closes, or after 2 s if it never opens.
-Traps:
+not in front, no profile window on the active Space, none in native full
+screen, and not every display seen showing an ordinary desktop, it
+dismisses that opening, sets the accessory policy, and presents the menu
+again 300 ms later through the status item's own button. The hold ends
+when that menu closes, or after 2 s if it never opens. Traps:
 
+- **Hold only away from an ordinary desktop.** On an ordinary desktop the
+  menu shows, and a hold there costs every click the 300 ms and a Dock
+  icon blink (a windowless Termic that has shown a window stays regular,
+  so that was every click). macOS has no public call for "this Space is
+  full screen": `NSApplication.currentSystemPresentationOptions` read 0
+  from Termic over another app's full screen, so it is no signal. What is
+  read instead is the window list (`CGWindowListCopyWindowInfo`, on-screen
+  only). Measured from Termic's own log at tray clicks on macOS 27.2, one
+  display: an ordinary desktop showed its desktop picture, a window owned
+  by `com.apple.wallpaper.agent` below every app window and covering the
+  display, and a full-screen Space showed none. The read takes about
+  0.5 ms. Only a sighting on EVERY display skips the hold; no list, no
+  sighting, or a macOS where another process draws the desktop picture
+  all hold. Two displays were not tried: a full-screen app on either one
+  makes every click hold. Matched by bundle id, since window owner names
+  are localized ("Notification Centre").
 - **tray-icon resets the menu's delegate on every `set_menu`** (it makes
   the NSStatusItem the delegate). A new `tray.set_menu` call site must call
   `tray_space::attach` right after it, or the fix stops working at the
