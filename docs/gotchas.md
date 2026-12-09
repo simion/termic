@@ -1587,9 +1587,9 @@ when that menu closes, or after 2 s if it never opens. Traps:
   all hold. That includes macOS 12 and 13, which Termic still supports:
   the wallpaper agent arrived in macOS 14, so there every click with
   Termic behind holds, as before this check (not measured, no older Mac
-  here). Two displays were not tried: a full-screen app on either one
-  makes every click hold. Matched by bundle id, since window owner names
-  are localized ("Notification Centre").
+  here). Two displays were not tried; by the rule, a full-screen app on
+  either one holds every click. Matched by bundle id, since window owner
+  names are localized ("Notification Centre").
 - **tray-icon resets the menu's delegate on every `set_menu`** (it makes
   the NSStatusItem the delegate). A new `tray.set_menu` call site must call
   `tray_space::attach` right after it, or the fix stops working at the

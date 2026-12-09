@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuDelegate, NSRunningApplication,
     NSStatusItem, NSWindow, NSWindowStyleMask,
@@ -93,13 +93,22 @@ pub(crate) fn should_hold(
     regular && !active && !desktop_everywhere && !window_here && !own_fullscreen
 }
 
+/// What `menuNeedsUpdate:` answered: for which menu (its address), when,
+/// and whether to hold.
+pub(crate) type Asked = (usize, Instant, bool);
+
 /// The answer `menuWillOpen:` may reuse instead of checking again, so one
-/// click checks and logs once. Only `menuNeedsUpdate:`'s answer, and only
-/// for the opening it was worked out for (within [`SAME_OPENING`]);
-/// `menuNeedsUpdate:` itself always checks afresh. Pure, so unit-tested.
-pub(crate) fn reused(asked: Option<(Instant, bool)>, will_open: bool, now: Instant) -> Option<bool> {
+/// click checks and logs once. Only `menuNeedsUpdate:`'s answer, only for
+/// the same menu, and only for the opening it was worked out for (within
+/// [`SAME_OPENING`]); `menuNeedsUpdate:` itself always checks afresh. Pure,
+/// so unit-tested.
+pub(crate) fn reused(asked: Option<Asked>, menu: usize, will_open: bool, now: Instant) -> Option<bool> {
     match asked {
-        Some((at, hold)) if will_open && now.saturating_duration_since(at) < SAME_OPENING => Some(hold),
+        Some((for_menu, at, hold))
+            if will_open && for_menu == menu && now.saturating_duration_since(at) < SAME_OPENING =>
+        {
+            Some(hold)
+        }
         _ => None,
     }
 }
@@ -135,13 +144,19 @@ pub(crate) enum Step {
 
 impl Turn {
     /// The menu is about to open. `hold` is [`should_hold`]'s answer, which
-    /// only matters for a fresh opening.
-    pub(crate) fn opening(self, hold: bool) -> (Turn, Step) {
+    /// only matters for a fresh opening. `will_open`: this is
+    /// `menuWillOpen:`, not `menuNeedsUpdate:`. Only that one counts the menu
+    /// presented again as shown: an update whose tracking then ends without
+    /// opening leaves the turn at `Again`, where the watchdog still ends the
+    /// hold.
+    pub(crate) fn opening(self, hold: bool, will_open: bool) -> (Turn, Step) {
         match self {
             Turn::Idle if hold => (Turn::Held, Step::Hold),
             Turn::Idle => (Turn::Idle, Step::Nothing),
             Turn::Held => (Turn::Held, Step::Dismiss),
-            Turn::Again | Turn::Shown => (Turn::Shown, Step::Nothing),
+            Turn::Again if will_open => (Turn::Shown, Step::Nothing),
+            Turn::Again => (Turn::Again, Step::Nothing),
+            Turn::Shown => (Turn::Shown, Step::Nothing),
         }
     }
 
@@ -188,9 +203,9 @@ struct Ivars {
     turn: Cell<Turn>,
     /// Whether the hold changed the policy, and so owes the change back.
     flipped: Cell<bool>,
-    /// What `menuNeedsUpdate:` answered for a fresh opening, and when, for
-    /// that opening's `menuWillOpen:` (see [`reused`]).
-    asked: Cell<Option<(Instant, bool)>>,
+    /// What `menuNeedsUpdate:` answered for a fresh opening, for that
+    /// opening's `menuWillOpen:` (see [`reused`]).
+    asked: Cell<Option<Asked>>,
 }
 
 define_class!(
@@ -288,18 +303,19 @@ impl TrayMenuDelegate {
         let mtm = MainThreadMarker::from(self);
         let before = self.ivars().turn.get();
         let asked = self.ivars().asked.take();
+        let menu_id = menu as *const NSMenu as usize;
         let hold = before == Turn::Idle
-            && match reused(asked, will_open, Instant::now()) {
+            && match reused(asked, menu_id, will_open, Instant::now()) {
                 Some(hold) => hold,
                 None => {
                     let hold = self.decide(mtm);
                     if !will_open {
-                        self.ivars().asked.set(Some((Instant::now(), hold)));
+                        self.ivars().asked.set(Some((menu_id, Instant::now(), hold)));
                     }
                     hold
                 }
             };
-        let (turn, step) = before.opening(hold);
+        let (turn, step) = before.opening(hold, will_open);
         self.ivars().turn.set(turn);
         match step {
             Step::Hold => {
@@ -310,6 +326,7 @@ impl TrayMenuDelegate {
                     (AGAIN_AFTER * 1000.0) as u32
                 ));
                 menu.cancelTrackingWithoutAnimation();
+                self.cancel_timers();
                 self.later(sel!(again:), AGAIN_AFTER);
             }
             Step::Dismiss => menu.cancelTrackingWithoutAnimation(),
@@ -338,9 +355,11 @@ impl TrayMenuDelegate {
     }
 
     fn window_focused(&self) {
+        self.ivars().asked.set(None);
         let (turn, step) = self.ivars().turn.get().window_focused();
         self.ivars().turn.set(turn);
-        if step == Step::Release {
+        // `flipped` still set while idle: a restore that failed; try again.
+        if step == Step::Release || self.ivars().flipped.get() {
             self.release("a Termic window came to the front");
         }
     }
@@ -355,10 +374,31 @@ impl TrayMenuDelegate {
 
     fn release(&self, why: &str) {
         let mtm = MainThreadMarker::from(self);
-        if self.ivars().flipped.replace(false) {
+        // A timer still pending belongs to this hold; it must not act on the
+        // next one.
+        self.cancel_timers();
+        if self.ivars().flipped.get() {
             set_accessory(mtm, false);
+            let back = NSApplication::sharedApplication(mtm).activationPolicy()
+                == NSApplicationActivationPolicy::Regular;
+            if !back {
+                // Keep `flipped`, so the next profile window focus retries.
+                dlog(&format!("[tray] hold ended ({why}) but the regular policy did not come back"));
+                return;
+            }
+            self.ivars().flipped.set(false);
         }
         dlog(&format!("[tray] hold ended ({why}): regular policy again"));
+    }
+
+    /// Drops every `again:` and `giveUp:` this object still has pending.
+    fn cancel_timers(&self) {
+        // SAFETY: NSObject's class method
+        // cancelPreviousPerformRequestsWithTarget:, on the main thread whose
+        // run loop holds the requests; it returns nothing.
+        unsafe {
+            let _: () = msg_send![NSObject::class(), cancelPreviousPerformRequestsWithTarget: self];
+        }
     }
 
     /// Sends `action` to this object `secs` from now, on the main thread in the
@@ -462,6 +502,11 @@ fn every_display_shows_its_desktop() -> (bool, String) {
     if err != 0 || count == 0 {
         return (false, format!("no display list (error {err})"));
     }
+    if count as usize >= ids.len() {
+        // Maybe more displays than the buffer holds; one left out could be
+        // the full-screen one.
+        return (false, format!("{count} displays or more"));
+    }
     let displays: Vec<CGRect> = ids[..count as usize]
         .iter()
         // SAFETY: a display id the call above just returned.
@@ -553,6 +598,9 @@ pub(crate) fn attach(app: &AppHandle) {
                 .clone()
         });
         menu.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // An answer worked out for the menu this one replaces is not this
+        // menu's.
+        delegate.ivars().asked.set(None);
         ITEM.with(|slot| *slot.borrow_mut() = Some(item));
     });
 }
@@ -587,14 +635,27 @@ mod tests {
         let t0 = Instant::now();
         let just = t0 + Duration::from_millis(3);
         let late = t0 + SAME_OPENING + Duration::from_millis(1);
+        let (a, b) = (0x1000, 0x2000);
         // The pair for one click: the second call reuses either answer.
-        assert_eq!(reused(Some((t0, false)), true, just), Some(false));
-        assert_eq!(reused(Some((t0, true)), true, just), Some(true));
+        assert_eq!(reused(Some((a, t0, false)), a, true, just), Some(false));
+        assert_eq!(reused(Some((a, t0, true)), a, true, just), Some(true));
         // menuNeedsUpdate: always checks afresh.
-        assert_eq!(reused(Some((t0, false)), false, just), None);
-        // Nothing asked, or asked for an earlier opening: check again.
-        assert_eq!(reused(None, true, just), None);
-        assert_eq!(reused(Some((t0, false)), true, late), None);
+        assert_eq!(reused(Some((a, t0, false)), a, false, just), None);
+        // Nothing asked, another menu, or an earlier opening: check again.
+        assert_eq!(reused(None, a, true, just), None);
+        assert_eq!(reused(Some((a, t0, false)), b, true, just), None);
+        assert_eq!(reused(Some((a, t0, false)), a, true, late), None);
+    }
+
+    #[test]
+    fn a_presentation_that_updates_but_never_opens_is_still_given_up() {
+        let (t, _) = Turn::Idle.opening(true, false);
+        let (t, _) = t.again();
+        // menuNeedsUpdate: alone, then tracking ends without opening.
+        let (t, s) = t.opening(true, false);
+        assert_eq!((t, s), (Turn::Again, Step::Nothing));
+        assert_eq!(t.closed(), (Turn::Again, Step::Nothing));
+        assert_eq!(t.gave_up(), (Turn::Idle, Step::Release));
     }
 
     #[test]
@@ -608,20 +669,23 @@ mod tests {
 
     #[test]
     fn an_opening_away_is_dismissed_once_and_presented_again() {
-        let (t, s) = Turn::Idle.opening(true);
+        let (t, s) = Turn::Idle.opening(true, false);
         assert_eq!((t, s), (Turn::Held, Step::Hold));
         // AppKit's second call for the same opening only dismisses it again.
-        let (t, s) = t.opening(true);
+        let (t, s) = t.opening(true, true);
         assert_eq!((t, s), (Turn::Held, Step::Dismiss));
         // The dismissed opening's close must not end the hold.
         let (t, s) = t.closed();
         assert_eq!((t, s), (Turn::Held, Step::Nothing));
         let (t, go) = t.again();
         assert_eq!((t, go), (Turn::Again, true));
-        // Presented again: it opens, whatever the windows say now.
-        let (t, s) = t.opening(true);
+        // Presented again: it opens, whatever the windows say now, and counts
+        // as shown at menuWillOpen:, not before.
+        let (t, s) = t.opening(true, false);
+        assert_eq!((t, s), (Turn::Again, Step::Nothing));
+        let (t, s) = t.opening(true, true);
         assert_eq!((t, s), (Turn::Shown, Step::Nothing));
-        let (t, s) = t.opening(false);
+        let (t, s) = t.opening(false, true);
         assert_eq!((t, s), (Turn::Shown, Step::Nothing));
         // Its close ends the hold.
         let (t, s) = t.closed();
@@ -630,7 +694,7 @@ mod tests {
 
     #[test]
     fn an_opening_at_home_changes_nothing() {
-        assert_eq!(Turn::Idle.opening(false), (Turn::Idle, Step::Nothing));
+        assert_eq!(Turn::Idle.opening(false, true), (Turn::Idle, Step::Nothing));
         assert_eq!(Turn::Idle.closed(), (Turn::Idle, Step::Nothing));
         assert_eq!(Turn::Idle.again(), (Turn::Idle, false));
         assert_eq!(Turn::Idle.gave_up(), (Turn::Idle, Step::Nothing));
@@ -638,7 +702,7 @@ mod tests {
 
     #[test]
     fn a_menu_presented_again_that_never_opens_ends_the_hold() {
-        let (t, _) = Turn::Idle.opening(true);
+        let (t, _) = Turn::Idle.opening(true, true);
         let (t, _) = t.again();
         assert_eq!(t.gave_up(), (Turn::Idle, Step::Release));
     }
@@ -650,18 +714,18 @@ mod tests {
         }
         assert_eq!(Turn::Idle.window_focused(), (Turn::Idle, Step::Nothing));
         // A timer that fires after the window ended the hold clicks nothing.
-        let (t, _) = Turn::Idle.opening(true);
+        let (t, _) = Turn::Idle.opening(true, true);
         let (t, _) = t.window_focused();
         assert_eq!(t.again(), (Turn::Idle, false));
         // And the next opening away is held again.
-        assert_eq!(t.opening(true), (Turn::Held, Step::Hold));
+        assert_eq!(t.opening(true, true), (Turn::Held, Step::Hold));
     }
 
     #[test]
     fn the_watchdog_and_a_late_timer_do_nothing_once_the_menu_was_seen() {
-        let (t, _) = Turn::Idle.opening(true);
+        let (t, _) = Turn::Idle.opening(true, true);
         let (t, _) = t.again();
-        let (t, _) = t.opening(false);
+        let (t, _) = t.opening(false, true);
         assert_eq!(t, Turn::Shown);
         // A watchdog firing while the menu is open must not end the hold early.
         assert_eq!(t.gave_up(), (Turn::Shown, Step::Nothing));
