@@ -3223,7 +3223,8 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // rows whose glyph comes or goes
   const showLocation = usePrefs(s => taskLocationIconShown(s.taskLocationIcon, w.is_main_checkout));
   const prBadgeMode = usePrefs(s => s.taskPrBadge);
-  const activeTaskId = useApp(s => s.activeTaskId);
+  // A boolean, so a switch re-renders the two rows it touches, not all of them.
+  const isActiveTask = useApp(s => s.activeTaskId === w.id);
   const setActive = useApp(s => s.setActiveTask);
   const setActiveTabId = useApp(s => s.setActiveTabId);
   const loadAll = useApp(s => s.loadAll);
@@ -3282,7 +3283,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // A server task open in the main area is the active row then, not this
   // one (it stayed highlighted underneath: two active rows).
   const remoteOpen = useRemote(s => s.open !== null);
-  const isActive = activeTaskId === w.id && !remoteOpen;
+  const isActive = isActiveTask && !remoteOpen;
   // In a multi-selection. A boolean, so a ⌘-click re-renders only the rows
   // whose answer changed.
   const multiSelected = useTaskSelection(s => s.ids.includes(w.id));
