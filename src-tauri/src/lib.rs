@@ -107,6 +107,8 @@ mod shown;
 mod updates;
 mod caffeinate;
 mod panic_log;
+#[cfg(target_os = "macos")]
+mod tray_space;
 #[cfg(test)]
 mod test_support;
 use sandbox::SandboxBundle;
@@ -12953,6 +12955,11 @@ fn build_profile_window(app: &AppHandle, id: &ProfileId) -> tauri::Result<tauri:
         let close_id = id.clone();
         let window_for_close = win.clone();
         win.on_window_event(move |event| {
+            // A profile window in front ends any menu-bar hold: the backstop
+            // for a menu whose close never arrived (tray_space.rs).
+            if let tauri::WindowEvent::Focused(true) = event {
+                tray_space::window_focused();
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // ALWAYS prevent first, then decide. Letting the close
                 // through and going windowless afterwards would race the
@@ -30140,6 +30147,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(all(target_os = "macos", feature = "e2e"))]
     let visible = visible && !e2e_runs_unseen();
     let _ = tray.set_visible(visible);
+    // The menu's delegate that keeps it visible over a full-screen app
+    // (tray_space.rs). Every later set_menu re-attaches it.
+    #[cfg(target_os = "macos")]
+    tray_space::attach(app);
     Ok(())
 }
 
@@ -30160,6 +30171,9 @@ fn rebuild_tray_menu(app: &AppHandle) {
         if let Some(tray) = app.tray_by_id("main") {
             let _ = tray.set_menu(Some(menu));
         }
+        // set_menu resets the menu's delegate; put the full-screen hold back.
+        #[cfg(target_os = "macos")]
+        tray_space::attach(app);
     }
 }
 
@@ -30176,6 +30190,9 @@ fn tray_set_attention(app: AppHandle, window: tauri::Window, items: Vec<TrayAtte
     let menu = build_tray_menu(&app, &items).map_err(|e| e.to_string())?;
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_menu(Some(menu));
+        // set_menu resets the menu's delegate; put the full-screen hold back.
+        #[cfg(target_os = "macos")]
+        tray_space::attach(&app);
         // Atomic icon+template swap: setting them separately visibly
         // flickers on macOS (Tauri's own doc note on set_icon_with_as_template).
         let (icon, is_template) = if items.is_empty() {
@@ -30277,10 +30294,15 @@ fn set_tray_visible(app: &AppHandle, visible: bool) -> bool {
     // EXISTS (see above), which it does.
     #[cfg(all(target_os = "macos", feature = "e2e"))]
     let visible = visible && !e2e_runs_unseen();
-    match app.tray_by_id("main") {
+    let shown = match app.tray_by_id("main") {
         Some(tray) => tray.set_visible(visible).is_ok(),
         None => false,
-    }
+    };
+    // Showing builds a NEW status item (tray-icon drops it on hide), so the
+    // full-screen hold has to be put on it again (tray_space.rs).
+    #[cfg(target_os = "macos")]
+    tray_space::attach(app);
+    shown
 }
 
 /// Hide the window and go windowless. Idempotent.

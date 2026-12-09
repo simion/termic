@@ -1,0 +1,487 @@
+//! The menu-bar item's menu over another app's full-screen Space (macOS only).
+//!
+//! The symptom: with a full-screen app in front, a click on Termic's menu-bar
+//! item highlights the icon and no menu appears. On a normal desktop it opens
+//! fine. AppKit does open the menu (`menuWillOpen:` arrives), it is just out
+//! of sight.
+//!
+//! The cause is inferred. On one Mac, the menu-bar items that failed there
+//! all belonged to REGULAR apps (a Dock icon, as Termic has once its window
+//! has been shown) and the ones that worked to ACCESSORY apps, five apps out
+//! of five. Apple's developer forum (thread 85994, not reproduced here)
+//! reports a status item's popover hidden over a full-screen app until its
+//! app turned accessory, with a flip at the moment of opening not enough.
+//!
+//! So when the menu opens with Termic regular, not in front, and no profile
+//! window on the Space the person is on, this module dismisses that opening,
+//! holds the accessory policy, and presents the menu again [`AGAIN_AFTER`]
+//! later through the item's own button. The hold ends when that menu closes.
+//! On a desktop that shows a Termic window, or with Termic in front, nothing
+//! changes and the menu opens at once.
+//!
+//! The evidence that this works: another Tauri app on the same Mac had the
+//! same bug, and this hold (flip plus delayed re-presentation, together) made
+//! its menu show over a full-screen app. Which half is necessary was not
+//! separated. No automated test can see the menu bar: e2e never draws the
+//! item (see `set_tray_visible`).
+//!
+//! The price, only away from Termic's windows: the menu opens [`AGAIN_AFTER`]
+//! late, and the Dock icon is gone while it is open.
+//!
+//! tray-icon owns the status item, REPLACES the menu's delegate on every
+//! `set_menu`, and builds a new status item on every show, so [`attach`] has
+//! to run after each: `build_tray`, `rebuild_tray_menu`, `tray_set_attention`
+//! and `set_tray_visible` all call it.
+
+use std::cell::{Cell, RefCell};
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuDelegate, NSStatusItem, NSWindow,
+    NSWindowStyleMask,
+};
+use objc2_foundation::{NSObject, NSObjectProtocol};
+use tauri::AppHandle;
+
+use crate::dlog;
+
+/// How long after the accessory policy is held the menu is presented again.
+/// The policy reaches the window server in its own time, and presenting it in
+/// the same turn shows nothing.
+const AGAIN_AFTER: f64 = 0.3;
+/// How long a menu presented again may take to open before the hold ends
+/// anyway, so a menu that never opens cannot leave Termic without its Dock
+/// icon.
+const GIVE_UP_AFTER: f64 = 2.0;
+
+/// Whether this opening has to be dismissed and presented again under the
+/// accessory policy. Pure, so the rule is unit-tested.
+///
+/// - `regular`: Termic currently has the regular policy (an accessory
+///   Termic, as in a headless launch, already gets its menu shown).
+/// - `active`: Termic is the frontmost app. Its menu shows then.
+/// - `window_here`: a Termic window is visible on the Space the person is on.
+///   The menu shows then too, and that is the everyday case.
+/// - `own_fullscreen`: a Termic window is in native full screen. Accessory
+///   apps are not expected to own a full-screen Space, and flipping the policy
+///   under one is untested, so that case keeps today's behaviour rather than
+///   risk the window.
+pub(crate) fn should_hold(regular: bool, active: bool, window_here: bool, own_fullscreen: bool) -> bool {
+    regular && !active && !window_here && !own_fullscreen
+}
+
+/// One menu opening's path through the hold. A pure state machine, so its
+/// rules are unit-tested; [`TrayMenuDelegate`] runs it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// No hold: the menu opens as it is.
+    #[default]
+    Idle,
+    /// The policy is held accessory and this opening was dismissed; it is
+    /// presented again after [`AGAIN_AFTER`].
+    Held,
+    /// Presented again, not open yet.
+    Again,
+    /// Presented again and open.
+    Shown,
+}
+
+/// What a move of the [`Turn`] asks the delegate to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Nothing,
+    /// Hold the accessory policy, dismiss this opening, present it again later.
+    Hold,
+    /// Dismiss this opening (AppKit asks twice per opening: `menuNeedsUpdate:`
+    /// then `menuWillOpen:`).
+    Dismiss,
+    /// End the hold: back to the regular policy.
+    Release,
+}
+
+impl Turn {
+    /// The menu is about to open. `hold` is [`should_hold`]'s answer, which
+    /// only matters for a fresh opening.
+    pub(crate) fn opening(self, hold: bool) -> (Turn, Step) {
+        match self {
+            Turn::Idle if hold => (Turn::Held, Step::Hold),
+            Turn::Idle => (Turn::Idle, Step::Nothing),
+            Turn::Held => (Turn::Held, Step::Dismiss),
+            Turn::Again | Turn::Shown => (Turn::Shown, Step::Nothing),
+        }
+    }
+
+    /// The menu closed. Only the menu presented again ends the hold; the
+    /// dismissed opening's close is still waiting for its presentation.
+    pub(crate) fn closed(self) -> (Turn, Step) {
+        match self {
+            Turn::Shown => (Turn::Idle, Step::Release),
+            other => (other, Step::Nothing),
+        }
+    }
+
+    /// [`AGAIN_AFTER`] passed: whether to present the menu again now.
+    pub(crate) fn again(self) -> (Turn, bool) {
+        match self {
+            Turn::Held => (Turn::Again, true),
+            other => (other, false),
+        }
+    }
+
+    /// The watchdog after presenting again: a menu that never opened ends the
+    /// hold anyway.
+    pub(crate) fn gave_up(self) -> (Turn, Step) {
+        match self {
+            Turn::Again => (Turn::Idle, Step::Release),
+            other => (other, Step::Nothing),
+        }
+    }
+
+    /// A profile window came to the front: whatever the hold was waiting for,
+    /// it is over. The backstop for a menu whose close never arrived, which
+    /// would otherwise leave Termic without its Dock icon and its menus, and
+    /// the turn stuck so that no later opening is ever held.
+    pub(crate) fn window_focused(self) -> (Turn, Step) {
+        match self {
+            Turn::Idle => (Turn::Idle, Step::Nothing),
+            _ => (Turn::Idle, Step::Release),
+        }
+    }
+}
+
+struct Ivars {
+    app: AppHandle,
+    turn: Cell<Turn>,
+    /// Whether the hold changed the policy, and so owes the change back.
+    flipped: Cell<bool>,
+}
+
+define_class!(
+    // SAFETY:
+    // - NSObject has no subclassing requirements.
+    // - No Drop; the ivars drop with the object (it lives for the app's life).
+    // - MainThreadOnly: AppKit sends a menu's delegate calls and
+    //   performSelector:afterDelay: actions on the main thread.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TermicTrayMenuDelegate"]
+    #[ivars = Ivars]
+    struct TrayMenuDelegate;
+
+    // SAFETY: NSObjectProtocol has no requirements beyond NSObject's.
+    unsafe impl NSObjectProtocol for TrayMenuDelegate {}
+
+    // SAFETY: the protocol's selectors and signatures; each returns nothing.
+    unsafe impl NSMenuDelegate for TrayMenuDelegate {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, menu: &NSMenu) {
+            self.opening(menu);
+        }
+
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, menu: &NSMenu) {
+            self.opening(menu);
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            let (turn, step) = self.ivars().turn.get().closed();
+            self.ivars().turn.set(turn);
+            if step == Step::Release {
+                self.release("menu closed");
+            }
+        }
+    }
+
+    impl TrayMenuDelegate {
+        // SAFETY: our own selector for performSelector:withObject:afterDelay:
+        // (`- (void)again:(id)sender`); the argument is nil and unused.
+        #[unsafe(method(again:))]
+        fn again(&self, _sender: Option<&AnyObject>) {
+            let mtm = MainThreadMarker::from(self);
+            let (turn, go) = self.ivars().turn.get().again();
+            self.ivars().turn.set(turn);
+            if !go {
+                return;
+            }
+            // Take the button out of the slot before clicking: performClick
+            // runs the menu's tracking loop inside this call, and a menu
+            // rebuild during it (an attention push) re-enters `attach`.
+            let button = ITEM.with(|slot| slot.borrow().as_ref().and_then(|item| item.button(mtm)));
+            let Some(button) = button else {
+                self.gave_up();
+                return;
+            };
+            dlog("[tray] presenting the menu again under the accessory policy");
+            // SAFETY: the status item's own button, retained here, on the main
+            // thread; a nil sender is what a click by code passes. It is the
+            // call tray-icon itself makes on a left click. The menu attached
+            // to the item opens, and this returns once it has closed.
+            unsafe { button.performClick(None) };
+            if self.ivars().turn.get() == Turn::Again {
+                self.later(sel!(giveUp:), GIVE_UP_AFTER);
+            }
+        }
+
+        // SAFETY: as `again:` (`- (void)giveUp:(id)sender`).
+        #[unsafe(method(giveUp:))]
+        fn give_up(&self, _sender: Option<&AnyObject>) {
+            self.gave_up();
+        }
+    }
+);
+
+impl TrayMenuDelegate {
+    fn new(mtm: MainThreadMarker, app: AppHandle) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(Ivars {
+            app,
+            turn: Cell::new(Turn::Idle),
+            flipped: Cell::new(false),
+        });
+        // SAFETY: NSObject's designated initialiser, on an allocated instance
+        // whose ivars are set.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn opening(&self, menu: &NSMenu) {
+        let mtm = MainThreadMarker::from(self);
+        let before = self.ivars().turn.get();
+        // The windows are only worth asking about for a fresh opening of a
+        // regular app that is not in front, which is the rare case.
+        let hold = before == Turn::Idle && {
+            let ns_app = NSApplication::sharedApplication(mtm);
+            let regular = ns_app.activationPolicy() == NSApplicationActivationPolicy::Regular;
+            let active = ns_app.isActive();
+            regular && !active && {
+                let (here, fullscreen) = windows_state(&self.ivars().app);
+                if !here && fullscreen {
+                    dlog("[tray] menu opened away from Termic's windows, one of them full screen: no hold");
+                }
+                should_hold(regular, active, here, fullscreen)
+            }
+        };
+        let (turn, step) = before.opening(hold);
+        self.ivars().turn.set(turn);
+        match step {
+            Step::Hold => {
+                let flipped = set_accessory(mtm, true);
+                self.ivars().flipped.set(flipped);
+                dlog(&format!(
+                    "[tray] menu opened away from Termic's windows: accessory policy held (changed={flipped}), presenting again in {} ms",
+                    (AGAIN_AFTER * 1000.0) as u32
+                ));
+                menu.cancelTrackingWithoutAnimation();
+                self.later(sel!(again:), AGAIN_AFTER);
+            }
+            Step::Dismiss => menu.cancelTrackingWithoutAnimation(),
+            Step::Nothing | Step::Release => {}
+        }
+    }
+
+    fn window_focused(&self) {
+        let (turn, step) = self.ivars().turn.get().window_focused();
+        self.ivars().turn.set(turn);
+        if step == Step::Release {
+            self.release("a Termic window came to the front");
+        }
+    }
+
+    fn gave_up(&self) {
+        let (turn, step) = self.ivars().turn.get().gave_up();
+        self.ivars().turn.set(turn);
+        if step == Step::Release {
+            self.release("menu never opened");
+        }
+    }
+
+    fn release(&self, why: &str) {
+        let mtm = MainThreadMarker::from(self);
+        if self.ivars().flipped.replace(false) {
+            set_accessory(mtm, false);
+        }
+        dlog(&format!("[tray] hold ended ({why}): regular policy again"));
+    }
+
+    /// Sends `action` to this object `secs` from now, on the main thread in the
+    /// run loop's default mode, so after the menu's own tracking has ended.
+    fn later(&self, action: Sel, secs: f64) {
+        // SAFETY: NSObject's performSelector:withObject:afterDelay:. The run
+        // loop retains the target until it sends the action; the action is one
+        // of this class's own methods taking one object (nil) and returning
+        // nothing.
+        unsafe {
+            let _: () = msg_send![self, performSelector: action, withObject: None::<&AnyObject>, afterDelay: secs];
+        }
+    }
+}
+
+/// Sets the activation policy through AppKit, so it has landed before the
+/// next line runs whatever thread Tauri's own call would route through.
+/// Returns whether it changed.
+fn set_accessory(mtm: MainThreadMarker, accessory: bool) -> bool {
+    let ns_app = NSApplication::sharedApplication(mtm);
+    let want = if accessory {
+        NSApplicationActivationPolicy::Accessory
+    } else {
+        NSApplicationActivationPolicy::Regular
+    };
+    if ns_app.activationPolicy() == want {
+        return false;
+    }
+    ns_app.setActivationPolicy(want)
+}
+
+/// Whether any profile window is visible on the active Space, and whether any
+/// is in native full screen. Main thread.
+///
+/// Profile windows only. The "needs you" panel joins every Space, so counting
+/// it would call every Space "here" and skip the hold exactly while agents
+/// are waiting, which is when the menu gets clicked. A stray hold costs a
+/// 300 ms delay; a missed one is the bug.
+fn windows_state(app: &AppHandle) -> (bool, bool) {
+    let mut here = false;
+    let mut fullscreen = false;
+    for window in crate::profile_windows(app) {
+        let Ok(ptr) = window.ns_window() else { continue };
+        if ptr.is_null() {
+            continue;
+        }
+        // SAFETY: Tauri's NSWindow for a window it still holds, read on the
+        // main thread and not kept past this call.
+        let ns_window: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+        if ns_window.isVisible() && ns_window.isOnActiveSpace() {
+            here = true;
+        }
+        if ns_window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+            fullscreen = true;
+        }
+    }
+    (here, fullscreen)
+}
+
+thread_local! {
+    /// The one delegate, for the app's life: a menu holds its delegate weakly,
+    /// and the hold's state has to survive a menu rebuilt mid-hold.
+    static DELEGATE: RefCell<Option<Retained<TrayMenuDelegate>>> = const { RefCell::new(None) };
+    /// The status item, whose button presents the menu again.
+    static ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
+}
+
+/// Puts the hold's delegate on the menu-bar item's current menu. Call it after
+/// building the tray, after EVERY `set_menu` (tray-icon resets the menu's
+/// delegate each time) and after `set_visible` (tray-icon drops the status
+/// item on hide and builds a new one on show). Any thread: it runs on the
+/// main thread, in place when already there.
+pub(crate) fn attach(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("main") else { return };
+    let app = app.clone();
+    let _ = tray.with_inner_tray_icon(move |inner| {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(item) = inner.ns_status_item() else {
+            // Hidden: no item to click. Never keep a removed one.
+            ITEM.with(|slot| *slot.borrow_mut() = None);
+            return;
+        };
+        let Some(menu) = item.menu(mtm) else { return };
+        let delegate = DELEGATE.with(|slot| {
+            slot.borrow_mut()
+                .get_or_insert_with(|| TrayMenuDelegate::new(mtm, app))
+                .clone()
+        });
+        menu.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        ITEM.with(|slot| *slot.borrow_mut() = Some(item));
+    });
+}
+
+/// A profile window gained focus. Ends a hold that is still on (see
+/// [`Turn::window_focused`]). Main thread: window events are delivered there.
+pub(crate) fn window_focused() {
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    let delegate = DELEGATE.with(|slot| slot.borrow().clone());
+    if let Some(delegate) = delegate {
+        delegate.window_focused();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn holds_only_for_a_regular_app_away_from_its_windows() {
+        assert!(should_hold(true, false, false, false), "the full-screen case: regular, behind, no window here");
+        assert!(!should_hold(false, false, false, false), "an accessory Termic already gets its menu shown");
+        assert!(!should_hold(true, true, false, false), "Termic in front: its menu shows");
+        assert!(!should_hold(true, false, true, false), "a Termic window on this Space: its menu shows");
+        assert!(!should_hold(true, false, false, true), "a full-screen Termic window keeps today's behaviour");
+    }
+
+    #[test]
+    fn an_opening_away_is_dismissed_once_and_presented_again() {
+        let (t, s) = Turn::Idle.opening(true);
+        assert_eq!((t, s), (Turn::Held, Step::Hold));
+        // AppKit's second call for the same opening only dismisses it again.
+        let (t, s) = t.opening(true);
+        assert_eq!((t, s), (Turn::Held, Step::Dismiss));
+        // The dismissed opening's close must not end the hold.
+        let (t, s) = t.closed();
+        assert_eq!((t, s), (Turn::Held, Step::Nothing));
+        let (t, go) = t.again();
+        assert_eq!((t, go), (Turn::Again, true));
+        // Presented again: it opens, whatever the windows say now.
+        let (t, s) = t.opening(true);
+        assert_eq!((t, s), (Turn::Shown, Step::Nothing));
+        let (t, s) = t.opening(false);
+        assert_eq!((t, s), (Turn::Shown, Step::Nothing));
+        // Its close ends the hold.
+        let (t, s) = t.closed();
+        assert_eq!((t, s), (Turn::Idle, Step::Release));
+    }
+
+    #[test]
+    fn an_opening_at_home_changes_nothing() {
+        assert_eq!(Turn::Idle.opening(false), (Turn::Idle, Step::Nothing));
+        assert_eq!(Turn::Idle.closed(), (Turn::Idle, Step::Nothing));
+        assert_eq!(Turn::Idle.again(), (Turn::Idle, false));
+        assert_eq!(Turn::Idle.gave_up(), (Turn::Idle, Step::Nothing));
+    }
+
+    #[test]
+    fn a_menu_presented_again_that_never_opens_ends_the_hold() {
+        let (t, _) = Turn::Idle.opening(true);
+        let (t, _) = t.again();
+        assert_eq!(t.gave_up(), (Turn::Idle, Step::Release));
+    }
+
+    #[test]
+    fn a_focused_window_ends_any_hold_and_unsticks_the_turn() {
+        for stuck in [Turn::Held, Turn::Again, Turn::Shown] {
+            assert_eq!(stuck.window_focused(), (Turn::Idle, Step::Release), "{stuck:?}");
+        }
+        assert_eq!(Turn::Idle.window_focused(), (Turn::Idle, Step::Nothing));
+        // A timer that fires after the window ended the hold clicks nothing.
+        let (t, _) = Turn::Idle.opening(true);
+        let (t, _) = t.window_focused();
+        assert_eq!(t.again(), (Turn::Idle, false));
+        // And the next opening away is held again.
+        assert_eq!(t.opening(true), (Turn::Held, Step::Hold));
+    }
+
+    #[test]
+    fn the_watchdog_and_a_late_timer_do_nothing_once_the_menu_was_seen() {
+        let (t, _) = Turn::Idle.opening(true);
+        let (t, _) = t.again();
+        let (t, _) = t.opening(false);
+        assert_eq!(t, Turn::Shown);
+        // A watchdog firing while the menu is open must not end the hold early.
+        assert_eq!(t.gave_up(), (Turn::Shown, Step::Nothing));
+        // A second `again:` (e.g. a stale timer) must not click a second time.
+        assert_eq!(t.again(), (Turn::Shown, false));
+        let (t, _) = t.closed();
+        assert_eq!(t.gave_up(), (Turn::Idle, Step::Nothing));
+    }
+}

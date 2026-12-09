@@ -1550,3 +1550,46 @@ loop does with such an exception. If a crash still reads
 method (a tao view or delegate callback), not through `sendEvent:`.
 
 - **A second copy of another machine's state goes stale, and nothing notices.** Two Queued bugs in one day: the phone kept its own list of prompts it had queued and cleared one only when the transcript showed the same text, so a mismatch stayed on screen for good; and the desktop rebuilt Claude's queue from its `queue-operation` log lines, which drift (a `dequeue` names nothing, a `remove`'s text can differ from its `enqueue`, `popAll` was unhandled), so long sessions piled up prompts Claude had long since taken. Rules: do not mirror state you cannot reconcile with its owner (the phone's queue was deleted, not patched); cross-check a reconstruction against a signal you already trust (the phone shows Queued only while the agent is mid-turn, because Claude drains its queue when a turn ends); and test a reader of an undocumented format against real data, not only the shapes you know: `make transcript-audit` runs `termic-remote`'s transcript reader over this machine's Claude sessions and fails on an unknown queue operation or a sent prompt still shown as queued. Run it after a Claude Code update. It reads real transcripts, so it is local only and prints paths and counts, never text.
+
+## The menu-bar menu opens out of sight over a full-screen app (macOS)
+
+A click on the menu-bar item while another app is full screen highlights
+the icon and shows no menu; on an ordinary desktop it opens fine. AppKit
+does open the menu (`menuWillOpen:` arrives), nobody sees it. The cause is
+INFERRED: on one Mac, five apps out of five, the failing menu-bar items
+belonged to REGULAR apps (Termic is regular once its window has been
+shown) and the working ones to ACCESSORY apps. Another Tauri app on the
+same Mac had the same bug, and the hold below made its menu appear there.
+That shows the hold works as a whole, not which half of it (the policy
+flip, or the delayed re-presentation) is necessary. It is not reproducible
+in a test: e2e never draws the menu-bar item.
+
+`tray_space.rs` does that hold. When the menu opens with Termic regular,
+not in front, no profile window on the active Space and none in native
+full screen, it dismisses that opening, sets the accessory policy, and
+presents the menu again 300 ms later through the status item's own button.
+The hold ends when that menu closes, or after 2 s if it never opens.
+Traps:
+
+- **tray-icon resets the menu's delegate on every `set_menu`** (it makes
+  the NSStatusItem the delegate). A new `tray.set_menu` call site must call
+  `tray_space::attach` right after it, or the fix stops working at the
+  first attention push and nothing says so. `set_visible(true)` builds a
+  NEW status item, so `set_tray_visible` re-attaches too.
+- **The opening is dismissed and presented again** rather than flipping
+  the policy under the open menu. Inherited from the other app and an
+  Apple forum report (thread 85994) that a flip at the moment of opening
+  is not enough; not tested here.
+- **A profile window gaining focus also ends the hold.** It is the
+  backstop if the menu's close never arrives, which would otherwise leave
+  Termic without its Dock icon and every later opening un-held.
+- **Not the cause**: tray-icon's click path. The other app swapped it for
+  an AppKit status item with its menu attached for good, and the menu
+  still opened out of sight. The status item window's level, collection
+  behaviour and `isOnActiveSpace` read the same whether the menu shows or
+  not, so they are no signal either.
+- **A Termic window in native full screen gets no hold.** Whether an
+  accessory app keeps its own full-screen Space is untested, so that case
+  keeps the old behaviour rather than risk the window.
+- **Only profile windows count as "here".** The "needs you" panel joins
+  every Space; counting it would skip the hold exactly while agents wait.
