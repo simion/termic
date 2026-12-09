@@ -49,7 +49,12 @@ const FORBIDDEN = [
   "@codemirror/lsp-client",
 ];
 /** Our own modules that exist to pull the forbidden packages in. */
-const FORBIDDEN_LOCAL = ["lib/languageExts", "lib/lsp/host", "lib/lsp/editorExtension"];
+const FORBIDDEN_LOCAL = [
+  "lib/languageExts", "lib/lsp/host", "lib/lsp/editorExtension",
+  // Overlays nobody sees at first paint, ~665K between them: App.tsx lazy-loads
+  // both, which took ~23 ms off first paint (docs/perf-ci.md, 2026-12-09).
+  "components/settings/Settings", "components/dialogs/Dialogs",
+];
 
 const EXTS = [".ts", ".tsx", ".js", ".jsx"];
 
@@ -125,7 +130,7 @@ describe("main chunk", () => {
 
   for (const mod of FORBIDDEN_LOCAL) {
     it(`never statically imports ${mod}`, () => {
-      const hit = [...graph.entries()].find(([k]) => k.endsWith(`${mod}.ts`));
+      const hit = [...graph.entries()].find(([k]) => k.endsWith(`${mod}.ts`) || k.endsWith(`${mod}.tsx`));
       expect(hit && hit[1].map(rel).join("\n  → ")).toBeUndefined();
     });
   }

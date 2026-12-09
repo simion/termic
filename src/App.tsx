@@ -5,7 +5,7 @@
 //   │ sidebr │ main (tabs + content)    │ right panel        │
 //   └────────┴──────────────────────────┴────────────────────┘
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { listenRemoteInterrupts } from "@/lib/remoteInterrupt";
@@ -31,8 +31,15 @@ import { WindowResizeEdges } from "@/components/WindowResizeEdges";
 import { MainArea } from "@/components/task/MainArea";
 import { RightPanel } from "@/components/task/RightPanel";
 import { RaceBoard } from "@/components/task/RaceBoard";
-import { Settings } from "@/components/settings/Settings";
-import { Dialogs } from "@/components/dialogs/Dialogs";
+// Off the launch path: Settings is an overlay nobody sees at first paint, and
+// it was the largest block of the entry chunk. Prefetched once the store has
+// loaded, so the first open is still instant.
+const loadSettings = () => import("@/components/settings/Settings");
+const Settings = lazy(() => loadSettings().then(m => ({ default: m.Settings })));
+// Every dialog is mounted closed, so none is needed for first paint: the host
+// loads as its own chunk right after. An open flag set meanwhile (a shortcut
+// in the first few ms) still shows its dialog once the chunk lands.
+const Dialogs = lazy(() => import("@/components/dialogs/Dialogs").then(m => ({ default: m.Dialogs })));
 import { RemoteGlobal } from "@/components/remote/RemoteGlobal";
 import { Toaster } from "@/components/ui/Toaster";
 import { GuideLayer } from "@/components/guide/GuideLayer";
@@ -61,6 +68,10 @@ export function App() {
   const activeTask = useApp(s => s.activeTaskId);
   const view = useApp(s => s.view.page);
   const settingsOpen = useApp(s => !!s.view.settingsOpen);
+  // The dialogs host mounts after the first frame, so its chunk is fetched
+  // and evaluated after first paint instead of inside it.
+  const [painted, setPainted] = useState(false);
+  useEffect(() => { const id = requestAnimationFrame(() => setPainted(true)); return () => cancelAnimationFrame(id); }, []);
 
   // Track the last terminal or editor element that had keyboard focus so we
   // can restore to the exact pane (main, split, bottom, editor) when the
@@ -133,6 +144,7 @@ export function App() {
     // so the module and the prefs registry stay off the app-start path.
     // Launch is one status read when sync is not set up. A later focus
     // reads status again, and fetches only when Rust says a pull is due.
+    void loaded.then(loadSettings).catch(() => {});
     void loaded.then(() => import("@/lib/configSync").then(m => m.initConfigSync())).catch(() => {});
     // CLI install detection runs at startup + when Settings → Agent CLIs
     // opens (AgentsSection drives the latter). Deliberately NOT on every
@@ -336,11 +348,11 @@ export function App() {
           onMouseDown={e => { if (e.target === e.currentTarget) useApp.getState().closeSettings(); }}
         >
           <div className="relative w-full overflow-hidden rounded-xl border border-[var(--color-border-soft)] bg-[var(--color-bg)] shadow-2xl">
-            <ErrorBoundary label="Settings"><Settings /></ErrorBoundary>
+            <ErrorBoundary label="Settings"><Suspense fallback={null}><Settings /></Suspense></ErrorBoundary>
           </div>
         </div>
       )}
-      <Dialogs />
+      {painted && <Suspense fallback={null}><Dialogs /></Suspense>}
       <RemoteGlobal />
       <GuideLayer />
       <Toaster />

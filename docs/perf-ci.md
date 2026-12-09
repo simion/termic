@@ -453,6 +453,15 @@ or DOM nodes, and over 150 cycles the curve flattens (+30 MiB in the first
 10 cycles, ~+4 MiB per 10 after 100), which is a heap sizing itself, not a
 leak. The probes live nowhere in the repo; the method is the point.
 
+Same night, first paint. The webview's timeline (local perf build, five
+launches each) was DOMContentLoaded ~137 ms, first contentful paint ~208 ms,
+so most of it was loading and evaluating the 3.0 MB entry chunk. Settings
+(an overlay) and the dialogs host (every dialog, mounted closed) were ~665K of
+it and neither is needed to draw anything. App.tsx now lazy-loads both, the
+dialogs host after the first frame and Settings prefetched once the store has
+loaded: entry chunk 3.0 → 2.27 MB, **DCL 137 → 111 ms, FCP 208 → 185 ms**,
+tight across runs. `mainChunkGuard.test.ts` keeps both off the static graph.
+
 Also on this date: the nightly "failed" with zero steps run because no
 macos-26 runner picked the job up within GitHub's 15-minute queue limit.
 `perf-retry.yml` reruns a scheduled run that never started (up to 3
