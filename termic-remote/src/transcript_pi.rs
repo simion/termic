@@ -14,15 +14,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The task's pi conversation.
-pub fn read_pi(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
-    let f = pi_session(&home.join(".pi").join("agent").join("sessions"), session_id, cwd)
+pub fn read_pi(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
+    let f = pi_session(&home.join(".pi").join("agent").join("sessions"), session_id, cwd, since)
         .ok_or("no Pi session for this task yet (has the agent replied?)")?;
     read(&f)
 }
 
 /// The task's omp conversation.
-pub fn read_omp(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
-    let f = pi_session(&home.join(".omp").join("agent").join("sessions"), session_id, cwd)
+pub fn read_omp(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
+    let f = pi_session(&home.join(".omp").join("agent").join("sessions"), session_id, cwd, since)
         .ok_or("no oh-my-pi session for this task yet (has the agent replied?)")?;
     read(&f)
 }
@@ -35,7 +35,7 @@ fn read(f: &Path) -> Result<Vec<Turn>, String> {
 /// The session under `sessions`: `*_<id>.jsonl` when the tab recorded the
 /// id (the extension API's `sessionManager.getSessionId()`, the header's
 /// `id`), else the most recently written whose header cwd is `cwd`.
-pub fn pi_session(sessions: &Path, session_id: Option<&str>, cwd: &str) -> Option<PathBuf> {
+pub fn pi_session(sessions: &Path, session_id: Option<&str>, cwd: &str, since: Option<std::time::SystemTime>) -> Option<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(sessions)
         .ok()?
         .flatten()
@@ -52,7 +52,7 @@ pub fn pi_session(sessions: &Path, session_id: Option<&str>, cwd: &str) -> Optio
     // omp records /tmp where pi records /private/tmp: the same folder.
     let real = std::fs::canonicalize(cwd).ok();
     // A bounded look back: the cwd's latest session is recent.
-    files.into_iter().take(400).find(|f| {
+    files.into_iter().take(400).filter(|f| crate::transcript::written_since(f, since)).find(|f| {
         session_cwd(f).is_some_and(|c| c == cwd || (real.is_some() && std::fs::canonicalize(&c).ok() == real))
     })
 }
@@ -258,6 +258,28 @@ mod tests {
 {"type":"message","id":"a7","parentId":"a6","timestamp":"2026-01-02T09:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."},{"type":"toolCall","id":"c3","name":"write","arguments":{"path":"b.txt","content":"q"}}]}}
 "#;
 
+    /// GH #505: archive a task, make one with the same name (the same
+    /// folder), and before its agent has a session the chat showed the
+    /// archived task's. A session last written before the task was made is
+    /// not the task's; one written since is, and an id still finds any.
+    #[test]
+    fn a_new_task_in_an_archived_tasks_folder_does_not_get_its_chat() {
+        let root = scratch("since");
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        let old = root.join("d").join("2026-01-01T09-00-00-000Z_old.jsonl");
+        std::fs::write(&old, PI).unwrap();
+        let made = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(made - std::time::Duration::from_secs(3600)).unwrap();
+        assert_eq!(pi_session(&root, None, "/w/app", Some(made)), None, "the archived task's session");
+        assert_eq!(pi_session(&root, None, "/w/app", None), Some(old.clone()), "no time given: as before");
+        assert_eq!(pi_session(&root, Some("old"), "/w/app", Some(made)), Some(old.clone()), "a recorded id is the task's own");
+        let new = root.join("d").join("2026-01-02T09-00-00-000Z_new.jsonl");
+        std::fs::write(&new, PI).unwrap();
+        std::fs::File::options().write(true).open(&new).unwrap().set_modified(made + std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(pi_session(&root, None, "/w/app", Some(made)), Some(new));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_pi_session_reads_as_turns() {
         let t = parse_pi_jsonl(PI);
@@ -317,11 +339,11 @@ mod tests {
         std::fs::write(dir.join("2026-01-02T09-00-00-000Z_bbbb.jsonl"), format!("{{\"type\":\"title\"}}\n{}", header("bbbb", "/w/app"))).unwrap();
         std::fs::write(dir.join("2026-01-03T09-00-00-000Z_cccc.jsonl"), header("cccc", "/w/app/sub")).unwrap();
         let name = |p: Option<PathBuf>| p.and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()));
-        assert_eq!(name(pi_session(&root, Some("aaaa"), "/ignored")).as_deref(), Some("2026-01-01T09-00-00-000Z_aaaa.jsonl"));
-        assert_eq!(name(pi_session(&root, None, "/w/app")).as_deref(), Some("2026-01-02T09-00-00-000Z_bbbb.jsonl"), "the newest for that folder");
-        assert_eq!(pi_session(&root, Some("nope"), "/w/app"), None);
-        assert_eq!(pi_session(&root, None, "/w"), None, "a parent folder is not the task's");
+        assert_eq!(name(pi_session(&root, Some("aaaa"), "/ignored", None)).as_deref(), Some("2026-01-01T09-00-00-000Z_aaaa.jsonl"));
+        assert_eq!(name(pi_session(&root, None, "/w/app", None)).as_deref(), Some("2026-01-02T09-00-00-000Z_bbbb.jsonl"), "the newest for that folder");
+        assert_eq!(pi_session(&root, Some("nope"), "/w/app", None), None);
+        assert_eq!(pi_session(&root, None, "/w", None), None, "a parent folder is not the task's");
         let _ = std::fs::remove_dir_all(&root);
-        assert_eq!(read_pi(&root, "/w/app", None).unwrap_err(), "no Pi session for this task yet (has the agent replied?)");
+        assert_eq!(read_pi(&root, "/w/app", None, None).unwrap_err(), "no Pi session for this task yet (has the agent replied?)");
     }
 }

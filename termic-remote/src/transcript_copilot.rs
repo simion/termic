@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 /// The task's session: `session_id` (the session-state folder's name) when
 /// known, else the newest session that started in `cwd`.
-pub fn read_copilot(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
-    let f = copilot_session(&home.join(".copilot").join("session-state"), session_id, cwd)
+pub fn read_copilot(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
+    let f = copilot_session(&home.join(".copilot").join("session-state"), session_id, cwd, since)
         .ok_or("no Copilot session for this task yet (has the agent replied?)")?;
     let jsonl = std::fs::read_to_string(&f).map_err(|e| format!("could not read the transcript ({e})"))?;
     Ok(parse_copilot_events(&jsonl))
@@ -22,7 +22,7 @@ pub fn read_copilot(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<
 /// `<dir>/<id>/events.jsonl`, or without an id the most recently written
 /// one whose `session.start` names `cwd`. A folder without events is a
 /// session nobody typed into yet.
-pub fn copilot_session(dir: &Path, session_id: Option<&str>, cwd: &str) -> Option<PathBuf> {
+pub fn copilot_session(dir: &Path, session_id: Option<&str>, cwd: &str, since: Option<std::time::SystemTime>) -> Option<PathBuf> {
     if let Some(id) = session_id {
         let f = dir.join(id).join("events.jsonl");
         return (!id.contains(['/', '\\']) && f.is_file()).then_some(f);
@@ -35,7 +35,7 @@ pub fn copilot_session(dir: &Path, session_id: Option<&str>, cwd: &str) -> Optio
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
     // A bounded look back: the cwd's latest session is recent.
-    files.into_iter().take(400).map(|f| f.1).find(|f| session_cwd(f).as_deref() == Some(cwd))
+    files.into_iter().take(400).map(|f| f.1).filter(|f| crate::transcript::written_since(f, since)).find(|f| session_cwd(f).as_deref() == Some(cwd))
 }
 
 /// The cwd in a session's first line (`session.start`).
@@ -207,7 +207,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("termic-cp-{}", std::process::id()));
         let state = dir.join(".copilot/session-state");
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(read_copilot(&dir, "/w", None).unwrap_err().contains("no Copilot session"));
+        assert!(read_copilot(&dir, "/w", None, None).unwrap_err().contains("no Copilot session"));
         for (id, cwd) in [("s1", "/w"), ("s2", "/w2")] {
             std::fs::create_dir_all(state.join(id)).unwrap();
             let start = json!({"type":"session.start","data":{"context":{"cwd":cwd}}});
@@ -215,11 +215,11 @@ mod tests {
             std::fs::write(state.join(id).join("events.jsonl"), format!("{start}\n{user}\n")).unwrap();
         }
         std::fs::create_dir_all(state.join("empty")).unwrap();
-        assert_eq!(read_copilot(&dir, "/w", None).unwrap()[0].text, "hi s1");
-        assert_eq!(read_copilot(&dir, "/w2", None).unwrap()[0].text, "hi s2");
-        assert_eq!(read_copilot(&dir, "/x", Some("s2")).unwrap()[0].text, "hi s2");
-        assert!(read_copilot(&dir, "/x", None).is_err());
-        assert!(read_copilot(&dir, "/w", Some("../s1")).is_err());
+        assert_eq!(read_copilot(&dir, "/w", None, None).unwrap()[0].text, "hi s1");
+        assert_eq!(read_copilot(&dir, "/w2", None, None).unwrap()[0].text, "hi s2");
+        assert_eq!(read_copilot(&dir, "/x", Some("s2"), None).unwrap()[0].text, "hi s2");
+        assert!(read_copilot(&dir, "/x", None, None).is_err());
+        assert!(read_copilot(&dir, "/w", Some("../s1"), None).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

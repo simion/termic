@@ -174,7 +174,7 @@ fn percent_decode(s: &str) -> String {
 /// one named `session_id` (Termic launches grok with `--session-id`, and
 /// grok's hooks report the same id), else the newest in the directory
 /// named for `cwd`.
-pub fn grok_session(sessions: &Path, cwd: &str, session_id: Option<&str>) -> Option<PathBuf> {
+pub fn grok_session(sessions: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Option<PathBuf> {
     let dirs = std::fs::read_dir(sessions).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir());
     if let Some(id) = session_id {
         if !plain_id(id) {
@@ -188,13 +188,14 @@ pub fn grok_session(sessions: &Path, cwd: &str, session_id: Option<&str>) -> Opt
         .flatten()
         .map(|e| e.path().join("updates.jsonl"))
         .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f)))
+        .filter(|(_, f)| crate::transcript::written_since(f, since))
         .max_by_key(|(t, _)| *t)
         .map(|(_, f)| f)
 }
 
 /// A task's grok conversation, from `home`.
-pub fn read_grok(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
-    let f = grok_session(&home.join(".grok").join("sessions"), cwd, session_id).ok_or("no Grok session for this task yet (has the agent replied?)")?;
+pub fn read_grok(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
+    let f = grok_session(&home.join(".grok").join("sessions"), cwd, session_id, since).ok_or("no Grok session for this task yet (has the agent replied?)")?;
     let jsonl = std::fs::read_to_string(&f).map_err(|e| format!("could not read the transcript ({e})"))?;
     Ok(parse_grok_updates(&jsonl))
 }
@@ -290,12 +291,12 @@ mod tests {
         make("%2FUsers%2Fu%2Fapp", "new");
         make("%2FUsers%2Fu%2Fapp-two", "other");
         std::fs::write(root.join("session_search.sqlite"), b"").unwrap();
-        assert!(grok_session(&root, "/ignored", Some("other")).unwrap().ends_with("other/updates.jsonl"));
-        assert!(grok_session(&root, "/Users/u/app", None).unwrap().ends_with("new/updates.jsonl"));
-        assert_eq!(grok_session(&root, "/Users/u", None), None);
-        assert_eq!(grok_session(&root, "/x", Some("missing")), None);
-        assert_eq!(grok_session(&root, "/x", Some("../%2FUsers%2Fu%2Fapp/new")), None);
-        assert_eq!(read_grok(&root, "/Users/u/app", Some("nope")).unwrap_err(), "no Grok session for this task yet (has the agent replied?)");
+        assert!(grok_session(&root, "/ignored", Some("other"), None).unwrap().ends_with("other/updates.jsonl"));
+        assert!(grok_session(&root, "/Users/u/app", None, None).unwrap().ends_with("new/updates.jsonl"));
+        assert_eq!(grok_session(&root, "/Users/u", None, None), None);
+        assert_eq!(grok_session(&root, "/x", Some("missing"), None), None);
+        assert_eq!(grok_session(&root, "/x", Some("../%2FUsers%2Fu%2Fapp/new"), None), None);
+        assert_eq!(read_grok(&root, "/Users/u/app", Some("nope"), None).unwrap_err(), "no Grok session for this task yet (has the agent replied?)");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

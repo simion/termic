@@ -3928,7 +3928,9 @@ pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String
         if sid.is_none() && t.is_main_checkout {
             return Err(SHARED_CHECKOUT_CHAT.into());
         }
-        let turns = termic_remote::transcript::other_agent(&t.cli, &home, &t.path, sid.as_deref())?;
+        // A session found by folder must be newer than the task (GH #505).
+        let made = chrono::DateTime::parse_from_rfc3339(&t.created).ok().map(std::time::SystemTime::from);
+        let turns = termic_remote::transcript::other_agent(&t.cli, &home, &t.path, sid.as_deref(), made)?;
         return Ok((t.id, turns));
     }
     // This answers a person on a phone, not an agent: the CLI's advice

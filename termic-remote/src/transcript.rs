@@ -536,7 +536,7 @@ fn codex_injected(text: &str) -> bool {
 /// one named for `session_id` when the tab recorded it, else the newest
 /// whose session started in `cwd`. Rollouts live under YYYY/MM/DD and are
 /// named by start time, so name order is time order.
-pub fn codex_rollout(sessions: &std::path::Path, session_id: Option<&str>, cwd: &str) -> Option<std::path::PathBuf> {
+pub fn codex_rollout(sessions: &std::path::Path, session_id: Option<&str>, cwd: &str, since: Option<std::time::SystemTime>) -> Option<std::path::PathBuf> {
     let sorted_desc = |d: &std::path::Path| -> Vec<std::path::PathBuf> {
         let mut v: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
         v.sort();
@@ -564,7 +564,7 @@ pub fn codex_rollout(sessions: &std::path::Path, session_id: Option<&str>, cwd: 
                             if checked > 400 {
                                 return None;
                             }
-                            if codex_session_cwd(&f).as_deref() == Some(cwd) {
+                            if codex_session_cwd(&f).as_deref() == Some(cwd) && written_since(&f, since) {
                                 return Some(f);
                             }
                         }
@@ -680,7 +680,7 @@ fn antigravity_rows(db: &std::path::Path, limit: Option<u32>) -> Result<Vec<(i64
 /// recorded the conversation id, else the newest whose first prompt names
 /// `cwd` as its workspace (`file://<cwd>` in that step, wherever agy keeps
 /// it in the message).
-pub fn antigravity_conversation(dir: &std::path::Path, conversation: Option<&str>, cwd: &str) -> Option<std::path::PathBuf> {
+pub fn antigravity_conversation(dir: &std::path::Path, conversation: Option<&str>, cwd: &str, since: Option<std::time::SystemTime>) -> Option<std::path::PathBuf> {
     if let Some(id) = conversation {
         let f = dir.join(format!("{id}.db"));
         return f.is_file().then_some(f);
@@ -695,7 +695,7 @@ pub fn antigravity_conversation(dir: &std::path::Path, conversation: Option<&str
     dbs.sort_by_key(|d| std::cmp::Reverse(d.0));
     let needle = format!("file://{cwd}");
     let ends = |b: &[u8], at: usize| b.get(at).is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, b'/' | b'-' | b'_' | b'.')));
-    dbs.into_iter().take(40).map(|(_, p)| p).find(|p| {
+    dbs.into_iter().take(40).map(|(_, p)| p).filter(|p| written_since(p, since)).find(|p| {
         antigravity_rows(p, Some(1)).ok().and_then(|r| r.into_iter().next()).is_some_and(|(_, payload)| {
             payload.windows(needle.len()).enumerate().any(|(i, w)| w == needle.as_bytes() && ends(&payload, i + needle.len()))
         })
@@ -716,24 +716,34 @@ pub(crate) fn one_line(s: &str) -> String {
 /// each agent's own session store (Codex's rollouts, agy's conversation
 /// files, the rest in transcript_<agent>.rs), found by the session id the
 /// tab recorded or, without one, by the task's folder.
-pub fn other_agent(agent: &str, home: &std::path::Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
+/// Whether `p` was written at or after `since`. Without a session id the
+/// folder decides, and a task made in the folder of an archived one with
+/// the same name found that one's conversation (GH #505): a session last
+/// written before the task existed is not the task's.
+pub(crate) fn written_since(p: &std::path::Path, since: Option<std::time::SystemTime>) -> bool {
+    since.is_none_or(|s| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= s))
+}
+
+/// `since`: when the task was made; a session found by folder alone must
+/// have been written since (see [`written_since`]).
+pub fn other_agent(agent: &str, home: &std::path::Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
     match agent {
         "codex" => {
-            let f = codex_rollout(&home.join(".codex").join("sessions"), session_id, cwd)
+            let f = codex_rollout(&home.join(".codex").join("sessions"), session_id, cwd, since)
                 .ok_or("no Codex session for this task yet (has the agent replied?)")?;
             let jsonl = std::fs::read_to_string(&f).map_err(|e| format!("could not read the transcript ({e})"))?;
             Ok(parse_codex_jsonl(&jsonl))
         }
         "agy" | "antigravity" => {
             let dir = home.join(".gemini").join("antigravity-cli").join("conversations");
-            let f = antigravity_conversation(&dir, session_id, cwd).ok_or("no Antigravity conversation for this task yet (has the agent replied?)")?;
+            let f = antigravity_conversation(&dir, session_id, cwd, since).ok_or("no Antigravity conversation for this task yet (has the agent replied?)")?;
             read_antigravity(&f)
         }
-        "pi" => crate::transcript_pi::read_pi(home, cwd, session_id),
-        "omp" => crate::transcript_pi::read_omp(home, cwd, session_id),
+        "pi" => crate::transcript_pi::read_pi(home, cwd, session_id, since),
+        "omp" => crate::transcript_pi::read_omp(home, cwd, session_id, since),
         "opencode" => crate::transcript_opencode::read_opencode(home, cwd, session_id),
-        "copilot" => crate::transcript_copilot::read_copilot(home, cwd, session_id),
-        "grok" => crate::transcript_grok::read_grok(home, cwd, session_id),
+        "copilot" => crate::transcript_copilot::read_copilot(home, cwd, session_id, since),
+        "grok" => crate::transcript_grok::read_grok(home, cwd, session_id, since),
         "cursor" => crate::transcript_cursor::read_cursor(home, cwd, session_id),
         "devin" => crate::transcript_devin::read_devin(home, cwd, session_id),
         "muse" => crate::transcript_muse::read_muse(home, cwd, session_id),
@@ -1356,10 +1366,10 @@ mod tests {
         std::fs::create_dir_all(&older).unwrap();
         std::fs::write(older.join("rollout-2026-01-01T09-00-00-cccc.jsonl"), meta("/Users/u/src/app")).unwrap();
         let name = |p: Option<std::path::PathBuf>| p.and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()));
-        assert_eq!(name(codex_rollout(&root, Some("cccc"), "/ignored")).as_deref(), Some("rollout-2026-01-01T09-00-00-cccc.jsonl"));
-        assert_eq!(name(codex_rollout(&root, None, "/Users/u/src/app")).as_deref(), Some("rollout-2026-01-02T09-00-00-aaaa.jsonl"), "the newest for that folder");
-        assert_eq!(codex_rollout(&root, Some("nope"), "/Users/u/src/app"), None, "a recorded id that is not there finds nothing, not a neighbour");
-        assert_eq!(codex_rollout(&root, None, "/Users/u/src"), None, "a parent folder is not the task's");
+        assert_eq!(name(codex_rollout(&root, Some("cccc"), "/ignored", None)).as_deref(), Some("rollout-2026-01-01T09-00-00-cccc.jsonl"));
+        assert_eq!(name(codex_rollout(&root, None, "/Users/u/src/app", None)).as_deref(), Some("rollout-2026-01-02T09-00-00-aaaa.jsonl"), "the newest for that folder");
+        assert_eq!(codex_rollout(&root, Some("nope"), "/Users/u/src/app", None), None, "a recorded id that is not there finds nothing, not a neighbour");
+        assert_eq!(codex_rollout(&root, None, "/Users/u/src", None), None, "a parent folder is not the task's");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1426,12 +1436,12 @@ mod tests {
         };
         make("11111111-0000-0000-0000-000000000000", "/Users/u/src/app");
         make("22222222-0000-0000-0000-000000000000", "/Users/u/src/app-two");
-        let f = antigravity_conversation(&dir, Some("11111111-0000-0000-0000-000000000000"), "/ignored").unwrap();
+        let f = antigravity_conversation(&dir, Some("11111111-0000-0000-0000-000000000000"), "/ignored", None).unwrap();
         assert_eq!(read_antigravity(&f).unwrap().len(), 2);
-        let by_folder = antigravity_conversation(&dir, None, "/Users/u/src/app").unwrap();
+        let by_folder = antigravity_conversation(&dir, None, "/Users/u/src/app", None).unwrap();
         assert!(by_folder.ends_with("11111111-0000-0000-0000-000000000000.db"), "/app is not a prefix match for /app-two: {by_folder:?}");
-        assert_eq!(antigravity_conversation(&dir, Some("33333333-0000-0000-0000-000000000000"), "/Users/u/src/app"), None);
-        assert_eq!(antigravity_conversation(&dir, None, "/Users/u/src"), None);
+        assert_eq!(antigravity_conversation(&dir, Some("33333333-0000-0000-0000-000000000000"), "/Users/u/src/app", None), None);
+        assert_eq!(antigravity_conversation(&dir, None, "/Users/u/src", None), None);
         std::fs::write(dir.join("not-sqlite.db"), b"nope").unwrap();
         assert!(read_antigravity(&dir.join("not-sqlite.db")).is_err());
         let _ = std::fs::remove_dir_all(&dir);

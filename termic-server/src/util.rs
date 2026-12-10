@@ -131,6 +131,26 @@ pub fn rfc3339(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem / 60 % 60, rem % 60)
 }
 
+/// The unix time of an [`rfc3339`] string ("2026-10-18T10:00:00Z"); None
+/// for any other shape.
+pub fn parse_rfc3339(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() != 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'Z' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (hh, mm, ss) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    // Howard Hinnant's days_from_civil, the inverse of rfc3339's.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + hh * 3600 + mm * 60 + ss).ok()
+}
+
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     if let Ok(mut f) = fs::File::open("/dev/urandom") {
@@ -179,6 +199,15 @@ pub fn hostname() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parse_rfc3339_inverts_rfc3339() {
+        for secs in [0u64, 951_782_400, 1_796_862_950, 4_102_444_800, 1_709_164_800] {
+            assert_eq!(super::parse_rfc3339(&super::rfc3339(secs)), Some(secs), "{}", super::rfc3339(secs));
+        }
+        assert_eq!(super::parse_rfc3339("2026-12-10T07:14:00.123Z"), None);
+        assert_eq!(super::parse_rfc3339("garbage"), None);
+    }
+
     use super::*;
 
     #[test]

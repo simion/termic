@@ -297,7 +297,9 @@ fn transcript(d: &Daemon, task: &str) -> Result<(String, Vec<wire::Turn>), Strin
         if t.is_main_checkout {
             return Err("this task shares the project checkout, so its conversation cannot be told apart from others there".into());
         }
-        let turns = termic_remote::transcript::other_agent(&t.agent, &util::home(), &t.path, None)?;
+        // A session found by folder must be newer than the task (GH #505).
+        let made = util::parse_rfc3339(&t.created).map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+        let turns = termic_remote::transcript::other_agent(&t.agent, &util::home(), &t.path, None, made)?;
         return Ok((t.id, turns));
     }
     if t.agent != "claude" {
