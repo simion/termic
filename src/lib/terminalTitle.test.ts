@@ -3,6 +3,14 @@ import { describe, expect, it } from "vitest";
 import { formatTerminalTitle, isConsoleHostTitle, lockableTitle } from "./terminalTitle";
 
 describe("formatTerminalTitle", () => {
+  it("says a pi task's name once, without pi's own π (GH #505)", () => {
+    expect(formatTerminalTitle("π - pi-1 - pi-1", "pi", true)).toBe("pi-1");
+    expect(formatTerminalTitle("π - fix login - fix-login", "pi", true)).toBe("fix login - fix-login");
+    expect(formatTerminalTitle("π - app", "pi", true)).toBe("app");
+    expect(formatTerminalTitle("π - pi-1 - pi-1", "codex", true)).toBe("π - pi-1 - pi-1");
+    expect(formatTerminalTitle("some title", "pi", true)).toBe("some title");
+  });
+
   it("removes Claude's idle brand glyph while Termic shows work", () => {
     expect(formatTerminalTitle("✳ Task name", "claude", true)).toBe(
       "Task name",

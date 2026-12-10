@@ -30,11 +30,26 @@ export function formatTerminalTitle(
   iconId: string,
   termicShowsWork: boolean,
 ): string {
+  if (iconId === "pi") return piTitle(title);
   if (iconId !== "claude") return title;
   const noBrand = title.replace(/^\s*✳\s*/, "");
   const out = termicShowsWork ? noBrand.replace(SPINNER_RUN, "") : noBrand;
   // a title that was nothing but glyphs keeps them rather than going blank
   return out || title;
+}
+
+/** Pi titles itself "π - <session name> - <folder>" (pi 0.85,
+ *  interactive-mode.js). The π is the brand icon beside it, and Termic names
+ *  the session after the task, whose folder has the same name: a task
+ *  "pi-1" read "π - pi-1 - pi-1" (GH #505). Drop the π, and say the name
+ *  once when both halves match. */
+function piTitle(title: string): string {
+  const m = /^\s*π\s+-\s+(.*)$/u.exec(title);
+  if (!m) return title;
+  const rest = m[1].trim();
+  const i = rest.lastIndexOf(" - ");
+  if (i > 0 && rest.slice(0, i).trim() === rest.slice(i + 3).trim()) return rest.slice(0, i).trim();
+  return rest || title;
 }
 
 /** The name Lock freezes a title to, and Rename starts from: never a spinner
