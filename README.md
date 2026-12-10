@@ -658,7 +658,7 @@ specs and get an issue at the same time. That is the whole promotion path:
 
 Termic is free, AGPL-3.0, and built by its author and a growing group of dedicated open-source contributors. If your team builds on AI coding agents and finds it useful, sponsoring helps keep it moving.
 
-| [![Diffuse](docs/sponsors/diffuse.png)](https://www.diffuse.nl) | [![DontPayFull](https://static.dontpayfull.com/static/images/logo/logo.png)](https://www.dontpayfull.com) |
+| <a href="https://www.diffuse.nl"><img src="docs/sponsors/diffuse.png" alt="Diffuse" height="40"></a> | <a href="https://www.dontpayfull.com"><img src="https://static.dontpayfull.com/static/images/logo/logo.png" alt="DontPayFull" height="40"></a> |
 |---|---|
 
 Also sponsoring: [Sage Haven](https://sagehaven.ai), [Vyttle](https://vyttle.com), [Ross Hosman](https://github.com/rosshosman), [Soumendra Kumar Sahoo](https://github.com/soumendrak).
