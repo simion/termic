@@ -17,6 +17,40 @@ const TOOL_SUMMARY_CHARS: usize = 160;
 /// conversation) and tool results are left out; the result of a tool is
 /// what the agent says about it next.
 pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
+    let mut out = parse_claude_all(jsonl);
+    let skip = out.len().saturating_sub(TRANSCRIPT_TURNS);
+    out.drain(..skip);
+    out
+}
+
+/// A Claude session file's recent turns, read from its end: a long
+/// session's file runs to hundreds of MB, and a phone watching a working
+/// agent asks every few seconds, which re-read and re-parsed the whole file
+/// each time (130 MB: 74 ms of parsing alone). Parses the last 4 MB, then
+/// 4x that until it holds `TAIL_MARGIN` turns past the cap (the oldest turn
+/// of a window can be cut in half, and a call's result can land before its
+/// window) or reaches the start. `read_from(offset)` returns the file's
+/// bytes from `offset` to its end.
+pub fn parse_claude_tail(len: u64, read_from: &mut dyn FnMut(u64) -> std::io::Result<Vec<u8>>) -> std::io::Result<Vec<Turn>> {
+    const TAIL_MARGIN: usize = 20;
+    let mut window: u64 = 4 << 20;
+    loop {
+        let start = len.saturating_sub(window);
+        let bytes = read_from(start)?;
+        let text = String::from_utf8_lossy(&bytes);
+        // Mid-line: the first line is a fragment.
+        let text = if start > 0 { text.split_once('\n').map_or("", |(_, rest)| rest) } else { &text };
+        let mut out = parse_claude_all(text);
+        if start == 0 || out.len() > TRANSCRIPT_TURNS + TAIL_MARGIN {
+            let skip = out.len().saturating_sub(TRANSCRIPT_TURNS);
+            out.drain(..skip);
+            return Ok(out);
+        }
+        window = window.saturating_mul(4);
+    }
+}
+
+fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     // Prompts typed while Claude works wait in its queue (enqueue, then a
     // remove once Claude reads them): still waiting at the end = "queued".
@@ -175,8 +209,6 @@ pub fn parse_claude_jsonl(jsonl: &str) -> Vec<Turn> {
     }
     mark_pending(&mut out, &calls, &results);
     out.extend(queue.into_iter().filter(|(t, _)| !injected(t)).map(|(text, ts)| Turn { role: "queued".into(), text, tool: None, ts, detail: None, pending: false, files: Vec::new() }));
-    let skip = out.len().saturating_sub(TRANSCRIPT_TURNS);
-    out.drain(..skip);
     out
 }
 
@@ -822,6 +854,35 @@ pub fn last_quiz(jsonl: &str) -> Option<Vec<crate::wire::QuizItem>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_session_read_from_its_end_matches_reading_it_whole() {
+        // Past the first 4 MB window, with a tool call and result per turn,
+        // and a prompt still queued at the end.
+        let pad = "x".repeat(4000);
+        let mut lines = Vec::new();
+        for i in 0..1500 {
+            lines.push(format!(r#"{{"type":"user","message":{{"content":"prompt {i} {pad}"}}}}"#));
+            lines.push(format!(r#"{{"type":"assistant","message":{{"stop_reason":"tool_use","content":[{{"type":"tool_use","id":"t{i}","name":"Bash","input":{{"command":"ls {i}"}}}}]}}}}"#));
+            lines.push(format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t{i}","content":"ok {i}"}}]}}}}"#));
+            lines.push(format!(r#"{{"type":"assistant","message":{{"stop_reason":"end_turn","content":[{{"type":"text","text":"done {i}"}}]}}}}"#));
+        }
+        lines.push(r#"{"type":"queue-operation","operation":"enqueue","content":"later please"}"#.to_string());
+        let jsonl = lines.join("\n");
+        assert!(jsonl.len() > 4 << 20);
+        let bytes = jsonl.as_bytes();
+        let mut reads = Vec::new();
+        let tail = parse_claude_tail(bytes.len() as u64, &mut |off| { reads.push(off); Ok(bytes[off as usize..].to_vec()) }).unwrap();
+        assert_eq!(tail, parse_claude_jsonl(&jsonl));
+        assert_eq!(tail.len(), TRANSCRIPT_TURNS);
+        assert_eq!(tail.last().map(|t| t.role.as_str()), Some("queued"));
+        assert!(reads[0] > 0, "started from the end, not the start");
+        // A short one is read once, whole.
+        let short = lines[..8].join("\n");
+        let mut n = 0;
+        let got = parse_claude_tail(short.len() as u64, &mut |off| { n += 1; Ok(short.as_bytes()[off as usize..].to_vec()) }).unwrap();
+        assert_eq!((got, n), (parse_claude_jsonl(&short), 1));
+    }
 
     #[test]
     fn last_turn_text_waits_for_the_turn_to_end() {

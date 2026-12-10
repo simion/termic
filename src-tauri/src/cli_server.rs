@@ -3931,6 +3931,22 @@ pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String
     // (write RESULT.md) is no use to them.
     let file = claude_transcript_file(host, &t).map_err(|e| if t.is_main_checkout && e.code == ErrorCode::Unsupported { SHARED_CHECKOUT_CHAT.to_string() } else { e.message })?;
     let (file, fs) = file;
+    // On this computer, read from the end: a phone watching a working agent
+    // asks every few seconds, and a long session's file runs to hundreds of
+    // MB (726 MB: 659 ms a request read whole, 28 ms from the end). A
+    // server's file still comes whole.
+    if !fs.is_server() {
+        let len = std::fs::metadata(&file).map_err(|e| format!("could not read the transcript ({e})"))?.len();
+        let turns = termic_remote::transcript::parse_claude_tail(len, &mut |off| {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut f = std::fs::File::open(&file)?;
+            f.seek(SeekFrom::Start(off))?;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b)?;
+            Ok(b)
+        }).map_err(|e| format!("could not read the transcript ({e})"))?;
+        return Ok((t.id, turns));
+    }
     let jsonl = fs.read_to_string(&file).map_err(|e| format!("could not read the transcript ({e})"))?;
     Ok((t.id, termic_remote::transcript::parse_claude_jsonl(&jsonl)))
 }
