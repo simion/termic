@@ -31344,6 +31344,10 @@ pub fn run() {
                 #[cfg(not(target_os = "macos"))]
                 std::process::exit(0);
             }
+            // Before anything that could crash: a release whose window never
+            // comes up still gets replaced by the one that fixes it.
+            updates::rescue_watch(app.handle());
+
             // Reap any Docker-sandbox containers left behind by a crash or
             // force-quit of a PREVIOUS launch. `docker run` is attached
             // foreground (no `-d`), so killing termic's process doesn't
@@ -31553,6 +31557,7 @@ pub fn run() {
             updates::update_auto_get,
             updates::update_auto_set,
             updates::update_prepare,
+            updates::app_healthy,
             updates::update_restart,
             file_web_links,
             attention_window,

@@ -26,6 +26,7 @@ import { initDeepLinks } from "@/lib/deepLink";
 import { maybePromptDesktopEntry } from "@/lib/desktopEntryPrompt";
 import { cn } from "@/lib/utils";
 import { Sidebar } from "@/components/sidebar/Sidebar";
+import { invoke } from "@tauri-apps/api/core";
 import { UnifiedBar } from "@/components/UnifiedBar";
 import { WindowResizeEdges } from "@/components/WindowResizeEdges";
 import { MainArea } from "@/components/task/MainArea";
@@ -170,6 +171,10 @@ export function App() {
     initCommentWatcher();
     // Kick off the update check + changelog fetch (idempotent).
     useUpdate.getState().init();
+    // Tell Rust this launch came up. One that never does gets a newer
+    // release installed without the UI (updates.rs, rescue). After a few
+    // seconds, so a window that dies right after mounting does not count.
+    const healthy = window.setTimeout(() => { void invoke("app_healthy").catch(() => {}); }, 5_000);
 
     // Language servers left over from a PREVIOUS page load. A reload throws
     // away the map that keeps one server per (checkout, language) while the
@@ -258,6 +263,7 @@ export function App() {
     };
     window.addEventListener("focus", onFocus);
     return () => {
+      window.clearTimeout(healthy);
       window.removeEventListener("focus", onFocus);
       unlistenStatus.then(u => u());
       unlistenCliRpc.then(u => u());

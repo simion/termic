@@ -369,3 +369,94 @@ mod tests {
         assert!(mark.exists());
     }
 }
+
+// ─── Rescue ─────────────────────────────────────────────────────────────
+//
+// The update check runs from the UI. A release whose window crashes, stays
+// blank or throws during startup never runs it, so the release that fixes it
+// could never arrive: every user would have to reinstall by hand. Rust keeps a
+// count of launches that never became healthy (the UI says so with
+// `app_healthy` a few seconds after it is up) and, when the UI does not come
+// up, checks and installs on its own: at once after CRASH_LOOP unhealthy
+// launches in a row, or HEALTHY_WITHIN into a launch whose window is not up.
+
+const HEALTHY_WITHIN: Duration = Duration::from_secs(60);
+const CRASH_LOOP: u32 = 2;
+
+fn pending_file() -> Option<PathBuf> {
+    crate::global_dir().ok().map(|d| d.join("launch-pending"))
+}
+
+/// Launches before this one that never became healthy, from the file.
+fn unhealthy_before(contents: Option<&str>) -> u32 {
+    contents.and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Rescue at once, without waiting to see whether this launch comes up.
+fn rescue_at_once(before: u32) -> bool { before >= CRASH_LOOP }
+
+/// A beta bundle must not update itself into the shipped app (store/update.ts).
+fn rescue_allowed(app: &AppHandle) -> bool {
+    supported() && !app.config().identifier.ends_with(".beta")
+}
+
+/// Called first thing in setup.
+pub fn rescue_watch(app: &AppHandle) {
+    if !rescue_allowed(app) { return; }
+    let Some(file) = pending_file() else { return };
+    let before = unhealthy_before(std::fs::read_to_string(&file).ok().as_deref());
+    let _ = std::fs::write(&file, (before + 1).to_string());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if rescue_at_once(before) {
+            tauri::async_runtime::block_on(rescue(app, &format!("{before} launches in a row never came up")));
+            return;
+        }
+        std::thread::sleep(HEALTHY_WITHIN);
+        if file.exists() {
+            tauri::async_runtime::block_on(rescue(app, "the window is not up after 60 s"));
+        }
+    });
+}
+
+/// The UI is up: this launch is healthy, and so is the version.
+#[tauri::command]
+pub fn app_healthy() {
+    if let Some(f) = pending_file() { let _ = std::fs::remove_file(f); }
+}
+
+async fn rescue(app: AppHandle, why: &str) {
+    crate::dlog(&format!("[update] rescue ({why}): checking for a newer release"));
+    match update_prepare(app.clone(), true).await {
+        Ok(Some(s)) => {
+            crate::dlog(&format!("[update] rescue: installing {}", s.version));
+            // Asks first when agents are working, and restarts from the answer.
+            if !crate::confirm_restart(&app) {
+                if let Err(e) = restart_now(&app) { crate::dlog(&format!("[update] rescue: restart failed: {e}")); }
+            }
+        }
+        Ok(None) => crate::dlog("[update] rescue: nothing newer to install"),
+        Err(e) => crate::dlog(&format!("[update] rescue: check failed: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod rescue_tests {
+    use super::*;
+
+    #[test]
+    fn counts_launches_that_never_came_up() {
+        assert_eq!(unhealthy_before(None), 0);
+        assert_eq!(unhealthy_before(Some("")), 0);
+        assert_eq!(unhealthy_before(Some("junk")), 0);
+        assert_eq!(unhealthy_before(Some("2\n")), 2);
+    }
+
+    #[test]
+    fn rescues_at_once_only_after_two_failed_launches() {
+        assert!(!rescue_at_once(0));
+        assert!(!rescue_at_once(1));
+        assert!(rescue_at_once(2));
+        assert!(rescue_at_once(7));
+    }
+}

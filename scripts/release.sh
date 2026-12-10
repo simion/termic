@@ -59,6 +59,27 @@ if [[ "$BRANCH" != "main" ]]; then
   exit 1
 fi
 
+# ─── CI must have passed on this exact commit ───────────────────────
+# A tag publishes to every user after only a type check (release.yml), so the
+# tests have to have run here first. In patch-merge mode this vouches for the
+# commit underneath; the folded-in change itself has not been through CI.
+# SKIP_CI_CHECK=1 is for an emergency fix that cannot wait for CI.
+SHA="$(git rev-parse HEAD)"
+if [[ -z "${SKIP_CI_CHECK:-}" ]]; then
+  RUNS="$(gh run list --commit "$SHA" --json workflowName,status,conclusion \
+    -q '.[] | "\(.workflowName)|\(.status)|\(.conclusion)"' 2>/dev/null)" || {
+    echo "✗ could not ask GitHub for CI on $SHA (is gh signed in?)"; exit 1; }
+  for W in Tests Windows; do
+    LINE="$(grep "^$W|" <<<"$RUNS" | head -1 || true)"
+    if [[ "$LINE" != "$W|completed|success" ]]; then
+      echo "✗ CI '$W' on ${SHA:0:8}: ${LINE:-has not run (push first)}"
+      echo "  Release a commit whose CI passed, or SKIP_CI_CHECK=1 for an emergency."
+      exit 1
+    fi
+  done
+  echo "→ CI passed on ${SHA:0:8}"
+fi
+
 # ─── compute new version ────────────────────────────────────────────
 CUR="$(node -p 'require("./package.json").version')"
 case "$BUMP" in

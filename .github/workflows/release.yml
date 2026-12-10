@@ -438,6 +438,40 @@ jobs:
             echo "::error::The DMG is not assessed as 'Notarized Developer ID'. Downloading it and double-clicking would still hit the Gatekeeper wall."; exit 1; }
 
           echo "✓ App and DMG both signed, notarized, stapled."
+      - name: Launch the built app
+        # Everything above proves the bundle is signed; nothing proves it
+        # runs. Publishing is downstream of this step, so a release whose
+        # window crashes or never comes up stops here instead of reaching
+        # every user (and their updater, which lives in that window).
+        # The app writes launch-pending at start and its UI removes it once
+        # it has been up for 5 s (updates.rs, rescue), so a missing file means
+        # the window really booted, not just the binary.
+        run: |
+          APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/Termic.app
+          MARK="$HOME/Library/Application Support/termic/launch-pending"
+          rm -f "$MARK"
+          "$APP/Contents/MacOS/termic" > /tmp/launch.log 2>&1 &
+          PID=$!
+          SEEN=
+          for i in $(seq 1 60); do
+            sleep 1
+            kill -0 $PID 2>/dev/null || { cat /tmp/launch.log; echo "::error::Termic exited ${i}s after launch."; exit 1; }
+            # Seen first, so a launch that never wrote it cannot pass.
+            [[ -e "$MARK" ]] && SEEN=1
+            [[ -n "$SEEN" && $i -ge 10 && ! -e "$MARK" ]] && break
+          done
+          if [[ -z "$SEEN" ]]; then
+            cat /tmp/launch.log
+            echo "::error::Termic never wrote launch-pending, so this check cannot tell whether its window came up."
+            kill $PID; exit 1
+          fi
+          if [[ -e "$MARK" ]]; then
+            cat /tmp/launch.log
+            echo "::error::Termic is running but its window never came up (launch-pending still there after 60 s)."
+            kill $PID; exit 1
+          fi
+          kill $PID
+          echo "✓ Termic launched and its window came up."
       - name: Compute SHA256 + read .sig
         id: hashes
         run: |
