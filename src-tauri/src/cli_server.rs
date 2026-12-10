@@ -3960,8 +3960,15 @@ fn handle_result(
         Ok(f) => f,
         Err(e) => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
     };
-    let jsonl = match fs.read_to_string(&file) {
-        Ok(s) => s,
+    // On this computer, read from the end (a long session's file runs to
+    // hundreds of MB); a server's comes whole.
+    let last = if fs.is_server() {
+        fs.read_to_string(&file).map(|s| last_turn_text(&s)).map_err(|e| e.to_string())
+    } else {
+        termic_remote::transcript::last_turn_text_file(&file).map_err(|e| e.to_string())
+    };
+    let last = match last {
+        Ok(l) => l,
         Err(e) => {
             return Reply::err(
                 id,
@@ -3972,7 +3979,7 @@ fn handle_result(
     };
     // the work-done signal can land a few ms before the turn's final line,
     // so an unfinished turn is retryable, never its earlier text.
-    let text = match last_turn_text(&jsonl) {
+    let text = match last {
         LastTurn::Finished(t) => t,
         LastTurn::Unfinished => {
             return Reply::err(id, ErrorCode::NotFound, "the agent's last turn is still being written to its transcript; retry in a moment");

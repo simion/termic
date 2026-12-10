@@ -837,6 +837,54 @@ pub fn last_turn_text(jsonl: &str) -> LastTurn {
     text.map_or(LastTurn::NoText, LastTurn::Finished)
 }
 
+/// [`last_turn_text`] of a file on this machine, read from its end: the
+/// last 1 MB, then 4x that until the part read holds the last prompt and a
+/// line with a `stop_reason` (then nothing before it can change the answer)
+/// or reaches the start. A long session's file runs to hundreds of MB, and
+/// reading it whole parsed every line into memory.
+pub fn last_turn_text_file(path: &std::path::Path) -> std::io::Result<LastTurn> {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = std::fs::metadata(path)?.len();
+    let mut window: u64 = 1 << 20;
+    loop {
+        let start = len.saturating_sub(window);
+        let mut f = std::fs::File::open(path)?;
+        f.seek(SeekFrom::Start(start))?;
+        let mut b = Vec::new();
+        f.read_to_end(&mut b)?;
+        let text = String::from_utf8_lossy(&b);
+        let text = if start > 0 { text.split_once('\n').map_or("", |(_, rest)| rest) } else { &text };
+        if start == 0 || settles_last_turn(text) {
+            return Ok(last_turn_text(text));
+        }
+        window = window.saturating_mul(4);
+    }
+}
+
+/// Whether `jsonl` alone decides `last_turn_text`: it has a real prompt
+/// (where the last turn starts) and an assistant line with a stop_reason
+/// (which switches off the old-format fallback that reads everything).
+fn settles_last_turn(jsonl: &str) -> bool {
+    let (mut prompt, mut stopped) = (false, false);
+    for v in jsonl.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
+        let kind = v.get("type").and_then(|t| t.as_str());
+        if kind == Some("assistant") && v.pointer("/message/stop_reason").and_then(|s| s.as_str()).is_some() {
+            stopped = true;
+        }
+        if kind == Some("user") && v.get("isSidechain").and_then(|s| s.as_bool()) != Some(true) {
+            prompt |= match v.pointer("/message/content") {
+                Some(serde_json::Value::String(_)) => true,
+                Some(serde_json::Value::Array(b)) => !b.iter().any(|x| x.get("type").and_then(|t| t.as_str()) == Some("tool_result")),
+                _ => false,
+            };
+        }
+        if prompt && stopped {
+            return true;
+        }
+    }
+    false
+}
+
 /// The questions of the last AskUserQuestion in a Claude Code JSONL
 /// transcript, as asked (screen::attach_quiz checks they are the ones on
 /// screen). None when there is none or its input is not that shape.
@@ -895,6 +943,37 @@ mod tests {
         let mut n = 0;
         let got = parse_claude_tail(short.len() as u64, &mut |off| { n += 1; Ok(short.as_bytes()[off as usize..].to_vec()) }).unwrap();
         assert_eq!((got, n), (parse_claude_jsonl(&short), 1));
+    }
+
+    #[test]
+    fn the_last_answer_read_from_the_end_matches_reading_it_whole() {
+        let pad = "x".repeat(3000);
+        let prompt = |i: usize| format!(r#"{{"type":"user","message":{{"content":"prompt {i} {pad}"}}}}"#);
+        let tool = |i: usize| format!(r#"{{"type":"assistant","message":{{"stop_reason":"tool_use","content":[{{"type":"text","text":"step {i}"}},{{"type":"tool_use","id":"t{i}","name":"Bash"}}]}}}}"#);
+        let result = |i: usize| format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t{i}","content":"{pad}"}}]}}}}"#);
+        let fin = r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"all done"}]}}"#.to_string();
+        let dir = std::env::temp_dir().join(format!("termic-ltt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let check = |name: &str, lines: &[String]| {
+            let f = dir.join(name);
+            let jsonl = lines.join("\n");
+            std::fs::write(&f, &jsonl).unwrap();
+            assert_eq!(last_turn_text_file(&f).unwrap(), last_turn_text(&jsonl), "{name}");
+            last_turn_text(&jsonl)
+        };
+        let mut many = Vec::new();
+        for i in 0..600 { many.extend([prompt(i), tool(i), result(i), fin.clone()]); }
+        assert_eq!(check("many", &many), LastTurn::Finished("all done".into()));
+        // One turn longer than the first window: the prompt is further back.
+        let mut long = vec![prompt(0)];
+        for i in 0..600 { long.extend([tool(i), result(i)]); }
+        assert_eq!(check("long-unfinished", &long), LastTurn::Unfinished);
+        long.push(fin.clone());
+        assert_eq!(check("long", &long), LastTurn::Finished("all done".into()));
+        // Old format: no stop_reason anywhere, so the whole file decides.
+        let old: Vec<String> = (0..600).flat_map(|i| [prompt(i), format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"old {i}"}}]}}}}"#)]).collect();
+        assert_eq!(check("old", &old), LastTurn::Finished("old 599".into()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
