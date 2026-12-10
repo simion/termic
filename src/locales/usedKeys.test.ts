@@ -84,7 +84,9 @@ describe("translation keys used in the app", () => {
       // namespace it lands in is not knowable here. Accept any of them rather
       // than report a key that exists.
       const used = new Set<string>(declared.length ? [...declared, "common"] : NAMESPACES);
-      for (const m of src.matchAll(/\bt\(\s*"([A-Za-z0-9_.:-]+)"/g)) {
+      // `t`, or a `t` renamed on destructuring (`const { t: tSettings }`):
+      // GH #500 shipped `tSettings("newTaskButton.label")` past a `t(`-only match.
+      for (const m of src.matchAll(/\bt(?:[A-Z]\w*)?\(\s*"([A-Za-z0-9_.:-]+)"/g)) {
         const raw = m[1];
         const qualified = raw.includes(":");
         const ns = qualified ? raw.slice(0, raw.indexOf(":")) : null;

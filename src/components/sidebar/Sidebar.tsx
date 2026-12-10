@@ -1535,9 +1535,9 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                     Appearance > Sidebar, which writes the same pref. */}
                 <DropdownSub>
                   <DropdownSubTrigger data-testid="sidebar-new-task-button" className="justify-between">
-                    <span>{tSettings("newTaskButton.label")}</span>
+                    <span>{tSettings("appearance.newTaskButton.label")}</span>
                     <span className="flex items-center gap-2 text-[var(--color-fg-faint)]">
-                      {tSettings(`newTaskButton.${newTaskButtonMode}`)}
+                      {tSettings(`appearance.newTaskButton.${newTaskButtonMode}`)}
                       <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                     </span>
                   </DropdownSubTrigger>
@@ -1545,7 +1545,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                     {(["empty", "auto", "always"] as const).map(m => (
                       <DropdownItem key={m} data-testid={`sidebar-new-task-button-${m}`} onSelect={e => { e.preventDefault(); setNewTaskButton(m); }}>
                         <span className="flex w-4 justify-center">{newTaskButtonMode === m && <Check className="h-3.5 w-3.5" />}</span>
-                        <span className="flex-1">{tSettings(`newTaskButton.${m}`)}</span>
+                        <span className="flex-1">{tSettings(`appearance.newTaskButton.${m}`)}</span>
                       </DropdownItem>
                     ))}
                   </DropdownSubContent>
