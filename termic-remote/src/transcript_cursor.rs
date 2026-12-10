@@ -144,7 +144,7 @@ fn cursor_time(s: &str) -> Option<String> {
 /// The task's Cursor chat under `chats` (`~/.cursor/chats`): the one named
 /// `session_id`, else the most recently updated whose `meta.json` names
 /// `cwd`. The chat's directory, which holds `store.db`.
-pub fn cursor_chat(chats: &Path, cwd: &str, session_id: Option<&str>) -> Option<PathBuf> {
+pub fn cursor_chat(chats: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Option<PathBuf> {
     if session_id.is_some_and(|id| !plain_id(id)) {
         return None;
     }
@@ -166,6 +166,9 @@ pub fn cursor_chat(chats: &Path, cwd: &str, session_id: Option<&str>) -> Option<
                 continue;
             }
             let at = meta.get("updatedAtMs").and_then(|t| t.as_i64()).unwrap_or(0);
+            if at < crate::transcript::since_us(since) / 1000 {
+                continue;
+            }
             if best.as_ref().is_none_or(|(b, _)| at > *b) {
                 best = Some((at, dir));
             }
@@ -202,8 +205,8 @@ fn hex(s: &str) -> Option<Vec<u8>> {
 }
 
 /// A task's Cursor conversation, from `home`.
-pub fn read_cursor(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
-    let dir = cursor_chat(&home.join(".cursor").join("chats"), cwd, session_id).ok_or("no Cursor chat for this task yet (has the agent replied?)")?;
+pub fn read_cursor(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
+    let dir = cursor_chat(&home.join(".cursor").join("chats"), cwd, session_id, since).ok_or("no Cursor chat for this task yet (has the agent replied?)")?;
     let msgs = cursor_messages(&dir.join("store.db"))?;
     Ok(parse_cursor_messages(msgs.iter().map(String::as_str)))
 }
@@ -296,12 +299,12 @@ mod tests {
         make("new", "/Users/u/app", 2);
         make("other", "/Users/u/app-two", 3);
         std::fs::create_dir_all(chats.join("0123abcd").join("no-store")).unwrap();
-        assert!(cursor_chat(&chats, "/Users/u/app", None).unwrap().ends_with("new"));
-        assert!(cursor_chat(&chats, "/ignored", Some("other")).unwrap().ends_with("other"));
-        assert_eq!(cursor_chat(&chats, "/Users/u", None), None);
-        assert_eq!(cursor_chat(&chats, "/x", Some("../0123abcd/new")), None);
-        assert_eq!(read_cursor(&home, "/Users/u/app", None).unwrap().len(), 6);
-        assert_eq!(read_cursor(&home, "/x", Some("no-store")).unwrap_err(), "no Cursor chat for this task yet (has the agent replied?)");
+        assert!(cursor_chat(&chats, "/Users/u/app", None, None).unwrap().ends_with("new"));
+        assert!(cursor_chat(&chats, "/ignored", Some("other"), None).unwrap().ends_with("other"));
+        assert_eq!(cursor_chat(&chats, "/Users/u", None, None), None);
+        assert_eq!(cursor_chat(&chats, "/x", Some("../0123abcd/new"), None), None);
+        assert_eq!(read_cursor(&home, "/Users/u/app", None, None).unwrap().len(), 6);
+        assert_eq!(read_cursor(&home, "/x", Some("no-store"), None).unwrap_err(), "no Cursor chat for this task yet (has the agent replied?)");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

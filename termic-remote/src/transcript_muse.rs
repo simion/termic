@@ -119,7 +119,7 @@ fn iso_from_micros(us: i64) -> String {
 /// recorded it, else the most recently active top-level session in `cwd`.
 /// The index is read read-only (muse writes it, WAL); a session it has not
 /// indexed yet is still found by id from its folder.
-fn muse_session(data: &Path, cwd: &str, session_id: Option<&str>) -> Option<PathBuf> {
+fn muse_session(data: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Option<PathBuf> {
     use rusqlite::{OpenFlags, OptionalExtension};
     let indexed = || -> Option<String> {
         let con = rusqlite::Connection::open_with_flags(
@@ -133,8 +133,9 @@ fn muse_session(data: &Path, cwd: &str, session_id: Option<&str>) -> Option<Path
             None => con.query_row(
                 "SELECT session_log_path FROM sessions WHERE workspace_root = ?1
                    AND msp_parent_session_id IS NULL AND msp_spawned_by_parent_session_id IS NULL
+                   AND updated_at_us >= ?2
                  ORDER BY updated_at_us DESC LIMIT 1",
-                [cwd],
+                rusqlite::params![cwd, crate::transcript::since_us(since)],
                 |r| r.get(0),
             ),
         };
@@ -158,8 +159,8 @@ fn muse_session(data: &Path, cwd: &str, session_id: Option<&str>) -> Option<Path
     None
 }
 
-pub fn read_muse(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
-    let f = muse_session(&home.join(".local/share/muse"), cwd, session_id)
+pub fn read_muse(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
+    let f = muse_session(&home.join(".local/share/muse"), cwd, session_id, since)
         .ok_or("no Muse session for this task yet (has the agent replied?)")?;
     let jsonl = std::fs::read_to_string(&f).map_err(|e| format!("could not read the transcript ({e})"))?;
     Ok(parse_muse_jsonl(&jsonl))
@@ -234,7 +235,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("termic-muse-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let data = home.join(".local/share/muse");
-        assert!(read_muse(&home, "/w", None).unwrap_err().contains("no Muse session"));
+        assert!(read_muse(&home, "/w", None, None).unwrap_err().contains("no Muse session"));
         let mk = |id: &str, prompt: &str| {
             let d = data.join("sessions/2026/12/03").join(id);
             std::fs::create_dir_all(&d).unwrap();
@@ -253,11 +254,11 @@ mod tests {
             con.execute("INSERT INTO sessions VALUES (?1, ?2, ?3, ?4, ?5, NULL)", rusqlite::params![id, path, root, at, parent]).unwrap();
         }
         let first = |t: Vec<Turn>| t[0].text.clone();
-        assert_eq!(first(read_muse(&home, "/w", None).unwrap()), "newer", "newest top-level session in exactly this folder");
-        assert_eq!(first(read_muse(&home, "/ignored", Some("aaaa")).unwrap()), "older");
-        assert_eq!(first(read_muse(&home, "/ignored", Some("eeee")).unwrap()), "not indexed yet");
-        assert!(read_muse(&home, "/w", Some("ffff")).is_err());
-        assert!(read_muse(&home, "/w-", None).is_err());
+        assert_eq!(first(read_muse(&home, "/w", None, None).unwrap()), "newer", "newest top-level session in exactly this folder");
+        assert_eq!(first(read_muse(&home, "/ignored", Some("aaaa"), None).unwrap()), "older");
+        assert_eq!(first(read_muse(&home, "/ignored", Some("eeee"), None).unwrap()), "not indexed yet");
+        assert!(read_muse(&home, "/w", Some("ffff"), None).is_err());
+        assert!(read_muse(&home, "/w-", None, None).is_err());
         let _ = std::fs::remove_dir_all(&home);
     }
 }

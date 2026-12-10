@@ -120,7 +120,7 @@ fn edit_diff(a: &serde_json::Value) -> Option<String> {
 /// The task's Devin conversation: the session named `session_id` when the
 /// tab recorded it, else the most recently active one started in `cwd`.
 /// Read-only: Devin may be writing the database (WAL).
-pub fn read_devin(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
+pub fn read_devin(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
     use rusqlite::{OpenFlags, OptionalExtension};
     const NONE_YET: &str = "no Devin session for this task yet (has the agent replied?)";
     let db = home.join(".local/share/devin/cli/sessions.db");
@@ -132,8 +132,9 @@ pub fn read_devin(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Ve
     let row = match session_id {
         Some(id) => con.query_row("SELECT id, main_chain_id FROM sessions WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?))),
         None => con.query_row(
-            "SELECT id, main_chain_id FROM sessions WHERE working_directory = ?1 AND hidden = 0 ORDER BY last_activity_at DESC LIMIT 1",
-            [cwd],
+            // last_activity_at is in seconds.
+            "SELECT id, main_chain_id FROM sessions WHERE working_directory = ?1 AND hidden = 0 AND last_activity_at >= ?2 ORDER BY last_activity_at DESC LIMIT 1",
+            rusqlite::params![cwd, crate::transcript::since_us(since) / 1_000_000],
             |r| Ok((r.get::<_, String>(0)?, r.get(1)?)),
         ),
     };
@@ -217,7 +218,7 @@ mod tests {
     fn a_session_is_found_by_id_or_by_folder() {
         let home = std::env::temp_dir().join(format!("termic-devin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        assert!(read_devin(&home, "/w", None).unwrap_err().contains("no Devin session"));
+        assert!(read_devin(&home, "/w", None, None).unwrap_err().contains("no Devin session"));
         let dir = home.join(".local/share/devin/cli");
         std::fs::create_dir_all(&dir).unwrap();
         let con = rusqlite::Connection::open(dir.join("sessions.db")).unwrap();
@@ -231,10 +232,15 @@ mod tests {
         )
         .unwrap();
         let texts = |t: Vec<Turn>| t.into_iter().map(|t| t.text).collect::<Vec<_>>();
-        assert_eq!(texts(read_devin(&home, "/w", None).unwrap()), ["new", "hi"], "the newest visible session in exactly this folder");
-        assert_eq!(texts(read_devin(&home, "/ignored", Some("old-one")).unwrap()), ["old"]);
-        assert!(read_devin(&home, "/w", Some("missing")).is_err());
-        assert!(read_devin(&home, "/w-", None).is_err());
+        assert_eq!(texts(read_devin(&home, "/w", None, None).unwrap()), ["new", "hi"], "the newest visible session in exactly this folder");
+        assert_eq!(texts(read_devin(&home, "/ignored", Some("old-one"), None).unwrap()), ["old"]);
+        assert!(read_devin(&home, "/w", Some("missing"), None).is_err());
+        assert!(read_devin(&home, "/w-", None, None).is_err());
+        // GH #505: a session last active before the task was made is not its (seconds here).
+        let at = |secs| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        assert_eq!(texts(read_devin(&home, "/w", None, at(2)).unwrap()), ["new", "hi"]);
+        assert!(read_devin(&home, "/w", None, at(3)).is_err(), "only sessions older than the task");
+        assert_eq!(texts(read_devin(&home, "/ignored", Some("old-one"), at(3)).unwrap()), ["old"], "an id still finds its own");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

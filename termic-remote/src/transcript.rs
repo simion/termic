@@ -724,6 +724,12 @@ pub(crate) fn written_since(p: &std::path::Path, since: Option<std::time::System
     since.is_none_or(|s| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= s))
 }
 
+/// `since` in microseconds since the epoch, 0 without one: for the agents
+/// whose sessions carry their own time (scaled to each one's unit).
+pub(crate) fn since_us(since: Option<std::time::SystemTime>) -> i64 {
+    since.and_then(|s| s.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_micros() as i64)
+}
+
 /// `since`: when the task was made; a session found by folder alone must
 /// have been written since (see [`written_since`]).
 pub fn other_agent(agent: &str, home: &std::path::Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
@@ -741,12 +747,12 @@ pub fn other_agent(agent: &str, home: &std::path::Path, cwd: &str, session_id: O
         }
         "pi" => crate::transcript_pi::read_pi(home, cwd, session_id, since),
         "omp" => crate::transcript_pi::read_omp(home, cwd, session_id, since),
-        "opencode" => crate::transcript_opencode::read_opencode(home, cwd, session_id),
+        "opencode" => crate::transcript_opencode::read_opencode(home, cwd, session_id, since),
         "copilot" => crate::transcript_copilot::read_copilot(home, cwd, session_id, since),
         "grok" => crate::transcript_grok::read_grok(home, cwd, session_id, since),
-        "cursor" => crate::transcript_cursor::read_cursor(home, cwd, session_id),
-        "devin" => crate::transcript_devin::read_devin(home, cwd, session_id),
-        "muse" => crate::transcript_muse::read_muse(home, cwd, session_id),
+        "cursor" => crate::transcript_cursor::read_cursor(home, cwd, session_id, since),
+        "devin" => crate::transcript_devin::read_devin(home, cwd, session_id, since),
+        "muse" => crate::transcript_muse::read_muse(home, cwd, session_id, since),
         other => Err(format!("this task runs \"{other}\", whose conversations Termic does not read")),
     }
 }

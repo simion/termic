@@ -12,7 +12,7 @@ use std::path::Path;
 
 /// The task's session: `session_id` (the `ses_...` id termic's plugin
 /// reports) when known, else the newest top-level session in `cwd`.
-pub fn read_opencode(home: &Path, cwd: &str, session_id: Option<&str>) -> Result<Vec<Turn>, String> {
+pub fn read_opencode(home: &Path, cwd: &str, session_id: Option<&str>, since: Option<std::time::SystemTime>) -> Result<Vec<Turn>, String> {
     use rusqlite::{OpenFlags, OptionalExtension};
     const NONE: &str = "no OpenCode session for this task yet (has the agent replied?)";
     let db = home.join(".local").join("share").join("opencode").join("opencode.db");
@@ -25,8 +25,9 @@ pub fn read_opencode(home: &Path, cwd: &str, session_id: Option<&str>) -> Result
     let sid: Option<String> = match session_id {
         Some(id) => con.query_row("SELECT id FROM session WHERE id = ?1", [id], |r| r.get(0)),
         None => con.query_row(
-            "SELECT id FROM session WHERE directory = ?1 AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1",
-            [cwd],
+            // time_updated is in ms.
+            "SELECT id FROM session WHERE directory = ?1 AND parent_id IS NULL AND time_updated >= ?2 ORDER BY time_updated DESC LIMIT 1",
+            rusqlite::params![cwd, crate::transcript::since_us(since) / 1000],
             |r| r.get(0),
         ),
     }
@@ -193,7 +194,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("opencode.db");
         let _ = std::fs::remove_file(&db);
-        assert!(read_opencode(&home, "/w", None).unwrap_err().contains("no OpenCode session"));
+        assert!(read_opencode(&home, "/w", None, None).unwrap_err().contains("no OpenCode session"));
         let con = rusqlite::Connection::open(&db).unwrap();
         con.execute_batch(
             "CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT, time_updated INTEGER);
@@ -211,11 +212,11 @@ mod tests {
             .unwrap();
         }
         drop(con);
-        let t = read_opencode(&home, "/w", None).unwrap();
+        let t = read_opencode(&home, "/w", None, None).unwrap();
         assert_eq!(t[0].text, "hi ses_new");
         assert_eq!(t[0].ts.as_deref(), Some("2026-12-03T09:20:59.193Z"));
-        assert_eq!(read_opencode(&home, "/nowhere", Some("ses_old")).unwrap()[0].text, "hi ses_old");
-        assert!(read_opencode(&home, "/nowhere", None).is_err());
+        assert_eq!(read_opencode(&home, "/nowhere", Some("ses_old"), None).unwrap()[0].text, "hi ses_old");
+        assert!(read_opencode(&home, "/nowhere", None, None).is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
