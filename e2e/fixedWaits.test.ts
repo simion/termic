@@ -64,9 +64,10 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
       + "need the footer's 2s poll (and the popover's 1.5s) to run at least once",
   },
   "settings.e2e.ts": {
-    count: 1,
+    count: 2,
     why: "AgentsSection writes its copy 500ms after an edit and the timer outlives "
-      + "the page, so the next case has to start past it",
+      + "the page, so the next case has to start past it; and a negative: a held "
+      + "\"Updated to\" row must NOT go when its 10 s countdown would have run out",
   },
   "sidebar-filter.e2e.ts": {
     count: 2,

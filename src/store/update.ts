@@ -436,6 +436,16 @@ function devMockState(mode: string): Partial<UpdateState> {
       changelogStatus: "ready",
     };
   }
+  // "updated": just updated by a patch, the slim "Updated to" row.
+  if (mode === "updated") {
+    return {
+      currentVersion: MOCK_CHANGELOG[0].version,
+      lastSeenVersion: MOCK_CHANGELOG[1].version,
+      changelog: MOCK_CHANGELOG,
+      changelogMarkdown: MOCK_CHANGELOG_MD,
+      changelogStatus: "ready",
+    };
+  }
   // "patch": a patch on the running release, drawn as the slim row.
   if (mode === "patch") {
     return {

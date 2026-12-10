@@ -718,6 +718,49 @@ describe("settings rail", () => {
     }
   });
 
+  // "Updated to" after a patch: a notice with the changelog on its right,
+  // gone by itself after 10 s unless the pointer is on it.
+  it("shows Updated to with a changelog link, and lets it go after 10 s", async () => {
+    const row = () => browser.execute(() => (document.querySelector('[data-testid="update-patch"]') as HTMLElement)?.innerText ?? null);
+    const was = await browser.execute(() => {
+      const s = window.__termic!.useUpdate.getState();
+      return { currentVersion: s.currentVersion, lastSeenVersion: s.lastSeenVersion, changelog: s.changelog };
+    });
+    await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
+    const show = () => browser.execute(() => window.__termic!.useUpdate.setState({
+      update: null, currentVersion: "99.0.1", lastSeenVersion: "99.0.0",
+      changelog: [{ version: "99.0.1", date: "2026-12-10", summary: "A patch." }] as never,
+    }));
+    try {
+      await show();
+      await browser.waitUntil(async () => (await row())?.includes("Changelog") ?? false, { timeout: 4_000, timeoutMsg: "no Updated row with a Changelog link" });
+      expect(await row()).toContain("Updated to");
+      // Held while hovered, past its 10 s (the screenshot is slow, so it is
+      // taken while held).
+      // WebDriver's pointer does not reach React's mouse handlers in this
+      // WebView (app.e2e.ts dispatches too): enter and leave as React sees them.
+      const pointer = (type: "mouseover" | "mouseout") => browser.execute((t) => {
+        document.querySelector('[data-testid="update-patch"]')!.dispatchEvent(new MouseEvent(t, { bubbles: true, relatedTarget: document.body }));
+      }, type);
+      await pointer("mouseover");
+      await snap("update-updated-row.png");
+      // A negative against the row's own 10 s countdown: held, it must NOT go.
+      await browser.pause(11_000);
+      expect(await row()).not.toBeNull();
+      // Let go: it leaves within what was left.
+      await pointer("mouseout");
+      await browser.waitUntil(async () => (await row()) === null, { timeout: 12_000, timeoutMsg: "Updated to did not go by itself" });
+      // Its Changelog opens the notes and dismisses it too.
+      await show();
+      await browser.waitUntil(async () => (await row()) !== null, { timeout: 4_000, timeoutMsg: "no row the second time" });
+      await browser.execute(() => (document.querySelector('[data-testid="update-patch-changelog"]') as HTMLElement).click());
+      await browser.waitUntil(async () => (await row()) === null, { timeout: 4_000, timeoutMsg: "Changelog did not dismiss it" });
+    } finally {
+      await browser.keys("Escape");
+      await browser.execute((w) => window.__termic!.useUpdate.setState(w as never), was);
+    }
+  });
+
   it("keeps the automatic download switch, on unless turned off", async () => {
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
     const sel = '#setting-auto-update [role="switch"]';

@@ -14,6 +14,7 @@
 // the UpdaterBanner pill in the unified bar. Sidebar wraps this + the
 // footer in one `mt-auto` group, so the card sits flush above the footer.
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
@@ -21,6 +22,9 @@ import { useUpdate, readyFor, entryFor, cmpVersion } from "@/store/update";
 import { cn } from "@/lib/utils";
 import { X, ArrowDownToLine, RotateCw, ArrowRight, Sparkles, Check } from "lucide-react";
 import { releasedAgo, releaseKind } from "@/lib/updateNotice";
+
+/** How long "Updated to" stays when left alone: a notice, not a task. */
+const UPDATED_TTL_MS = 10_000;
 
 export function UpdateCard() {
   const { t, i18n } = useTranslation("sidebar");
@@ -38,6 +42,8 @@ export function UpdateCard() {
   const currentVersion = useUpdate(s => s.currentVersion);
   const dismissedVersion = useUpdate(s => s.dismissedVersion);
   const lastSeenVersion = useUpdate(s => s.lastSeenVersion);
+  // The pointer on "Updated to" holds its countdown, as on the toasts.
+  const [held, setHeld] = useState(false);
 
   // Collapsed sidebar → the unified-bar pill owns the surface.
   if (compact) return null;
@@ -72,25 +78,49 @@ export function UpdateCard() {
 
   if (kind === "patch") {
     return (
-      <div data-testid="update-patch" className="mx-2 mb-2 flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-accent-soft)] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg-1))] pl-2 pr-1 text-[12px] text-[var(--color-fg)]">
+      <div data-testid="update-patch" onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} className="relative mx-2 mb-2 flex h-8 shrink-0 items-center gap-1.5 overflow-hidden rounded-md border border-[var(--color-accent-soft)] bg-[color-mix(in_srgb,var(--color-accent)_10%,var(--color-bg-1))] pl-2 pr-1 text-[12px] text-[var(--color-fg)]">
+        {/* "Updated to" goes by itself after 10 s, with the toasts' draining
+            fill; the pointer on it holds it. The animation's end is the timer,
+            so pausing the animation pauses both. Reduced motion hides the
+            fill, not the timer. */}
+        {mode === "whatsnew" && (
+          <span
+            aria-hidden
+            data-testid="update-patch-countdown"
+            onAnimationEnd={dismissWhatsNew}
+            className="pointer-events-none absolute inset-0 origin-right bg-[var(--color-fg)]/[0.07] motion-reduce:opacity-0"
+            style={{ animation: `termic-toast-countdown ${UPDATED_TTL_MS}ms linear forwards`, animationPlayState: held ? "paused" : "running" }}
+          />
+        )}
         {mode === "update"
-          ? <ArrowDownToLine className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-          : <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />}
+          ? <ArrowDownToLine className="relative h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
+          : <Check className="relative h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />}
         <button
           type="button"
           title={summary}
           onClick={() => { openChangelog(); if (mode === "whatsnew") dismissWhatsNew(); }}
-          className="min-w-0 flex-1 truncate text-left hover:text-[var(--color-fg)]"
+          className="relative min-w-0 flex-1 truncate text-left hover:text-[var(--color-fg)]"
         >
           {mode === "update" ? t("updateCard.patch") : t("updateCard.updated")} <span className="tabular-nums text-[var(--color-fg-dim)]">{stamp}</span>
         </button>
+        {mode === "whatsnew" && (
+          <button
+            type="button"
+            data-testid="update-patch-changelog"
+            onClick={() => { openChangelog(); dismissWhatsNew(); }}
+            className="relative flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]"
+          >
+            {t("updateCard.changelog")}
+            <ArrowRight className="h-3 w-3" />
+          </button>
+        )}
         {mode === "update" && (
           <button
             type="button"
             onClick={() => void install()}
             disabled={installing !== null}
             title={readyOnQuit ? t("updateCard.onQuit") : undefined}
-            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[var(--color-accent)] hover:bg-[var(--color-hover)] disabled:opacity-70"
+            className="relative flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[var(--color-accent)] hover:bg-[var(--color-hover)] disabled:opacity-70"
           >
             {installing === null ? (ready ? t("updateCard.restart") : t("updateCard.update")) : (
               <><RotateCw className="h-3 w-3 animate-spin" />{installing === "downloading" ? t("updateCard.downloading") : t("updateCard.restarting")}</>
@@ -101,7 +131,7 @@ export function UpdateCard() {
           type="button"
           aria-label={t("dismiss", { ns: "common" })}
           onClick={dismiss}
-          className="shrink-0 rounded p-1 text-[var(--color-fg-faint)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]"
+          className="relative shrink-0 rounded p-1 text-[var(--color-fg-faint)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]"
         >
           <X className="h-3.5 w-3.5" />
         </button>
