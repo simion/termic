@@ -475,6 +475,8 @@ function SidebarSection() {
   const setSidebarHoverReveal = usePrefs(s => s.setSidebarHoverReveal);
   const showStatusSection = usePrefs(s => s.showStatusSection);
   const setShowStatusSection = usePrefs(s => s.setShowStatusSection);
+  const uppercaseNames = usePrefs(s => s.uppercaseNames);
+  const setUppercaseNames = usePrefs(s => s.setUppercaseNames);
   const showBoard = usePrefs(s => s.showBoard);
   const setShowBoard = usePrefs(s => s.setShowBoard);
   const showTodos = usePrefs(s => s.showTodos);
@@ -564,6 +566,13 @@ function SidebarSection() {
       />
       </SidebarGroup>
       <SidebarGroup title={t("appearance.sidebarGroups.projects")}>
+      {/* Mirrored in the sidebar's view menu, which writes the same pref. */}
+      <Toggle
+        label={t("appearance.uppercaseNames.label")}
+        hint={t("appearance.uppercaseNames.hint")}
+        value={uppercaseNames}
+        onChange={setUppercaseNames}
+      />
       <div className="flex items-start justify-between gap-6">
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-medium">{t("appearance.expand.label")}</div>

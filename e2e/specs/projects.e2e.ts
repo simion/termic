@@ -1260,6 +1260,43 @@ describe("sidebar project drag", () => {
     const membersAfter = ((await order()) as string[]).filter((i) => ids.includes(i));
     expect(membersAfter).toEqual(membersBefore); // block move, not a shuffle
   });
+
+  // GH #506: names as typed when "Uppercase names" is off. A group stores its
+  // label as typed and keys its state case-insensitively.
+  it("shows project and group names as typed with Uppercase names off", async () => {
+    const [a] = ids;
+    const name = path.basename(dirs[0]);
+    const text = (sel: string) => browser.execute((s) => (document.querySelector(s) as HTMLElement | null)?.innerText ?? "", sel);
+    const setUpper = (v: boolean) => browser.execute((on) => window.__termic!.usePrefs.getState().setUppercaseNames(on), v);
+    const was = await groupOf(a);
+    try {
+      await browser.execute(async (i) => {
+        await window.__termic!.ipc.projectSetGroup([i], "Mixed Case");
+        await window.__termic!.useApp.getState().loadAll();
+      }, a);
+      const header = '[data-group-name="MIXED CASE"]';
+      await waitVisible(header);
+      await setUpper(true);
+      await browser.waitUntil(async () => (await text(header)).includes("MIXED CASE"), { timeout: 4_000, timeoutMsg: "the group is not in capitals by default" });
+      expect(await text(row(a))).toContain(name.toUpperCase());
+      await setUpper(false);
+      await browser.waitUntil(async () => (await text(header)).includes("Mixed Case"), { timeout: 4_000, timeoutMsg: "the group is not as typed with the switch off" });
+      expect(await text(row(a))).toContain(name);
+      expect(await text(row(a))).not.toContain(name.toUpperCase());
+      // The home dashboard's folder header follows the same switch.
+      const dash = '[data-dashboard-group-header="MIXED CASE"]';
+      if (await browser.execute((sel) => !!document.querySelector(sel), dash)) {
+        expect(await text(dash)).toContain("Mixed Case");
+      }
+      await snap("names-as-typed.png");
+    } finally {
+      await setUpper(true);
+      await browser.execute(async (i, g) => {
+        await window.__termic!.ipc.projectSetGroup([i], g);
+        await window.__termic!.useApp.getState().loadAll();
+      }, a, was);
+    }
+  });
 });
 
 // P1: the project `+` menu's Resume section. It's a SUBMENU (like "Branch

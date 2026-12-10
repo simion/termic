@@ -160,6 +160,7 @@ export const PREF_KEYS: readonly PrefKey[] = [
   { key: "groupColors", scoped: true, class: "sync" },
   { key: "taskExpandMode", scoped: true, class: "sync" },
   { key: "showStatusSection", scoped: true, class: "sync" },
+  { key: "uppercaseNames", scoped: true, class: "sync" },
   { key: "showBoard", scoped: true, class: "sync" },
   { key: "showTodos", scoped: true, class: "sync" },
   { key: "scheduledNav", scoped: true, class: "sync" },

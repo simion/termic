@@ -55,6 +55,8 @@ export default {
   collapseInactive: "不活跃项目置底",
   collapseInactiveHint: "将没有智能体的未分组项目折叠到底部的一行中。已分组的项目仍留在其文件夹中。",
   showStatusSection: "状态分区",
+  uppercaseNames: "名称大写",
+  uppercaseNamesHint: "项目和分组名称以大写显示。关闭后按你输入的样子显示。",
   showStatusSectionHint: "在项目上方列出需要你处理、进行中或审查中的任务，按看板的列分组。",
   taskGitIcon: "Git 图标",
   taskGitIconBoth: "两者",

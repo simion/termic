@@ -672,6 +672,7 @@ function RemoteFolder({ m, folder, projects }: { m: MachineView; folder: RemoteG
 function RemoteProjectRows({ m, project }: { m: MachineView; project: RemoteProject }) {
   const { t } = useTranslation("remote");
   const newTask = usePrefs(s => s.remoteDisplay.newTask);
+  const uppercaseNames = usePrefs(s => s.uppercaseNames);
   // As the host's own sidebar has it (any of its tasks says so).
   const hostFolded = project.segments.some(seg => (seg.kind === "task" ? seg.task : seg.tasks[0])?.project_collapsed);
   const [folded, toggleIt] = useHostFold(`project:${m.id}:${project.name}`, !!hostFolded);
@@ -687,7 +688,7 @@ function RemoteProjectRows({ m, project }: { m: MachineView; project: RemoteProj
           under its computer. */}
       <div className="group flex items-center rounded-md hover:bg-[var(--color-hover)]">
         <button type="button" data-testid={`remote-project-fold-${project.name}`} aria-expanded={!folded} onClick={toggleIt}
-          className="flex min-w-0 flex-1 select-none items-center gap-1.5 py-1.5 pl-2 pr-0 text-left text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--color-fg-dim)]">
+          className={cn("flex min-w-0 flex-1 select-none items-center gap-1.5 py-1.5 pl-2 pr-0 text-left text-[11.5px] font-semibold text-[var(--color-fg-dim)]", uppercaseNames && "uppercase tracking-[0.06em]")}>
           {folded
             ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />
             : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />}

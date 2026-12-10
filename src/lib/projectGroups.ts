@@ -13,6 +13,11 @@ import type { Project } from "./types";
  *  label written before that rule). */
 export const groupOf = (p: Project): string => (p.group ?? "").trim().toUpperCase();
 
+/** What a group header shows: the label as its first member stores it, so a
+ *  group keeps the case it was typed in (GH #506). `key` is groupOf's. */
+export const projectGroupLabel = (members: Project[], key: string): string =>
+  members.map(p => (p.group ?? "").trim()).find(Boolean) || key;
+
 export type ProjectSection =
   | { kind: "loose"; p: Project }
   | { kind: "group"; name: string; members: Project[] };

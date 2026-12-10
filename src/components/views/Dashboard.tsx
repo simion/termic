@@ -20,7 +20,7 @@ import { GroupActionsMenuItems } from "@/components/sidebar/GroupActionsMenuItem
 import { SpawnedFromMark } from "@/components/sidebar/SpawnLinks";
 import { taskLabel } from "@/lib/taskLabel";
 import { taskWorkBadge, taskDelegatedWork } from "@/lib/taskWorkState";
-import { groupOf, projectSections, sortSectionsActiveFirst } from "@/lib/projectGroups";
+import { groupOf, projectGroupLabel, projectSections, sortSectionsActiveFirst } from "@/lib/projectGroups";
 import { accentCss } from "@/lib/accents";
 import { projectSetGroup } from "@/lib/ipc";
 import { TermicTypedWordmark } from "@/icons/TermicLogo";
@@ -220,6 +220,7 @@ function GroupSection({
   onUngroup: () => void;
   onSettings: (projectId: string) => void;
 }) {
+  const uppercaseNames = usePrefs(s => s.uppercaseNames);
   return (
     <div data-dashboard-group={name}>
       <ContextMenuRoot>
@@ -236,7 +237,7 @@ function GroupSection({
             // Inline colour deliberately beats the hover class — a coloured
             // folder stays its colour under the cursor, same as the sidebar.
             style={accent ? { color: accent } : undefined}
-            className="mb-2 flex cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--color-fg-faint)] transition-colors hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]"
+            className={cn("mb-2 flex cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-[12px] font-semibold text-[var(--color-fg-faint)] transition-colors hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]", uppercaseNames && "uppercase tracking-[0.06em]")}
           >
             {collapsed
               ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />
@@ -244,7 +245,7 @@ function GroupSection({
             {/* No own colour class when accented — inherits the header's
                 currentColor so glyph + name match. */}
             <Folder className={cn("h-3.5 w-3.5 shrink-0", !accent && "text-[var(--color-fg-faint)]")} />
-            <span className="truncate">{name}</span>
+            <span className="truncate">{projectGroupLabel(members, name)}</span>
             <span className="ml-auto shrink-0 tabular-nums text-[11px] text-[var(--color-fg-faint)]">
               {members.length}
             </span>

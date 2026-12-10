@@ -37,7 +37,7 @@ import { reportBug } from "@/lib/reportBug";
 import { taskRename, taskReorder, taskSetPinned, taskGroupJoin, taskGroupLeave, taskGroupNew, projectRename, openPath, projectReorder, taskSetYolo, projectRemove, projectUpdate, projectSetGroup, procmonOpenWindow, ptyKill } from "@/lib/ipc";
 import { copyToClipboard } from "@/lib/clipboard";
 import { copyAgentBriefing } from "@/lib/agentBriefing";
-import { groupOf, projectSections } from "@/lib/projectGroups";
+import { groupOf, projectSections, projectGroupLabel } from "@/lib/projectGroups";
 import { createQuickTask, derivedBranch, type NewTaskMode } from "@/lib/quickTask";
 import { selectionWith, useTaskSelection } from "@/store/taskSelection";
 import { liveMainAgentTaskIds } from "@/lib/broadcastTargets";
@@ -217,6 +217,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
   const hideInactiveProjects = usePrefs(s => s.hideInactiveProjects);
   const setHideInactiveProjects = usePrefs(s => s.setHideInactiveProjects);
   const showStatusSection = usePrefs(s => s.showStatusSection);
+  const uppercaseNames = usePrefs(s => s.uppercaseNames);
+  const setUppercaseNames = usePrefs(s => s.setUppercaseNames);
   const taskLocationIcon = usePrefs(s => s.taskLocationIcon);
   const setTaskLocationIcon = usePrefs(s => s.setTaskLocationIcon);
   const taskBranchName = usePrefs(s => s.taskBranchName);
@@ -893,10 +895,12 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       // project can't clobber concurrent edits to its other fields.
       const newGroup = groupOf(dragged);
       const groupChanged = newGroup !== armed.origGroup;
+      // As stored by a member already there, so the folder keeps its case (GH #506).
+      const newLabel = newGroup && (list.find(x => x.id !== dragged.id && groupOf(x) === newGroup)?.group?.trim() || newGroup);
       const finalIds = list.map(x => x.id);
       (async () => {
         try {
-          if (groupChanged) await projectSetGroup([dragged.id], newGroup || null);
+          if (groupChanged) await projectSetGroup([dragged.id], newLabel || null);
           await projectReorder(finalIds);
         } catch {
           void useApp.getState().loadAll();
@@ -1178,14 +1182,14 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
         // Group rename = relabel every member in ONE atomic write (groups
         // are derived from Project.group, there is no group entity).
         // Renaming onto an existing group's name merges the two.
-        // Uppercase again at commit (belt to the input's braces) — a
-        // lowercase label on disk would diverge from what groupOf renders.
-        const label = trimmed.toUpperCase();
-        if (label === id) return;
-        const memberIds = useApp.getState().projects
-          .filter(p => groupOf(p) === id).map(p => p.id);
-        await projectSetGroup(memberIds, label);
-        useApp.getState().renameGroupState(id, label);
+        // Stored as typed (GH #506). groupOf, the key for collapse and
+        // color state, is case-insensitive, so a case-only rename relabels
+        // the members and keeps that state.
+        const members = useApp.getState().projects.filter(p => groupOf(p) === id);
+        if (members.every(p => (p.group ?? "").trim() === trimmed)) return;
+        await projectSetGroup(members.map(p => p.id), trimmed);
+        const key = trimmed.toUpperCase();
+        if (key !== id) useApp.getState().renameGroupState(id, key);
       }
       await loadAll();
     } catch (e) {
@@ -1206,7 +1210,11 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     if (g && !allGroups.includes(g)) allGroups.push(g);
   }
 
-  const moveToGroup = async (p: typeof projects[number], group: string | null): Promise<boolean> => {
+  const moveToGroup = async (p: typeof projects[number], target: string | null): Promise<boolean> => {
+    // Joining an existing folder takes its label as stored, so the folder
+    // keeps the case it was typed in (GH #506); `target` may be its key.
+    const group = target && (useApp.getState().projects
+      .find(x => x.id !== p.id && groupOf(x) === target.toUpperCase())?.group?.trim() || target);
     try {
       // Filing INTO an existing folder also repositions the project to the
       // folder's end in the array. Without this a project that sits earlier
@@ -1215,10 +1223,11 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       let reorderIds: string[] | null = null;
       if (group) {
         const all = useApp.getState().projects;
-        if (all.some(x => x.id !== p.id && groupOf(x) === group)) {
+        const key = group.toUpperCase();
+        if (all.some(x => x.id !== p.id && groupOf(x) === key)) {
           const list = all.filter(x => x.id !== p.id);
           let last = -1;
-          list.forEach((x, i) => { if (groupOf(x) === group) last = i; });
+          list.forEach((x, i) => { if (groupOf(x) === key) last = i; });
           list.splice(last + 1, 0, { ...p, group });
           useApp.setState({ projects: list });
           reorderIds = list.map(x => x.id);
@@ -1228,7 +1237,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       if (reorderIds) await projectReorder(reorderIds);
       // Expand the destination so the project doesn't silently vanish
       // into a collapsed folder.
-      if (group) setTreeFold("folder", group, false, compact);
+      if (group) setTreeFold("folder", group.toUpperCase(), false, compact);
       await loadAll();
       return true;
     } catch (e) {
@@ -1239,9 +1248,10 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
   };
 
   const createGroupWith = async (p: typeof projects[number]) => {
+    // allGroups holds keys (groupOf: upper case).
     const names = new Set(allGroups);
-    let name = "NEW GROUP";
-    for (let n = 2; names.has(name); n += 1) name = `NEW GROUP ${n}`;
+    let name = "New group";
+    for (let n = 2; names.has(name.toUpperCase()); n += 1) name = `New group ${n}`;
     const ok = await moveToGroup(p, name);
     // Immediately offer the real name — but only when the fresh folder
     // actually renders an editable header: full mode (compact has no inline
@@ -1249,7 +1259,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     // inactive project renders no folder, which would strand the rename
     // state with no input to commit or escape it).
     if (ok && !compact && shownInline(p)) {
-      setRenaming({ kind: "group", id: name, value: name });
+      setRenaming({ kind: "group", id: name.toUpperCase(), value: name });
     }
   };
 
@@ -1502,6 +1512,14 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                   tip={t("collapseInactiveHint")}
                   on={hideInactiveProjects}
                   onToggle={() => setHideInactiveProjects(!hideInactiveProjects)}
+                />
+                {/* Mirrored in Settings > Appearance > Sidebar (GH #506). */}
+                <MenuSwitchRow
+                  testId="sidebar-toggle-uppercase-names"
+                  label={t("uppercaseNames")}
+                  tip={t("uppercaseNamesHint")}
+                  on={uppercaseNames}
+                  onToggle={() => setUppercaseNames(!uppercaseNames)}
                 />
                 {/* Mirrored in Settings > Appearance > Sidebar, which writes
                     the same pref. */}
@@ -1845,7 +1863,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       document.addEventListener("pointercancel", onUp);
                     }}
                     className={cn(
-                      "group flex items-center justify-between rounded-md text-[12px] font-semibold uppercase tracking-[0.06em] cursor-pointer",
+                      "group flex items-center justify-between rounded-md text-[12px] font-semibold cursor-pointer",
+                      uppercaseNames && "uppercase tracking-[0.06em]",
                       // Full mode highlights the whole row on hover; compact
                       // mode hovers the centered monogram tile instead.
                       // A light band (half the PROJECTS bar's fill) marks
@@ -2418,6 +2437,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
           // are pure UI (a label on Project) — this renders the header +
           // indented members, with collapse state keyed by group NAME.
           const renderGroup = (name: string, members: typeof projects) => {
+            // `name` is the key (groupOf, upper case); the header shows the label.
+            const label = projectGroupLabel(members, name);
             // Object.hasOwn: the record round-trips through JSON.parse, so a
             // group named "toString"/"constructor" would otherwise read an
             // inherited function off the prototype and render collapsed.
@@ -2448,7 +2469,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
               // as regular monogram tiles below, hidden when collapsed.
               return (
                 <div key={`group:${name}`}>
-                  <Tip content={`${name} (${totalCount})`}>
+                  <Tip content={`${label} (${totalCount})`}>
                     <button
                       type="button"
                       aria-expanded={!collapsed}
@@ -2547,7 +2568,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                         // folders are structure, not content, and only an
                         // assigned accent should make one loud. Matches the
                         // Default swatch in the color picker.
-                        "flex cursor-pointer items-center gap-1.5 rounded-md py-1 pl-2 pr-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--color-fg-faint)] transition-colors hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]",
+                        "flex cursor-pointer items-center gap-1.5 rounded-md py-1 pl-2 pr-2 text-[12px] font-semibold text-[var(--color-fg-faint)] transition-colors hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]",
+                        uppercaseNames && "uppercase tracking-[0.06em]",
                         // Drop target while a project drag hovers this header.
                         dragOverGroup === name && "bg-[var(--color-accent)]/15 text-[var(--color-accent)] ring-1 ring-inset ring-[var(--color-accent)]",
                         // The folder itself is being dragged.
@@ -2565,11 +2587,10 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                           ref={renameInputRef}
                           autoFocus
                           value={renaming.value}
-                          // Group names are ALL-CAPS at the data layer (they
-                          // key collapse/color state and must render the same
-                          // everywhere), so uppercase as typed — covers paste
-                          // too, since it runs on the resulting value.
-                          onChange={e => setRenaming({ ...renaming, value: e.target.value.toUpperCase() })}
+                          // Stored as typed (GH #506); the header's case is
+                          // the uppercaseNames pref, and groupOf keys the
+                          // group case-insensitively.
+                          onChange={e => setRenaming({ ...renaming, value: e.target.value })}
                           onBlur={commitRename}
                           onKeyDown={e => {
                             if (e.key === "Enter") commitRename();
@@ -2584,7 +2605,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                           className="w-full min-w-0 flex-1 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 py-0.5 text-[12px] normal-case tracking-normal outline-none"
                         />
                       ) : (
-                        <span className="truncate">{name}</span>
+                        <span className="truncate">{label}</span>
                       )}
                       {/* One of each mark its hidden rows would draw, the
                           collapsed project's own rule. It used to be one dot
@@ -2604,7 +2625,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       accent={accent}
                       onSetColor={key => setGroupColor(name, key)}
                       onUngroup={() => dissolveGroup(name)}
-                      onRename={() => setRenaming({ kind: "group", id: name, value: name })}
+                      onRename={() => setRenaming({ kind: "group", id: name, value: label })}
                     />
                   </ContextMenuContent>
                 </ContextMenuRoot>

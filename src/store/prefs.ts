@@ -115,6 +115,8 @@ const LS_BOARD_ARCHIVE_LIMIT_MODE = scoped("boardArchiveLimitMode");
 const LS_BOARD_ARCHIVE_LIMIT = scoped("boardArchiveLimit");
 const LS_BOARD_PINNED_COLUMNS = scoped("boardPinnedColumns");
 const LS_SHOW_STATUS_SECTION = scoped("showStatusSection");
+// Project and group names in capitals (GH #506). On unless turned off.
+const LS_UPPERCASE_NAMES = scoped("uppercaseNames");
 const LS_SHOW_REMOTE = "showRemote";
 const LS_SHOW_SEND_TO_MAIN = "showSendToMain";
 const LS_STATUS_SECTION_COLLAPSED = scoped("statusSectionCollapsed");
@@ -903,6 +905,8 @@ interface PrefsState {
    *  status section"). Off by default: it pays off with many parallel tasks
    *  and is clutter with two. */
   showStatusSection: boolean;
+  /** Project and group headers in capitals; off shows names as typed. */
+  uppercaseNames: boolean;
   /** Settings > Appearance > Remote in the sidebar: the REMOTE section (or,
    *  with nothing in it, the footer's globe). On by default; off for
    *  someone who never uses servers, phones or paired computers. */
@@ -1156,6 +1160,7 @@ interface PrefsState {
   setBoardArchiveLimit: (n: number) => void;
   setBoardPinnedColumns: (cols: readonly BoardStateColumn[]) => void;
   setShowStatusSection: (v: boolean) => void;
+  setUppercaseNames: (v: boolean) => void;
   setShowRemote: (v: boolean) => void;
   setShowSendToMain: (v: boolean) => void;
   setStatusSectionCollapsed: (v: boolean) => void;
@@ -1503,6 +1508,7 @@ function readStoredPrefs() {
   })();
   const initialBoardPinnedColumns = parseBoardPinnedColumns(lsGet(LS_BOARD_PINNED_COLUMNS, ""));
   const initialShowStatusSection = lsGet(LS_SHOW_STATUS_SECTION, "") === "1";
+  const initialUppercaseNames = lsGet(LS_UPPERCASE_NAMES, "") !== "0";
   const initialShowRemote = lsGetBool(LS_SHOW_REMOTE, true);
   const initialShowSendToMain = lsGetBool(LS_SHOW_SEND_TO_MAIN, false);
   const initialStatusSectionCollapsed = lsGet(LS_STATUS_SECTION_COLLAPSED, "") === "1";
@@ -1619,6 +1625,7 @@ function readStoredPrefs() {
     boardArchiveLimit: initialBoardArchiveLimit,
     boardPinnedColumns: initialBoardPinnedColumns,
     showStatusSection: initialShowStatusSection,
+    uppercaseNames: initialUppercaseNames,
     showRemote: initialShowRemote,
     showSendToMain: initialShowSendToMain,
     statusSectionCollapsed: initialStatusSectionCollapsed,
@@ -2085,6 +2092,11 @@ export const usePrefs = create<PrefsState>(set => ({
     if (s.showSendToMain === v) return s;
     try { localStorage.setItem(LS_SHOW_SEND_TO_MAIN, v ? "1" : "0"); } catch {}
     return { showSendToMain: v };
+  }),
+  setUppercaseNames: (v) => set(s => {
+    if (s.uppercaseNames === v) return s;
+    try { localStorage.setItem(LS_UPPERCASE_NAMES, v ? "1" : "0"); } catch {}
+    return { uppercaseNames: v };
   }),
   setShowStatusSection: (v) => set(s => {
     if (s.showStatusSection === v) return s;

@@ -55,6 +55,8 @@ export default {
   collapseInactive: "Inactive projects at bottom",
   collapseInactiveHint: "Fold ungrouped projects with no agents into a row at the bottom. Grouped projects stay in their folder.",
   showStatusSection: "Status section",
+  uppercaseNames: "Uppercase names",
+  uppercaseNamesHint: "Project and group names in capitals. Off shows them as you typed them.",
   showStatusSectionHint: "List the tasks that need you, are working or are in review above Projects, sorted the way the Kanban board sorts them.",
   taskGitIcon: "Git icon",
   taskGitIconBoth: "Both",
