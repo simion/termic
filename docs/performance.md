@@ -170,6 +170,10 @@ The default list includes `node_modules`. A byte copy of a multi-GB tree was 10-
 
 Do not drop `node_modules` from the default list to "fix" a slow create without measuring. The clone is what makes that default viable on Mac.
 
+## Git on macOS
+
+`/usr/bin/git` is Apple's shim: each call asks `xcrun` for the real git, 12.5 ms a call against 4.2 ms for the binary it finds. Termic runs git constantly (the Git panel's poll, creates, diffs), so `git_command` asks `xcrun --find git` once when PATH leads to the shim and runs that binary (same config, exec path and credential helpers). A worktree create in the e2e fixture went from about 190 ms to about 82 ms. Any other git on PATH is used as is. New git calls must go through `git_command`, not `Command::new("git")`.
+
 ## Worktree archive
 
 Archiving deleted the worktree in line (`git worktree remove --force`): every file, `node_modules` and build output included, while the archive (and a phone's or the CLI's wait on it) held. Measured on APFS: 60,000 files (234 MB) took 2.79 s; moving the dir aside and `git worktree prune` took 0.04 s. So `task_archive_sync` renames a worktree under `~/<APP_DIR>` into `~/<APP_DIR>/.trash`, prunes git's record before `branch -D` (git refuses to delete a branch it still sees checked out), and deletes the files on a thread (`empty_trash_in_background`, which also clears leftovers over an hour old). A worktree elsewhere (a custom tasks path on another disk), a symlink, or a rename Windows refuses takes the old in-line path. Tests: `worktree_trash_tests`.

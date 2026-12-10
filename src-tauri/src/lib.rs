@@ -3257,7 +3257,7 @@ fn migrate_workspaces_to_tasks() {
 /// index.lock: File exists" (the Windows e2e runner hit exactly that). The
 /// commands that need the lock (add, commit, checkout) still take it.
 fn git_command() -> std::process::Command {
-    let mut cmd = crate::proc_ctl::command("git");
+    let mut cmd = crate::proc_ctl::command(git_program());
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
     if HARDENED_GIT.get() {
         cmd.args(HARDENED_GIT_ARGS);
@@ -3268,6 +3268,36 @@ fn git_command() -> std::process::Command {
         }
     }
     cmd
+}
+
+/// The git to run. On a Mac where PATH finds Apple's `/usr/bin/git`, that
+/// is a shim that asks `xcrun` for the real git on every call: 12.5 ms a
+/// call against 4.2 ms for the binary it finds, and termic runs git on every
+/// poll, create and diff. So ask once and run that one: the same binary,
+/// config and helpers. Any other git on PATH (Homebrew's, say) is left be.
+fn git_program() -> &'static std::ffi::OsStr {
+    #[cfg(target_os = "macos")]
+    {
+        static REAL: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        let real = REAL.get_or_init(|| {
+            if crate::shell_env::which("git").as_deref() != Some(Path::new("/usr/bin/git")) {
+                return None;
+            }
+            real_git_behind_shim()
+        });
+        if let Some(p) = real {
+            return p.as_os_str();
+        }
+    }
+    std::ffi::OsStr::new("git")
+}
+
+#[cfg(target_os = "macos")]
+fn real_git_behind_shim() -> Option<PathBuf> {
+    let out = crate::proc_ctl::command("/usr/bin/xcrun").args(["--find", "git"])
+        .stdin(std::process::Stdio::null()).output().ok()?;
+    let p = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+    (out.status.success() && p.is_absolute() && p.is_file() && p != Path::new("/usr/bin/git")).then_some(p)
 }
 
 /// Poisons a git call once the approved config moved (`HardenedGit::checked`).
@@ -4671,6 +4701,21 @@ impl Serialize for PtyChunk {
         let mut st = s.serialize_struct("PtyChunk", 1)?;
         st.serialize_field("b64", &base64::engine::general_purpose::STANDARD.encode(&self.data))?;
         st.end()
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod git_program_tests {
+    use super::*;
+
+    #[test]
+    fn the_git_behind_apples_shim_is_a_real_git() {
+        // Only where the shim has one behind it (Xcode or its command line tools).
+        let Some(p) = real_git_behind_shim() else { return };
+        let out = std::process::Command::new(&p).arg("--version").output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("git version"), "{}", p.display());
+        let via_command = git_command().arg("--version").output().unwrap();
+        assert!(via_command.status.success());
     }
 }
 
