@@ -3878,6 +3878,10 @@ const SHARED_CHECKOUT_CHAT: &str = "This task works in the project's own folder,
 /// transcript (screen::attach_quiz checks them against the screen).
 pub(crate) fn claude_quiz(host: &dyn CliHost, t: &Task) -> Option<Vec<termic_remote::wire::QuizItem>> {
     let (file, fs) = claude_transcript_file(host, t).ok()?;
+    // Asked only while one is on screen, so it is near the end: read from there.
+    if !fs.is_server() {
+        return termic_remote::transcript::last_quiz_file(&file).ok()?;
+    }
     termic_remote::transcript::last_quiz(&fs.read_to_string(&file).ok()?)
 }
 

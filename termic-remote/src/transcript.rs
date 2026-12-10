@@ -885,6 +885,30 @@ fn settles_last_turn(jsonl: &str) -> bool {
     false
 }
 
+/// [`last_quiz`] of a file on this machine, read from its end: the last
+/// 1 MB, then 4x that until one is found or the start is reached. A
+/// question is asked at the end of a session; reading the file whole cost
+/// hundreds of ms on a long one.
+pub fn last_quiz_file(path: &std::path::Path) -> std::io::Result<Option<Vec<crate::wire::QuizItem>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = std::fs::metadata(path)?.len();
+    let mut window: u64 = 1 << 20;
+    loop {
+        let start = len.saturating_sub(window);
+        let mut f = std::fs::File::open(path)?;
+        f.seek(SeekFrom::Start(start))?;
+        let mut b = Vec::new();
+        f.read_to_end(&mut b)?;
+        let text = String::from_utf8_lossy(&b);
+        let text = if start > 0 { text.split_once('\n').map_or("", |(_, rest)| rest) } else { &text };
+        let found = last_quiz(text);
+        if found.is_some() || start == 0 {
+            return Ok(found);
+        }
+        window = window.saturating_mul(4);
+    }
+}
+
 /// The questions of the last AskUserQuestion in a Claude Code JSONL
 /// transcript, as asked (screen::attach_quiz checks they are the ones on
 /// screen). None when there is none or its input is not that shape.
@@ -996,6 +1020,26 @@ mod tests {
         assert_eq!(last_turn_text(&j(&[prompt, silent])), LastTurn::NoText);
         let legacy = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"old format"}]}}"#;
         assert_eq!(last_turn_text(&j(&[prompt, legacy])), LastTurn::Finished("old format".into()));
+    }
+
+    #[test]
+    fn a_question_read_from_the_end_matches_reading_it_whole() {
+        let quiz = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","input":{"questions":[{"question":"Which?","header":"Pick","options":[{"label":"A"}]}]}}]}}"#;
+        let filler = format!(r#"{{"type":"user","message":{{"content":"{}"}}}}"#, "x".repeat(3000));
+        let dir = std::env::temp_dir().join(format!("termic-quiz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, before, after) in [("near-end", 2000, 3), ("far-back", 3, 2000), ("none", 0, 2000)] {
+            let mut lines = vec![filler.clone(); before];
+            if name != "none" { lines.push(quiz.to_string()); }
+            lines.extend(vec![filler.clone(); after]);
+            let jsonl = lines.join("\n");
+            let f = dir.join(name);
+            std::fs::write(&f, &jsonl).unwrap();
+            let got = last_quiz_file(&f).unwrap();
+            assert_eq!(serde_json::to_string(&got).unwrap(), serde_json::to_string(&last_quiz(&jsonl)).unwrap(), "{name}");
+            assert_eq!(got.is_some(), name != "none", "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
