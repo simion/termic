@@ -304,8 +304,9 @@ fn transcript(d: &Daemon, task: &str) -> Result<(String, Vec<wire::Turn>), Strin
         return Err("transcripts are available for Claude, Codex and Antigravity tasks".into());
     }
     let Some(path) = verbs::claude_transcript(&t) else { return Ok((t.id, Vec::new())) };
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    Ok((t.id, termic_remote::transcript::parse_claude_jsonl(&text)))
+    // From the end: a phone asks every few seconds while the agent works,
+    // and a long session's file runs to hundreds of MB.
+    Ok((t.id, termic_remote::transcript::parse_claude_file(path.as_ref()).map_err(|e| e.to_string())?))
 }
 
 // ─────────────────────────── extra PTYs ──────────────────────────────

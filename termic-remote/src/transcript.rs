@@ -50,6 +50,19 @@ pub fn parse_claude_tail(len: u64, read_from: &mut dyn FnMut(u64) -> std::io::Re
     }
 }
 
+/// [`parse_claude_tail`] over a file on this machine.
+pub fn parse_claude_file(path: &std::path::Path) -> std::io::Result<Vec<Turn>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = std::fs::metadata(path)?.len();
+    parse_claude_tail(len, &mut |off| {
+        let mut f = std::fs::File::open(path)?;
+        f.seek(SeekFrom::Start(off))?;
+        let mut b = Vec::new();
+        f.read_to_end(&mut b)?;
+        Ok(b)
+    })
+}
+
 fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
     let mut out: Vec<Turn> = Vec::new();
     // Prompts typed while Claude works wait in its queue (enqueue, then a
