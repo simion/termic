@@ -1,9 +1,14 @@
 {
   "versions": [
     {
+      "version": "2.5.16",
+      "date": "2026-12-10",
+      "summary": "Faster git, task switches and archiving; crash recovery for updates; names as typed."
+    },
+    {
       "version": "2.5.15",
       "date": "2026-12-08",
-      "summary": "Edit and search in diffs, a file search, more sidebar actions, and readable terminals."
+      "summary": "Edit and search in diffs, a file search, more sidebar actions."
     },
     {
       "version": "2.5.12",

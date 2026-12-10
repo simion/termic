@@ -4,6 +4,30 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.16] - 2026-12-10
+
+Faster git, task switches and archiving; crash recovery for updates; names as typed.
+
+### Features
+- Crash recovery: if a release crashes at startup or its window never opens, Termic installs the next release by itself, so a broken version cannot leave you stuck on it. Releases are now also launched and checked before they are published.
+- Sidebar: an Uppercase names switch, in the view menu and in Settings > Appearance. Off, project and group names show as you typed them. Groups made before this were stored in capitals; rename one to change its case. Thanks to [smakman](https://github.com/smakman) for the suggestion ([#506](https://github.com/simion/termic/issues/506)).
+
+### Improvements
+- macOS: git starts about 3x faster, so creating a task, the Git panel and diffs answer sooner. Termic runs the git Xcode installed instead of Apple's `/usr/bin/git` launcher, which looked it up on every call.
+- Archiving a task returns at once, and its files are deleted in the background. A task with 60,000 files took almost 3 seconds.
+- Switching tasks redraws only what changed, which helps most with many tasks in the sidebar.
+- Large bursts of terminal output reach the window about 3x faster.
+- The window opens a little sooner: Settings and the dialogs load when first used.
+- "Updated to" has a Changelog link on its right, and goes by itself after 10 seconds unless the mouse is on it.
+- Remote: a long conversation's chat loads in milliseconds on the phone instead of most of a second, for tasks on this computer and on a server. Claude's multiple-choice questions and `termic result` read it the same way.
+- Remote: an image sent from the phone reaches its task even when that task is not open on the computer. Termic saves it and pastes its path.
+
+### Bug fixes
+- Remote: archive a task and make one with the same name, and the phone's chat showed the old task's conversation until the new agent had one. Thanks to [peterwwillis](https://github.com/peterwwillis) for the report ([#505](https://github.com/simion/termic/issues/505)).
+- Pi: a task's tab read "π - pi-1 - pi-1". It now shows the name once ([#505](https://github.com/simion/termic/issues/505)).
+- Sidebar: the view menu's New task button row showed `newTaskButton.label` instead of its name. Thanks to [ssx](https://github.com/ssx) for the report ([#500](https://github.com/simion/termic/issues/500)).
+- Pull requests: a branch with several GitLab merge requests or GitHub pull requests follows the newest one, merged ones included, instead of staying on the first. Thanks to [nvkvin](https://github.com/nvkvin) ([#482](https://github.com/simion/termic/pull/482)).
+
 ## [2.5.15] - 2026-12-08
 
 Edit and search in diffs, a file search, more sidebar actions.
