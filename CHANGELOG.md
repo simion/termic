@@ -4,6 +4,19 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.19-beta] - 2026-12-11
+
+Pi keeps the right conversation across restarts; Settings easier to find.
+
+### Bug fixes
+- Pi: after `/new`, `/resume` or `/fork`, restarting Termic (an update's restart included) reopened the conversation the tab started with, not the one you were in. Termic now follows the switch.
+- The Command palette button in the top bar did nothing on Linux.
+
+### Improvements
+- Linux and Windows: a Settings button in the top bar, next to the Command palette.
+- Settings (beside the version) and the Changelog show your update channel, Stable or Beta. Click it to switch.
+- The token usage window is wider, and its list only scrolls when it has to.
+
 ## [2.5.18-beta] - 2026-12-11
 
 The first beta: try new versions before everyone else.
