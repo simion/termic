@@ -1841,6 +1841,8 @@ export interface TokenUsageRow {
   cacheRead: number;
   sessions: number;
   lastAt: string;
+  /** For a session no task owns: the agent's own name for it. */
+  sessionTitle: string | null;
 }
 /** Token spend of the last `hours`, read from the agents' session logs. */
 export const tokenUsageReport = (hours: number) => invoke<TokenUsageRow[]>("token_usage_report", { hours });

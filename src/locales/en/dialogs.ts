@@ -84,7 +84,7 @@ export default {
   },
   tokenUsage: {
     title: "Token usage",
-    description: "What each task spent, read from the agents' own session logs. Claude and Codex.",
+    description: "What each task spent, read from the agents' own session logs. Every agent but Cursor, which keeps no token counts.",
     window: "Time window",
     windows: { "5": "5 hours", "24": "24 hours", "168": "7 days", "720": "30 days" },
     total: "{{tokens}} tokens in total",

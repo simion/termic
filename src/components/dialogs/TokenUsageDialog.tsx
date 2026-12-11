@@ -36,6 +36,8 @@ interface Group {
   taskId: string | null;
   label: string;
   sub: string;
+  /** A session no task owns, by the agent's own name for it. */
+  title: string | null;
   archived: boolean;
   total: number;
   cacheRead: number;
@@ -46,13 +48,14 @@ interface Group {
 export function groupUsage(rows: TokenUsageRow[]): Group[] {
   const by = new Map<string, Group>();
   for (const r of rows) {
-    const key = r.taskId ?? `folder:${r.folder}`;
+    const key = r.taskId ?? `folder:${r.folder}\u0000${r.sessionTitle ?? ""}`;
     let g = by.get(key);
     if (!g) {
       g = {
         key, taskId: r.taskId, archived: r.archived,
         label: r.taskName ?? r.folder,
         sub: r.projectName ?? "",
+        title: r.taskId ? null : r.sessionTitle,
         total: 0, cacheRead: 0, rows: [],
       };
       by.set(key, g);
@@ -152,8 +155,13 @@ export function TokenUsageDialog() {
                   {g.label}
                 </button>
               ) : (
-                <span className="truncate font-mono text-[12px] text-[var(--color-fg)]" title={g.label}>
-                  {g.taskId ? g.label : g.sub ? t("tokenUsage.mainCheckout", { project: g.sub }) : t("tokenUsage.outside", { folder: g.label })}
+                <span className="max-w-[60%] shrink-0 truncate font-mono text-[12px] text-[var(--color-fg)]" title={g.label}>
+                  {g.taskId ? g.label : g.title ?? (g.sub ? t("tokenUsage.mainCheckout", { project: g.sub }) : t("tokenUsage.outside", { folder: g.label }))}
+                </span>
+              )}
+              {g.title && (
+                <span className="min-w-0 truncate text-[11.5px] text-[var(--color-fg-faint)]" title={g.label}>
+                  {g.sub ? t("tokenUsage.mainCheckout", { project: g.sub }) : t("tokenUsage.outside", { folder: g.label })}
                 </span>
               )}
               {g.sub && g.taskId && <span className="shrink-0 text-[11.5px] text-[var(--color-fg-faint)]">{g.sub}</span>}

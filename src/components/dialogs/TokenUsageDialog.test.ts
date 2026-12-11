@@ -5,7 +5,7 @@ import type { TokenUsageRow } from "@/lib/ipc";
 const row = (p: Partial<TokenUsageRow>): TokenUsageRow => ({
   taskId: null, taskName: null, projectName: null, archived: false, folder: "/w",
   agent: "claude", account: null, model: "m", input: 0, output: 0, cacheWrite: 0, cacheRead: 0,
-  sessions: 1, lastAt: "", ...p,
+  sessions: 1, lastAt: "", sessionTitle: null, ...p,
 });
 
 describe("groupUsage", () => {
@@ -19,6 +19,15 @@ describe("groupUsage", () => {
     expect(g.map(x => [x.label, x.total])).toEqual([["B", 1000], ["A", 400], ["/tmp/x", 50]]);
     expect(g[1].rows.map(r => r.model)).toEqual(["haiku", "opus"]);
     expect(g[2].cacheRead).toBe(1_000_000);
+  });
+
+  it("splits a folder no task owns by session name", () => {
+    const g = groupUsage([
+      row({ sessionTitle: "Fix footer", output: 5 }),
+      row({ sessionTitle: "Fix footer", output: 5, model: "other" }),
+      row({ sessionTitle: "Write docs", output: 1 }),
+    ]);
+    expect(g.map(x => [x.title, x.total])).toEqual([["Fix footer", 10], ["Write docs", 1]]);
   });
 });
 

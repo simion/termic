@@ -6128,6 +6128,15 @@ fn pty_spawn(
     dlog(&format!("[pty_spawn] spawn_command OK pid={:?}", child.process_id()));
     let child_pid = child.process_id();
     drop(pair.slave);
+    // Token usage credits what an agent spends here to this task, for any agent.
+    let usage_run = match (args.task_id.as_deref(), args.agent_id.as_deref()) {
+        (Some(task), Some(agent)) if agent != "shell" && args.role.as_ref().is_some_and(|r| r.kind == "agent") => {
+            let base = docker::hook_agent(agent);
+            token_usage::run_started(&id, task, if base.is_empty() { agent } else { base }, &args.cwd);
+            true
+        }
+        _ => false,
+    };
 
     // Register the PID with the sandbox's PID-ancestry tracker. The
     // path watcher uses this to filter system-wide deny noise: only
@@ -6358,6 +6367,9 @@ fn pty_spawn(
     let window_w = pty_window;
     thread::spawn(move || {
         let status = child.wait().ok();
+        if usage_run {
+            token_usage::run_ended(&id_w);
+        }
         caffeinate::exited(&id_w);
         let code = status.and_then(|s| i32::try_from(s.exit_code()).ok());
         dlog(&format!("[pty/{id_w}] child exited code={code:?}"));

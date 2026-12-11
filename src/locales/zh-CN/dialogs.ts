@@ -83,7 +83,7 @@ export default {
   },
   tokenUsage: {
     title: "Token 用量",
-    description: "每个任务消耗的 token，读取自智能体自己的会话日志。支持 Claude 和 Codex。",
+    description: "每个任务消耗的 token，读取自智能体自己的会话日志。支持除 Cursor 之外的所有智能体（Cursor 不记录 token 数）。",
     window: "时间范围",
     windows: { "5": "5 小时", "24": "24 小时", "168": "7 天", "720": "30 天" },
     total: "共 {{tokens}} 个 token",
