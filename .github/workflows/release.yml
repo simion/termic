@@ -49,6 +49,7 @@ env:
   # Hard-coded so PRs from forks can't override.
   WEBSITE_REPO: simion/termic.dev
   WEBSITE_MANIFEST_PATH: public/updates/latest.json
+  WEBSITE_BETA_MANIFEST_PATH: public/updates/beta.json
   WEBSITE_CHANGELOG_PATH: public/updates/changelog.json
   WEBSITE_CHANGELOG_MD_PATH: public/updates/changelog.md
 
@@ -106,6 +107,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # A Stable promoted from a beta is the beta's commit, whose files say
+      # `X.Y.Z-beta`: build it as the tag says. A no-op for any other tag.
+      - name: Stamp the tag's version
+        shell: bash
+        run: node scripts/stamp-version.mjs "${GITHUB_REF#refs/tags/v}"
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -134,6 +140,11 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      # A Stable promoted from a beta is the beta's commit, whose files say
+      # `X.Y.Z-beta`: build it as the tag says. A no-op for any other tag.
+      - name: Stamp the tag's version
+        shell: bash
+        run: node scripts/stamp-version.mjs "${GITHUB_REF#refs/tags/v}"
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -161,6 +172,11 @@ jobs:
       notarized: ${{ steps.signing.outputs.notarize }}
     steps:
       - uses: actions/checkout@v4
+      # A Stable promoted from a beta is the beta's commit, whose files say
+      # `X.Y.Z-beta`: build it as the tag says. A no-op for any other tag.
+      - name: Stamp the tag's version
+        shell: bash
+        run: node scripts/stamp-version.mjs "${GITHUB_REF#refs/tags/v}"
       - uses: actions/download-artifact@v4
         with:
           pattern: termic-server*
@@ -517,6 +533,11 @@ jobs:
       sig:            ${{ steps.hashes.outputs.sig }}
     steps:
       - uses: actions/checkout@v4
+      # A Stable promoted from a beta is the beta's commit, whose files say
+      # `X.Y.Z-beta`: build it as the tag says. A no-op for any other tag.
+      - name: Stamp the tag's version
+        shell: bash
+        run: node scripts/stamp-version.mjs "${GITHUB_REF#refs/tags/v}"
       - uses: actions/download-artifact@v4
         with:
           pattern: termic-server*
@@ -791,6 +812,11 @@ jobs:
       # the checkout anyway.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      # A Stable promoted from a beta is the beta's commit, whose files say
+      # `X.Y.Z-beta`: build it as the tag says. A no-op for any other tag.
+      - name: Stamp the tag's version
+        shell: bash
+        run: node scripts/stamp-version.mjs "${GITHUB_REF#refs/tags/v}"
       - uses: actions/download-artifact@v4
         with:
           pattern: termic-server*
@@ -843,8 +869,12 @@ jobs:
       # Checked out FIRST (before the artifacts land in mac/ and linux/) so
       # the release-notes body can be extracted from CHANGELOG.md at the
       # pushed tag. checkout cleans the workspace, so it has to precede the
-      # downloads.
+      # downloads. Full history: a beta's notes are the commits since the
+      # previous tag, and a Stable's come from main's CHANGELOG.md (a promoted
+      # Stable is an older commit, and its entry was written after it).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: termic-${{ needs.build-mac.outputs.version }}-universal
@@ -884,6 +914,27 @@ jobs:
           # in the README. The changelog body is piped through a file (not a
           # shell var) so backticks in bullets like `.termic.yaml` stay
           # literal instead of being command-substituted.
+          BETA=""; [[ "$VERSION" == *-beta ]] && BETA=1
+          if [ -n "$BETA" ]; then
+            PREV="$(git describe --tags --abbrev=0 "v$VERSION^" 2>/dev/null || true)"
+            {
+            echo "A **Beta** build: the newest changes, with less testing. To get betas in the app, turn on Settings > General > Beta updates."
+            echo
+            echo "## Changes since ${PREV:-the last release}"
+            echo
+            git log --no-merges --format='- %s' ${PREV:+"$PREV.."}"v$VERSION" | grep -v '^- release: ' || true
+            } > release-notes.md
+            gh release create "v${VERSION}" \
+              --repo "${{ github.repository }}" \
+              --title "v${VERSION}" \
+              --prerelease --latest=false \
+              --notes-file release-notes.md \
+              mac/dmg/*.dmg mac/macos/* \
+              linux/*.AppImage linux/*.AppImage.sig linux/*.AppImage.zsync \
+              server/termic-server-*
+            exit 0
+          fi
+          git show origin/main:CHANGELOG.md > CHANGELOG.md
           {
           echo "## What's changed"
           echo
@@ -952,6 +1003,8 @@ jobs:
   # ─── Bump the Homebrew cask ────────────────────────────────────────
   bump-tap:
     needs: [build-mac, release]
+    # Homebrew is Stable only: brew users join Beta from the app.
+    if: ${{ !contains(github.ref_name, '-beta') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -1019,9 +1072,11 @@ jobs:
           repository: ${{ env.WEBSITE_REPO }}
           token: ${{ secrets.WEBSITE_REPO_TOKEN }}
           path: site
-      # This repo at the pushed tag — for changelog.json.
+      # This repo's main, for CHANGELOG.md and changelog.json: a promoted
+      # Stable is an older commit, and its entry was written on main after it.
       - uses: actions/checkout@v4
         with:
+          ref: main
           path: app
       - name: Write update manifest + changelog
         env:
@@ -1042,7 +1097,10 @@ jobs:
           # Linux runner). Each platform's signature is its OWN ed25519
           # signature, not shared with mac.
           BASE="https://github.com/${{ github.repository }}/releases/download/v$VERSION"
-          cat > "${{ env.WEBSITE_MANIFEST_PATH }}" <<JSON
+          # A beta goes to beta.json only. Stable goes to latest.json, and to
+          # beta.json too when it is the newer one, so Beta is never behind.
+          case "$VERSION" in *-beta) MANIFEST="${{ env.WEBSITE_BETA_MANIFEST_PATH }}" ;; *) MANIFEST="${{ env.WEBSITE_MANIFEST_PATH }}" ;; esac
+          cat > "$MANIFEST" <<JSON
           {
             "version": "$VERSION",
             "notes": "See https://github.com/${{ github.repository }}/releases/tag/v$VERSION",
@@ -1072,7 +1130,20 @@ jobs:
               const m = JSON.parse(fs.readFileSync(p, "utf8"));
               m.platforms["windows-x86_64"] = { signature: process.env.WINDOWS_SIG, url: process.env.BASE + "/" + process.env.WINDOWS_SETUP };
               fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
-            ' "${{ env.WEBSITE_MANIFEST_PATH }}"
+            ' "$MANIFEST"
+          fi
+          git config user.name  "termic-bot"
+          git config user.email "termic-bot@users.noreply.github.com"
+          if [ "$MANIFEST" = "${{ env.WEBSITE_BETA_MANIFEST_PATH }}" ]; then
+            git add "$MANIFEST"
+            git commit -m "updater: beta $VERSION"
+            git push
+            exit 0
+          fi
+          BETA_PATH="${{ env.WEBSITE_BETA_MANIFEST_PATH }}"
+          if node ../app/scripts/version-newer.mjs "$VERSION" "$(node -p "try{require('./$BETA_PATH').version}catch{''}")"; then
+            cp "$MANIFEST" "$BETA_PATH"
+            git add "$BETA_PATH"
           fi
           # Both changelog artifacts are copied verbatim from the termic
           # repo (CHANGELOG.md is the source of truth; changelog.json is the
@@ -1081,8 +1152,6 @@ jobs:
           # Update card reads the .json summary.
           cp ../app/changelog.json "${{ env.WEBSITE_CHANGELOG_PATH }}"
           cp ../app/CHANGELOG.md    "${{ env.WEBSITE_CHANGELOG_MD_PATH }}"
-          git config user.name  "termic-bot"
-          git config user.email "termic-bot@users.noreply.github.com"
           git add "${{ env.WEBSITE_MANIFEST_PATH }}" "${{ env.WEBSITE_CHANGELOG_PATH }}" "${{ env.WEBSITE_CHANGELOG_MD_PATH }}"
           git commit -m "updater: bump to $VERSION + changelog"
           git push

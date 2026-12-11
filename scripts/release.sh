@@ -23,11 +23,68 @@
 # In this mode a dirty tree is expected (that's your change), and the top
 # changelog entry must already be bumped to the new version with your
 # bullet appended. Patch only. See the `release` skill.
+#
+# Channels (docs/updates.md):
+#   ./scripts/release.sh beta           main → Beta: next unused patch, `-beta`
+#                                       (2.6.4 → 2.6.5-beta). No changelog entry.
+#   ./scripts/release.sh promote [v]    a beta → Stable: tags the beta's commit
+#                                       as its version without `-beta`. Takes the
+#                                       newest beta since the last Stable, or v.
+#                                       Needs the CHANGELOG.md entry, like a release.
 set -euo pipefail
 
 BUMP="${1:-patch}"
 MODE="${2:-}"
 
+# Version without a `-pre` suffix.
+core() { sed -E 's/-.*$//' <<<"$1"; }
+
+if [[ "$BUMP" == "promote" ]]; then
+  [[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || { echo "✗ promote from main only"; exit 1; }
+  if [[ -n "$(git status --porcelain | grep -vE ' (CHANGELOG\.md|changelog\.json)$' || true)" ]]; then
+    echo "✗ working tree dirty (other than CHANGELOG.md) — commit or stash first"; exit 1
+  fi
+  git fetch -q --tags origin
+  LAST_STABLE="$(git tag -l 'v[0-9]*' | grep -vE -- '-' | sed 's/^v//' | sort -V | tail -1)"
+  BETAS="$(git tag -l 'v*-beta' | sed 's/^v//' | sort -V | while read -r b; do
+    [[ "$(printf '%s\n%s\n' "$LAST_STABLE" "$(core "$b")" | sort -V | tail -1)" != "$LAST_STABLE" ]] && echo "$b"; done || true)"
+  if [[ -z "$BETAS" ]]; then echo "✗ no beta since the last Stable ($LAST_STABLE)"; exit 1; fi
+  echo "Betas since Stable $LAST_STABLE:"
+  now=$(date +%s)
+  while read -r b; do
+    t=$(git log -1 --format=%ct "v$b"); echo "  $b   $(( (now - t) / 3600 ))h old"
+  done <<<"$BETAS"
+  PICK="${MODE:-$(tail -1 <<<"$BETAS")}"
+  PICK="${PICK#v}"; [[ "$PICK" == *-beta ]] || PICK="$PICK-beta"
+  grep -qx "$PICK" <<<"$BETAS" || { echo "✗ $PICK is not a beta since the last Stable"; exit 1; }
+  NEW="$(core "$PICK")"
+  AGE_H=$(( (now - $(git log -1 --format=%ct "v$PICK")) / 3600 ))
+  if (( AGE_H < 72 )); then
+    echo "⚠ $PICK has been out ${AGE_H}h, under the usual 3 days. Promoting anyway."
+  fi
+  echo "→ Promoting $PICK → $NEW"
+  CL_STATUS="$(node scripts/changelog.mjs release-gate "$NEW")"
+  if [[ "$CL_STATUS" != "OK" ]]; then
+    echo ""
+    echo "✗ CHANGELOG.md needs the $NEW entry filled in: everything since Stable $LAST_STABLE."
+    echo "  A stub is now at the top of CHANGELOG.md. Write it, then re-run:"
+    echo "      make promote V=$PICK"
+    exit 1
+  fi
+  git add CHANGELOG.md changelog.json
+  git commit -m "changelog: v$NEW"
+  # The beta's own commit: Stable is exactly what Beta users ran. CI stamps
+  # the version from the tag, and reads the notes from main.
+  git tag "v$NEW" "v$PICK^{commit}"
+  echo ""
+  echo "✓ Tagged v$NEW on $(git rev-parse --short "v$PICK^{commit}") (the $PICK commit). Push to trigger CI:"
+  echo "    git push && git push origin v$NEW"
+  exit 0
+fi
+
+if [[ "$BUMP" == "beta" && -n "$MODE" ]]; then
+  echo "✗ beta takes no mode"; exit 1
+fi
 if [[ -n "$MODE" && "$MODE" != "merge" ]]; then
   echo "✗ unknown mode '$MODE' (only 'merge' is supported)"
   exit 1
@@ -83,8 +140,13 @@ fi
 # ─── compute new version ────────────────────────────────────────────
 CUR="$(node -p 'require("./package.json").version')"
 case "$BUMP" in
+  # Every beta takes a new patch number, so leaving Beta is never offered
+  # older code: Stable 2.6.4 < 2.6.5-beta < Stable 2.6.5.
+  beta)
+    NEW="$(awk -F. -v OFS=. '{$3++; print}' <<<"$(core "$CUR")")-beta"
+    ;;
   patch)
-    NEW=$(awk -F. -v OFS=. '{$3++; print}' <<<"$CUR")
+    NEW=$(awk -F. -v OFS=. '{$3++; print}' <<<"$(core "$CUR")")
     ;;
   minor)
     NEW=$(awk -F. -v OFS=. '{$2++; $3=0; print}' <<<"$CUR")
@@ -100,7 +162,10 @@ esac
 echo "→ Bumping $CUR → $NEW"
 
 # ─── changelog gate ─────────────────────────────────────────────────
-if [[ "$MODE" == "merge" ]]; then
+if [[ "$BUMP" == "beta" ]]; then
+  # A beta has no entry: its notes are the commits since the last one (CI).
+  echo "→ beta: no CHANGELOG.md entry"
+elif [[ "$MODE" == "merge" ]]; then
   # Patch-merge: the change folds into the LAST release's notes rather
   # than getting its own entry. The top CHANGELOG.md entry must already be
   # bumped in place to $NEW (with the new bullet appended) before this runs
@@ -143,21 +208,7 @@ echo "→ CHANGELOG.md entry for $NEW: ok"
 fi
 
 # ─── bump the three version files in lockstep ──────────────────────
-# package.json (npm version)
-npm version --no-git-tag-version "$NEW" >/dev/null
-
-# src-tauri/Cargo.toml (top-level [package] version)
-sed -i.bak -E "s/^version = \".*\"/version = \"$NEW\"/" src-tauri/Cargo.toml
-rm src-tauri/Cargo.toml.bak
-
-# src-tauri/tauri.conf.json
-node -e "
-  const fs = require('fs');
-  const f = 'src-tauri/tauri.conf.json';
-  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-  j.version = process.argv[1];
-  fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
-" "$NEW"
+node scripts/stamp-version.mjs "$NEW" >/dev/null
 
 # Keep Cargo.lock in sync so it doesn't drift in CI.
 ( cd src-tauri && cargo update -p termic >/dev/null 2>&1 || true )
@@ -172,8 +223,8 @@ else
   git add \
     package.json package-lock.json \
     src-tauri/Cargo.toml src-tauri/Cargo.lock \
-    src-tauri/tauri.conf.json \
-    CHANGELOG.md changelog.json
+    src-tauri/tauri.conf.json
+  [[ "$BUMP" == "beta" ]] || git add CHANGELOG.md changelog.json
 fi
 git commit -m "release: v$NEW"
 git tag "v$NEW"

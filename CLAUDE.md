@@ -143,7 +143,7 @@ Cross-doc references: link by **path**, and never cite a README roadmap item by 
 
 ## Releasing
 
-**Maintainer-only. Do NOT cut releases or write changelog entries as part of a contribution or agent task.** Never run `make release` / `make release-patch`, never bump the version, and never add or edit a `CHANGELOG.md` entry (or `changelog.json`) unless the maintainer explicitly asks you to in that request. A PR that fixes a bug or adds a feature must NOT touch `CHANGELOG.md` — the maintainer authors the entry when they cut the release. If you think a change is release-worthy, say so and stop; leave the versioning to them.
+**Maintainer-only. Do NOT cut releases or write changelog entries as part of a contribution or agent task.** Never run `make release` / `make release-patch` / `make release-beta` / `make promote`, never bump the version, and never add or edit a `CHANGELOG.md` entry (or `changelog.json`) unless the maintainer explicitly asks you to in that request. A PR that fixes a bug or adds a feature must NOT touch `CHANGELOG.md` — the maintainer authors the entry when they cut the release. If you think a change is release-worthy, say so and stop; leave the versioning to them.
 
 Add a `## [version] - ` section to the TOP of `CHANGELOG.md` (Keep a Changelog format: summary lead line + `### Features`/`### Bug fixes` bullets) before running `make release`. `CHANGELOG.md` is the source of truth; `changelog.json` is derived from it by `scripts/changelog.mjs` (do not hand-edit it). For a small change riding along with the last release, `make release-patch` folds it into a patch (bump the top heading in place + append a bullet, no new entry). Full flow: the **`release` skill** (`.claude/skills/release/SKILL.md`). Mock update UI: `VITE_MOCK_UPDATE=available|patch|whatsnew npm run tauri:dev`.
 
@@ -249,6 +249,7 @@ Deeper references — read when working in that area:
 - [docs/automation.md](docs/automation.md) — automation bridge, E2E testing (use the `e2e` skill, don't improvise)
 - [docs/e2e-tests.md](docs/e2e-tests.md) — written WebdriverIO e2e suite (run via `make e2e`); authoring lives in the `e2e` skill
 - [docs/e2e-coverage.md](docs/e2e-coverage.md) — e2e coverage checklist + roadmap (what's tested, what's next)
+- [docs/updates.md](docs/updates.md) — update channels: Stable and opt-in Beta, `make release-beta` / `make promote`, version numbering that makes leaving Beta safe
 - [docs/remote.md](docs/remote.md) — remote control: the sealed stream (phones, other computers in the sidebar, SSH servers via termic-server), QR phone pairing, answers bound to the question on screen
 - [docs/remote-testing.md](docs/remote-testing.md): run the remote stack on real machines (two desktops, an ssh server, the phone) and check each feature by hand
 - [docs/peers.md](docs/peers.md) — LAN pairing (Settings > Remote, Other computers): discovery, the pairing protocol and its threat model, the per-pair key, what a paired machine may do, `--peer` / the MCP `peer` argument / `peer_call`

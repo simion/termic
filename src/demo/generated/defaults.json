@@ -1109,6 +1109,9 @@
  "tray_set_attention": null,
  "update_auto_get": false,
  "update_auto_set": null,
+ "update_channel_get": "stable",
+ "update_channel_set": null,
+ "update_check": null,
  "update_prepare": null,
  "update_restart": false,
  "usage_status_line_owner": {
