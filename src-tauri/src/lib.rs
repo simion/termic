@@ -31593,6 +31593,8 @@ pub fn run() {
             updates::update_auto_get,
             updates::update_channel_get,
             updates::update_channel_set,
+            updates::update_beta_badge_get,
+            updates::update_beta_badge_set,
             updates::update_check,
             updates::update_auto_set,
             updates::update_prepare,

@@ -794,6 +794,15 @@ describe("settings rail", () => {
 
       // Running a beta and leaving: told when Stable comes, nothing downgrades.
       await browser.execute(() => window.__termic!.useUpdate.setState({ currentVersion: "9.9.9-beta" }));
+      // The badge: on by default, shown only once Beta is on, and it hides the pill.
+      const badge = '#setting-beta-badge [role="switch"]';
+      const pill = () => browser.execute(() => !!document.querySelector('[data-testid="beta-channel-pill"]'));
+      await browser.waitUntil(async () => (await browser.execute((s) => document.querySelector(s)?.getAttribute("aria-checked"), badge)) === "true", { timeout: 4_000, timeoutMsg: "the BETA badge is not on by default" });
+      await browser.waitUntil(pill, { timeout: 4_000, timeoutMsg: "no BETA pill on a beta" });
+      await clickWhenVisible(badge);
+      await browser.waitUntil(async () => !(await pill()), { timeout: 4_000, timeoutMsg: "the badge switch did not hide the pill" });
+      await clickWhenVisible(badge);
+      await browser.waitUntil(pill, { timeout: 4_000, timeoutMsg: "the pill did not come back" });
       await clickWhenVisible(sel);
       await browser.waitUntil(async () => (await stored()) === "stable", { timeout: 4_000, timeoutMsg: "leaving Beta was not stored" });
       await browser.waitUntil(async () => (await hint()).includes("next Stable release"), { timeout: 4_000, timeoutMsg: "no word on when Stable comes" });
@@ -808,6 +817,9 @@ describe("settings rail", () => {
       await browser.execute((w) => window.__termic!.useUpdate.setState(w as never), was);
       await browser.executeAsync((done: () => void) => {
         (window as any).__TAURI_INTERNALS__.invoke("update_channel_set", { beta: false }).then(done, done);
+      });
+      await browser.executeAsync((done: () => void) => {
+        (window as any).__TAURI_INTERNALS__.invoke("update_beta_badge_set", { on: true }).then(done, done);
       });
     }
   });

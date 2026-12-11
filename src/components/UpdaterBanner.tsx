@@ -25,6 +25,7 @@ export function UpdaterBanner() {
   const install = useUpdate(s => s.install);
   const dismissedVersion = useUpdate(s => s.dismissedVersion);
   const currentVersion = useUpdate(s => s.currentVersion);
+  const betaBadge = useUpdate(s => s.betaBadge);
   const compact = useApp(s => s.compactSidebar);
 
   // Is this window driven by the e2e automation bridge? If so the DEV pill
@@ -105,7 +106,7 @@ export function UpdaterBanner() {
   // On a published beta, a BETA pill instead: the way to the switch that
   // leaves it.
   if (!update || update.version === dismissedVersion || !compact) {
-    if (!isBetaVersion(currentVersion)) return null;
+    if (!isBetaVersion(currentVersion) || !betaBadge) return null;
     return (
       <button
         type="button"

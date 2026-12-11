@@ -17,6 +17,9 @@ export async function check(options: { timeout?: number } = {}): Promise<Update 
 export type UpdateChannel = "stable" | "beta";
 export const channelGet = () => invoke<UpdateChannel>("update_channel_get");
 export const channelSet = (beta: boolean) => invoke<void>("update_channel_set", { beta });
+/** The BETA Dock icon and top-bar pill, on by default. */
+export const betaBadgeGet = () => invoke<boolean>("update_beta_badge_get");
+export const betaBadgeSet = (on: boolean) => invoke<void>("update_beta_badge_set", { on });
 
 /** A build published to the Beta channel: its version carries `-beta`. Not the
  *  local `make local-beta` bundle, which is `isBetaBuild()`. */

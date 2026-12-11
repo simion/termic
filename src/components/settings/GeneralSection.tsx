@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { channelGet, channelSet, isBetaVersion } from "@/lib/updater";
+import { betaBadgeSet, channelGet, channelSet, isBetaVersion } from "@/lib/updater";
 import { updateAutoGet, updateAutoSet, settingsSave, desktopIntegrationStatus, desktopIntegrationAdd, desktopIntegrationRemove } from "@/lib/ipc";
 import type { Settings, DesktopIntegration } from "@/lib/types";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -75,6 +75,14 @@ export function GeneralSection() {
     } catch (e) {
       setBeta(!on);
       console.error("[updater] could not save the channel:", e);
+    }
+  }
+  const betaBadge = useUpdate(s => s.betaBadge);
+  async function saveBetaBadge(on: boolean) {
+    useUpdate.setState({ betaBadge: on });
+    try { await betaBadgeSet(on); } catch (e) {
+      useUpdate.setState({ betaBadge: !on });
+      console.error("[updater] could not save the badge:", e);
     }
   }
   const [reposDir, setReposDir] = useState("");
@@ -372,6 +380,15 @@ export function GeneralSection() {
           hint={t("general.betaUpdates.hint") + (!beta && runningBeta ? " " + t("general.betaUpdates.leaving") : "")}
           value={beta}
           onChange={saveBeta}
+        />
+      </Block>}
+
+      {!isBetaBuild() && beta && <Block id="setting-beta-badge">
+        <Toggle
+          label={t("general.betaBadge.label")}
+          hint={t("general.betaBadge.hint")}
+          value={betaBadge}
+          onChange={saveBetaBadge}
         />
       </Block>}
 

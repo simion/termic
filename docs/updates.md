@@ -60,6 +60,9 @@ code.
   `latest.json`, so it works before the first beta exists.
 - **Leaving Beta** downloads nothing and drops what was fetched for Beta. The
   switch's hint says Stable comes with the next Stable release.
+- **The BETA badge** (Settings > General, under the Beta switch, on by
+  default) covers the Dock icon and the pill below. Off is a file,
+  `updates-beta-badge-off`, beside the channel file.
 - **The Dock icon** turns BETA (`icons/beta/icon.png`) while the switch is on,
   painted onto the running app (`paint_channel_icon`), at launch and the moment
   the switch flips. The bundle's icon file is never touched: rewriting it

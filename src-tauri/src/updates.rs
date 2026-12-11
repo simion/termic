@@ -74,6 +74,27 @@ fn channel_file() -> Result<PathBuf, String> {
 fn on_beta() -> bool {
     channel_file().is_ok_and(|f| std::fs::read_to_string(f).is_ok_and(|s| s.trim() == "beta"))
 }
+/// The BETA badge (Dock icon and top-bar pill) is on unless this file exists.
+fn badge_off_file() -> Result<PathBuf, String> {
+    Ok(crate::global_dir().map_err(|e| e.to_string())?.join("updates-beta-badge-off"))
+}
+fn badge_on() -> bool { badge_off_file().is_ok_and(|f| !f.exists()) }
+
+#[tauri::command]
+pub fn update_beta_badge_get() -> bool { badge_on() }
+
+#[tauri::command]
+pub fn update_beta_badge_set(app: AppHandle, on: bool) -> Result<(), String> {
+    let f = badge_off_file()?;
+    if on {
+        if f.exists() { std::fs::remove_file(&f).map_err(|e| e.to_string())?; }
+    } else {
+        std::fs::write(&f, b"").map_err(|e| e.to_string())?;
+    }
+    paint_channel_icon(&app, on && on_beta());
+    Ok(())
+}
+
 fn manifests(beta: bool) -> Vec<&'static str> {
     if beta { vec![BETA_MANIFEST, STABLE_MANIFEST] } else { vec![STABLE_MANIFEST] }
 }
@@ -98,13 +119,13 @@ pub async fn update_channel_set(app: AppHandle, beta: bool) -> Result<(), String
     } else if f.exists() {
         std::fs::remove_file(&f).map_err(|e| e.to_string())?;
     }
-    paint_channel_icon(&app, beta);
+    paint_channel_icon(&app, beta && badge_on());
     let _one = WORK.lock().await;
     discard();
     Ok(())
 }
 
-/// The BETA Dock icon while Beta is on, painted onto the running app only:
+/// The BETA Dock icon while Beta (and its badge) is on, painted onto the running app only:
 /// the bundle's icon file is never touched (that would break its signature),
 /// so Finder, and the Dock once the app quits, keep the normal icon. Only the
 /// shipped app: `make local-beta` shares the channel file but has its own
@@ -132,7 +153,7 @@ pub fn paint_channel_icon(app: &AppHandle, beta: bool) {
 /// At launch, on Ready (earlier, AppKit drops it), and only when on Beta so a
 /// Stable launch keeps whatever the after-update refresh painted.
 pub fn paint_channel_icon_at_launch(app: &AppHandle) {
-    if on_beta() { paint_channel_icon(app, true); }
+    if on_beta() && badge_on() { paint_channel_icon(app, true); }
 }
 
 /// What the plugin's JS `check()` returns, read from this install's channel.

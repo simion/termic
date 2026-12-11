@@ -126,6 +126,10 @@ export default {
       label: "Download updates automatically",
       hint: "New versions are downloaded from GitHub in the background and checked against Termic's signature. They install when you quit or restart, never while agents work. On Windows, and where an install needs your password, only the Restart button installs them. Off: nothing is downloaded until you click Update.",
     },
+    betaBadge: {
+      label: "Show the BETA badge",
+      hint: "A BETA Dock icon and a BETA pill in the top bar while you are on Beta, so a beta is never mistaken for Stable.",
+    },
     betaUpdates: {
       label: "Beta updates",
       hint: "Get new versions before everyone else. They have had less testing. Your remote servers move to Beta with this computer.",

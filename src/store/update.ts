@@ -26,7 +26,7 @@
 import { create } from "zustand";
 import { isBetaBuild } from "@/lib/build";
 import type { Update } from "@tauri-apps/plugin-updater";
-import { check } from "@/lib/updater";
+import { betaBadgeGet, check, isBetaVersion } from "@/lib/updater";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 
@@ -118,6 +118,8 @@ type Installing = "downloading" | "installing" | null;
 interface UpdateState {
   /** Running app version (getVersion()). Empty until resolved. */
   currentVersion: string;
+  /** Settings > General: the BETA badge (pill here, Dock icon in Rust). */
+  betaBadge: boolean;
   /** Pending update, or null. The raw Tauri object — it carries
    *  downloadAndInstall(), so we keep it rather than a copy. */
   update: Update | null;
@@ -155,6 +157,7 @@ let _initialized = false;
 
 export const useUpdate = create<UpdateState>((set, get) => ({
   currentVersion: "",
+  betaBadge: true,
   update: null,
   changelog: null,
   changelogStatus: "idle",
@@ -183,6 +186,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
     getVersion()
       .then(v => {
         set({ currentVersion: v });
+        if (isBetaVersion(v)) betaBadgeGet().then(on => set({ betaBadge: on })).catch(() => {});
         if (!get().lastSeenVersion) {
           lsSet(LS_LAST_SEEN, v);
           set({ lastSeenVersion: v });
