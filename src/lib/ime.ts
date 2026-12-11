@@ -117,7 +117,11 @@ export function setupImeReplacementBridge(
   ta.addEventListener("keyup", onKeyup, true);
   ta.addEventListener("compositionstart", onCompositionStart, true);
   ta.addEventListener("compositionend", onCompositionEnd, true);
-  ta.addEventListener("paste", resyncSoon, true);
+  // xterm sends a paste itself but never cancels the browser's insert into
+  // this textarea. WebKitGTK reports a middle-click (primary selection) insert
+  // as insertText, which xterm then sends a second time (#507).
+  const onPaste = (e: Event) => { e.preventDefault(); resyncSoon(); };
+  ta.addEventListener("paste", onPaste, true);
   ta.addEventListener("blur", resyncSoon, true);
   return () => {
     ta.removeEventListener("input", onInput, true);
@@ -125,7 +129,7 @@ export function setupImeReplacementBridge(
     ta.removeEventListener("keyup", onKeyup, true);
     ta.removeEventListener("compositionstart", onCompositionStart, true);
     ta.removeEventListener("compositionend", onCompositionEnd, true);
-    ta.removeEventListener("paste", resyncSoon, true);
+    ta.removeEventListener("paste", onPaste, true);
     ta.removeEventListener("blur", resyncSoon, true);
   };
 }

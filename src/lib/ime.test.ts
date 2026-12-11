@@ -320,6 +320,16 @@ describe("setupImeReplacementBridge", () => {
     host.remove();
   });
 
+  it("stops the browser inserting a paste into the textarea, so xterm sends it once (#507)", () => {
+    const { host, ta } = mountTerminal();
+    const dispose = setupImeReplacementBridge(host, () => PID, vi.fn());
+    const e = new Event("paste", { bubbles: true, cancelable: true });
+    ta.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    dispose();
+    host.remove();
+  });
+
   it("never retypes a line that a handled key, paste or blur changed without an input event (screen-reader mode)", () => {
     // Screen-reader mode leaves typed keys in the textarea, so it holds the
     // line. Shift+Enter taken by another handler leaves it there; paste and
