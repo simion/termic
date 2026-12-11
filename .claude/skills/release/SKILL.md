@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a termic release from main, or fold a small change into a patch on the last release. Use whenever the user wants to release, ship a version, cut a tag, bump the version, publish an update, or push a quick patch/hotfix. Covers the changelog entry, make release / make release-patch, what CI does, and developing the update UI.
+description: Cut a termic release: a beta (make release-beta), promote a beta to Stable (make promote), a Stable release straight from main, or fold a small change into a patch on the last release. Use whenever the user wants to release, ship a beta, promote, ship a version, cut a tag, bump the version, publish an update, or push a quick patch/hotfix. Covers beta and Stable changelog entries, what CI does, and developing the update UI.
 ---
 
 # Releasing termic
@@ -8,18 +8,20 @@ description: Cut a termic release from main, or fold a small change into a patch
 Releases are cut from a single Mac, on `main`. CI does everything else once the
 tag is pushed.
 
-**Channels** (docs/updates.md): `make release-beta` publishes `main` to the
-Beta channel (next unused patch with `-beta`), with its own Beta-only
-`## [X.Y.Z-beta]` entry written like any other (it prints the commits since
-the previous tag to write it from); Stable users never see beta entries. `make promote` publishes a beta to Stable (tags the beta's commit;
-needs ONE changelog entry, written as in Path A below, folding in every beta
-since the last Stable: promote drafts it from the beta entries' bullets, and
-the summary plus the merging is yours to write). `make release-beta
-BUMP=minor` starts a minor. While a beta is unpromoted, `make release-patch`
-refuses and `make release` ships the beta's changes too, so its entry must
-cover them. "Ship a beta" means `make release-beta`; "promote" or
-"release the beta to everyone" means `make promote`. The paths below are for
-Stable straight from `main`. There are two:
+**Two channels** (docs/updates.md): Stable (everyone) and Beta (opt-in in
+Settings). Four paths:
+
+- **Path C, beta** (`make release-beta`): `main` to Beta, with its own
+  Beta-only changelog entry. The usual way changes go out.
+- **Path D, promote** (`make promote`): a beta to Stable, with ONE Stable
+  entry covering every beta since the last Stable.
+- **Path A, normal release** (`make release`): `main` straight to Stable,
+  skipping Beta. For when Beta is not worth it; with an unpromoted beta out, it
+  ships the beta's changes too.
+- **Path B, patch-merge** (`make release-patch`): fold a small fix into a
+  patch on the last Stable. Refused while a beta is unpromoted.
+
+Paths A and B in more detail:
 
 - **Normal release** (`make release`) — a fresh version with its own changelog
   entry. Patch, minor, major, or explicit. Requires a clean tree.
@@ -27,7 +29,7 @@ Stable straight from `main`. There are two:
   change into a *patch on top of the last release*, appending the bullet to the
   **last** changelog entry (no new entry). Patch only. Dirty tree expected.
 
-Both bump `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`,
+A, B and C bump `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`,
 and `Cargo.lock` in lockstep, commit `release: vX`, and tag `vX`. The push of
 the tag triggers `.github/workflows/release.yml`.
 
@@ -36,8 +38,9 @@ truth** for release notes. From it, `scripts/changelog.mjs` derives a slim
 `changelog.json` (`{version, date, summary}` per version) that the in-app Update
 card reads for its one-line summary. The full notes render straight from the
 markdown: the in-app Changelog dialog and the `/changelog` page on `termic.dev`
-both fetch/render `changelog.md`. CI copies both `CHANGELOG.md` and the derived
-`changelog.json` to `termic.dev`, and the GitHub Release notes are extracted
+both fetch/render `changelog.md`. CI publishes it to `termic.dev` in two
+cuts, with and without beta entries (see "What CI does"), and the GitHub
+Release notes are extracted
 from the new version's section. Never hand-edit `changelog.json` — it's
 generated; edit `CHANGELOG.md`.
 
@@ -46,12 +49,14 @@ generated; edit `CHANGELOG.md`.
 Don't interrogate. There are only two things you can't read off the repo, so
 confirm them in a single question and then proceed:
 
-1. **Which path** — normal release (Path A, its own changelog entry) or
-   patch-merge (Path B, fold into the last release). If the user already said
-   ("cut a release" → A; "quick patch", "hotfix", "ride along with the last
-   release" → B), don't ask — just state which you're taking.
-2. **Bump level** (Path A only) — patch / minor / major / explicit. Don't
-   default silently; ask if unstated. Path B is always patch, so no question.
+1. **Which path.** "Ship a beta", "release to beta" → C. "Promote", "release
+   the beta to everyone", "make it stable" → D. "Cut a release" with no channel
+   named → ask whether it is a beta (C) or straight to Stable (A). "Quick
+   patch", "hotfix", "ride along with the last release" → B. If the user
+   already said, don't ask; state which you're taking.
+2. **Bump level** (Paths A and C) — A: patch / minor / major / explicit, ask if
+   unstated. C: patch unless the batch is a minor's worth of features
+   (`BUMP=minor`); propose one. B is always patch; D takes the beta's number.
 
 Infer everything else yourself, don't ask:
 - current version (`package.json`), the computed new version, today's date
@@ -185,6 +190,45 @@ idea needs neither: it is a file and a bullet. Do not open issues for ideas.
 
 ---
 
+## Path C — beta (`make release-beta`)
+
+```sh
+# 0. Check the compatibility floors (see "Compatibility floors").
+# 1. Write the beta's entry at the TOP of CHANGELOG.md (see "Beta entry"):
+#      ## [2.5.18-beta] -
+#    The version is core(current)+1 patch with -beta, or the next minor with
+#    BUMP=minor. If unsure, run step 2 first: it scaffolds the stub, prints
+#    the commits since the previous tag, and stops.
+# 2. Cut it:
+make release-beta            # 2.5.17 → 2.5.18-beta (2.5.18-beta → 2.5.19-beta)
+make release-beta BUMP=minor # → 2.6.0-beta
+# 3. Push:
+git push && git push --tags
+```
+
+Same gates as Path A (main, clean tree, CI green on HEAD). CI publishes a
+GitHub prerelease (the entry is its notes), `beta.json`, and the Beta
+changelog. No Homebrew, no `latest.json`: Stable users see nothing.
+
+## Path D — promote (`make promote`)
+
+```sh
+# 1. See what is waiting and how long it has soaked:
+make promote                 # lists betas since the last Stable, with ages
+# 2. First run, the Stable entry missing: it puts a DRAFT at the top of
+#    CHANGELOG.md (every pending beta's bullets, by section, oldest first, no
+#    summary) and stops. Edit it into one entry (see "Stable entry after
+#    betas"), show the user, then:
+make promote                 # newest beta, or: make promote V=2.5.19-beta
+# 3. Push (it prints the exact line):
+git push && git push origin v2.5.19
+```
+
+It commits `changelog: vX.Y.Z` to main and tags **the beta's own commit**
+`vX.Y.Z`, so Stable is the exact build Beta users ran. It warns under 72h of
+soak and goes ahead anyway: say so to the user. No version files change (CI
+stamps the version from the tag).
+
 ## Path B — patch-merge (`make release-patch`)
 
 For when you have a small uncommitted change sitting in the working tree and
@@ -255,6 +299,27 @@ Format notes:
   `### Sponsors` (use whatever fits), each with `-` bullets. At least one bullet
   is required. Inline `[text](url)` links are fine (markdown-native).
 
+### Beta entry (Path C)
+
+Same format, heading `## [X.Y.Z-beta] - `. Written for Beta users: what
+changed since the PREVIOUS beta (or Stable), not since the last Stable. A bug
+that shipped in an earlier beta and is fixed now IS a fix here (Beta users had
+it). Keep it short. Only Beta users and the GitHub prerelease see it; Stable
+apps and termic.dev/changelog never do.
+
+### Stable entry after betas (Path D, and Path A with a beta out)
+
+One entry for everything since the last Stable, written for someone coming
+from that Stable. Start from the draft the script put at the top:
+
+- Merge bullets that describe the same feature across betas into one; keep
+  the final state, not the history ("added X", "X now does Y" → one bullet).
+- Apply "A fix only counts if the bug SHIPPED" against the last STABLE: a bug
+  introduced in one beta and fixed in a later one never reached Stable, so it
+  goes. Beta-only fixes are the common case to cut.
+- Write the ≤15-word summary for the whole batch.
+- Leave the beta entries below it alone; they stay as history.
+
 Newest entry first. Never reorder or delete old entries — the dialog + the
 website show the whole history. `changelog.json` is generated from this file;
 don't edit it by hand.
@@ -316,25 +381,31 @@ user can observe in the app.
 1. **validate** — frontend type-check.
 2. **build-mac** — universal (arm64 + x86_64) build, ad-hoc codesigned and
    ed25519-signed for the updater.
+   Every build job first stamps the tag's version into the version files.
 3. **release** — creates the GitHub Release with the signed `.dmg` + updater
    `.tar.gz`. Notes body leads with the new version's section (extracted from
-   `CHANGELOG.md` via `changelog.mjs notes`) followed by a short install footer.
-4. **bump-tap** — bumps the Homebrew cask in `simion/homebrew-termic`.
-5. **bump-website** — commits three files to `simion/termic.dev`:
-   - `public/updates/latest.json` — the Tauri updater manifest (version,
-     signature, download URLs).
-   - `public/updates/changelog.md` — the full `CHANGELOG.md`, copied verbatim.
-   - `public/updates/changelog.json` — the slim derived summary file.
+   `CHANGELOG.md` via `changelog.mjs notes`; for Stable, main's copy, since a
+   promoted tag is older than its entry) followed by a short install footer.
+   A `-beta` tag is a prerelease, never marked latest.
+4. **bump-tap** — bumps the Homebrew cask in `simion/homebrew-termic`. Stable
+   only.
+5. **bump-website** — commits to `simion/termic.dev`, `public/updates/`:
+   - `latest.json` (Stable) or `beta.json` (beta): the Tauri updater manifest.
+     A Stable newer than the current beta also overwrites `beta.json`.
+   - `changelog.json` + `changelog.md`: without beta entries.
+   - `changelog-beta.json` + `changelog-beta.md`: with them.
+   All four come from main's `CHANGELOG.md` via `changelog.mjs publish`.
 
 ## How updates reach users
 
-- **Tauri updater** fetches `termic.dev/updates/latest.json` (Rust-side,
-  ed25519-verified). Running apps see a new release within ~5 min (the CF Pages
+- **Tauri updater** fetches `termic.dev/updates/latest.json`, or on Beta
+  `beta.json` then `latest.json` (Rust-side, `updates.rs`, ed25519-verified). Running apps see a new release within ~5 min (the CF Pages
   cache TTL). The in-app Update card / pill surfaces it.
 - **Homebrew** users get it via `brew upgrade --cask`.
 - The **Update card** fetches `termic.dev/updates/changelog.json` (slim summary)
   and the **Changelog dialog** fetches `termic.dev/updates/changelog.md` (full
-  notes, rendered with the in-app markdown pipeline). Both are WebView `fetch()`
+  notes, rendered with the in-app markdown pipeline); on Beta, the
+  `changelog-beta.*` pair. Both are WebView `fetch()`
   — the host is allowlisted in `tauri.conf.json`'s CSP `connect-src` and served
   with `Access-Control-Allow-Origin: *`.
 
