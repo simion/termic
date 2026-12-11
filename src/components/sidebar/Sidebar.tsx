@@ -17,7 +17,7 @@ import { Tip } from "@/components/ui/Tooltip";
 import { Spinner } from "@/components/ui/Spinner";
 import { RemoteSidebarSection, RemoteFooterButton } from "@/components/remote/RemoteMachines";
 import { stopRemoteAgent } from "@/components/remote/RemoteTaskView";
-import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot, Lock, LockOpen } from "lucide-react";
+import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot, Lock, LockOpen, Gauge } from "lucide-react";
 import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel, DropdownSub, DropdownSubTrigger, DropdownSubContent } from "@/components/ui/Dropdown";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuLabel, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from "@/components/ui/ContextMenu";
 import { ProjectActionsMenuItems, ProjectNewTaskRoot } from "./ProjectActionsMenuItems";
@@ -2820,6 +2820,13 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
               onClick={() => { void procmonOpenWindow().catch(() => {}); }}
             >
               <Activity className={iconSize(compact)} />
+            </Button>
+          </Tip>
+          {/* Token usage, beside the activity monitor: tokens per task. */}
+          <Tip content={t("dialogs:tokenUsage.title")}>
+            <Button size="icon" variant="icon" data-testid="open-token-usage" aria-label={t("dialogs:tokenUsage.title")}
+              onClick={() => useUI.getState().openTokenUsage()}>
+              <Gauge className={iconSize(compact)} />
             </Button>
           </Tip>
           <RemoteFooterButton className={iconSize(compact)} />

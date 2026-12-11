@@ -23,7 +23,8 @@ describe("token usage by task", () => {
     });
 
   const open = async (hours: number) => {
-    await browser.execute(() => window.__termic!.useUI.getState().openTokenUsage());
+    // Through the sidebar footer button, so the button itself is covered.
+    await (await $('[data-testid="open-token-usage"]')).click();
     await waitVisible(`[data-testid="token-usage-window-${hours}"]`);
     await browser.execute((h) => (document.querySelector(`[data-testid="token-usage-window-${h}"]`) as HTMLElement).click(), hours);
   };
