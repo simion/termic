@@ -1039,7 +1039,8 @@ mod tests {
         let now = Utc::now();
         let iso = ts_norm(now - chrono::Duration::minutes(1));
         let us = (now - chrono::Duration::minutes(1)).timestamp_micros();
-        let drifts: [(&str, Box<dyn Fn(&Value) -> Option<Value>>); 6] = [
+        type Drift = Box<dyn Fn(&Value) -> Option<Value>>;
+        let drifts: [(&str, Drift); 6] = [
             ("numbers as strings", Box::new(|v| v.is_number().then(|| Value::from(v.to_string())))),
             ("huge numbers", Box::new(|v| v.is_number().then(|| Value::from(u64::MAX)))),
             ("negative numbers", Box::new(|v| v.is_number().then(|| Value::from(-5)))),
