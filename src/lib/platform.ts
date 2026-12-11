@@ -14,8 +14,11 @@ export const IS_LINUX: boolean = UA !== null && !IS_MAC && !IS_WINDOWS && /Linux
 
 /** The window has no native frame and the app draws minimize / maximize /
  *  close itself (`WindowControls`). macOS is the other kind of frameless: the
- *  system still draws its traffic lights on our bar. */
-export const DRAWS_WINDOW_CONTROLS: boolean = IS_WINDOWS || IS_LINUX;
+ *  system still draws its traffic lights on our bar. Not under a tiling
+ *  compositor (Hyprland, sway, i3, niri, river), which owns the window and may
+ *  draw its own bar: Rust sets the flag before the page runs (lib.rs). */
+export const DRAWS_WINDOW_CONTROLS: boolean =
+  IS_WINDOWS || (IS_LINUX && !(globalThis as { __TERMIC_WM_OWNS_WINDOWS__?: boolean }).__TERMIC_WM_OWNS_WINDOWS__);
 
 /** The macOS Seatbelt sandbox exists only on macOS. Everywhere else a task
  *  offers Off and Docker, and a stored Seatbelt mode (a `.termic.yaml`
