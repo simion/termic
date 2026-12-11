@@ -174,6 +174,7 @@ map, for whoever is debugging one:
 | `config_slot` | `agent_hooks.rs` | an agent whose status line (or muse's managed-hooks pointer) lives outside its hooks file never gets it written, so the hooks install and nothing reports |
 | `askUsage` | `components/task/AgentChip.tsx` | a pull-usage agent's command exists and is never called |
 | `shortWindowWords` | `lib/agentUsage.ts` | a quota that is not five hours (devin daily, copilot monthly) is labelled `5h` |
+| `HOME_DIRS` / `data_dir` / `scan_root` | `token_usage.rs` | the agent is missing from Token usage with nothing saying why. See section 5c |
 
 Three of those are guarded because they are the ones that go wrong QUIETLY: a
 missing icon is obvious the first time you look, a missing `state_dirs` row is
@@ -473,6 +474,40 @@ Then:
 The Settings > Agents card shows a "Show plan usage" and "Show context window"
 switch for every agent; the hints come from `SOURCES` too, so there is nothing
 else to wire.
+
+## 5c. Token usage by task
+
+The Token usage dialog (the gauge in the sidebar footer) reads each agent's
+OWN session logs, the same files its footer and chat come from, and adds up
+the token counts per model call. A new agent needs three things in
+`src-tauri/src/token_usage.rs`:
+
+- a `HOME_DIRS` row: its data dir under `$HOME`.
+- a `data_dir` arm: the subdir and a marker file or folder that proves the
+  agent's data is there. Login and profile dirs are found from that.
+- a `scan_<agent>` reader, called from `scan_root`. It credits each call with
+  `credit(...)`: session id, cwd, title if the agent names its sessions, time,
+  model, and `Tokens { input, output, cache_write, cache_read }`. `input` is
+  the input that was NOT read from or written to the cache: several agents
+  report a total that includes the cache read, so subtract it.
+
+Use `json_lines`, `s_at` and `n_at`: a line that does not parse, or a field that
+is missing or of the wrong type, reads as nothing or 0. Never `unwrap` or
+index into the agent's data. The format is the agent's internal business and
+will move, and the report must degrade to "this agent shows less", never to an
+error. `report_from` also catches a reader's panic, so one broken reader empties
+only its own agent, but that is a backstop, not a license.
+
+Task names come from the session id the tab recorded, then from the run log
+Termic writes when it starts an agent in a task (any agent, nothing to add),
+then from the folder. An agent that stores no token counts (Cursor) gets no
+reader; say so in the dialog's description string.
+
+Tests: add the agent's measured line shape (placeholders, never pasted output)
+to `agent_samples`, with its expected numbers in
+`each_agent_reader_counts_its_own_format`. `a_changed_log_format_never_panics_a_reader`
+then feeds the same sample with numbers as strings, huge and negative numbers,
+objects as arrays and nulls, and fails if your reader panics on any of them.
 
 ## 6. Tests and docs
 

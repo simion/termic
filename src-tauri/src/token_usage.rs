@@ -46,10 +46,11 @@ pub struct Tokens {
 
 impl Tokens {
     fn add(&mut self, o: &Tokens) {
-        self.input += o.input;
-        self.output += o.output;
-        self.cache_write += o.cache_write;
-        self.cache_read += o.cache_read;
+        // Saturating: a format change that puts a huge number here must not panic.
+        self.input = self.input.saturating_add(o.input);
+        self.output = self.output.saturating_add(o.output);
+        self.cache_write = self.cache_write.saturating_add(o.cache_write);
+        self.cache_read = self.cache_read.saturating_add(o.cache_read);
     }
 }
 
@@ -765,6 +766,21 @@ fn read_dirs(p: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+fn scan_root(r: &Root, since: &DateTime<Utc>, sessions: &mut HashMap<String, Session>) {
+    match r.agent {
+        "claude" => scan_claude(r, since, sessions),
+        "codex" => scan_codex(r, since, sessions),
+        "copilot" => scan_copilot(r, since, sessions),
+        "grok" => scan_grok(r, since, sessions),
+        "pi" | "omp" => scan_pi(r, since, sessions),
+        "agy" => scan_agy(r, since, sessions),
+        "opencode" => scan_opencode(r, since, sessions),
+        "devin" => scan_devin(r, since, sessions),
+        "muse" => scan_muse(r, since, sessions),
+        _ => {}
+    }
+}
+
 fn report_from(roots: &[Root], since: DateTime<Utc>, projects: &[crate::Project], tasks: &[crate::Task]) -> Vec<UsageRow> {
     let mut sessions = HashMap::new();
     // Login dirs often link their data to the home one: read each real dir once.
@@ -775,17 +791,11 @@ fn report_from(roots: &[Root], since: DateTime<Utc>, projects: &[crate::Project]
             continue;
         }
         let r = &Root { dir, ..r.clone() };
-        match r.agent {
-            "claude" => scan_claude(r, &since, &mut sessions),
-            "codex" => scan_codex(r, &since, &mut sessions),
-            "copilot" => scan_copilot(r, &since, &mut sessions),
-            "grok" => scan_grok(r, &since, &mut sessions),
-            "pi" | "omp" => scan_pi(r, &since, &mut sessions),
-            "agy" => scan_agy(r, &since, &mut sessions),
-            "opencode" => scan_opencode(r, &since, &mut sessions),
-            "devin" => scan_devin(r, &since, &mut sessions),
-            "muse" => scan_muse(r, &since, &mut sessions),
-            _ => {}
+        // One agent whose log format changed under us must not empty the
+        // whole report: its reader fails alone and the others still count.
+        let scan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scan_root(r, &since, &mut sessions)));
+        if scan.is_err() {
+            crate::dlog(&format!("[token-usage] {} reader failed on {}", r.agent, r.dir.display()));
         }
     }
     attribute(sessions, projects, tasks, &runs_file().map(|p| load_runs(&p)).unwrap_or_default())
@@ -948,40 +958,60 @@ mod tests {
         assert_eq!(runs[1].end, None);
     }
 
+    /// One sample of each reader's format: (agent, file under the agent's
+    /// dir, its lines). Devin's file is one JSON document, not lines.
+    fn agent_samples(iso: &str, us: i64) -> Vec<(&'static str, &'static str, Vec<Value>)> {
+        use serde_json::json;
+        vec![
+            // copilot: inputTokens includes the cache read.
+            ("copilot", "session-state/c1/events.jsonl", vec![json!({"type":"session.usage_record","timestamp":iso,
+                "data":{"usage":{"model":"m","inputTokens":100,"outputTokens":5,"cacheReadTokens":60,"cacheWriteTokens":0,"accounting":{"usageId":"u1"}}}})]),
+            // grok: per turn, per model.
+            ("grok", "sessions/%2Fw%2Fa/g1/updates.jsonl", vec![json!({"timestamp_us":us,"params":{"sessionId":"g1","update":{
+                "sessionUpdate":"turn_completed","usage":{"modelUsage":{"grok-4.7":{"inputTokens":50,"outputTokens":4,"cachedReadTokens":10,"cacheCreationTokens":2}}}}}})]),
+            // pi: a session line, then calls.
+            ("pi", "agent/sessions/--w--/x_p1.jsonl", vec![
+                json!({"type":"session","id":"p1","cwd":"/w/a"}),
+                json!({"type":"message","id":"1","timestamp":iso,"message":{"role":"assistant","model":"m","usage":{"input":7,"output":3,"cacheRead":20,"cacheWrite":1}}}),
+            ]),
+            // agy: one step per call, deduped on step_index.
+            ("agy", "antigravity-cli/brain/a1/.system_generated/logs/transcript_full.jsonl", vec![
+                json!({"step_index":3,"created_at":iso,"model":"g","input_tokens":11,"cache_read_tokens":9,"output_tokens":2}); 2]),
+            // muse: model_completed; input includes the cache read.
+            ("muse", "muse/sessions/2026/12/11/m1/session.jsonl", vec![
+                json!({"payload_type":"runtime.session.route_facts","payload":{"record":{"cwd":"/w/a"}}}),
+                json!({"stream":{"id":"m1"},"recorded_at":us,"payload":{"event":{"kind":"model_completed","model":"mm",
+                    "usage":{"input_tokens":30,"output_tokens":6,"cache_read_tokens":20,"cache_write_tokens":0}}}}),
+            ]),
+            // devin: metrics on agent steps; prompt_tokens includes cached_tokens.
+            ("devin", "devin/cli/transcripts/marked-papaya.json", vec![json!({"session_id":"marked-papaya",
+                "steps":[{"timestamp":iso,"model_name":"swe","metrics":{"prompt_tokens":40,"completion_tokens":8,"cached_tokens":15}},{"timestamp":iso,"source":"user"}]})]),
+            ("claude", "projects/-w-a/s1.jsonl", vec![json!({"type":"assistant","sessionId":"s1","timestamp":iso,"cwd":"/w/a",
+                "message":{"id":"m1","model":"opus","usage":{"input_tokens":10,"output_tokens":3,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000}}})]),
+            ("codex", "sessions/2026/12/10/rollout-x-c1.jsonl", vec![
+                json!({"timestamp":iso,"type":"session_meta","payload":{"id":"c1","cwd":"/w/a"}}),
+                json!({"timestamp":iso,"type":"turn_context","payload":{"model":"gpt-6"}}),
+                json!({"timestamp":iso,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":50,"cached_input_tokens":20,"output_tokens":5}}}}),
+            ]),
+        ]
+    }
+
+    fn write_samples(d: &Path, samples: &[(&'static str, &'static str, Vec<Value>)]) -> Vec<Root> {
+        for (agent, file, lines) in samples {
+            write(&d.join(agent).join(file), &lines.iter().map(Value::to_string).collect::<Vec<_>>());
+        }
+        let ws = d.join("copilot/session-state/c1/workspace.yaml");
+        if ws.parent().unwrap().exists() { std::fs::write(ws, "cwd: /w/a\nname: copilot job\n").unwrap(); }
+        samples.iter().map(|(a, ..)| Root { dir: d.join(a), account: None, agent: a }).collect()
+    }
+
     #[test]
     fn each_agent_reader_counts_its_own_format() {
         let tmp = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let iso = ts_norm(now - chrono::Duration::minutes(1));
         let us = (now - chrono::Duration::minutes(1)).timestamp_micros();
-        let d = tmp.path();
-        // copilot: inputTokens includes the cache read.
-        write(&d.join("copilot/session-state/c1/events.jsonl"), &[serde_json::json!({"type":"session.usage_record","timestamp":iso,
-            "data":{"usage":{"model":"m","inputTokens":100,"outputTokens":5,"cacheReadTokens":60,"cacheWriteTokens":0,"accounting":{"usageId":"u1"}}}}).to_string()]);
-        std::fs::write(d.join("copilot/session-state/c1/workspace.yaml"), "cwd: /w/a\nname: copilot job\n").unwrap();
-        // grok: per turn, per model.
-        write(&d.join("grok/sessions/%2Fw%2Fa/g1/updates.jsonl"), &[serde_json::json!({"timestamp_us":us,"params":{"sessionId":"g1","update":{
-            "sessionUpdate":"turn_completed","usage":{"modelUsage":{"grok-4.7":{"inputTokens":50,"outputTokens":4,"cachedReadTokens":10,"cacheCreationTokens":2}}}}}}).to_string()]);
-        // pi: a session line, then calls.
-        write(&d.join("pi/agent/sessions/--w--/x_p1.jsonl"), &[
-            serde_json::json!({"type":"session","id":"p1","cwd":"/w/a"}).to_string(),
-            serde_json::json!({"type":"message","id":"1","timestamp":iso,"message":{"role":"assistant","model":"m","usage":{"input":7,"output":3,"cacheRead":20,"cacheWrite":1}}}).to_string(),
-        ]);
-        // agy: one step per call, deduped on step_index.
-        let agy = serde_json::json!({"step_index":3,"created_at":iso,"model":"g","input_tokens":11,"cache_read_tokens":9,"output_tokens":2}).to_string();
-        write(&d.join("agy/antigravity-cli/brain/a1/.system_generated/logs/transcript_full.jsonl"), &[agy.clone(), agy]);
-        // muse: model_completed; input includes the cache read.
-        write(&d.join("muse/muse/sessions/2026/12/11/m1/session.jsonl"), &[
-            serde_json::json!({"payload_type":"runtime.session.route_facts","payload":{"record":{"cwd":"/w/a"}}}).to_string(),
-            serde_json::json!({"stream":{"id":"m1"},"recorded_at":us,"payload":{"event":{"kind":"model_completed","model":"mm",
-                "usage":{"input_tokens":30,"output_tokens":6,"cache_read_tokens":20,"cache_write_tokens":0}}}}).to_string(),
-        ]);
-        // devin: metrics on agent steps; prompt_tokens includes cached_tokens.
-        std::fs::create_dir_all(d.join("devin/devin/cli/transcripts")).unwrap();
-        std::fs::write(d.join("devin/devin/cli/transcripts/marked-papaya.json"), serde_json::json!({"session_id":"marked-papaya",
-            "steps":[{"timestamp":iso,"model_name":"swe","metrics":{"prompt_tokens":40,"completion_tokens":8,"cached_tokens":15}},{"timestamp":iso,"source":"user"}]}).to_string()).unwrap();
-        let roots: Vec<Root> = ["copilot", "grok", "pi", "agy", "muse", "devin"].iter()
-            .map(|a| Root { dir: d.join(a), account: None, agent: a }).collect();
+        let roots = write_samples(tmp.path(), &agent_samples(&iso, us));
         let rows = report_from(&roots, now - chrono::Duration::hours(1), &[], &[]);
         let got = |agent: &str| rows.iter().find(|r| r.agent == agent).map(|r| (r.tokens, r.session_title.clone()));
         let tk = |input, output, cache_write, cache_read| Tokens { input, output, cache_write, cache_read };
@@ -991,6 +1021,60 @@ mod tests {
         assert_eq!(got("agy"), Some((tk(11, 2, 0, 9), None)));
         assert_eq!(got("muse"), Some((tk(10, 6, 0, 20), None)));
         assert_eq!(got("devin"), Some((tk(25, 8, 0, 15), None)));
+    }
+
+    /// Every value of a kind swapped for another, at any depth: what a
+    /// format change looks like to a reader.
+    fn drift(v: &Value, f: &dyn Fn(&Value) -> Option<Value>) -> Value {
+        if let Some(n) = f(v) { return n; }
+        match v {
+            Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), drift(x, f))).collect()),
+            Value::Array(a) => Value::Array(a.iter().map(|x| drift(x, f)).collect()),
+            _ => v.clone(),
+        }
+    }
+
+    #[test]
+    fn a_changed_log_format_never_panics_a_reader() {
+        let now = Utc::now();
+        let iso = ts_norm(now - chrono::Duration::minutes(1));
+        let us = (now - chrono::Duration::minutes(1)).timestamp_micros();
+        let drifts: [(&str, Box<dyn Fn(&Value) -> Option<Value>>); 6] = [
+            ("numbers as strings", Box::new(|v| v.is_number().then(|| Value::from(v.to_string())))),
+            ("huge numbers", Box::new(|v| v.is_number().then(|| Value::from(u64::MAX)))),
+            ("negative numbers", Box::new(|v| v.is_number().then(|| Value::from(-5)))),
+            ("strings as numbers", Box::new(|v| v.is_string().then(|| Value::from(7)))),
+            ("objects as arrays", Box::new(|v| v.as_object().filter(|m| !m.contains_key("type")).map(|m| Value::Array(m.values().cloned().collect())))),
+            ("nulls", Box::new(|v| (!v.is_object()).then_some(Value::Null))),
+        ];
+        for (name, f) in &drifts {
+            let tmp = tempfile::tempdir().unwrap();
+            let samples: Vec<_> = agent_samples(&iso, us).into_iter()
+                .map(|(a, file, lines)| (a, file, lines.iter().map(|l| drift(l, f.as_ref())).collect())).collect();
+            for r in write_samples(tmp.path(), &samples) {
+                let (dir, _) = data_dir(&r).unwrap();
+                let mut sessions = HashMap::new();
+                // Not report_from: its catch would hide a reader's panic.
+                // Read twice, so the same session adds up its own numbers.
+                let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let r = Root { dir, ..r.clone() };
+                    for _ in 0..2 { scan_root(&r, &(now - chrono::Duration::hours(1)), &mut sessions); }
+                    attribute(sessions, &[], &[], &[]);
+                }));
+                assert!(ok.is_ok(), "{} reader panicked on {name}", r.agent);
+            }
+        }
+        // Lines cut short, or not objects at all, are skipped.
+        let tmp = tempfile::tempdir().unwrap();
+        let samples: Vec<_> = agent_samples(&iso, us).into_iter().map(|(a, file, lines)| {
+            let cut = lines[0].to_string();
+            (a, file, [vec![Value::from(&cut[..cut.len() / 2]), Value::Null, Value::from(42), serde_json::json!([])], lines].concat())
+        }).collect();
+        let roots = write_samples(tmp.path(), &samples);
+        let rows = report_from(&roots, now - chrono::Duration::hours(1), &[], &[]);
+        for a in ["copilot", "grok", "pi", "agy", "muse", "claude", "codex"] {
+            assert!(rows.iter().any(|r| r.agent == a), "{a} lost its good lines to the bad ones");
+        }
     }
 
     #[test]
