@@ -5,12 +5,12 @@
   "bundle": {
     "createUpdaterArtifacts": false,
     "icon": [
-      "icons/beta/32x32.png",
-      "icons/beta/128x128.png",
-      "icons/beta/128x128@2x.png",
-      "icons/beta/icon.png",
-      "icons/beta/icon.icns",
-      "icons/beta/icon.ico"
+      "icons/local/32x32.png",
+      "icons/local/128x128.png",
+      "icons/local/128x128@2x.png",
+      "icons/local/icon.png",
+      "icons/local/icon.icns",
+      "icons/local/icon.ico"
     ]
   }
 }

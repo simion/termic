@@ -7328,7 +7328,7 @@ fn copy_if_changed(src: &Path, dst: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// The command name to install on PATH. There is ONE release command,
-/// `termic`, for BOTH the shipped app and `make beta`:
+/// `termic`, for BOTH the shipped app and `make local-beta`:
 ///   - debug build -> `termic-dev` (its own termic_dev data dir + socket)
 ///   - release     -> `termic`     (shipped app AND beta bundle)
 ///
@@ -11408,7 +11408,7 @@ mod tests {
         // socket, never colliding with a release `termic`).
         assert_eq!(install_name(), "termic-dev");
         // The release arm is unreachable here. What it must NOT do is
-        // vary by bundle: the shipped app and `make beta` share one data
+        // vary by bundle: the shipped app and `make local-beta` share one data
         // dir, one socket and one running instance, so they must also
         // share one command name.
         assert!(!LEGACY_NAMES.contains(&install_name()));

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Windows half of scripts/install-app.sh: install a freshly built NSIS
 # installer silently and launch the app. Run from Git Bash (`make install`,
-# `make beta`).
+# `make local-beta`).
 #
 # Usage: scripts/install-app-windows.sh [APP_NAME]
 #   APP_NAME  productName: "Termic" (default) or "Termic Beta"

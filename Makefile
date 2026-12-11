@@ -321,7 +321,7 @@ icons: ## Regenerate every icon size + format from src-tauri/icons/icon.svg.
 
 # ─── relaunch: keep the profile windows that were open ────────────────
 #
-# `make install` / `make beta` quit the running app and launch the new bundle.
+# `make install` / `make local-beta` quit the running app and launch the new bundle.
 # With MORE THAN ONE profile window open (GH #280) the wrong set of windows
 # comes back: usually the root window stays hidden and a second profile comes
 # up alone.
@@ -435,7 +435,7 @@ install: build ## Build a release app, install it (/Applications on macOS, per-u
 
 # `Termic Beta.app` — a SECOND app installed next to the shipped one, from the
 # current branch. tauri.beta.conf.json renames the bundle, gives it its own
-# identifier (com.simion.termic.beta) and a blue-T icon, so both live in
+# identifier (com.simion.termic.beta) and a LOCAL icon, so both live in
 # /Applications and both can run.
 #
 # It deliberately shares the PRODUCTION data dir (~/Library/Application
@@ -456,11 +456,11 @@ install: build ## Build a release app, install it (/Applications on macOS, per-u
 # (branch@sha, `+` when the tree was dirty) shows in its tooltip. The beta
 # never self-updates (store/update.ts skips the probe), so nothing can
 # overwrite this bundle with a shipped build behind your back. To move it
-# forward, re-run `make beta`.
+# forward, re-run `make local-beta`.
 #
 # --bundles app: just the .app. No .dmg (nothing to distribute) and no updater
 # tarball, which is what wanted TAURI_SIGNING_PRIVATE_KEY.
-beta: ## Build the CURRENT BRANCH as Termic Beta (parallel install, shared data dir) and launch it.
+local-beta: ## Build the CURRENT BRANCH as Termic Beta (parallel install, shared data dir) and launch it.
 	@# Signed with the keychain's Developer ID when there is one. Ad-hoc, every
 	@# build was a NEW app to macOS: Local Network (and any other TCC grant)
 	@# switched on in System Settings never stuck, and discovery stayed
@@ -493,10 +493,19 @@ beta: ## Build the CURRENT BRANCH as Termic Beta (parallel install, shared data 
 	    npm run tauri build -- --config src-tauri/tauri.beta.conf.json --bundles $(BETA_BUNDLES)
 	$(call quit_keeping_profiles,Termic Beta,com.simion.termic.beta)
 	@./scripts/install-app.sh "Termic Beta" com.simion.termic.beta
-.PHONY: beta
+.PHONY: local-beta
 
-install-beta: beta ## Alias for `make beta`.
-.PHONY: install-beta
+install-local-beta: local-beta ## Alias for `make local-beta`.
+.PHONY: install-local-beta
+
+# `make beta` was the local build until the Beta channel took the word. It
+# stops rather than guess: a short name must never publish a release.
+beta install-beta:
+	@echo "make beta is gone. Pick one:"
+	@echo "  make local-beta     build this branch as Termic Beta, on this Mac only"
+	@echo "  make release-beta   publish main to the Beta update channel"
+	@exit 1
+.PHONY: beta install-beta
 
 ifdef IS_WINDOWS
 uninstall: ## Remove the installed copies (shipped + beta). User data untouched.

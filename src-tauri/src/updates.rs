@@ -91,16 +91,48 @@ pub async fn update_channel_get() -> &'static str { if on_beta() { "beta" } else
 /// version is above every Stable that lacks its changes, so Stable is offered
 /// once it has caught up. Whatever was downloaded for the old channel goes.
 #[tauri::command]
-pub async fn update_channel_set(beta: bool) -> Result<(), String> {
+pub async fn update_channel_set(app: AppHandle, beta: bool) -> Result<(), String> {
     let f = channel_file()?;
     if beta {
         std::fs::write(&f, b"beta").map_err(|e| e.to_string())?;
     } else if f.exists() {
         std::fs::remove_file(&f).map_err(|e| e.to_string())?;
     }
+    paint_channel_icon(&app, beta);
     let _one = WORK.lock().await;
     discard();
     Ok(())
+}
+
+/// The BETA Dock icon while Beta is on, painted onto the running app only:
+/// the bundle's icon file is never touched (that would break its signature),
+/// so Finder, and the Dock once the app quits, keep the normal icon. Only the
+/// shipped app: `make local-beta` shares the channel file but has its own
+/// LOCAL icon, and dev has its own. Off clears it back to the bundle's icon.
+pub fn paint_channel_icon(app: &AppHandle, beta: bool) {
+    #[cfg(all(target_os = "macos", not(debug_assertions)))]
+    {
+        if app.config().identifier != "com.simion.termic" { return; }
+        let _ = app.run_on_main_thread(move || {
+            use objc2::{AnyThread, MainThreadMarker};
+            use objc2_app_kit::{NSApplication, NSImage};
+            use objc2_foundation::NSData;
+            const BETA_ICON_PNG: &[u8] = include_bytes!("../icons/beta/icon.png");
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let image = beta.then(|| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(BETA_ICON_PNG))).flatten();
+            if beta && image.is_none() { return; }
+            // SAFETY: main thread (MainThreadMarker); AppKit retains the image.
+            unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(image.as_deref()) };
+        });
+    }
+    #[cfg(not(all(target_os = "macos", not(debug_assertions))))]
+    let _ = (app, beta);
+}
+
+/// At launch, on Ready (earlier, AppKit drops it), and only when on Beta so a
+/// Stable launch keeps whatever the after-update refresh painted.
+pub fn paint_channel_icon_at_launch(app: &AppHandle) {
+    if on_beta() { paint_channel_icon(app, true); }
 }
 
 /// What the plugin's JS `check()` returns, read from this install's channel.

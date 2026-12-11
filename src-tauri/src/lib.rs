@@ -5855,7 +5855,7 @@ fn pty_spawn(
     // `env` overlay then takes precedence for known keys like TERMIC_*.
     //
     // MINUS another agent session's runtime markers. Termic is routinely
-    // launched FROM an agent (a `make beta` typed into a termic tab), and it
+    // launched FROM an agent (a `make local-beta` typed into a termic tab), and it
     // then copied that session's identity into every agent it spawned:
     //
     //   CLAUDE_CODE_CHILD_SESSION   the spawned agent believes it is a child,
@@ -30991,7 +30991,7 @@ fn drain_deep_links_for(label: &str) -> Vec<String> {
 }
 
 /// macOS handoff for a `termic://` link that LaunchServices routed to the
-/// WRONG bundle. Both the shipped app and `make beta` register the scheme
+/// WRONG bundle. Both the shipped app and `make local-beta` register the scheme
 /// (deliberately: one link should reach whichever of them is open), so LS
 /// picks one, and when the one it picks is not the one holding the data
 /// dir's socket, that process is us. The owner has ALREADY been raised by
@@ -31742,7 +31742,7 @@ pub fn run() {
             // Flow and Raycast turned it on and typed text was sent twice.
             // Amber-T dock icon for `make dev`, matching the DEV pill in the
             // unified bar. Three Termics can be running at once (shipped,
-            // `make beta`, dev); the dock is the only place you see all three,
+            // `make local-beta`, dev); the dock is the only place you see all three,
             // and the other two get their icon from their bundle. A dev run has
             // no bundle at all (tauri dev execs the bare binary), so this is
             // the only way to set it.
@@ -31758,6 +31758,10 @@ pub fn run() {
             #[cfg(all(target_os = "macos", not(debug_assertions)))]
             if matches!(event, tauri::RunEvent::Ready) {
                 refresh_dock_icon_after_update();
+            }
+            // After the refresh above, which paints the bundle's icon.
+            if matches!(event, tauri::RunEvent::Ready) {
+                updates::paint_channel_icon_at_launch(app);
             }
             // App-level teardown. (An older comment here claimed a last-window
             // close does not fire this; that was wrong - it did, which is why

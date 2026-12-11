@@ -51,7 +51,7 @@ Daily use is the same as on macOS:
 | `make check`, `make check-web`, `npm test`, `cargo test` | As on macOS. |
 | `make build` | An NSIS installer in `src-tauri/target/release/bundle/nsis/`. No MSI: WiX depends on VBScript and is unreliable on Windows 11 24H2. |
 | `make install` | Builds, installs per user (silent NSIS, no admin prompt) into `%LOCALAPPDATA%\Termic`, launches it. |
-| `make beta` | The current branch as `Termic Beta`, installed next to the shipped app and sharing its data dir, exactly as on macOS. |
+| `make local-beta` | The current branch as `Termic Beta`, installed next to the shipped app and sharing its data dir, exactly as on macOS. |
 | `make uninstall` | Runs both apps' uninstallers silently. |
 | `make reset`, `make reset_dev` | The Windows data locations (`%LOCALAPPDATA%\termic`, the WebView2 profile, window state). |
 | `make cli-dev` | Copies (not links) the debug CLI to `~/.local/bin/termic-dev.exe`. Re-run after rebuilding it. |

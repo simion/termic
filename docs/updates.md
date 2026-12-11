@@ -60,8 +60,14 @@ code.
   `latest.json`, so it works before the first beta exists.
 - **Leaving Beta** downloads nothing and drops what was fetched for Beta. The
   switch's hint says Stable comes with the next Stable release.
+- **The Dock icon** turns BETA (`icons/beta/icon.png`) while the switch is on,
+  painted onto the running app (`paint_channel_icon`), at launch and the moment
+  the switch flips. The bundle's icon file is never touched: rewriting it
+  breaks the signature. Finder, and the Dock after quitting, show the normal
+  icon. Shipped app on macOS only (`com.simion.termic`): `make local-beta`
+  reads the same channel file and keeps its LOCAL icon.
 - **The BETA pill** in the top bar shows on a version with `-beta` and opens
-  the switch. The local `make beta` bundle (`isBetaBuild()`, its own bundle
+  the switch. The local `make local-beta` bundle (`isBetaBuild()`, its own bundle
   id, never self-updates) is a different thing and keeps its own pill.
 - **Remote servers follow the desktop.** A beta desktop carries beta
   termic-server builds and installs them on its boxes as usual. The switch's
@@ -92,8 +98,12 @@ on Stable.
   channel moves.
 - No separate Beta app: switching would mean reinstalling, and data would be
   split or shared by two writers.
-- No downgrade on leaving Beta: it is the one path that can break data.
+- No downgrade on leaving Beta, not even on request: a beta may have written
+  data the older Stable cannot read, and nothing makes that safe in general.
+  Waiting costs days at most (the next promote).
 - Homebrew stays Stable only.
+- No separate icon in the beta builds: the runtime one covers it, and the
+  macOS icon cache would keep a BETA icon after leaving.
 
 ## Not verified yet
 

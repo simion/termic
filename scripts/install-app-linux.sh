@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux half of scripts/install-app.sh: put a freshly built AppImage where it
-# can be run, and launch it. `make install` and `make beta` call this.
+# can be run, and launch it. `make install` and `make local-beta` call this.
 #
 # Usage: scripts/install-app-linux.sh [APP_NAME]
 #   APP_NAME  productName: "Termic" (default) or "Termic Beta"
@@ -21,7 +21,7 @@
 set -euo pipefail
 
 # An AppImage's own library path must not follow us into the one we launch
-# (see src-tauri/src/appimage_env.rs): `make beta` typed into a Termic
+# (see src-tauri/src/appimage_env.rs): `make local-beta` typed into a Termic
 # terminal is the ordinary way to run this.
 unset LD_LIBRARY_PATH
 

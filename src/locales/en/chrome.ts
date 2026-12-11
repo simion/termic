@@ -76,7 +76,7 @@ export default {
     devTitle: "Development build, not a released version.{{branchSuffix}}",
     e2eTitle: "Driven by the e2e automation bridge (TERMIC_AUTOMATION=1).{{branchSuffix}}",
     branchSuffix: " Branch: {{branch}}.",
-    betaBuilt: "Termic Beta, built from {{info}}. Shares the release app's data. Re-run make beta to move it forward.",
+    betaBuilt: "Termic Beta, built from {{info}}. Shares the release app's data. Re-run make local-beta to move it forward.",
     betaLocal: "Termic Beta, a local build. Shares the release app's data.",
     betaChannel: "Termic {{version}}, from the Beta channel. Click to change channel.",
   },

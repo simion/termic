@@ -664,7 +664,7 @@ those two credentials into files the cage already denies.
 
 ## Env vars kept out of agents
 
-Termic launched from a shell (`make beta`, `open` from a terminal) inherits
+Termic launched from a shell (`make local-beta`, `open` from a terminal) inherits
 that shell's exports, and every agent it spawns inherits them in turn. A
 `GITHUB_TOKEN` exported for the user's own `gh` then sits in a caged agent's
 environment, where the cage cannot stop it leaving through an allow-listed

@@ -75,7 +75,7 @@ export default {
     devTitle: "开发构建，非正式发布版本。{{branchSuffix}}",
     e2eTitle: "由 e2e 自动化桥驱动（TERMIC_AUTOMATION=1）。{{branchSuffix}}",
     branchSuffix: "分支：{{branch}}。",
-    betaBuilt: "Termic Beta，构建自 {{info}}。与正式版共享数据。重新运行 make beta 可将其更新。",
+    betaBuilt: "Termic Beta，构建自 {{info}}。与正式版共享数据。重新运行 make local-beta 可将其更新。",
     betaLocal: "Termic Beta，本地构建。与正式版共享数据。",
     betaChannel: "Termic {{version}}，来自 Beta 渠道。点击更改渠道。",
   },

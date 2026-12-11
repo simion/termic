@@ -79,7 +79,7 @@ export function UpdaterBanner() {
     );
   }
 
-  // Beta: "Termic Beta.app", built from a branch by `make beta` and installed
+  // Beta: "Termic Beta.app", built from a branch by `make local-beta` and installed
   // next to the shipped app, sharing its data dir. It never self-updates
   // (store/update.ts skips the probe), so `update` is always null here and the
   // pill is permanent: the one thing telling this window apart from a shipped

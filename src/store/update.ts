@@ -195,13 +195,13 @@ export const useUpdate = create<UpdateState>((set, get) => ({
     // check() is meaningless in dev — stop here.
     if (import.meta.env.DEV) return;
 
-    // Beta (`make beta`): a branch build living in /Applications as
+    // Beta (`make local-beta`): a branch build living in /Applications as
     // "Termic Beta.app". It must not self-update. The updater replaces the
     // bundle it is running from, so a stable release would quietly overwrite
     // Termic Beta.app with the shipped app (its own icon, its own identifier,
     // still sitting under the beta's name). The changelog above still loads,
     // so the Changelog dialog works; only the probe is off. Move a beta
-    // forward by re-running `make beta`.
+    // forward by re-running `make local-beta`.
     if (isBetaBuild()) return;
 
     const probe = async () => {

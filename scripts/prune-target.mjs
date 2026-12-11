@@ -14,7 +14,7 @@
 //    TERMIC_INCREMENTAL_CAP_GB (default 8): every configuration (build,
 //    check, test, the e2e feature) keeps its own copy of each crate's cache.
 //
-// Run from `make dev`, `make e2e`, `make build` and `make beta`, and on its
+// Run from `make dev`, `make e2e`, `make build` and `make local-beta`, and on its
 // own as `make prune`. Self-check: `node scripts/prune-target.mjs --self-test`.
 
 import fs from "node:fs";

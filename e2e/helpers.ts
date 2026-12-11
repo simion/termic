@@ -1545,7 +1545,7 @@ export function cliBinary(): string {
   // The e2e build's OWN sidecar first: the debug one `build.rs` leaves in
   // `target/cli-sidecar` when it builds the debug app. `src-tauri/binaries`
   // is shared with every other build on the machine, and a release build
-  // (`make beta`, `make build`) overwrites the copy there with a RELEASE
+  // (`make local-beta`, `make build`) overwrites the copy there with a RELEASE
   // sidecar, which ignores TERMIC_DATA_DIR and talks to the installed app.
   // That happened mid-run: the suite's `termic new` went to the developer's
   // real Termic, and every CLI-driven describe failed from that point on.

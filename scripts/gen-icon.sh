@@ -7,7 +7,8 @@
 # Masters (all under src-tauri/icons/):
 #   icon.svg             — the app icon (macOS grid: 848px tile, 88px inset)
 #   icon-small.svg       — small optical size, used for every raster <= 32px
-#   icon-beta.svg        — icon.svg + BETA band  → beta/
+#   icon-local.svg       — icon.svg + LOCAL band → local/
+#   icon-beta.svg        — icon.svg + BETA band  → beta/icon.png
 #   icon-dev.svg         — icon.svg + DEV band   → dev/
 #   icon-ios.svg         — full-bleed, opaque    → ios/
 #   icon-android-fg.svg  — adaptive foreground   → android/
@@ -143,32 +144,37 @@ mkdir -p "$OUT_DIR/tray"
 render "$OUT_DIR/tray.svg" 32 "$OUT_DIR/tray/tray.png"
 rsvg-convert -w 44 -h 32 "$OUT_DIR/tray-mac.svg" -o "$OUT_DIR/tray/tray-mac.png"
 
-# Variant icon sets (beta/, dev/): same tile plus a BETA / DEV band in the UI's
-# pill colour, so the three Termics that can run at once are told apart in the
-# dock:
+# Variant icon sets: same tile plus a band in the UI's pill colour, so the
+# Termics that can run at once are told apart in the dock:
 #
-#   beta/  blue band  (--color-info)  → `make beta`, bundled into Termic Beta.app
+#   local/ blue band  (--color-info)  → `make local-beta`, bundled into Termic Beta.app
 #                                        via tauri.beta.conf.json
+#   beta/  blue band  (--color-info)  → the Beta update channel. Only icon.png:
+#                                        updates.rs paints it onto NSApplication at
+#                                        run time, the bundle keeps the normal icon
 #   dev/   amber band (--color-warn)  → `make dev`, which has no .app at all, so
 #                                        lib.rs paints icons/dev/icon.png onto
 #                                        NSApplication at launch (debug only)
 #
 # Mobile sizes are dropped: these are local macOS builds, nothing more.
-for variant in beta dev; do
+for variant in local beta dev; do
   VARIANT_SVG="$OUT_DIR/icon-$variant.svg"
   VARIANT_DIR="$OUT_DIR/$variant"
   [[ -f "$VARIANT_SVG" ]] || continue
   echo "→ Rendering $VARIANT_SVG → $VARIANT_DIR/"
   render "$VARIANT_SVG" 1024 "$TMP/$variant.png"
+  if [[ "$variant" == beta ]]; then
+    rm -rf "$VARIANT_DIR"; mkdir -p "$VARIANT_DIR"; cp "$TMP/$variant.png" "$VARIANT_DIR/icon.png"; continue
+  fi
   npx --yes @tauri-apps/cli icon "$TMP/$variant.png" -o "$VARIANT_DIR" >/dev/null
   rm -rf "$VARIANT_DIR/android" "$VARIANT_DIR/ios" "$VARIANT_DIR"/Square*Logo.png "$VARIANT_DIR/StoreLogo.png"
   cp "$TMP/$variant.png" "$VARIANT_DIR/icon.png"
   pack_icns "$VARIANT_SVG" "$VARIANT_SVG" "$VARIANT_DIR/icon.icns"
-  # Only beta ships a Windows bundle (tauri.beta.conf.json); dev never gets an .ico.
-  if [[ "$variant" == beta ]]; then
+  # Only local ships a Windows bundle (tauri.beta.conf.json); dev never gets an .ico.
+  if [[ "$variant" == local ]]; then
     bleed "$VARIANT_SVG" "$TMP/bleed-$variant.svg"
     pack_ico "$TMP/bleed-$variant.svg" "$TMP/bleed-$variant.svg" "$VARIANT_DIR/icon.ico"
   else rm -f "$VARIANT_DIR/icon.ico"; fi
 done
 
-echo "✓ Done. Regenerated icons in $OUT_DIR/ (+ beta/, dev/, ios/, android/, tray/)"
+echo "✓ Done. Regenerated icons in $OUT_DIR/ (+ local/, beta/, dev/, ios/, android/, tray/)"
