@@ -137,6 +137,17 @@ if [[ -z "${SKIP_CI_CHECK:-}" ]]; then
     echo "✗ could not ask GitHub for CI on $SHA (is gh signed in?)"; exit 1; }
   for W in Tests Windows; do
     LINE="$(grep "^$W|" <<<"$RUNS" | head -1 || true)"
+    # Windows skips docs-only commits (paths-ignore): then the newest commit
+    # under this one where it passed vouches, if only docs changed since.
+    if [[ -z "$LINE" && "$W" == Windows ]]; then
+      OK_SHA="$(gh run list --workflow windows.yml --branch main --status success --limit 30 \
+        --json headSha -q '.[].headSha' 2>/dev/null | while read -r c; do
+          git merge-base --is-ancestor "$c" "$SHA" 2>/dev/null && { echo "$c"; break; }; done || true)"
+      if [[ -n "$OK_SHA" && -z "$(git diff --name-only "$OK_SHA" "$SHA" | grep -vE '^docs/|\.md$' || true)" ]]; then
+        echo "→ CI 'Windows' skipped docs-only ${SHA:0:8}; passed on ${OK_SHA:0:8}"
+        continue
+      fi
+    fi
     if [[ "$LINE" != "$W|completed|success" ]]; then
       echo "✗ CI '$W' on ${SHA:0:8}: ${LINE:-has not run (push first)}"
       echo "  Release a commit whose CI passed, or SKIP_CI_CHECK=1 for an emergency."
