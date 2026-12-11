@@ -78,6 +78,7 @@ export default {
     branchSuffix: " Branch: {{branch}}.",
     betaBuilt: "Termic Beta, built from {{info}}. Shares the release app's data. Re-run make beta to move it forward.",
     betaLocal: "Termic Beta, a local build. Shares the release app's data.",
+    betaChannel: "Termic {{version}}, from the Beta channel. Click to change channel.",
   },
   openWith: {
     openIn: "Open in {{label}}",

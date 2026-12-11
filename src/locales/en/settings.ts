@@ -126,6 +126,11 @@ export default {
       label: "Download updates automatically",
       hint: "New versions are downloaded from GitHub in the background and checked against Termic's signature. They install when you quit or restart, never while agents work. On Windows, and where an install needs your password, only the Restart button installs them. Off: nothing is downloaded until you click Update.",
     },
+    betaUpdates: {
+      label: "Beta updates",
+      hint: "Get new versions before everyone else. They have had less testing. Your remote servers move to Beta with this computer.",
+      leaving: "You will move to Stable with the next Stable release. Nothing is downloaded until then.",
+    },
     touchId: {
       label: "Offer Touch ID for sudo",
       hint: "When a terminal asks for your sudo password, offer to turn on Touch ID for sudo. Accepting runs a short script, in a tab where you can read it, that adds pam_tid.so to /etc/pam.d/sudo_local.",

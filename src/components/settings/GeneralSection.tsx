@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { channelGet, channelSet, isBetaVersion } from "@/lib/updater";
 import { updateAutoGet, updateAutoSet, settingsSave, desktopIntegrationStatus, desktopIntegrationAdd, desktopIntegrationRemove } from "@/lib/ipc";
 import type { Settings, DesktopIntegration } from "@/lib/types";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -58,6 +59,22 @@ export function GeneralSection() {
     } catch (e) {
       setAutoUpdate(!on);
       console.error("[updater] could not save the setting:", e);
+    }
+  }
+  // Beta updates: one switch for every profile, kept by Rust (updates.rs).
+  const [beta, setBeta] = useState(false);
+  useEffect(() => { channelGet().then(c => setBeta(c === "beta")).catch(() => {}); }, []);
+  const runningBeta = isBetaVersion(useUpdate(s => s.currentVersion));
+  async function saveBeta(on: boolean) {
+    setBeta(on);
+    try {
+      await channelSet(on);
+      // What was found or downloaded for the other channel is gone; look again.
+      useUpdate.setState({ update: null, ready: null });
+      void useUpdate.getState().checkNow();
+    } catch (e) {
+      setBeta(!on);
+      console.error("[updater] could not save the channel:", e);
     }
   }
   const [reposDir, setReposDir] = useState("");
@@ -346,6 +363,15 @@ export function GeneralSection() {
           hint={t("general.autoUpdate.hint")}
           value={autoUpdate}
           onChange={saveAutoUpdate}
+        />
+      </Block>}
+
+      {!isBetaBuild() && <Block id="setting-beta-updates">
+        <Toggle
+          label={t("general.betaUpdates.label")}
+          hint={t("general.betaUpdates.hint") + (!beta && runningBeta ? " " + t("general.betaUpdates.leaving") : "")}
+          value={beta}
+          onChange={saveBeta}
         />
       </Block>}
 

@@ -16,8 +16,8 @@
 //     once after an update lands; click → Changelog dialog.
 //
 // Data sources:
-//   - tauri-plugin-updater check() → the pending Update (Rust-side
-//     fetch of termic.dev/updates/latest.json, ed25519-verified).
+//   - check() (lib/updater.ts) → the pending Update (Rust-side fetch of
+//     the channel's manifest, latest.json or beta.json, ed25519-verified).
 //   - termic.dev/updates/changelog.json → human-authored per-version
 //     title / summary / highlights. Plain fetch() — the CSP allows the
 //     host (tauri.conf.json connect-src) and the file is served with
@@ -25,7 +25,8 @@
 
 import { create } from "zustand";
 import { isBetaBuild } from "@/lib/build";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import type { Update } from "@tauri-apps/plugin-updater";
+import { check } from "@/lib/updater";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 

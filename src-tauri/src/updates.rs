@@ -61,6 +61,80 @@ pub async fn update_auto_set(on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Beta asks for `beta.json` first and falls back to Stable's manifest, so it
+/// works before the first beta exists and never sits behind Stable.
+const BETA_MANIFEST: &str = "https://termic.dev/updates/beta.json";
+const STABLE_MANIFEST: &str = "https://termic.dev/updates/latest.json";
+
+/// The update channel, one for every profile like `updates-manual`. Present
+/// and saying "beta": Beta. Anything else: Stable.
+fn channel_file() -> Result<PathBuf, String> {
+    Ok(crate::global_dir().map_err(|e| e.to_string())?.join("updates-channel"))
+}
+fn on_beta() -> bool {
+    channel_file().is_ok_and(|f| std::fs::read_to_string(f).is_ok_and(|s| s.trim() == "beta"))
+}
+fn manifests(beta: bool) -> Vec<&'static str> {
+    if beta { vec![BETA_MANIFEST, STABLE_MANIFEST] } else { vec![STABLE_MANIFEST] }
+}
+
+/// The updater for this install's channel.
+fn updater_for<R: tauri::Runtime, M: tauri::Manager<R>>(app: &M) -> Result<tauri_plugin_updater::UpdaterBuilder, String> {
+    let urls = manifests(on_beta()).into_iter().map(|u| u.parse().expect("constant manifest url")).collect();
+    app.updater_builder().endpoints(urls).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_channel_get() -> &'static str { if on_beta() { "beta" } else { "stable" } }
+
+/// Leaving Beta downloads nothing and never goes back to older code: a beta's
+/// version is above every Stable that lacks its changes, so Stable is offered
+/// once it has caught up. Whatever was downloaded for the old channel goes.
+#[tauri::command]
+pub async fn update_channel_set(beta: bool) -> Result<(), String> {
+    let f = channel_file()?;
+    if beta {
+        std::fs::write(&f, b"beta").map_err(|e| e.to_string())?;
+    } else if f.exists() {
+        std::fs::remove_file(&f).map_err(|e| e.to_string())?;
+    }
+    let _one = WORK.lock().await;
+    discard();
+    Ok(())
+}
+
+/// What the plugin's JS `check()` returns, read from this install's channel.
+/// The plugin's own command reads only the manifest in tauri.conf.json.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Found {
+    rid: tauri::ResourceId,
+    current_version: String,
+    version: String,
+    date: Option<String>,
+    body: Option<String>,
+    raw_json: serde_json::Value,
+}
+
+#[tauri::command]
+pub async fn update_check(webview: tauri::Webview, timeout_ms: Option<u64>) -> Result<Option<Found>, String> {
+    let mut builder = updater_for(&webview)?;
+    if let Some(ms) = timeout_ms { builder = builder.timeout(Duration::from_millis(ms)); }
+    let Some(update) = builder.build().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    use tauri::Manager;
+    Ok(Some(Found {
+        current_version: update.current_version.clone(),
+        version: update.version.clone(),
+        date: update.raw_json.get("pub_date").and_then(|d| d.as_str()).map(str::to_owned),
+        body: update.body.clone(),
+        raw_json: update.raw_json.clone(),
+        // The plugin's download and install commands find it here by id.
+        rid: webview.resources_table().add(update),
+    }))
+}
+
 fn discard() {
     if let Some(r) = READY.lock().unwrap().take() {
         let _ = std::fs::remove_file(r.path);
@@ -80,7 +154,7 @@ pub async fn update_prepare(app: AppHandle, force: bool) -> Result<Option<Status
     if !supported() { return Ok(None); }
     if !force && !enabled() { return Ok(status()); }
     let _one = WORK.lock().await;
-    let updater = app.updater_builder().timeout(DOWNLOAD_LIMIT).build().map_err(|e| e.to_string())?;
+    let updater = updater_for(&app)?.timeout(DOWNLOAD_LIMIT).build().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         // Up to date, or the release was pulled: do not install it later.
         discard();
@@ -437,6 +511,17 @@ async fn rescue(app: AppHandle, why: &str) {
         }
         Ok(None) => crate::dlog("[update] rescue: nothing newer to install"),
         Err(e) => crate::dlog(&format!("[update] rescue: check failed: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    #[test]
+    fn beta_reads_its_own_manifest_then_stables_and_stable_only_its_own() {
+        assert_eq!(manifests(true), vec![BETA_MANIFEST, STABLE_MANIFEST]);
+        assert_eq!(manifests(false), vec![STABLE_MANIFEST]);
     }
 }
 

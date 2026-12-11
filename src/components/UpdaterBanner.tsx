@@ -14,6 +14,7 @@ import { useApp } from "@/store/app";
 import { readyFor, useUpdate } from "@/store/update";
 import { automationArmed } from "@/lib/ipc";
 import { betaInfo, isBetaBuild } from "@/lib/build";
+import { isBetaVersion } from "@/lib/updater";
 import { ArrowDownToLine, RotateCw } from "lucide-react";
 
 export function UpdaterBanner() {
@@ -23,6 +24,7 @@ export function UpdaterBanner() {
   const ready = useUpdate(readyFor);
   const install = useUpdate(s => s.install);
   const dismissedVersion = useUpdate(s => s.dismissedVersion);
+  const currentVersion = useUpdate(s => s.currentVersion);
   const compact = useApp(s => s.compactSidebar);
 
   // Is this window driven by the e2e automation bridge? If so the DEV pill
@@ -100,7 +102,22 @@ export function UpdaterBanner() {
 
   // Nothing pending, the user already dismissed this version, or the
   // sidebar is expanded (UpdateCard owns the surface there) → no pill.
-  if (!update || update.version === dismissedVersion || !compact) return null;
+  // On a published beta, a BETA pill instead: the way to the switch that
+  // leaves it.
+  if (!update || update.version === dismissedVersion || !compact) {
+    if (!isBetaVersion(currentVersion)) return null;
+    return (
+      <button
+        type="button"
+        data-testid="beta-channel-pill"
+        title={t("updaterBanner.betaChannel", { version: currentVersion })}
+        onClick={() => useApp.getState().openSettings("general", undefined, "beta-updates")}
+        className="flex select-none items-center rounded-full border border-[var(--color-info)]/40 bg-[var(--color-info)]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-info)] hover:bg-[var(--color-info)]/25"
+      >
+        BETA
+      </button>
+    );
+  }
 
   return (
     <button
