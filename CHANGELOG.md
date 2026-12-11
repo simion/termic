@@ -4,6 +4,18 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.18-beta] - 2026-12-11
+
+The first beta: try new versions before everyone else.
+
+### Features
+- Beta updates in Settings > General: turn them on to get new versions as betas, before they reach everyone. Turn them off and you move to Stable with its next release; nothing is downgraded.
+- While you are on Beta, a BETA badge on the Dock icon and in the top bar. Settings > General can hide it.
+
+### Bug fixes
+- On Hyprland (Omarchy's included), sway, i3, niri and river, Termic no longer draws a second set of minimize, maximize and close buttons next to the compositor's own.
+- The tray icon on Linux and Windows is about 10% bigger.
+
 ## [2.5.17] - 2026-12-11
 
 Token usage by task: see which task and agent spent your quota.
