@@ -106,7 +106,8 @@ never behind Stable (a hotfix, for example).
 ### 4. In the app
 
 - **Settings > Updates: "Beta updates"** switch, off by default. Text: "Get new
-  versions before everyone else. They have had less testing." Stored as a
+  versions before everyone else. They have had less testing. Your remote
+  servers move to Beta with it." Stored as a
   file in the global data dir (`updates-channel`), like `updates-manual`
   today, so one switch covers every profile.
 - **The check moves to Rust.** An `update_check` command builds the updater
@@ -128,9 +129,14 @@ never behind Stable (a hotfix, for example).
 - `termic-remote/src/compat.rs` `core()` already ignores a `-pre` suffix, so
   the floors compare betas by their number. A beta must still satisfy
   `this_build_works_with_itself`.
-- termic-server builds carried by a beta are beta builds; a phone or a paired
-  computer on Stable talks to them through the same floors.
-- Homebrew and the website download links stay Stable only.
+- **Remote servers follow the desktop (decided).** A beta desktop carries beta
+  termic-server builds and installs them on its remote boxes as it does
+  today, so a Beta user's servers run Beta too. The switch's text says so.
+  Stable users and their servers are unaffected; a phone or a paired computer
+  on Stable talks to a beta through the same floors.
+- **Homebrew stays Stable only (decided).** No `termic@beta` cask. Brew users
+  join Beta with the switch in the app, like everyone else. The website
+  download links stay Stable too.
 
 ## Rejected
 
