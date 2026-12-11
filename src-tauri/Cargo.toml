@@ -167,12 +167,15 @@ windows-core = "0.61"
 # them here doesn't change resolution.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", features = ["exception"] }
-objc2-foundation = { version = "0.3", features = ["NSProcessInfo", "NSData"] }
+objc2-foundation = { version = "0.3", features = ["NSProcessInfo", "NSData", "NSArray", "NSDictionary", "NSString", "NSValue"] }
 # NSApplication.setApplicationIconImage, used ONLY by set_dev_dock_icon (debug
 # builds): `tauri dev` runs an unbundled binary, so the dock icon can't come
 # from tauri.conf.json and has to be set at runtime. Also already in the tree
-# via tauri/wry.
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
+# via tauri/wry. The status-item, menu, button and window features are for
+# tray_space.rs (the menu-bar menu over a full-screen app); tray-icon and muda
+# already enable every one of them, so they change nothing in the build or the
+# lock.
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder", "NSRunningApplication", "NSMenu", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSWindow"] }
 # WKWebViewConfiguration to disable Apple Intelligence Writing Tools / Campo (GH #355).
 # Already in the tree via tauri/wry.
 objc2-web-kit = { version = "0.3", features = ["WKWebViewConfiguration"] }
