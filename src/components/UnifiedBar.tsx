@@ -14,7 +14,7 @@ import { ProfileChip } from "@/components/ProfileChip";
 import { Button } from "@/components/ui/Button";
 import { Tip } from "@/components/ui/Tooltip";
 import * as HoverCard from "@radix-ui/react-hover-card";
-import { Check } from "lucide-react";
+import { Check, Settings } from "lucide-react";
 import {
   PanelLeft, PanelRight, Archive,
   Sun, Moon, Monitor, ArrowUpToLine, Sunrise, Droplet, Binary, Code2, Flower2,
@@ -49,7 +49,7 @@ import { useIsFullscreen } from "@/hooks/useIsFullscreen";
 import { RunControls } from "@/components/task/RunControls";
 import { CommandPaletteButton } from "@/components/CommandPaletteButton";
 import { cn } from "@/lib/utils";
-import { IS_MAC, DRAWS_WINDOW_CONTROLS, appRegionStyle } from "@/lib/platform";
+import { IS_MAC, DRAWS_WINDOW_CONTROLS, appRegionStyle, kbd } from "@/lib/platform";
 import { WindowControls } from "@/components/WindowControls";
 
 // Reserve enough room for the 3 traffic lights + breathing room before the
@@ -279,6 +279,18 @@ export function UnifiedBar() {
             palette's global commands (new task, project picker, settings)
             work with nothing selected. */}
         <CommandPaletteButton />
+        {/* Settings, where Linux and Windows users look for it: they have no
+            app menu, and the sidebar footer's gear went unfound (GH #509).
+            macOS has Termic > Settings and ⌘, in its menu bar. */}
+        {!IS_MAC && (
+          <Tip content={t("sidebar:settingsTip", { combo: kbd("⌘,") })} side="bottom">
+            <Button size="icon" variant="icon" data-no-drag data-testid="topbar-settings"
+                    aria-label={t("sidebar:settingsTip", { combo: kbd("⌘,") })}
+                    onClick={() => useApp.getState().openSettings()}>
+              <Settings className="h-4 w-4" />
+            </Button>
+          </Tip>
+        )}
         {/* One bar for every task. A server project's task
             (docs/remote.md, Servers) leaves out what acts only on
             this Mac (the sandbox, a Secrets role) and opens its editor

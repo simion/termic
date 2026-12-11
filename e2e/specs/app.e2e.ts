@@ -428,6 +428,15 @@ describe("command palette", () => {
     });
   });
 
+  // Linux and Windows have no app menu: Settings needs a way in up here.
+  it("offers Settings in the top bar off macOS", async () => {
+    const present = await browser.execute(() => !!document.querySelector('[data-testid="topbar-settings"]'));
+    if (process.platform === "darwin") { expect(present).toBe(false); return; }
+    await clickWhenVisible('[data-testid="topbar-settings"]');
+    await waitVisible("#setting-beta-updates");
+    await browser.keys("Escape");
+  });
+
   it("closes on Escape", async () => {
     // Clear any state the previous command left (its rAF-deferred effect can
     // open the file finder), then reopen and wait for the input to be visible.
