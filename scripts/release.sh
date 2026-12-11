@@ -54,7 +54,9 @@ if [[ "$BUMP" == "promote" ]]; then
   if [[ -n "$(git status --porcelain | grep -vE ' (CHANGELOG\.md|changelog\.json)$' || true)" ]]; then
     echo "✗ working tree dirty (other than CHANGELOG.md) — commit or stash first"; exit 1
   fi
-  git fetch -q --tags origin
+  # A local tag that differs from origin's fails the whole fetch; promote can
+  # go on with what is here, so say so rather than stop without a word.
+  git fetch -q --tags origin 2>/dev/null || echo "⚠ could not fetch every tag from origin; using the local ones"
   LAST_STABLE="$(last_stable)"
   BETAS="$(pending_betas)"
   if [[ -z "$BETAS" ]]; then echo "✗ no beta since the last Stable ($LAST_STABLE)"; exit 1; fi
