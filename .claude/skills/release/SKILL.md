@@ -11,8 +11,11 @@ tag is pushed.
 **Channels** (docs/updates.md): `make release-beta` publishes `main` to the
 Beta channel (next unused patch with `-beta`, no changelog entry, notes from
 commits). `make promote` publishes a beta to Stable (tags the beta's commit;
-needs the changelog entry, written as in Path A below, covering everything
-since the last Stable). "Ship a beta" means `make release-beta`; "promote" or
+needs ONE changelog entry, written as in Path A below, folding in every beta
+since the last Stable: promote prints those commits). `make release-beta
+BUMP=minor` starts a minor. While a beta is unpromoted, `make release-patch`
+refuses and `make release` ships the beta's changes too, so its entry must
+cover them. "Ship a beta" means `make release-beta`; "promote" or
 "release the beta to everyone" means `make promote`. The paths below are for
 Stable straight from `main`. There are two:
 

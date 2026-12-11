@@ -13,11 +13,12 @@ manifest the updater reads.
 
 | Command | What it publishes | Changelog entry |
 |---|---|---|
-| `make release-beta` | `main` to Beta, as the next unused patch with `-beta` (`2.6.5-beta`) | none: the notes are the commits since the previous tag |
-| `make promote` | a beta to Stable: the newest since the last Stable, or `V=2.6.5-beta` | yes, covering everything since the last Stable |
-| `make release` | `main` straight to Stable (a hotfix that skips Beta) | yes |
+| `make release-beta` | `main` to Beta, as the next unused patch with `-beta` (`2.6.5-beta`); `BUMP=minor` for the next minor (`2.7.0-beta`) | none: the notes are the commits since the previous tag |
+| `make promote` | a beta to Stable: the newest since the last Stable, or `V=2.6.5-beta` | ONE entry for everything since the last Stable |
+| `make release` | `main` straight to Stable, skipping Beta (`BUMP=patch\|minor\|major`) | yes, and it covers whatever Beta had too |
+| `make release-patch` | a fix folded onto the last Stable entry | the last entry, one bullet added |
 
-All three refuse anything but `main`. `release-beta` and `release` also
+All of them refuse anything but `main`. `release-beta` and `release` also
 check that CI passed on `HEAD`; `promote` reuses a commit that already went
 out as a beta. Then `git push` and push the tag; CI does the rest.
 
@@ -25,6 +26,20 @@ out as a beta. Then `git push` and push the tag; CI does the rest.
 when the one you picked is under three days old. It does not refuse: you
 decide. It commits the changelog entry to `main` as `changelog: vX.Y.Z` and
 tags **the beta's own commit**, so Stable is exactly what Beta users ran.
+
+**The changelog is Stable's.** Betas pile up changes with no entry of their
+own; promoting writes one entry for all of them, and `make promote` prints
+every commit since the last Stable to write it from. Beta users read the
+commit lists on the GitHub prereleases.
+
+**While a beta waits for promote**, `main` holds changes Stable lacks, and
+anything cut from `main` ships them:
+- `make release-patch` refuses: one bullet on the last entry would ship
+  them unlisted and untested. Promote first, or `make release`.
+- `make release` warns and lists them: its entry must cover them.
+
+A minor beta (`2.7.0-beta`) promotes to `2.7.0`; later patch betas on top
+(`2.7.1-beta`) promote to `2.7.1`.
 
 ## Version numbers
 

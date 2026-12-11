@@ -25,8 +25,9 @@
 # bullet appended. Patch only. See the `release` skill.
 #
 # Channels (docs/updates.md):
-#   ./scripts/release.sh beta           main → Beta: next unused patch, `-beta`
-#                                       (2.6.4 → 2.6.5-beta). No changelog entry.
+#   ./scripts/release.sh beta [minor]   main → Beta: next unused patch, `-beta`
+#                                       (2.6.4 → 2.6.5-beta), or the next minor
+#                                       (2.7.0-beta). No changelog entry.
 #   ./scripts/release.sh promote [v]    a beta → Stable: tags the beta's commit
 #                                       as its version without `-beta`. Takes the
 #                                       newest beta since the last Stable, or v.
@@ -38,6 +39,15 @@ MODE="${2:-}"
 
 # Version without a `-pre` suffix.
 core() { sed -E 's/-.*$//' <<<"$1"; }
+# The last Stable tag, and the betas above it: what Beta has and Stable lacks.
+last_stable() { git tag -l 'v[0-9]*' | grep -vE -- '-' | sed 's/^v//' | sort -V | tail -1; }
+pending_betas() {
+  local last; last="$(last_stable)"
+  git tag -l 'v*-beta' | sed 's/^v//' | sort -V | while read -r b; do
+    [[ "$(printf '%s\n%s\n' "$last" "$(core "$b")" | sort -V | tail -1)" != "$last" ]] && echo "$b"; done || true
+}
+# Commits between two refs, as changelog material (release plumbing left out).
+changes() { git log --no-merges --format='    - %s' "$1..$2" | grep -vE -- '- (release|changelog): ' || true; }
 
 if [[ "$BUMP" == "promote" ]]; then
   [[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || { echo "✗ promote from main only"; exit 1; }
@@ -45,9 +55,8 @@ if [[ "$BUMP" == "promote" ]]; then
     echo "✗ working tree dirty (other than CHANGELOG.md) — commit or stash first"; exit 1
   fi
   git fetch -q --tags origin
-  LAST_STABLE="$(git tag -l 'v[0-9]*' | grep -vE -- '-' | sed 's/^v//' | sort -V | tail -1)"
-  BETAS="$(git tag -l 'v*-beta' | sed 's/^v//' | sort -V | while read -r b; do
-    [[ "$(printf '%s\n%s\n' "$LAST_STABLE" "$(core "$b")" | sort -V | tail -1)" != "$LAST_STABLE" ]] && echo "$b"; done || true)"
+  LAST_STABLE="$(last_stable)"
+  BETAS="$(pending_betas)"
   if [[ -z "$BETAS" ]]; then echo "✗ no beta since the last Stable ($LAST_STABLE)"; exit 1; fi
   echo "Betas since Stable $LAST_STABLE:"
   now=$(date +%s)
@@ -66,7 +75,9 @@ if [[ "$BUMP" == "promote" ]]; then
   CL_STATUS="$(node scripts/changelog.mjs release-gate "$NEW")"
   if [[ "$CL_STATUS" != "OK" ]]; then
     echo ""
-    echo "✗ CHANGELOG.md needs the $NEW entry filled in: everything since Stable $LAST_STABLE."
+    echo "✗ CHANGELOG.md needs the $NEW entry filled in: ONE entry for everything"
+    echo "  since Stable $LAST_STABLE, every beta folded in. What went out:"
+    changes "v$LAST_STABLE" "v$PICK"
     echo "  A stub is now at the top of CHANGELOG.md. Write it, then re-run:"
     echo "      make promote V=$PICK"
     exit 1
@@ -82,10 +93,9 @@ if [[ "$BUMP" == "promote" ]]; then
   exit 0
 fi
 
-if [[ "$BUMP" == "beta" && -n "$MODE" ]]; then
-  echo "✗ beta takes no mode"; exit 1
-fi
-if [[ -n "$MODE" && "$MODE" != "merge" ]]; then
+if [[ "$BUMP" == "beta" ]]; then
+  [[ -z "$MODE" || "$MODE" == patch || "$MODE" == minor ]] || { echo "✗ beta takes patch or minor (got $MODE)"; exit 1; }
+elif [[ -n "$MODE" && "$MODE" != "merge" ]]; then
   echo "✗ unknown mode '$MODE' (only 'merge' is supported)"
   exit 1
 fi
@@ -143,7 +153,11 @@ case "$BUMP" in
   # Every beta takes a new patch number, so leaving Beta is never offered
   # older code: Stable 2.6.4 < 2.6.5-beta < Stable 2.6.5.
   beta)
-    NEW="$(awk -F. -v OFS=. '{$3++; print}' <<<"$(core "$CUR")")-beta"
+    if [[ "$MODE" == minor ]]; then
+      NEW="$(awk -F. -v OFS=. '{$2++; $3=0; print}' <<<"$(core "$CUR")")-beta"
+    else
+      NEW="$(awk -F. -v OFS=. '{$3++; print}' <<<"$(core "$CUR")")-beta"
+    fi
     ;;
   patch)
     NEW=$(awk -F. -v OFS=. '{$3++; print}' <<<"$(core "$CUR")")
@@ -160,6 +174,25 @@ case "$BUMP" in
 esac
 
 echo "→ Bumping $CUR → $NEW"
+
+# ─── what Beta has and Stable lacks ─────────────────────────────────
+# Stable straight from main also ships every beta not promoted yet.
+if [[ "$BUMP" != "beta" ]]; then
+  git fetch -q --tags origin || true
+  PENDING="$(pending_betas)"
+  if [[ -n "$PENDING" ]]; then
+    if [[ "$MODE" == "merge" ]]; then
+      echo "✗ Beta has changes Stable does not ($(tr '\n' ' ' <<<"$PENDING")). A patch on top of main"
+      echo "  would ship them to everyone, untested and missing from the changelog."
+      echo "  Promote first (make promote), or make release with an entry covering them."
+      exit 1
+    fi
+    echo "⚠ This also ships what is only in Beta so far ($(tr '\n' ' ' <<<"$PENDING")), not soaked."
+    echo "  The $NEW entry must cover it all; since Stable $(last_stable):"
+    changes "v$(last_stable)" HEAD
+    echo "  (make promote ships a tested beta instead.)"
+  fi
+fi
 
 # ─── changelog gate ─────────────────────────────────────────────────
 if [[ "$BUMP" == "beta" ]]; then

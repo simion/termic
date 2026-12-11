@@ -305,8 +305,8 @@ release-patch: ## Fold the current working change into a patch on the last relea
 
 # Update channels (docs/updates.md). Both run when you decide, never on a
 # schedule. `make release` stays for a release that skips Beta (a hotfix).
-release-beta: ## Publish main to the Beta channel: next patch with -beta, no changelog entry (CI does the rest).
-	@./scripts/release.sh beta
+release-beta: ## Publish main to the Beta channel: next patch with -beta (BUMP=minor: next minor), no changelog entry (CI does the rest).
+	@./scripts/release.sh beta $(BUMP)
 .PHONY: release-beta
 
 promote: ## Publish a beta to Stable: the newest since the last Stable, or V=2.6.5-beta. Needs its CHANGELOG.md entry.
