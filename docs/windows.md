@@ -3,8 +3,9 @@
 Status: **experimental.** The app builds on Windows 11 x64, and CI builds,
 installs and launches it on every push (`.github/workflows/windows.yml`),
 but nobody has used it day to day yet. Releases carry an NSIS installer
-signed for the in-app updater (`release.yml`, `build-windows`), which is not
-Authenticode-signed, so SmartScreen warns on the first install. Some features
+signed for the in-app updater (`release.yml`, `build-windows`). Authenticode
+signing is wired but off until its secrets exist (see "Code signing"), so
+today the installer and everything in it is unsigned. Some features
 are not available yet (see "Not on Windows yet"). What is
 still to do, and the measurements that decide how, is in
 [ideas/windows.md](ideas/windows.md).
@@ -271,6 +272,62 @@ silent install, launch, uninstall). The updater installs in `passive` mode (prog
 prompts); Windows cannot replace a running exe, so the app closes for the
 install.
 
+### Code signing
+
+Without Authenticode, Windows 11 Smart App Control blocks Termic's own
+binaries outright, not just warns: Code Integrity logs event 3077 (blocked)
+and 3033 (did not meet the signing level) when bash or PowerShell runs
+`termic`, which is `termic-cli.exe` copied byte for byte, so the CLI and MCP
+stop working on those machines. SmartScreen's "More info, then Run anyway"
+is the milder half of the same gap.
+
+`build-windows` signs with Microsoft Artifact Signing (the service formerly
+called Trusted Signing) once three repo secrets and three repo variables
+are set:
+
+| name | kind | what |
+|---|---|---|
+| `AZURE_TENANT_ID` | secret | Entra tenant of the app registration |
+| `AZURE_CLIENT_ID` | secret | the app registration (service principal) |
+| `AZURE_CLIENT_SECRET` | secret | its client secret |
+| `ARTIFACT_SIGNING_ENDPOINT` | variable | the account's region endpoint, e.g. `https://weu.codesigning.azure.net` |
+| `ARTIFACT_SIGNING_ACCOUNT` | variable | the Artifact Signing account name |
+| `ARTIFACT_SIGNING_PROFILE` | variable | the certificate profile name |
+
+The service principal needs the "Artifact Signing Certificate Profile
+Signer" role (named "Trusted Signing Certificate Profile Signer" on older
+accounts) on the profile. None set: an unsigned build, with a warning on
+the run. Some set: the job fails. `REQUIRE_AUTHENTICODE=true` (a repo
+variable) turns "none set" into a failure too, for once signing is the norm.
+
+How it signs: the job installs the Artifact Signing Dlib (NuGet
+`Microsoft.ArtifactSigning.Client`, pinned by version and SHA-256 in
+`release.yml`) and the .NET 10 runtime it needs, then passes `tauri build` a
+config overlay setting `bundle.windows.signCommand` to `signtool sign /fd
+SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib ... /dmdf
+...`. Tauri runs that on every PE file it produces: `termic.exe`, the
+`termic-cli` sidecar, the NSIS plugin DLLs, the uninstaller (from inside
+makensis) and the installer. Signing has to happen inside `tauri build`:
+the updater `.sig` is computed over the finished installer, and signing it
+afterwards would change its bytes and break in-app updates to it.
+`conpty.dll` and `OpenConsole.exe` are resources, which Tauri does not sign,
+and they do not need it: they arrive signed by Microsoft (see
+`src-tauri/resources/windows/conpty/README.md`).
+
+How it is checked: after the build, the job unpacks the installer with 7-Zip
+and runs `signtool verify /pa` on the installer and on every `.exe` and
+`.dll` inside it, and requires `termic.exe`, `termic-cli.exe` and
+`uninstall.exe` to be among them. Any unsigned file fails the job before
+anything is uploaded. The release notes say "code-signed" only when that
+check passed.
+
+Two things a signature does not do. It is not SmartScreen reputation: a new
+publisher can still see "Windows protected your PC" until enough installs
+build it, and the release line says so. And Smart App Control can still
+block a signed file it has no cloud verdict for; a certificate that chains to
+the Microsoft Trusted Root Program (Artifact Signing's does) is what it
+accepts without one.
+
 ## Not on Windows yet
 
 - **Agent hooks for agents other than claude.** Claude's hooks work (they
@@ -278,6 +335,5 @@ install.
   Windows is unmeasured, so theirs are not offered yet.
 - **CLI auto-launch.** With the app closed, `termic` says so instead of
   starting it (`termic-cli/src/client.rs` launches on macOS only).
-- **PDF preview** (needs a CSP change) and **code signing** (updates work;
-  the installer is not Authenticode-signed, so SmartScreen warns on the
-  first install).
+- **PDF preview** (needs a CSP change) and **code signing** (wired, off until
+  the Artifact Signing secrets exist; see "Code signing").

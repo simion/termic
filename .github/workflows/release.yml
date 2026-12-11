@@ -17,7 +17,19 @@ name: Release
 # `needs`: a Windows failure must never hold back the Mac and Linux release.
 # `release-windows` attaches its assets to the release afterwards, and the
 # manifest carries a `windows-x86_64` entry only when that upload happened.
-# No Authenticode signing yet, so SmartScreen warns on the first install.
+#
+# Windows Authenticode signing (Microsoft Artifact Signing, formerly Trusted
+# Signing) is OFF until three repo secrets and three repo variables exist:
+# secrets AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET; variables
+# ARTIFACT_SIGNING_ENDPOINT, ARTIFACT_SIGNING_ACCOUNT,
+# ARTIFACT_SIGNING_PROFILE. Until then the installer and everything in it
+# ships unsigned, as before. Once all six are set, Tauri signs every PE file
+# it builds (termic.exe, the termic-cli sidecar, the NSIS plugins, the
+# uninstaller and the installer) through `bundle.windows.signCommand`, and
+# the job unpacks the installer and runs `signtool verify /pa` on every
+# .exe and .dll in it before anything is uploaded. Half the six set is a
+# hard failure. Set the repo VARIABLE `REQUIRE_AUTHENTICODE=true` to make
+# none set a hard failure too. See docs/windows.md, "Code signing".
 #
 # Linux scope: AppImage only. `.deb` / `.rpm` are skipped intentionally
 # because the Tauri updater can't replace package-manager-owned files,
@@ -780,12 +792,24 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     outputs:
-      version:    ${{ steps.meta.outputs.version }}
-      setup_name: ${{ steps.find.outputs.setup_name }}
-      sig:        ${{ steps.hashes.outputs.sig }}
+      version:      ${{ steps.meta.outputs.version }}
+      setup_name:   ${{ steps.find.outputs.setup_name }}
+      sig:          ${{ steps.hashes.outputs.sig }}
+      authenticode: ${{ steps.authenticode.outputs.enabled }}
     defaults:
       run:
         shell: bash
+    env:
+      # Microsoft Artifact Signing (see the header). The Dlib authenticates
+      # through Azure.Identity's EnvironmentCredential, which reads these
+      # three; the variables name the signing account and profile.
+      AZURE_TENANT_ID:           ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID:           ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET:       ${{ secrets.AZURE_CLIENT_SECRET }}
+      ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+      ARTIFACT_SIGNING_ACCOUNT:  ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+      ARTIFACT_SIGNING_PROFILE:  ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+      REQUIRE_AUTHENTICODE:      ${{ vars.REQUIRE_AUTHENTICODE }}
     steps:
       # .gitattributes pins LF; this keeps Git for Windows from rewriting
       # the checkout anyway.
@@ -808,11 +832,95 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # Authenticode, decided before the build: off (all six unset), on (all
+      # six set), or a failure (some set, or none with REQUIRE_AUTHENTICODE).
+      - name: Authenticode signing (Artifact Signing)
+        id: authenticode
+        run: |
+          set -euo pipefail
+          need=(AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET \
+                ARTIFACT_SIGNING_ENDPOINT ARTIFACT_SIGNING_ACCOUNT ARTIFACT_SIGNING_PROFILE)
+          set_=(); unset_=()
+          for v in "${need[@]}"; do
+            if [ -n "${!v:-}" ]; then set_+=("$v"); else unset_+=("$v"); fi
+          done
+          if [ ${#set_[@]} -eq 0 ]; then
+            if [ "${REQUIRE_AUTHENTICODE:-}" = "true" ]; then
+              echo "::error::REQUIRE_AUTHENTICODE is true but no Artifact Signing secret or variable is set."
+              exit 1
+            fi
+            echo "::warning::Windows Authenticode signing is not configured; the installer ships unsigned."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ${#unset_[@]} -gt 0 ]; then
+            echo "::error::Artifact Signing is half configured. Missing: ${unset_[*]}"
+            exit 1
+          fi
+
+          # signtool from the newest Windows SDK on the image. On PATH rather
+          # than spelled out: the uninstaller is signed from inside makensis
+          # (!uninstfinalize), and "Program Files (x86)" in a command line
+          # there is a quoting problem waiting to happen.
+          signtool=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/signtool.exe | sort -V | tail -n1)
+          test -x "$signtool"
+          cygpath -w "$(dirname "$signtool")" >> "$GITHUB_PATH"
+          echo "SIGNTOOL=$signtool" >> "$GITHUB_ENV"
+
+          # The Artifact Signing Dlib, pinned by version AND hash: it runs
+          # inside signtool with the signing credentials in its environment.
+          # To update: pick a version at least two weeks old on nuget.org and
+          # replace both lines.
+          pkg_ver=1.0.151
+          pkg_sha=35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a
+          dl="$RUNNER_TEMP/artifact-signing"
+          mkdir -p "$dl"
+          curl -fsSL -o "$dl/client.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$pkg_ver/microsoft.artifactsigning.client.$pkg_ver.nupkg"
+          echo "$pkg_sha  $dl/client.nupkg" | sha256sum -c -
+          7z x -y -o"$dl/client" "$dl/client.nupkg" >/dev/null
+          dlib=$(cygpath -w "$dl/client/bin/x64/Azure.CodeSigning.Dlib.dll")
+          test -f "$dl/client/bin/x64/Azure.CodeSigning.Dlib.dll"
+
+          # The Dlib's metadata file, and a Tauri config overlay that turns
+          # signing on. Written by node so the Windows paths are JSON-escaped
+          # correctly. Signing happens INSIDE `tauri build` on purpose: the
+          # updater signature (.sig) is computed after the installer is
+          # Authenticode-signed, and signing the installer afterwards would
+          # change its bytes and break every in-app update to it.
+          DLIB="$dlib" DIR="$(cygpath -w "$dl")" node -e '
+            const fs = require("fs"), path = require("path"), e = process.env;
+            const meta = path.join(e.DIR, "metadata.json");
+            fs.writeFileSync(meta, JSON.stringify({
+              Endpoint: e.ARTIFACT_SIGNING_ENDPOINT,
+              CodeSigningAccountName: e.ARTIFACT_SIGNING_ACCOUNT,
+              CertificateProfileName: e.ARTIFACT_SIGNING_PROFILE,
+            }));
+            const conf = path.join(e.DIR, "tauri.authenticode.json");
+            fs.writeFileSync(conf, JSON.stringify({ bundle: { windows: { signCommand: {
+              cmd: "signtool",
+              args: ["sign", "/v", "/fd", "SHA256", "/tr", "http://timestamp.acs.microsoft.com", "/td", "SHA256",
+                     "/dlib", e.DLIB, "/dmdf", meta, "%1"],
+            } } } }, null, 2));
+            console.log(conf);
+          ' > "$dl/conf-path"
+          echo "config=$(cat "$dl/conf-path")" >> "$GITHUB_OUTPUT"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      # The Dlib is a .NET 10 assembly (runtimeconfig: Microsoft.NETCore.App
+      # 10.0, roll forward Major); do not rely on the image carrying it.
+      - if: ${{ steps.authenticode.outputs.enabled == 'true' }}
+        uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
       - name: Build & sign (NSIS)
         env:
           TAURI_SIGNING_PRIVATE_KEY:          ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri build -- --bundles nsis
+          AUTHENTICODE_CONFIG:                ${{ steps.authenticode.outputs.config }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ -n "${AUTHENTICODE_CONFIG:-}" ]; then extra=(--config "$AUTHENTICODE_CONFIG"); fi
+          npm run tauri build -- --bundles nsis "${extra[@]}"
       - name: Locate installer
         id: find
         run: |
@@ -823,6 +931,34 @@ jobs:
           echo "setup_path=$SETUP" >> "$GITHUB_ENV"
       - name: Verify the updater signature against the app's key
         run: node scripts/verify-updater-sig.mjs "$setup_path"
+      # Every PE file a user ends up running, checked the way Windows checks
+      # it: the installer itself, then everything 7-Zip unpacks from it
+      # (termic.exe, termic-cli.exe, uninstall.exe, the NSIS plugin DLLs, and
+      # Microsoft's own conpty.dll / OpenConsole.exe, which arrive signed by
+      # Microsoft and are not re-signed). An unsigned termic-cli.exe is what
+      # Smart App Control blocks (Code Integrity 3077/3033) when bash or
+      # PowerShell runs `termic`, so its presence is required by name.
+      - name: Verify Authenticode (signtool verify /pa)
+        if: ${{ steps.authenticode.outputs.enabled == 'true' }}
+        run: |
+          set -euo pipefail
+          x="$RUNNER_TEMP/setup-unpacked"
+          rm -rf "$x"
+          7z x -y -o"$x" "$setup_path" >/dev/null
+          for f in termic.exe termic-cli.exe uninstall.exe; do
+            test -f "$x/$f" || { echo "::error::$f is not in the installer"; exit 1; }
+          done
+          fail=0
+          while IFS= read -r f; do
+            if "$SIGNTOOL" verify /pa /q "$(cygpath -w "$f")" >/dev/null 2>&1; then
+              echo "signed    ${f#"$x/"}"
+            else
+              echo "::error::not Authenticode-signed: ${f#"$x/"}"
+              "$SIGNTOOL" verify /pa /v "$(cygpath -w "$f")" || true
+              fail=1
+            fi
+          done < <(echo "$setup_path"; find "$x" -type f \( -iname '*.exe' -o -iname '*.dll' \) | sort)
+          exit $fail
       - name: Read .sig
         id: hashes
         run: |
@@ -940,13 +1076,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.build-windows.outputs.version }}
+          AUTHENTICODE: ${{ needs.build-windows.outputs.authenticode }}
         run: |
           gh release upload "v${VERSION}" --repo "${{ github.repository }}" \
             windows/*-setup.exe windows/*-setup.exe.sig
           gh release view "v${VERSION}" --repo "${{ github.repository }}" --json body -q .body > notes.md
-          cat >> notes.md <<'NOTE'
+          # Like the mac line, this follows the artifact: it says "signed"
+          # only when build-windows verified every file in the installer.
+          # A signature is not reputation, so SmartScreen can still ask on a
+          # new publisher; the line does not promise it won't.
+          if [ "$AUTHENTICODE" = "true" ]; then
+            cat >> notes.md <<'NOTE'
+          - **Windows** (x64, experimental): download the `-setup.exe` below and run it. It is code-signed; while the signature is new, SmartScreen may still ask first: More info, then Run anyway. The sandbox is Docker only on Windows.
+          NOTE
+          else
+            cat >> notes.md <<'NOTE'
           - **Windows** (x64, experimental): download the `-setup.exe` below and run it. It is not code-signed yet, so SmartScreen asks first: More info, then Run anyway. The sandbox is Docker only on Windows.
           NOTE
+          fi
           gh release edit "v${VERSION}" --repo "${{ github.repository }}" --notes-file notes.md
 
   # ─── Bump the Homebrew cask ────────────────────────────────────────
