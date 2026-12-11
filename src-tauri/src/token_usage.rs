@@ -104,10 +104,11 @@ fn scan_claude(root: &Root, since: &DateTime<Utc>, sessions: &mut HashMap<String
     // projects/<cwd>/<session>.jsonl and projects/<cwd>/<session>/subagents/*.jsonl
     let mut files = Vec::new();
     jsonl_files(&root.dir.join("projects"), 3, &mut files);
+    // message id -> (session, model, tokens, ts, cwd); last line wins. Shared by
+    // every file: a resumed or forked session repeats its parent's messages.
+    let mut msgs: HashMap<String, (String, String, Tokens, String, String)> = HashMap::new();
     for f in files.into_iter().filter(|f| touched_since(f, since)) {
         let Ok(file) = std::fs::File::open(&f) else { continue };
-        // message id -> (session, model, tokens, ts, cwd); last line wins.
-        let mut msgs: HashMap<String, (String, String, Tokens, String, String)> = HashMap::new();
         for line in BufReader::new(file).lines().map_while(Result::ok) {
             if !line.contains("\"usage\"") || !line.contains("\"assistant\"") {
                 continue;
@@ -137,22 +138,24 @@ fn scan_claude(root: &Root, since: &DateTime<Utc>, sessions: &mut HashMap<String
                 cache_read: u(us, "cache_read_input_tokens"),
             };
             let cwd = v.get("cwd").and_then(Value::as_str).unwrap_or_default().to_string();
-            msgs.insert(id, (sid.to_string(), model.to_string(), t, ts.to_string(), cwd));
+            // A copy keeps the session it first appeared in.
+            let sid = msgs.get(&id).map_or_else(|| sid.to_string(), |m| m.0.clone());
+            msgs.insert(id, (sid, model.to_string(), t, ts.to_string(), cwd));
         }
-        for (_, (sid, model, t, ts, cwd)) in msgs {
-            let s = sessions.entry(format!("claude:{sid}")).or_insert_with(|| Session {
-                agent: "claude",
-                account: root.account.clone(),
-                ..Default::default()
-            });
-            if s.cwd.is_empty() {
-                s.cwd = cwd;
-            }
-            if ts > s.last_at {
-                s.last_at = ts;
-            }
-            s.by_model.entry(model).or_default().add(&t);
+    }
+    for (_, (sid, model, t, ts, cwd)) in msgs {
+        let s = sessions.entry(format!("claude:{sid}")).or_insert_with(|| Session {
+            agent: "claude",
+            account: root.account.clone(),
+            ..Default::default()
+        });
+        if s.cwd.is_empty() {
+            s.cwd = cwd;
         }
+        if ts > s.last_at {
+            s.last_at = ts;
+        }
+        s.by_model.entry(model).or_default().add(&t);
     }
 }
 
@@ -262,6 +265,13 @@ pub struct UsageRow {
 fn attribute(sessions: HashMap<String, Session>, projects: &[crate::Project], tasks: &[crate::Task]) -> Vec<UsageRow> {
     let mut by_sid: HashMap<&str, (&crate::Task, &str)> = HashMap::new();
     for t in tasks {
+        // Weakest first, so a tab's own id wins: past ids, then per-agent ids, then tabs.
+        for s in &t.past_session_ids {
+            by_sid.insert(s, (t, ""));
+        }
+        for (cli, s) in &t.agent_session_ids {
+            by_sid.insert(s, (t, cli.as_str()));
+        }
         for p in t.persisted_tabs.iter().chain(&t.right_split_tabs) {
             if let Some(s) = p.session_id.as_deref() {
                 by_sid.insert(s, (t, p.cli.as_str()));
@@ -283,7 +293,8 @@ fn attribute(sessions: HashMap<String, Session>, projects: &[crate::Project], ta
     for (key, s) in sessions {
         let sid = key.split_once(':').map(|(_, s)| s).unwrap_or_default();
         let (task, agent) = match by_sid.get(sid) {
-            Some((t, cli)) => (Some(*t), cli.to_string()),
+            Some((t, cli)) if !cli.is_empty() => (Some(*t), cli.to_string()),
+            Some((t, _)) => (Some(*t), s.agent.to_string()),
             None => (by_cwd(&s.cwd), s.agent.to_string()),
         };
         for (model, t) in s.by_model {
@@ -369,11 +380,14 @@ fn read_dirs(p: &Path) -> Vec<PathBuf> {
 
 fn report_from(roots: &[Root], since: DateTime<Utc>, projects: &[crate::Project], tasks: &[crate::Task]) -> Vec<UsageRow> {
     let mut sessions = HashMap::new();
+    // Login dirs often link `projects` to ~/.claude/projects: read each real dir once.
+    let mut scanned = HashSet::new();
+    let mut first = |d: PathBuf| d.is_dir() && scanned.insert(d.canonicalize().unwrap_or(d));
     for r in roots {
-        if r.dir.join("projects").is_dir() {
+        if first(r.dir.join("projects")) {
             scan_claude(r, &since, &mut sessions);
         }
-        if r.dir.join("sessions").is_dir() {
+        if first(r.dir.join("sessions")) {
             scan_codex(r, &since, &mut sessions);
         }
     }
@@ -474,6 +488,30 @@ mod tests {
         assert_eq!(rows.len(), 4);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_login_dir_and_a_copied_message_count_once_and_past_ids_name_the_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Root { dir: tmp.path().join("home"), account: None };
+        let now = Utc::now().to_rfc3339();
+        let line = |sid: &str| serde_json::json!({"type":"assistant","sessionId":sid,"timestamp":now,"cwd":"/w/main",
+            "message":{"id":"m1","model":"claude-opus-5-5","usage":{"output_tokens":5}}}).to_string();
+        write(&home.dir.join("projects/-w-main/old.jsonl"), &[line("old")]);
+        // A resumed session repeats its parent's message.
+        write(&home.dir.join("projects/-w-main/new.jsonl"), &[line("new")]);
+        // A login whose projects dir is a link to the home one.
+        let login = Root { dir: tmp.path().join("login"), account: Some("work".into()) };
+        std::fs::create_dir_all(&login.dir).unwrap();
+        std::os::unix::fs::symlink(home.dir.join("projects"), login.dir.join("projects")).unwrap();
+
+        let mut t = task("main", "/w/main", Some("current"));
+        t.is_main_checkout = true;
+        t.past_session_ids = vec!["old".into(), "new".into()];
+        let rows = report_from(&[home, login], Utc::now() - chrono::Duration::hours(1), &[], &[t]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].task_id.as_deref(), rows[0].tokens.output), (Some("main"), 5));
+    }
+
     #[test]
     fn codex_spend_is_the_delta_between_totals() {
         let tmp = tempfile::tempdir().unwrap();
@@ -506,7 +544,7 @@ mod tests {
     #[test]
     #[ignore]
     fn token_usage_live() {
-        for hours in [5, 24 * 7] {
+        for hours in [24 * 7, 24 * 30] {
             let t0 = std::time::Instant::now();
             let since = Utc::now() - chrono::Duration::hours(hours);
             let rows = report_from(&roots(), since, &crate::load_projects_all(), &crate::load_tasks_all());

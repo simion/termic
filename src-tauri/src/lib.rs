@@ -572,6 +572,10 @@ pub struct Task {
     /// the user's external sessions in the same cwd.
     #[serde(default)]
     pub agent_session_ids: std::collections::HashMap<String, String>,
+    /// Session ids this task held before a /clear or a fresh session
+    /// replaced them. Token usage credits those old sessions to the task.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_session_ids: Vec<String>,
     /// PINNED at task creation. The sandbox decision can't change
     /// afterwards — otherwise an agent could talk the user into
     /// loosening its own cage. To run the same project unsandboxed,
@@ -8425,6 +8429,7 @@ async fn task_open_repo(
         spawn_count: 0,
         has_resumable_history: false,
         agent_session_ids,
+        past_session_ids: Vec::new(),
         // Off by default (see the resolution above); the advanced dialog can
         // opt a main-checkout task into a cage at create, and the shield
         // button still changes it later. Seatbelt + proxy work identically
@@ -8914,6 +8919,7 @@ fn task_import_worktree(
         spawn_count: 0,
         has_resumable_history: false,
         agent_session_ids,
+        past_session_ids: Vec::new(),
         sandbox_enabled,
         sandbox_mode: Some(sandbox_mode),
         sandbox_block_keychain: sandbox_block_keychain.unwrap_or(false),
@@ -9476,6 +9482,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         spawn_count: 0,
         has_resumable_history: false,
         agent_session_ids,
+        past_session_ids: Vec::new(),
         sandbox_enabled,
         sandbox_mode: Some(sandbox_mode),
         sandbox_block_keychain: args.sandbox_block_keychain.unwrap_or(false),
@@ -10004,6 +10011,7 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
         spawn_count: 0,
         has_resumable_history: false,
         agent_session_ids: std::collections::HashMap::new(),
+        past_session_ids: Vec::new(),
         sandbox_enabled,
         sandbox_mode: Some(sandbox_mode),
         sandbox_block_keychain: args.sandbox_block_keychain.unwrap_or(false),
@@ -11194,6 +11202,16 @@ fn task_set_tabs(id: String, tabs: Vec<PersistedTabInput>) -> Result<(), String>
     Ok(())
 }
 
+/// Keep a replaced session id, newest last, capped so the task file stays small.
+fn remember_past_session(past: &mut Vec<String>, old: String) {
+    if !past.contains(&old) {
+        past.push(old);
+    }
+    // shortcut: drops the oldest past 200; that much churn is far beyond a 30-day window.
+    let extra = past.len().saturating_sub(200);
+    past.drain(..extra);
+}
+
 /// Pin (or clear) the termic-owned session uuid for a single durable tab.
 /// Mirrors `task_set_agent_session_id` but keyed by TAB id, so two
 /// agent tabs in the same task resume independently. Called after a
@@ -11215,7 +11233,9 @@ fn task_set_tab_session_id(id: String, tab_id: String, uuid: String) -> Result<(
     if tab.session_id == next {
         return Ok(());
     }
-    tab.session_id = next;
+    if let Some(old) = std::mem::replace(&mut tab.session_id, next) {
+        remember_past_session(&mut w.past_session_ids, old);
+    }
     save_task(w).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -14015,13 +14035,16 @@ fn task_set_agent_session_id(id: String, cli: String, uuid: String) -> Result<()
     // signalling the stored uuid no longer resolves to a live session
     // (agent log rotated out, user ran `claude --delete-session`, ...).
     // Next spawn will mint a fresh one.
-    if uuid.is_empty() {
-        if w.agent_session_ids.remove(&cli).is_none() { return Ok(()); }
+    let old = if uuid.is_empty() {
+        match w.agent_session_ids.remove(&cli) { Some(o) => Some(o), None => return Ok(()) }
     } else {
         if w.agent_session_ids.get(&cli).map(|v| v.as_str()) == Some(uuid.as_str()) {
             return Ok(());
         }
-        w.agent_session_ids.insert(cli, uuid);
+        w.agent_session_ids.insert(cli, uuid)
+    };
+    if let Some(old) = old {
+        remember_past_session(&mut w.past_session_ids, old);
     }
     save_task(w).map_err(|e| e.to_string())?;
     Ok(())
