@@ -4,6 +4,24 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.19] - 2026-12-11
+
+Beta updates: try new versions first. Pi keeps the right conversation.
+
+### Features
+- Beta updates, in Settings > General: turn them on to get new versions as betas, before they reach everyone. Turn them off and you move to Stable with its next release; nothing is downgraded. Settings (beside the version) and the Changelog show which channel you are on; click it to switch.
+- On Beta, a BETA badge on the Dock icon and in the top bar. Settings > General can hide it.
+
+### Bug fixes
+- Pi: after `/new`, `/resume` or `/fork`, restarting Termic (an update's restart included) reopened the conversation the tab started with, not the one you were in. Termic now follows the switch. Thanks to [peterwwillis](https://github.com/peterwwillis) for the report ([#509](https://github.com/simion/termic/issues/509)).
+- Linux: the Command palette button in the top bar did nothing ([#509](https://github.com/simion/termic/issues/509)).
+- On Hyprland (Omarchy's included), sway, i3, niri and river, Termic no longer draws a second set of minimize, maximize and close buttons next to the compositor's own.
+
+### Improvements
+- Linux and Windows: a Settings button in the top bar, next to the Command palette ([#509](https://github.com/simion/termic/issues/509)).
+- The tray icon on Linux and Windows is about 10% bigger.
+- The token usage window is wider, and its list only scrolls when it has to.
+
 ## [2.5.19-beta] - 2026-12-11
 
 Pi keeps the right conversation across restarts; Settings easier to find.
