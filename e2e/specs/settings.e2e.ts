@@ -777,6 +777,41 @@ describe("settings rail", () => {
     await browser.waitUntil(async () => (await stored()) === true, { timeout: 4_000, timeoutMsg: "turning it on was not stored" });
   });
 
+  it("joins and leaves the Beta channel, and a beta's pill leads back to the switch", async () => {
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
+    const sel = '#setting-beta-updates [role="switch"]';
+    const on = () => browser.execute((s) => document.querySelector(s)?.getAttribute("aria-checked"), sel);
+    const stored = () => browser.executeAsync((done: (v: unknown) => void) => {
+      (window as any).__TAURI_INTERNALS__.invoke("update_channel_get").then(done, (e: unknown) => done(String(e)));
+    });
+    const hint = () => browser.execute(() => (document.querySelector("#setting-beta-updates") as HTMLElement | null)?.innerText ?? "");
+    const was = await browser.execute(() => ({ currentVersion: window.__termic!.useUpdate.getState().currentVersion }));
+    try {
+      await browser.waitUntil(async () => (await on()) === "false", { timeout: 8_000, timeoutMsg: "Beta is not off by default" });
+      expect(await stored()).toBe("stable");
+      await clickWhenVisible(sel);
+      await browser.waitUntil(async () => (await stored()) === "beta", { timeout: 4_000, timeoutMsg: "joining Beta was not stored" });
+
+      // Running a beta and leaving: told when Stable comes, nothing downgrades.
+      await browser.execute(() => window.__termic!.useUpdate.setState({ currentVersion: "9.9.9-beta" }));
+      await clickWhenVisible(sel);
+      await browser.waitUntil(async () => (await stored()) === "stable", { timeout: 4_000, timeoutMsg: "leaving Beta was not stored" });
+      await browser.waitUntil(async () => (await hint()).includes("next Stable release"), { timeout: 4_000, timeoutMsg: "no word on when Stable comes" });
+      await browser.execute((s) => document.querySelector(s)!.scrollIntoView({ block: "center" }), sel);
+      await snap("beta-updates.png");
+
+      await browser.keys("Escape");
+      await clickWhenVisible('[data-testid="beta-channel-pill"]');
+      await waitVisible(sel);
+    } finally {
+      await browser.keys("Escape");
+      await browser.execute((w) => window.__termic!.useUpdate.setState(w as never), was);
+      await browser.executeAsync((done: () => void) => {
+        (window as any).__TAURI_INTERNALS__.invoke("update_channel_set", { beta: false }).then(done, done);
+      });
+    }
+  });
+
   // The same action the command palette offers, on the row where the user is
   // already looking at their version number.
   it("checks for updates from the version row and reports the outcome", async () => {
