@@ -132,7 +132,10 @@ use std::path::{Path, PathBuf};
 // v22 reports opencode 1's question tool as needs-you and ends a muse turn on
 // `StopFailure`. Stale-and-harmful: a v21 muse spins "working" after a failed
 // turn, and an opencode question never rings.
-pub const SCHEMA_VERSION: u32 = 22;
+// v23 has pi report its session id when it MOVES (/new, /resume, /fork).
+// Stale-and-harmful: a v22 pi tab resumes the session termic minted after a
+// relaunch, losing everything said after the move (GH #509).
+pub const SCHEMA_VERSION: u32 = 23;
 
 /// Directory we create inside the agent's config dir. Also the prefix that
 /// identifies our entries for removal, which is why it must never be renamed
@@ -258,7 +261,7 @@ const ATTENTION_BODY: &str = "agent needs your input";
 /// Prefix of the body that reports the agent's own session id: sent by an agent
 /// that can resume a session by id but cannot be handed one at launch (codex,
 /// devin, omp, opencode 2), or whose session moves inside a running process
-/// (claude). KEEP IN SYNC with `HOOK_OSC_SESSION_PREFIX` in
+/// (claude, pi). KEEP IN SYNC with `HOOK_OSC_SESSION_PREFIX` in
 /// `lib/agentHooks.ts`.
 const SESSION_BODY_PREFIX: &str = "session ";
 
@@ -1745,6 +1748,7 @@ fn pi_extension_body() -> String {
     let working = Signal::Working.payload();
     let done = Signal::Done.payload();
     let ctx = format!("{NOTIFY_PREFIX}{CONTEXT_BODY_PREFIX}");
+    let session = format!("{NOTIFY_PREFIX}{SESSION_BODY_PREFIX}");
     format!(
         r#"// termic agent hook for pi (generated, schema v{SCHEMA_VERSION}). Safe to delete.
 //
@@ -1784,6 +1788,7 @@ const ATTENTION = "{attention}";
 const WORKING   = "{working}";
 const DONE      = "{done}";
 const CTX       = "{ctx}";
+const SESSION   = "{session}";
 
 let awaiting = false;
 let lastBeat = 0;
@@ -1818,8 +1823,19 @@ export default function (pi: any) {{
   on("ui_prompt_end", () => {{ awaiting = false; lastBeat = Date.now(); send(WORKING); }});
   on("turn_end", ctx => reportContext(ctx));
   on("session_compact", ctx => reportContext(ctx));
-  // A resumed session already has a context before its first turn.
-  on("session_start", ctx => reportContext(ctx));
+  // A resumed session already has a context before its first turn. And the
+  // session MOVES inside pi on /new, /resume and /fork (reason says which):
+  // report the new id, or a relaunch resumes the one termic minted (GH #509).
+  // Not on startup or reload: that is the minted id, and claude's rule is the
+  // same, report only a move.
+  pi.on("session_start", async (event: any, ctx: any) => {{
+    try {{
+      reportContext(ctx);
+      if (event?.reason === "startup" || event?.reason === "reload") return;
+      const id = ctx?.sessionManager?.getSessionId?.();
+      if (typeof id === "string" && id) send(SESSION + id);
+    }} catch {{ /* never throw into pi */ }}
+  }});
   on("agent_settled", ctx => {{ awaiting = false; reportContext(ctx); send(DONE); }});
 }}
 "#
@@ -5263,7 +5279,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // dialogs, v4 holds a tab on `working` for the rest of the session,
         // v14 says nothing at all when a done is held and spins until the
         // ceiling, v16 is refused outright by opencode 2's plugin loader.
-        assert_eq!(SCHEMA_VERSION, 22, "bump me with the hook set, or installs go stale silently");
+        assert_eq!(SCHEMA_VERSION, 23, "bump me with the hook set, or installs go stale silently");
     }
 
     #[test]
@@ -7162,6 +7178,57 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         assert!(js.contains("agent.kind"), "subagent sessions must be dropped");
         // No raw control bytes in a generated source file.
         assert!(!js.contains('\u{1b}') && !js.contains('\u{7}'));
+    }
+
+    /// pi mints the id at launch, so only a MOVE is reported: /new, /resume
+    /// and /fork arrive as session_start with that reason (pi 0.85.1,
+    /// SessionStartEvent in core/extensions/types.d.ts). Missing it is GH #509:
+    /// the relaunch after an update resumed the minted session.
+    #[test]
+    #[cfg(unix)]
+    fn the_pi_extension_reports_a_session_move_and_not_the_minted_id() {
+        use std::process::Command;
+        if Command::new("node").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ext = dir.path().join("termic.ts");
+        let pty = dir.path().join("pty");
+        std::fs::write(&ext, pi_extension_body()).unwrap();
+        std::fs::write(&pty, "").unwrap();
+        let driver = dir.path().join("drive.mjs");
+        std::fs::write(&driver, r#"
+            import { readFileSync, writeFileSync } from "node:fs";
+            const mod = await import(process.argv[2]);
+            const handlers = {};
+            const pi = { on: (event, fn) => { (handlers[event] ??= []).push(fn); } };
+            await mod.default(pi);
+            const dispatch = async (event, payload, ctx) => {
+                writeFileSync(process.env.TERMIC_PTY, "");
+                for (const h of handlers[event] ?? []) await h(payload, ctx);
+                return readFileSync(process.env.TERMIC_PTY, "utf8");
+            };
+            const ctx = (id) => ({ getContextUsage: () => null, sessionManager: { getSessionId: () => id } });
+            const reads = [];
+            for (const reason of ["startup", "reload", "new", "resume", "fork"]) {
+                reads.push([reason, await dispatch("session_start", { type: "session_start", reason }, ctx("01a261d4-c8e0-75be-aa29-be7039cbc29b"))]);
+            }
+            console.log(JSON.stringify(reads));
+        "#).unwrap();
+        let out = Command::new("node")
+            .arg("--experimental-strip-types")
+            .arg(&driver).arg(&ext)
+            .env("TERMIC_PTY", &pty).env_remove("TERMIC_AGENT").env_remove("TERMIC_HOOK_PID").env("TERMIC_TASK_ID", "t1")
+            .output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let reads: Vec<(String, String)> = serde_json::from_slice(&out.stdout).unwrap();
+        let moved = format!("\x1b]{NOTIFY_PREFIX}{SESSION_BODY_PREFIX}01a261d4-c8e0-75be-aa29-be7039cbc29b\x07");
+        for (reason, wrote) in reads {
+            match reason.as_str() {
+                "startup" | "reload" => assert!(wrote.is_empty(), "{reason}: the minted id is not reported: {wrote:?}"),
+                _ => assert_eq!(wrote, moved, "{reason}: a move must be reported"),
+            }
+        }
     }
 
     /// Runs the generated omp extension for real under node's type stripping,

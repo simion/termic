@@ -57,6 +57,11 @@ export function CommandPaletteButton() {
         data-guide={tip}
         aria-label={label}
         onPointerDown={(e) => { if (e.button !== 0) return; handledRef.current = true; toggle(); }}
+        // And keep focus where it is. WebKitGTK and WebView2 focus a button on
+        // mousedown (macOS WebKit does not): that lands AFTER pointerdown has
+        // opened the palette, outside it, and a non-modal Radix dialog
+        // dismisses on focus outside. On Linux the button did nothing (GH #509).
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           if (handledRef.current) { handledRef.current = false; return; }
           toggle();

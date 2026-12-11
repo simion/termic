@@ -412,6 +412,15 @@ describe("command palette", () => {
         ?.getAttribute("aria-label"),
     );
     expect(ariaLabel).toBe(`Command palette (${process.platform !== "darwin" ? "Ctrl+Shift+P" : "\u21e7\u2318P"})`);
+    // A press must not move focus to the button: on Linux and Windows that
+    // focus lands outside the just-opened palette and dismisses it (GH #509).
+    // A real press is too slow for this suite, so the cancel is what's pinned.
+    const kept = await browser.execute(() => {
+      const ev = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+      document.querySelector('[data-testid="command-palette-button"]')!.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(kept).toBe(true);
     await clickWhenVisible('[data-testid="command-palette-button"]');
     await browser.waitUntil(async () => (await paletteOpen()) === false, {
       timeout: 5_000,
