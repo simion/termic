@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.17",
+      "date": "2026-12-11",
+      "summary": "Token usage by task: see which task and agent spent your quota."
+    },
+    {
       "version": "2.5.16",
       "date": "2026-12-10",
       "summary": "Faster git, task switches and archiving; crash recovery for updates; names as typed."

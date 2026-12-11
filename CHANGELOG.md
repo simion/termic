@@ -4,6 +4,16 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.17] - 2026-12-11
+
+Token usage by task: see which task and agent spent your quota.
+
+### Features
+- Token usage: a gauge button in the sidebar footer, beside the activity monitor, shows how many tokens each task spent in the last 5 hours, 24 hours, 7 days or 30 days, per agent and model, with cache reads apart. Termic reads the numbers from each agent's own session logs, for every agent but Cursor, which keeps none. Agent sessions started in a task from now on are named by that task; older ones show under their session name. Also in the command palette.
+
+### Bug fixes
+- Linux: a middle click pasted the selection twice into a terminal. Thanks to [lukewhiting](https://github.com/lukewhiting) for the report and the diagnosis ([#507](https://github.com/simion/termic/issues/507)).
+
 ## [2.5.16] - 2026-12-10
 
 Faster git, task switches and archiving; crash recovery for updates; names as typed.
