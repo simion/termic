@@ -26,7 +26,7 @@
 import { create } from "zustand";
 import { isBetaBuild } from "@/lib/build";
 import type { Update } from "@tauri-apps/plugin-updater";
-import { betaBadgeGet, check, isBetaVersion } from "@/lib/updater";
+import { betaBadgeGet, channelGet, check, isBetaVersion } from "@/lib/updater";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 
@@ -92,7 +92,8 @@ export function cmpVersion(a: string, b: string): number {
     const d = (parseInt(pa[i] ?? "0", 10) || 0) - (parseInt(pb[i] ?? "0", 10) || 0);
     if (d !== 0) return d;
   }
-  return 0;
+  // Same number: a prerelease comes before its release (2.6.5-beta < 2.6.5).
+  return Number(!a.includes("-")) - Number(!b.includes("-"));
 }
 
 /** Changelog entry for a version, if present. */
@@ -234,9 +235,12 @@ export const useUpdate = create<UpdateState>((set, get) => ({
     // (rendered by the dialog) together. The JSON is the one that gates status:
     // the card must have a summary. The markdown is best-effort — if only it
     // fails the dialog falls back to the JSON summaries.
+    // On the Beta channel, the changelog with the beta entries in it.
+    const beta = await channelGet().then(c => c === "beta", () => false);
+    const url = (u: string) => beta ? u.replace(/changelog\.(json|md)$/, "changelog-beta.$1") : u;
     const [jsonRes, mdRes] = await Promise.allSettled([
-      fetch(CHANGELOG_URL, { cache: "no-cache" }),
-      fetch(CHANGELOG_MD_URL, { cache: "no-cache" }),
+      fetch(url(CHANGELOG_URL), { cache: "no-cache" }),
+      fetch(url(CHANGELOG_MD_URL), { cache: "no-cache" }),
     ]);
     try {
       if (jsonRes.status !== "fulfilled" || !jsonRes.value.ok) {

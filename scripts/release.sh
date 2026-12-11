@@ -27,11 +27,11 @@
 # Channels (docs/updates.md):
 #   ./scripts/release.sh beta [minor]   main → Beta: next unused patch, `-beta`
 #                                       (2.6.4 → 2.6.5-beta), or the next minor
-#                                       (2.7.0-beta). No changelog entry.
+#                                       (2.7.0-beta). Its own entry, Beta-only.
 #   ./scripts/release.sh promote [v]    a beta → Stable: tags the beta's commit
 #                                       as its version without `-beta`. Takes the
 #                                       newest beta since the last Stable, or v.
-#                                       Needs the CHANGELOG.md entry, like a release.
+#                                       Needs one Stable entry, drafted from the betas'.
 set -euo pipefail
 
 BUMP="${1:-patch}"
@@ -75,10 +75,9 @@ if [[ "$BUMP" == "promote" ]]; then
   CL_STATUS="$(node scripts/changelog.mjs release-gate "$NEW")"
   if [[ "$CL_STATUS" != "OK" ]]; then
     echo ""
-    echo "✗ CHANGELOG.md needs the $NEW entry filled in: ONE entry for everything"
-    echo "  since Stable $LAST_STABLE, every beta folded in. What went out:"
-    changes "v$LAST_STABLE" "v$PICK"
-    echo "  A stub is now at the top of CHANGELOG.md. Write it, then re-run:"
+    echo "✗ CHANGELOG.md needs the $NEW entry: ONE entry for everything since"
+    echo "  Stable $LAST_STABLE. Its draft at the top holds every beta's bullets"
+    echo "  together: trim and merge them, write the summary, then re-run:"
     echo "      make promote V=$PICK"
     exit 1
   fi
@@ -195,10 +194,7 @@ if [[ "$BUMP" != "beta" ]]; then
 fi
 
 # ─── changelog gate ─────────────────────────────────────────────────
-if [[ "$BUMP" == "beta" ]]; then
-  # A beta has no entry: its notes are the commits since the last one (CI).
-  echo "→ beta: no CHANGELOG.md entry"
-elif [[ "$MODE" == "merge" ]]; then
+if [[ "$MODE" == "merge" ]]; then
   # Patch-merge: the change folds into the LAST release's notes rather
   # than getting its own entry. The top CHANGELOG.md entry must already be
   # bumped in place to $NEW (with the new bullet appended) before this runs
@@ -233,8 +229,15 @@ if [[ "$CL_STATUS" != "OK" ]]; then
   echo "✗ CHANGELOG.md needs the $NEW entry filled in."
   echo "  A stub for $NEW is now at the top of CHANGELOG.md — write its"
   echo "  short summary line (≤15 words) and at least one bullet,"
-  echo "  then re-run:"
-  echo "      make release BUMP=$BUMP"
+  if [[ "$BUMP" == "beta" ]]; then
+    PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+    echo "  A beta's entry is for Beta users only; Stable never shows it. Since ${PREV_TAG:-the start}:"
+    changes "${PREV_TAG:-$(git rev-list --max-parents=0 HEAD | tail -1)}" HEAD
+    echo "  then re-run:  make release-beta${MODE:+ BUMP=$MODE}"
+  else
+    echo "  then re-run:"
+    echo "      make release BUMP=$BUMP"
+  fi
   exit 1
 fi
 echo "→ CHANGELOG.md entry for $NEW: ok"
@@ -257,7 +260,7 @@ else
     package.json package-lock.json \
     src-tauri/Cargo.toml src-tauri/Cargo.lock \
     src-tauri/tauri.conf.json
-  [[ "$BUMP" == "beta" ]] || git add CHANGELOG.md changelog.json
+  git add CHANGELOG.md changelog.json
 fi
 git commit -m "release: v$NEW"
 git tag "v$NEW"

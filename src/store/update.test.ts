@@ -2,13 +2,18 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // Mock Tauri/store imports before importing the module.
 import { vi } from "vitest";
-vi.mock("@/lib/updater", () => ({ check: vi.fn() }));
+vi.mock("@/lib/updater", () => ({
+  check: vi.fn(),
+  channelGet: vi.fn(() => Promise.resolve("stable")),
+  betaBadgeGet: vi.fn(() => Promise.resolve(true)),
+  isBetaVersion: (v: string) => /-beta\b/.test(v),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@/store/app", () => ({ useApp: { getState: vi.fn(() => ({})), setState: vi.fn(), subscribe: vi.fn() } }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { check } from "@/lib/updater";
+import { channelGet, check } from "@/lib/updater";
 import { cmpVersion, entryFor, useUpdate } from "@/store/update";
 import type { ChangelogEntry } from "@/store/update";
 
@@ -17,6 +22,13 @@ import type { ChangelogEntry } from "@/store/update";
 describe("cmpVersion", () => {
   it("returns 0 for equal versions", () => {
     expect(cmpVersion("1.2.3", "1.2.3")).toBe(0);
+  });
+
+  it("puts a beta between the Stable below it and its own Stable", () => {
+    expect(cmpVersion("2.6.5-beta", "2.6.4")).toBeGreaterThan(0);
+    expect(cmpVersion("2.6.5-beta", "2.6.5")).toBeLessThan(0);
+    expect(cmpVersion("2.6.5", "2.6.5-beta")).toBeGreaterThan(0);
+    expect(cmpVersion("2.6.5-beta", "2.6.5-beta")).toBe(0);
   });
 
   it("returns positive when a has a newer patch", () => {
@@ -238,5 +250,21 @@ describe("install", () => {
     answers.update_prepare = null;
     await useUpdate.getState().prepare();
     expect(useUpdate.getState().ready).toBeNull();
+  });
+});
+
+describe("the changelog each channel reads", () => {
+  it("is changelog-beta on Beta and the Stable one otherwise", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((u: string) => { urls.push(u); return Promise.resolve({ ok: true, json: () => Promise.resolve({ versions: [] }), text: () => Promise.resolve("") }); }));
+    useUpdate.setState({ changelogStatus: "idle" });
+    await useUpdate.getState().fetchChangelog();
+    expect(urls).toEqual(["https://termic.dev/updates/changelog.json", "https://termic.dev/updates/changelog.md"]);
+    urls.length = 0;
+    vi.mocked(channelGet).mockResolvedValueOnce("beta");
+    useUpdate.setState({ changelogStatus: "idle" });
+    await useUpdate.getState().fetchChangelog();
+    expect(urls).toEqual(["https://termic.dev/updates/changelog-beta.json", "https://termic.dev/updates/changelog-beta.md"]);
+    vi.unstubAllGlobals();
   });
 });

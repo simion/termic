@@ -28,6 +28,13 @@
 //   node scripts/changelog.mjs release-gate <new>  # Path A: scaffold/stamp/validate/generate
 //   node scripts/changelog.mjs merge-gate <new> <cur>  # Path B: validate-in-place/stamp/generate
 //   node scripts/changelog.mjs notes <version>     # print one version's markdown body (for GH release notes)
+//   node scripts/changelog.mjs publish <dir>       # the website's four files (CI)
+//
+// Beta entries (`## [2.6.5-beta]`) live here too, written per beta. Stable
+// never shows them: changelog.json / changelog.md leave them out, and
+// changelog-beta.{json,md} (what an app on the Beta channel reads) keep them.
+// A Stable entry right after betas starts as a draft of their bullets
+// together (scaffold), for the person to edit into one entry.
 //
 // The gate subcommands print a single status token on stdout that release.sh
 // branches on: OK | EMPTY | NOT_BUMPED | MISMATCH:<v> | INCOMPLETE. Warnings
@@ -44,6 +51,46 @@ const JSON_PATH = join(ROOT, "changelog.json");
 
 // A version heading: "## [0.15.0] - 2026-06-19" (date optional / may be blank).
 const HEADING_RE = /^##\s+\[([^\]]+)\](?:\s*-\s*(.*?))?\s*$/;
+
+export const isBeta = (v) => /-beta$/.test(v);
+
+/** CHANGELOG.md without the beta entries: what Stable users and the website read. */
+export function stripBetas(md = readMd()) {
+  const out = [];
+  let skip = false;
+  for (const line of md.split("\n")) {
+    const m = line.match(HEADING_RE);
+    if (m) skip = isBeta(m[1].trim());
+    if (!skip) out.push(line);
+  }
+  return out.join("\n");
+}
+
+/** The bullets of the beta entries at the top (the ones not promoted yet),
+ *  oldest first, grouped by their ### section in first-seen order. */
+export function pendingBetaSections(md = readMd()) {
+  const lines = md.split("\n");
+  const blocks = [];
+  let cur = null;
+  for (const line of lines) {
+    const m = line.match(HEADING_RE);
+    if (m) {
+      if (!isBeta(m[1].trim())) break;
+      cur = []; blocks.push(cur); continue;
+    }
+    if (cur) cur.push(line);
+  }
+  const sections = new Map();
+  for (const block of blocks.reverse()) {
+    let sec = null;
+    for (const line of block) {
+      const h = line.match(/^###\s+(.*)$/);
+      if (h) { sec = h[1].trim(); if (!sections.has(sec)) sections.set(sec, []); continue; }
+      if (sec && line.trim()) sections.get(sec).push(line);
+    }
+  }
+  return sections;
+}
 
 /** Read CHANGELOG.md as a raw string. */
 function readMd() {
@@ -105,8 +152,10 @@ export function parse(md = readMd()) {
 }
 
 /** Slim entries for the json artifact: {version, date, summary}. */
-export function slimEntries(md = readMd()) {
-  return parse(md).map(({ version, date, summary }) => ({ version, date, summary }));
+export function slimEntries(md = readMd(), { betas = false } = {}) {
+  return parse(md)
+    .filter(e => betas || !isBeta(e.version))
+    .map(({ version, date, summary }) => ({ version, date, summary }));
 }
 
 /** Write the derived slim changelog.json. Matches the prior file's formatting
@@ -145,7 +194,13 @@ export function scaffold(version) {
   const top = parse(md)[0];
   if (top && top.version === version) return false;
 
-  const stub = `## [${version}] - \n\n\n### Features\n- \n`;
+  // A Stable entry right after betas: their bullets as the draft. The summary
+  // stays empty, so the gate stops until someone has written it.
+  const pending = isBeta(version) ? new Map() : pendingBetaSections(md);
+  const body = pending.size
+    ? [...pending].map(([sec, items]) => `### ${sec}\n${items.join("\n")}\n`).join("\n")
+    : "### Features\n- \n";
+  const stub = `## [${version}] - \n\n\n${body}`;
   const lines = md.split("\n");
   // Insert before the first existing version heading; if none, after preamble.
   let idx = lines.findIndex(l => HEADING_RE.test(l));
@@ -194,7 +249,8 @@ function printNotes(version) {
 // ─── CLI ────────────────────────────────────────────────────────────────
 const [cmd, a, b] = process.argv.slice(2);
 
-switch (cmd) {
+// Only as a command: the tests import the functions.
+if (process.argv[1] === fileURLToPath(import.meta.url)) switch (cmd) {
   case "parse":
     process.stdout.write(JSON.stringify(parse(), null, 2) + "\n");
     break;
@@ -207,6 +263,18 @@ switch (cmd) {
   case "notes":
     printNotes(a);
     break;
+
+  case "publish": {
+    // Everything the website serves, from this CHANGELOG.md.
+    const md = readMd();
+    const dir = a;
+    writeFileSync(join(dir, "changelog.json"), JSON.stringify({ versions: slimEntries(md) }, null, 2) + "\n");
+    writeFileSync(join(dir, "changelog.md"), stripBetas(md));
+    writeFileSync(join(dir, "changelog-beta.json"), JSON.stringify({ versions: slimEntries(md, { betas: true }) }, null, 2) + "\n");
+    writeFileSync(join(dir, "changelog-beta.md"), md);
+    process.stdout.write("OK\n");
+    break;
+  }
 
   case "release-gate": {
     // Path A: scaffold a stub if the top entry is missing, stamp today's date,

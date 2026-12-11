@@ -9,10 +9,12 @@ Releases are cut from a single Mac, on `main`. CI does everything else once the
 tag is pushed.
 
 **Channels** (docs/updates.md): `make release-beta` publishes `main` to the
-Beta channel (next unused patch with `-beta`, no changelog entry, notes from
-commits). `make promote` publishes a beta to Stable (tags the beta's commit;
+Beta channel (next unused patch with `-beta`), with its own Beta-only
+`## [X.Y.Z-beta]` entry written like any other (it prints the commits since
+the previous tag to write it from); Stable users never see beta entries. `make promote` publishes a beta to Stable (tags the beta's commit;
 needs ONE changelog entry, written as in Path A below, folding in every beta
-since the last Stable: promote prints those commits). `make release-beta
+since the last Stable: promote drafts it from the beta entries' bullets, and
+the summary plus the merging is yours to write). `make release-beta
 BUMP=minor` starts a minor. While a beta is unpromoted, `make release-patch`
 refuses and `make release` ships the beta's changes too, so its entry must
 cover them. "Ship a beta" means `make release-beta`; "promote" or

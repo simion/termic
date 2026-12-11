@@ -13,8 +13,8 @@ manifest the updater reads.
 
 | Command | What it publishes | Changelog entry |
 |---|---|---|
-| `make release-beta` | `main` to Beta, as the next unused patch with `-beta` (`2.6.5-beta`); `BUMP=minor` for the next minor (`2.7.0-beta`) | none: the notes are the commits since the previous tag |
-| `make promote` | a beta to Stable: the newest since the last Stable, or `V=2.6.5-beta` | ONE entry for everything since the last Stable |
+| `make release-beta` | `main` to Beta, as the next unused patch with `-beta` (`2.6.5-beta`); `BUMP=minor` for the next minor (`2.7.0-beta`) | its own entry, `## [2.6.5-beta]`, Beta-only (if missing, it prints the commits since the previous tag) |
+| `make promote` | a beta to Stable: the newest since the last Stable, or `V=2.6.5-beta` | ONE entry for everything since the last Stable, drafted from the betas' entries |
 | `make release` | `main` straight to Stable, skipping Beta (`BUMP=patch\|minor\|major`) | yes, and it covers whatever Beta had too |
 | `make release-patch` | a fix folded onto the last Stable entry | the last entry, one bullet added |
 
@@ -27,10 +27,15 @@ when the one you picked is under three days old. It does not refuse: you
 decide. It commits the changelog entry to `main` as `changelog: vX.Y.Z` and
 tags **the beta's own commit**, so Stable is exactly what Beta users ran.
 
-**The changelog is Stable's.** Betas pile up changes with no entry of their
-own; promoting writes one entry for all of them, and `make promote` prints
-every commit since the last Stable to write it from. Beta users read the
-commit lists on the GitHub prereleases.
+**Changelog entries, Beta and Stable.** Every beta has its own entry in
+`CHANGELOG.md` (`## [2.6.5-beta]`), the notes of its GitHub prerelease. Stable
+never shows them: CI publishes `changelog.{json,md}` without beta entries (the
+Stable app, the /changelog page) and `changelog-beta.{json,md}` with them (the
+app on the Beta channel), via `changelog.mjs publish`. The Stable entry is one
+entry for everything since the last Stable: when it is missing, the script
+puts a draft at the top holding every unpromoted beta's bullets by section,
+oldest first, with no summary, and stops. Trim and merge it, write the
+summary, run it again. Beta entries stay in `CHANGELOG.md` below it.
 
 **While a beta waits for promote**, `main` holds changes Stable lacks, and
 anything cut from `main` ships them:
