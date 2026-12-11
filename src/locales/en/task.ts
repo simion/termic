@@ -586,6 +586,7 @@ export default {
     unknownTitle: "{{agent}} usage is not known yet",
     planTitle: "{{agent}} plan usage",
     usageUnknown: "Usage unknown",
+    usageByTask: "Which tasks used it?",
     weekly: "Weekly",
     weeklySub: "rolling 7 days",
     creditsChip: "credits",

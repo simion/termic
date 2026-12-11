@@ -1821,3 +1821,26 @@ export const secretsGhAccounts = () =>
 
 /** Whether another app has asked for the accessibility tree (accessibility.rs). */
 export const accessibilityRequested = () => invoke<boolean>("accessibility_requested");
+
+// ───────────────────────────── token usage ─────────────────────────────
+
+/** One task (or folder no task owns), agent and model in `token_usage_report`. */
+export interface TokenUsageRow {
+  /** null: a session no task can be matched to. */
+  taskId: string | null;
+  taskName: string | null;
+  projectName: string | null;
+  archived: boolean;
+  folder: string;
+  agent: string;
+  account: string | null;
+  model: string;
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  sessions: number;
+  lastAt: string;
+}
+/** Token spend of the last `hours`, read from the agents' session logs. */
+export const tokenUsageReport = (hours: number) => invoke<TokenUsageRow[]>("token_usage_report", { hours });

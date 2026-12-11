@@ -15,6 +15,7 @@ import { EditCommandDialog } from "./EditCommandDialog";
 import { RunCommandsDialog } from "./RunCommandsDialog";
 import { ResumeOverrideDialog } from "./ResumeOverrideDialog";
 import { ShortcutsHelpDialog } from "./ShortcutsHelpDialog";
+import { TokenUsageDialog } from "./TokenUsageDialog";
 import { WelcomeDialog } from "./WelcomeDialog";
 import { ChangelogDialog } from "./ChangelogDialog";
 import { CreatePrDialog } from "./CreatePrDialog";
@@ -84,6 +85,7 @@ export function Dialogs() {
       <ShortcutsHelpDialog />
       <WelcomeDialog />
       <ChangelogDialog />
+      <TokenUsageDialog />
       <CreatePrDialog />
       <BroadcastDialog />
       <RaceDialog />

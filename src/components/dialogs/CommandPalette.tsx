@@ -11,7 +11,7 @@ import { useTranslation, Trans } from "react-i18next";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   Search, Plus, FileText, Pencil, GitBranch, Archive, Zap, ShieldCheck,
-  PanelLeft, PanelRight, PanelBottom, Palette, Keyboard, Settings as SettingsIcon, Server, Smartphone,
+  PanelLeft, PanelRight, PanelBottom, Palette, Keyboard, Gauge, Settings as SettingsIcon, Server, Smartphone,
   FolderCog, RefreshCw, ScrollText, Compass, CalendarClock, Bug, SlidersHorizontal, Bot, BookText,
   Check, ChevronLeft, ListTodo, Bell, SquareTerminal, FolderPlus, History, Square,
   Play, Swords, Megaphone, Columns2, Rows2, Clock, UserPen, GitPullRequest, Activity, Code2,
@@ -581,6 +581,11 @@ export function CommandPalette() {
       id: "shortcuts", section: "View", label: t("commandPalette.cmd.keyboardShortcuts"),
       icon: Keyboard, keywords: "keys bindings cheat sheet",
       run: act(() => useUI.getState().openShortcutsHelp()),
+    });
+    cmds.push({
+      id: "token-usage", section: "View", label: t("commandPalette.cmd.tokenUsage"),
+      icon: Gauge, keywords: "tokens quota cost spend usage limit which task model",
+      run: act(() => useUI.getState().openTokenUsage()),
     });
 
     // ── Application ─────────────────────────────────────────────────────

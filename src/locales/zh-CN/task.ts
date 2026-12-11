@@ -578,6 +578,7 @@ export default {
     unknownTitle: "{{agent}} 的用量未知",
     planTitle: "{{agent}} 套餐用量",
     usageUnknown: "用量未知",
+    usageByTask: "是哪些任务用掉的？",
     weekly: "每周",
     weeklySub: "滚动 7 天",
     creditsChip: "积分",

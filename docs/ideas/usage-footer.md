@@ -81,6 +81,16 @@ in a real PTY, and the RPC against a real codex 0.153.2
 (`cargo test codex_rate_limits_live -- --ignored`). Three e2e cases in
 `agent.e2e.ts` drive the whole chain through a real window.
 
+## Where the quota went
+
+The chip says how much is gone; the Token usage dialog
+(`token_usage.rs`, see [ipc.md](../ipc.md)) says which task spent it. It
+reads tokens out of the agents' session logs rather than the status line,
+because the status line only speaks while termic is running and a turn is
+in flight, and a window like "the last 5 hours" has to include sessions
+that ran while it was not. Tokens, not dollars, for the price-table reason
+above; the model is shown beside each count instead.
+
 ## The source hunt
 
 Every candidate was measured against the installed binaries, not reasoned

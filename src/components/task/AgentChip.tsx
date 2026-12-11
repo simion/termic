@@ -23,6 +23,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useUI } from "@/store/ui";
 import { PopoverRoot, PopoverTrigger, PopoverContent } from "@/components/ui/Popover";
 import { CliIcon, CLI_BRAND_COLOR, resolveIconId } from "@/icons/cli";
 import { CircleSlash } from "lucide-react";
@@ -518,6 +519,14 @@ export function AgentChip({ taskId, agentId, cwd, docker, accounts, visible, cla
             onNavigate={() => setDetailOpen(false)}
           />
         )}
+        <button
+          type="button"
+          data-testid="usage-by-task"
+          onClick={() => { setDetailOpen(false); useUI.getState().openTokenUsage(); }}
+          className="w-full border-t border-[var(--color-border-soft)] px-3 py-2 text-left text-[12.5px] text-[var(--color-accent)] hover:bg-[var(--color-hover)]"
+        >
+          {t("agentChip.usageByTask")}
+        </button>
       </PopoverContent>
     </PopoverRoot>
   );

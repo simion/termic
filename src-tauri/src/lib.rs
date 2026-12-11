@@ -105,6 +105,7 @@ mod build_dirs;
 mod sudo_touchid;
 mod shown;
 mod updates;
+mod token_usage;
 mod caffeinate;
 mod panic_log;
 #[cfg(test)]
@@ -31558,6 +31559,7 @@ pub fn run() {
             updates::update_auto_set,
             updates::update_prepare,
             updates::app_healthy,
+            token_usage::token_usage_report,
             updates::update_restart,
             file_web_links,
             attention_window,
