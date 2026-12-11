@@ -646,6 +646,10 @@ specs and get an issue at the same time. That is the whole promotion path:
   its own when something changes, and merging two machines' edits field by
   field instead of asking you to pick a whole file.
   [docs/ideas/config-sync.md](docs/ideas/config-sync.md).
+- **Stable and Beta update channels.** A nightly Beta that users opt into,
+  and a Stable release after a beta has soaked for three days. Leaving Beta
+  never moves anyone onto older code.
+  [docs/ideas/update-channels.md](docs/ideas/update-channels.md).
 - **The rest of the usage footer.** The chip ships, and the questions it
   left open did not: what to show before an agent has taken its first turn,
   and whether the status line slot is the right thing to occupy at all.
