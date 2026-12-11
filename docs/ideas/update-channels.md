@@ -4,23 +4,26 @@ Status: idea, not approved. Written 2026-12-11.
 
 ## What we want
 
-- **Stable** (everyone, the default): a release that has run on Beta for at
-  least 3 days without a regression. About weekly.
-- **Beta** (opt-in): a nightly build of `main`, published only when CI on that
-  commit is green and something changed since the last one.
-- Joining and leaving Beta is one switch in Settings. Leaving must never
-  move anyone onto older code.
+- **Stable** (everyone, the default).
+- **Beta** (opt-in): a continuous release of `main`. A beta goes out after a
+  batch of changes, before they go to Stable.
+- **The maintainer decides when.** Both are released by hand, from the
+  maintainer's Mac, the way `make release` works today. No schedule, no
+  automatic promotion.
+- Joining and leaving Beta is one switch in Settings. Leaving must never move
+  anyone onto older code.
 
 ## Recommendation in one paragraph
 
 One app, one signing key, one bundle id, two manifests:
 `termic.dev/updates/latest.json` (Stable, as today) and
 `termic.dev/updates/beta.json` (Beta). The channel is a file in the global
-data dir, read by Rust, which points the updater at one manifest or the
-other. **Every nightly takes the next patch number**, as a semver prerelease
-(`2.6.4-beta.20261211`). A Stable release is that same commit rebuilt without
-the suffix (`2.6.4`). Version numbers then do the opt-out for free: someone
-leaving Beta on `2.6.5-beta.*` is never offered Stable `2.6.4`, because it is
+data dir, read by Rust, which points the updater at one manifest or the other.
+Two commands: `make beta` publishes `main` to Beta, `make promote` publishes
+a beta to Stable. **Every beta takes the next patch number**, as a semver
+prerelease (`2.6.4-beta`), and Stable is that same commit rebuilt without the
+suffix (`2.6.4`). Version numbers then do the opt-out for free: someone
+leaving Beta on `2.6.5-beta` is never offered Stable `2.6.4`, because it is
 lower, and moves to Stable on the first one that contains their code.
 
 ## How it works today (the parts this builds on)
@@ -32,92 +35,93 @@ lower, and moves to Stable on the first one that contains their code.
   downloads ahead with `app.updater_builder()` (`updates.rs`, installs on
   quit). The JS `check()` cannot choose an endpoint; the Rust builder can
   (`.endpoints(...)`).
-- Versions are committed by `scripts/release.sh` (`release: vX`), and CI reads
-  the version from the tag name.
-- "Termic Beta" today is something else: `make beta`, a local build of the
-  current branch with its own bundle id, for the maintainer. It never updates
-  itself (`isBetaBuild()` turns the check off).
+- `make release` checks CI on `main`'s HEAD, commits `release: vX`, tags, and
+  the tag push runs `release.yml`, which reads the version from the tag name.
+- "Termic Beta" today is something else: `make beta` builds the current branch
+  locally with its own bundle id, for the maintainer, and never updates itself
+  (`isBetaBuild()` turns the check off). That target is renamed
+  (`make local-beta`) so `make beta` can mean the channel.
 
 ## The pieces
 
 ### 1. Versions
 
-| Build | Version | Tag | Example |
-|---|---|---|---|
-| Beta (nightly) | next unused patch + `-beta.<date>` | `v2.6.4-beta.20261211` | |
-| Stable | the soaked beta's number, no suffix | `v2.6.4` | same commit as the beta |
+| Build | Version | Tag |
+|---|---|---|
+| Beta | next unused patch + `-beta` | `v2.6.4-beta` |
+| Stable | a beta's number, no suffix | `v2.6.4`, on the same commit as `v2.6.4-beta` |
+| Hotfix (straight to Stable) | next unused patch | `v2.6.6` |
 
-Each nightly takes a NEW patch number, so Stable numbers skip (2.6.4, then
-2.6.9). That is the price of the clean opt-out, and it is cheap: nobody reads
+Each beta takes a NEW patch number, so Stable numbers skip (2.6.4, then
+2.6.7). That is the price of the clean opt-out, and it is cheap: nobody reads
 meaning into a patch gap.
 
-Why not `2.6.4-beta.1 ... beta.7` all on one number: promote beta.3 to `2.6.4`
-and a user leaving Beta on beta.7 sees `2.6.4 > 2.6.4-beta.7` (semver ranks a
+Why not `2.6.4-beta.1`, `-beta.2` on one number: promote beta.1 to `2.6.4` and
+a user leaving Beta on beta.2 sees `2.6.4 > 2.6.4-beta.2` (semver ranks a
 release above its prereleases) and gets offered OLDER code. Data written by
-beta.7 could then be read by a build that does not know it. One number per
-nightly removes that case with no custom version comparator.
+beta.2 could then be read by a build that does not know it. One number per
+beta removes that case with no custom version comparator.
 
-Betas do not commit a version bump: the nightly workflow stamps the version
-from its tag into `package.json`, `Cargo.toml` and `tauri.conf.json` in the
-CI checkout before building. Stable keeps `make release` (its changelog entry
-and `release: vX` commit), but tags the SOAKED commit's version.
+### 2. The two commands
 
-### 2. CI
+**`make beta`** (publish `main` to Beta, typically after a batch of changes):
 
-- **`nightly.yml`** (new, `schedule` at night, plus `workflow_dispatch`):
-  1. Skip if `main` has no commits since the last `v*-beta.*` tag.
-  2. Skip if the `Tests` run on `main`'s HEAD is not green (the same gate
-     `release.sh` already applies).
-  3. Tag `vX.Y.N-beta.<date>` and run the existing release jobs through a
-     `channel: beta` input: build, sign, notarize, launch-check as today;
-     publish the GitHub Release as a **prerelease**; write `beta.json` only.
-     No Homebrew bump, no `latest.json`, no `changelog.json`.
-  4. Notes: the commit subjects since the previous beta, generated. Betas do
-     not get a hand-written `CHANGELOG.md` entry.
-- **`release.yml`** (existing) becomes `workflow_call`-able with that
-  `channel` input; Stable is today's path unchanged, and it ALSO writes
-  `beta.json` when Stable is newer than the newest beta, so a Beta user is
-  never behind Stable.
+1. Same gates as `make release`: on `main`, clean tree, CI green on HEAD.
+2. Takes the next unused patch number, bumps the version files to
+   `X.Y.N-beta`, commits `release: vX.Y.N-beta`, tags, pushes.
+3. No `CHANGELOG.md` entry. The GitHub prerelease notes are the commit
+   subjects since the previous beta, generated by CI.
 
-### 3. Promotion to Stable
+**`make promote`** (publish a beta to Stable):
 
-`make promote` (replaces `make release` for normal releases):
+1. Lists the betas newer than the last Stable, with their age, and takes the
+   one you name (default: the newest). Warns if it is under 3 days old; it
+   does not refuse. You decide.
+2. You write the `CHANGELOG.md` entry, as for a release today (the changelog
+   rules in the `release` skill are unchanged), covering everything since the
+   last Stable.
+3. Tags that beta's COMMIT `vX.Y.N` and pushes. The version files on that
+   commit say `X.Y.N-beta`, so CI stamps `X.Y.N` from the tag before building
+   (it already reads the version from the tag). The changelog entry is
+   committed to `main` and CI reads the notes from `main`, not from the tag.
 
-1. Finds the newest beta tag that is at least 72 hours old and has no open
-   issue labelled `regression` against it.
-2. Prints the commits since the last Stable and drafts the `CHANGELOG.md`
-   entry for the maintainer to edit (the changelog rules in the `release`
-   skill are unchanged).
-3. Tags that beta's commit `vX.Y.N` and pushes. CI rebuilds it as Stable.
+**`make release`** stays for a hotfix that skips Beta: next unused patch,
+straight to Stable.
 
-A weekly scheduled reminder (an issue or a notification) says "2.6.4 has
-soaked 3 days, promote?". Stable stays a human decision: it carries the
-changelog, and the changelog is the maintainer's.
+### 3. CI
 
-A hotfix skips the soak: `make release` on `main` as today. It takes the next
-unused patch number, so it ranks above every beta, and it also lands in
-`beta.json`.
+`release.yml` gets one switch, from the tag name: a `-beta` tag is a beta.
+
+| | Beta tag | Stable tag |
+|---|---|---|
+| Build, sign, notarize, launch check | yes | yes |
+| GitHub Release | prerelease | release |
+| `latest.json` | no | yes |
+| `beta.json` | yes | yes, when it is newer than the newest beta |
+| Homebrew cask, `changelog.json` | no | yes |
+
+Stable also writing `beta.json` when it is the newer one means a Beta user is
+never behind Stable (a hotfix, for example).
 
 ### 4. In the app
 
-- **Settings > Updates: "Beta updates"** switch, off by default. Text: "Get
-  new versions every night, a few days before everyone else. They have had
-  less testing." Stored as a file in the global data dir (`updates-channel`),
-  like `updates-manual` today, so one switch covers every profile.
-- **The check moves to Rust.** A `update_check` command builds the updater
+- **Settings > Updates: "Beta updates"** switch, off by default. Text: "Get new
+  versions before everyone else. They have had less testing." Stored as a
+  file in the global data dir (`updates-channel`), like `updates-manual`
+  today, so one switch covers every profile.
+- **The check moves to Rust.** An `update_check` command builds the updater
   with `.endpoints([channel manifest])` and returns what the JS `check()`
   returned; `src/store/update.ts` calls it instead of the plugin's `check()`.
   `update_prepare` uses the same endpoint. The `tauri.conf.json` endpoint
   stays as the Stable default.
 - **Leaving Beta**: nothing is downloaded. The card says "You will move to
-  Stable with the next Stable release, usually within a week." No downgrade
-  button: a downgrade is the one path that can break data, and the wait is
-  short.
+  Stable with the next Stable release." No downgrade button: a downgrade is
+  the one path that can break data.
 - **The BETA pill**: shown when the running version has a `-beta` suffix, with
-  "Leave Beta" in its menu. `isBetaBuild()` (the local `make beta`) keeps its
-  meaning, and that build keeps its update check off.
+  "Leave Beta" in its menu. The local build keeps its own pill and its update
+  check off.
 - Crash recovery (`rescue_watch`) works unchanged: on Beta it installs the next
-  beta, which is the next night.
+  beta when there is one.
 
 ### 5. What else reads the version
 
@@ -130,27 +134,26 @@ unused patch number, so it ranks above every beta, and it also lands in
 
 ## Rejected
 
+- **Scheduled nightly betas or automatic promotion.** The maintainer decides
+  when each channel moves.
 - **A second app (separate bundle id) for Beta.** Two data dirs or a shared
   one with two writers, two Dock icons, and switching means reinstalling.
-  That is what `make beta` is for, and it is the wrong shape for users.
-- **One manifest with a channel field.** The Tauri updater reads one
-  `version` per manifest; a second file is simpler than a custom server.
+  That is what the local beta build is for, and it is the wrong shape for
+  users.
+- **One manifest with a channel field.** The Tauri updater reads one `version`
+  per manifest; a second file is simpler than a custom server.
 - **Allowing downgrades on opt-out.** Needs `allowDowngrades` plus a promise
-  that every data format reads backwards. The week-long wait costs nothing.
-- **Promoting Stable automatically after 3 days.** It would publish without a
-  changelog entry, which the release rules forbid, and a quiet regression is
-  not the same as no regression.
+  that every data format reads backwards.
 
 ## Cost
 
-- CI: one full release build per night with changes (the macOS notarized build
-  is the long one).
-- Code: one Rust command and a setting; the JS store swaps one call. The bulk
-  is workflow YAML (`nightly.yml`, a `channel` input) and `make promote`.
+- CI: one full release build per beta, as for a release today.
+- Code: one Rust command and a setting; the JS store swaps one call.
+  `release.sh` learns `beta` and `promote`, and `release.yml` learns the
+  `-beta` switch and `beta.json`.
 
 ## Open questions
 
-- Nightly time (UTC) and whether a weekend with no commits skips.
 - Whether Windows betas ship while Windows is experimental.
-- Whether betas should report crashes back (today nothing leaves the machine;
-  soak signal is issues only).
+- Whether `make promote` should refuse (not just warn) under 3 days, or with
+  an open `regression` issue.
