@@ -2,6 +2,7 @@
 // with sections + a per-repo list, a right content pane that swaps based on
 // the selected section. Reached via the gear icon in the sidebar or ⌘,.
 
+import { ChannelLabel } from "@/components/ChannelLabel";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
@@ -319,6 +320,7 @@ function RailFooterVersion() {
       >
         Termic {version}
       </button>
+      <ChannelLabel />
       {/* Icon only: the row is the version line, and a labelled button here
           would compete with it for a rail this narrow. The title carries the
           name for anyone hovering or using a screen reader. */}

@@ -102,7 +102,7 @@ export function TokenUsageDialog() {
       onOpenChange={v => { if (!v) close(); }}
       title={t("tokenUsage.title")}
       description={t("tokenUsage.description")}
-      className="max-w-3xl"
+      className="max-w-5xl"
     >
       <div className="flex items-center gap-1" role="radiogroup" aria-label={t("tokenUsage.window")}>
         {WINDOWS.map(h => (
@@ -130,7 +130,7 @@ export function TokenUsageDialog() {
         )}
       </div>
 
-      <div className="mt-3 h-[55vh] overflow-y-auto" data-testid="token-usage-list">
+      <div className="mt-3 max-h-[60vh] overflow-y-auto overflow-x-hidden" data-testid="token-usage-list">
         {!rows && !error && (
           <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-[var(--color-fg-dim)]">
             <Loader2 className="h-4 w-4 animate-spin text-[var(--color-accent)]" />

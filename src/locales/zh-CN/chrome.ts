@@ -68,6 +68,11 @@ export default {
     manageProfiles: "管理配置",
     switchTitle: "{{name}}：切换或管理配置",
   },
+  channel: {
+    stable: "稳定版",
+    beta: "测试版",
+    tip: "更新渠道。点击更改。",
+  },
   updaterBanner: {
     restart: "重启以更新",
     downloadRestart: "下载并重启",

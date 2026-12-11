@@ -98,6 +98,7 @@ export default {
     footnote: "统计输入、缓存写入和输出。缓存读取单独列出，因为其费用只是输入的一小部分。不包括远程服务器上的会话。",
   },
   changelog: {
+    channel: "更新渠道：",
     title: "更新日志",
     loading: "正在加载更新日志…",
     loadError: "无法加载更新日志。",

@@ -69,6 +69,7 @@ export function GeneralSection() {
     setBeta(on);
     try {
       await channelSet(on);
+      useUpdate.setState({ channel: on ? "beta" : "stable" });
       // What was found or downloaded for the other channel is gone; look again.
       useUpdate.setState({ update: null, ready: null });
       void useUpdate.getState().checkNow();

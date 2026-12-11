@@ -789,8 +789,14 @@ describe("settings rail", () => {
     try {
       await browser.waitUntil(async () => (await on()) === "false", { timeout: 8_000, timeoutMsg: "Beta is not off by default" });
       expect(await stored()).toBe("stable");
+      // The channel beside the version line: says which, and leads to the switch.
+      const label = () => browser.execute(() => document.querySelector('[data-testid="channel-label"]')?.textContent ?? "");
+      expect(await label()).toBe("Stable");
       await clickWhenVisible(sel);
       await browser.waitUntil(async () => (await stored()) === "beta", { timeout: 4_000, timeoutMsg: "joining Beta was not stored" });
+      await browser.waitUntil(async () => (await label()) === "Beta", { timeout: 4_000, timeoutMsg: "the channel label did not follow the switch" });
+      await clickWhenVisible('[data-testid="channel-label"]');
+      await waitVisible(sel);
 
       // Running a beta and leaving: told when Stable comes, nothing downgrades.
       await browser.execute(() => window.__termic!.useUpdate.setState({ currentVersion: "9.9.9-beta" }));

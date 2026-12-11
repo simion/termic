@@ -99,6 +99,7 @@ export default {
     footnote: "Counts input, cache writes and output. Cache reads are listed apart because they cost a fraction of input. Sessions on remote servers are not included.",
   },
   changelog: {
+    channel: "Update channel:",
     title: "Changelog",
     loading: "Loading changelog…",
     loadError: "Couldn't load the changelog.",

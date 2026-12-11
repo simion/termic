@@ -8,6 +8,7 @@
 // dialog opens; if only the markdown failed we fall back to the per-version
 // summaries from the JSON.
 
+import { ChannelLabel } from "@/components/ChannelLabel";
 import { lazy, Suspense, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useUI } from "@/store/ui";
@@ -60,6 +61,10 @@ export function ChangelogDialog() {
       title={t("changelog.title")}
       className="max-w-4xl"
     >
+      <div className="-mt-1 mb-2 flex items-center gap-2 text-[12px] text-[var(--color-fg-faint)]">
+        {t("changelog.channel")}
+        <ChannelLabel />
+      </div>
       {!hasData && status === "loading" && (
         <div className="flex items-center justify-center gap-2 py-10 text-[13px] text-[var(--color-fg-dim)]">
           <Loader2 className="h-4 w-4 animate-spin text-[var(--color-accent)]" />

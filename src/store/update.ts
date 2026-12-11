@@ -121,6 +121,8 @@ interface UpdateState {
   currentVersion: string;
   /** Settings > General: the BETA badge (pill here, Dock icon in Rust). */
   betaBadge: boolean;
+  /** The update channel this install follows (Rust keeps it, updates.rs). */
+  channel: "stable" | "beta";
   /** Pending update, or null. The raw Tauri object — it carries
    *  downloadAndInstall(), so we keep it rather than a copy. */
   update: Update | null;
@@ -159,6 +161,7 @@ let _initialized = false;
 export const useUpdate = create<UpdateState>((set, get) => ({
   currentVersion: "",
   betaBadge: true,
+  channel: "stable",
   update: null,
   changelog: null,
   changelogStatus: "idle",
@@ -187,6 +190,7 @@ export const useUpdate = create<UpdateState>((set, get) => ({
     getVersion()
       .then(v => {
         set({ currentVersion: v });
+        channelGet().then(c => set({ channel: c })).catch(() => {});
         if (isBetaVersion(v)) betaBadgeGet().then(on => set({ betaBadge: on })).catch(() => {});
         if (!get().lastSeenVersion) {
           lsSet(LS_LAST_SEEN, v);

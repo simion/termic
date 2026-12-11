@@ -69,6 +69,11 @@ export default {
     manageProfiles: "Manage profiles",
     switchTitle: "{{name}} - switch or manage profiles",
   },
+  channel: {
+    stable: "Stable",
+    beta: "Beta",
+    tip: "Update channel. Click to change it.",
+  },
   updaterBanner: {
     restart: "Restart to update",
     downloadRestart: "Download & restart",
