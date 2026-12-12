@@ -774,6 +774,27 @@ returns the path unchanged. Seatbelt evaluates canonical paths, so an allow for
 a directory the spawn is about to create named `/var/...` where the kernel sees
 `/private/var/...`, and matched nothing.
 
+## A role switch never changes a running agent's env
+
+A Secrets role switch applies to a running agent from its next request,
+because the broker resolves the live role's secret behind each of the
+spawn's slots per request (sandbox.md "Rules"). Everything the agent's
+processes hold was built at spawn and stays: env (`GH_TOKEN`, the API
+key var, `HTTPS_PROXY`, the CA vars), the CA's host list, the Seatbelt
+rules. So anything that must follow the live role belongs in the broker,
+not in `render_env` / `api_key_env`. Those take a `SlotShape`, never a
+`SecretDef`, on purpose: if the env read a secret field that
+`SlotShape::fits` does not compare, a live switch would put that secret
+behind env built for another. A new env-shaping field goes into
+`SlotShape`, which makes it part of the fit.
+
+And never refuse an anonymous request on a slot host. When the live role
+has no secret for the slot (No secrets, or a role without GitHub), a
+request WITHOUT the placeholder is forwarded like one to any other host;
+only one carrying it gets `not-in-role`. The old revoke refused every
+request to a bound host, which broke a public `git clone` through the
+MITM, since git always goes through it on that host.
+
 ## A new window LABEL needs a Tauri capability
 
 Capabilities are scoped by window label, and a window matching no entry gets

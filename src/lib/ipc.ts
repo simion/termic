@@ -1780,6 +1780,12 @@ export const taskSetRole = (id: string, role: string | null) =>
   invoke<void>("task_set_role", { id, role });
 export const brokerCounts = (id: string) =>
   invoke<import("./types").BrokerCounts>("broker_counts", { id });
+/** What switching task `id` to `role` (an id, "" for No secrets) would do
+ *  to its running agents. Counts only agents that already block the
+ *  Keychain, whatever the draft does to the cage: the role reaches exactly
+ *  those from their next request. */
+export const brokerRolePreview = (id: string, role: string) =>
+  invoke<import("./types").RolePreview>("broker_role_preview", { id, role });
 export const brokerEvents = (id: string) =>
   invoke<import("./types").BrokerEvents>("broker_events", { id });
 export const brokerAllEvents = () =>

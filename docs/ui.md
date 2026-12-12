@@ -1692,13 +1692,75 @@ as the summary. The task dialogs (New Task, Edit, Schedule) head it
 "This task runs as", and the cage chip's settings popover changes it on a
 live task. The Sandbox dialog has no role picker: it only warns, above Save, when
 its own change (leaving Enforce, unblocking the Keychain, Docker) would drop
-the task's role, which `task_set_sandbox` does; Settings > Agents "New <agent> tasks start as"; a
+the task's role, which `task_set_sandbox` does (the Edit dialog says the
+same under its picker, `role-dropped-note`, and its save toast adds that
+running agents lose their secrets from their next request); Settings > Agents "New <agent> tasks start as"; a
 project's Secrets tab "New tasks here start as", with a first row "Each
 agent's choice" (`null`) that names what each agent would give a new task.
 Rows carry `data-role-option` (`none`, `inherit`, or the role id).
 
 On a live task the role is changed from the status bar's cage chip, in its
 settings popover (see "The cage chip (status bar)").
+
+**A switch says what it does before the click.** The chip popover and the
+Edit dialog ask `broker_role_preview` when the draft role changes (never on
+a timer, and a reply for an older draft is dropped) and draw one line
+under the role (`cage-role-switch-note` in the popover, `role-switch-note`
+in the Edit dialog, `data-kind` `now` or `restart`): "Applies to the
+running agent now", "Applies to 2 running agents now", or "<secrets> apply
+when the agent restarts" (plus "The rest applies now" when some of it
+does, or "Until then the running agent has no secrets" when none of it
+does). The broker decides per agent and per host, so a secret only some
+agents or some of its hosts can carry gets its own sentence ("<secrets>
+apply now for some agents or hosts, and fully after a restart",
+`broker_role_preview`'s `some`). No line while no agent runs. A draft that also changes the cage
+gets the same line and confirm: the preview counts only agents that
+already block the Keychain, and the role reaches exactly those from their
+next request while the cage change waits for a restart. `switchPlan`
+(`lib/secretsUi.ts`) is the one rule; `secretsUi.test.ts` holds its table.
+After a role save the footer asks `broker_counts` right away, so the chip
+never reads a pending switch as applied for a poll interval. Until that
+reply lands the chip ignores `pending` and `serving` from a reply whose
+`role` is not the saved role, so an id the old and new role share never
+draws the new one as having no secrets.
+
+**Save & restart only shows when something needs it.** The chip popover
+offers Save & restart (primary, rightmost) next to Save only when a plain
+Save would leave something waiting for a restart: a cage or YOLO change,
+or a role switch whose line says "restart" (`saveWaitsForRestart`,
+`lib/secretsUi.ts`). A switch that applies now, or one with no agent
+running, gets Save alone as the primary. Hiding it, not just restyling
+it, is deliberate: people click the rightmost button by habit, and that
+would restart an agent a live switch never needed restarted. The primary
+carries `data-primary="true"`.
+
+**Escalation asks first.** A plain Save that would hand a running agent a
+secret the saved role did not hold (by id, counting what applies now to
+any agent on any host, `now` and `some`) opens the shared confirm (`data-confirm-key="role-switch-escalation"`):
+"Give the running agent <secrets> now?". When any of those secrets reaches
+only some agents or hosts now (`some`), the confirm names no count and
+says the rest gets it after a restart. Narrowing, a rules-only switch and
+No secrets save with only the line. Save & restart never asks. The click
+asks `broker_role_preview` again (`checkRoleSwitch`), since an agent may
+have started or stopped since the line was fetched, and a failed preview
+fails closed: it asks about every secret the role adds over the saved one,
+saying Termic could not check which agents run. Cancel saves
+nothing and puts the role back on the saved one, in the popover and the
+Edit dialog alike: both stay open with the rest of the draft. In the
+popover a cage the role pick turned on goes back with it (a mode or block
+the user set by hand stays), and focus lands on the role picker. When the
+cage the user set by hand cannot carry the saved role (Off, or the block
+off, before the pick), Cancel leaves No secrets, as a direct Off does, and
+the role-dropped note and Save stay up. The Edit dialog in the same
+sequence keeps the cage the pick turned on and restores the saved role,
+since it does not record the cage before a pick. Turning the cage back on
+to fit the role would silently revert a mode the user chose. The popover
+stays open under any confirm it asks (`onInteractOutside` is prevented
+while `useUI.confirm` is set), so the Docker confirms' Cancel leaves it
+open too. A save from the popover returns focus to the task's tab, not to
+the chip. When some of the role
+waits for a restart, even for only some agents or hosts, the Edit dialog's
+save toasts it with a Restart agents action.
 
 Defaults seed, tasks own (docs/data-model.md): a create dialog starts on
 the project's default, else the agent's, and only there says so, in a line
@@ -3010,8 +3072,20 @@ together:
   the broker counts, the cage's own count and the resolved role into the
   chip's state. Every state on the design board is a row in
   `cageChip.test.ts`; add a row before adding a state.
-- **No poll of its own.** The chip reads FooterBar's 2s tick, which for
-  the active task also fetches its role shells' counts (so a background
+- **The saved role, always.** The role part names the task's role as
+  saved, never the one an agent started with: a switch is live from the
+  agent's next request. What cannot be live (secrets a running agent has
+  no slot for, `broker_counts.pending`, including every secret for an
+  agent that blocks the Keychain but has no broker) reads "restart to
+  apply", and the popover's banner says it in the picker line's words
+  (what waits, what some agent or host already uses), or names the whole
+  role when no running agent uses any of it (`broker_counts.serving`
+  empty).
+- **No poll of its own.** The chip reads FooterBar's 2s tick, which polls
+  `broker_counts` while the task has a role or blocks the Keychain (so an
+  agent switched to No secrets keeps its tail), and only writes a reply
+  that changed (`sameCounts`, bear trap 8). For the active task the tick
+  also fetches its role shells' counts (so a background
   shell's suspicious or blocked rows reach the tail; the tick runs for an
   uncaged task too while it has a role shell). Its one subscription is
   `useShellRoles` (the roles list, cheap). The settings popover mounts

@@ -2526,9 +2526,15 @@ export interface BrokerSuspicious {
   host: string; detail: string; count: number; last_seen_unix_ms: number;
 }
 export interface BrokerEvents { used: BrokerUsed[]; blocked: BrokerBlocked[]; no_secret: BrokerNoSecret[]; suspicious: BrokerSuspicious[] }
-/** `roles`: distinct role ids the task's live brokered spawns run with,
- *  empty when none is live. */
-export interface BrokerCounts { blocked: number; suspicious: number; /** the part of `suspicious` that is `foreign_token` */ foreign_token: number; no_secret: number; used: number; paused: boolean; live: number; roles: string[]; stale: boolean }
+/** `broker_counts`: one broker key's event counts, and what its running
+ *  agents can and cannot use of the role they follow now. */
+export interface BrokerCounts { blocked: number; suspicious: number; /** the part of `suspicious` that is `foreign_token` */ foreign_token: number; no_secret: number; used: number; paused: boolean; /** running agents of the task that block the Keychain, brokered or not */ live: number; /** secret ids of the role some running agent has no slot for: they wait for a restart */ pending: string[]; /** secret ids of the role some running agent uses on at least one host now; empty while `pending` is not = the agents have no secrets */ serving: string[]; /** the role id `pending` and `serving` describe, `""` for No secrets or no running agent: a reply just after a save can still describe the old role */ role: string }
+/** `broker_role_preview`: what switching the task to a role would do to its
+ *  running agents, as sorted secret ids. `now`: every agent on every host.
+ *  `some`: not `now`, but some agent on some host (also in `restart`).
+ *  `restart`: everything not `now`. All empty when no agent runs or for No
+ *  secrets. */
+export interface RolePreview { live: number; now: string[]; some: string[]; restart: string[] }
 /** A real-looking token typed into an agent's configured env. */
 export interface SecretExposure { agent_id: string; var_name: string; prefix: string }
 /** `all`: kept from uncaged agents too, not just caged ones. */

@@ -25,7 +25,8 @@ import { readMemberModes, seedMemberMode, persistMemberMode } from "./memberMode
 import { cn } from "@/lib/utils";
 import { effectiveSandboxMode, isTaskCaged, selectionFor, selectionToFields, type CreateMultiMember, type MemberMode, type Project, type SandboxSelection, type Settings, type Task, type TaskMember } from "@/lib/types";
 import { SandboxPicker, DockerEngineNote, KeychainBlockField, SandboxPresetRow } from "@/components/SandboxPicker";
-import { RolePicker, roleCageNote, roleDisabledReason, useRoleDraft, withRoleCage } from "@/components/secretsUi/RolePicker";
+import { RolePicker, checkRoleSwitch, secretNames, roleCageNote, roleDisabledReason, switchNoteText, useRoleDraft, useRolePreview, withRoleCage } from "@/components/secretsUi/RolePicker";
+import { restartWaits, switchPlan } from "@/lib/secretsUi";
 import { memberSandboxUnion } from "@/lib/projectSandboxDefault";
 import { ListField } from "@/components/settings/Controls";
 import { dockerToggleMessage, leaveDockerMessage } from "@/lib/sandboxSwitchCopy";
@@ -276,14 +277,25 @@ export function EditTaskDialog() {
     const f = selectionToFields(next);
     if (f.docker || (f.mode !== "enforce" && f.mode !== "enforce-fs")) role.clear();
   };
-  const sandboxDirty = !!task && (
+  // the cage itself; a role-only change saves through task_set_role alone.
+  const cageDirty = !!task && (
     sel !== selNow ||
     (kcRow && blockKc !== !!task.sandbox_block_keychain) ||
-    role.dirty ||
     !arrEq(lines(sbRw), task.sandbox_rw_paths ?? []) ||
     !arrEq(lines(sbHosts), task.sandbox_allowed_hosts ?? []) ||
     !arrEq(lines(dockerMounts), task.docker_extra_mounts ?? [])
   );
+  const sandboxDirty = cageDirty || role.dirty;
+  // what the role switch does to the running agents, cage change or not (the
+  // preview counts only agents that already block the Keychain).
+  const roleSwitch = role.dirty && role.store !== null;
+  const rolePreview = useRolePreview(open ? taskId : null, roleSwitch ? role.store : null);
+  const savedSecrets = role.roles.find(r => r.id === task?.role)?.secrets ?? [];
+  const rolePlan = role.dirty ? switchPlan(savedSecrets, rolePreview) : null;
+  // the draft takes away the role the task stores (left the cage, or the
+  // block): the running agent loses its secrets from its next request.
+  const droppedRole = role.dirty && role.store === null && task?.role
+    ? role.roles.find(r => r.id === task.role)?.name ?? task.role : null;
   // task_set_docker SIGKILLs live PTYs unconditionally — any docker
   // change is a restart, so it needs its own dirty flag + confirm gate.
   const dockerDirty = !!task && (
@@ -346,6 +358,18 @@ export function EditTaskDialog() {
       });
       if (ok !== true) return;
     }
+    // a switch that hands a running agent a new secret asks first (plan D5).
+    // Cancel puts the picker back on the saved role and saves nothing.
+    let plan: ReturnType<typeof switchPlan> | null = null;
+    if (roleSwitch) {
+      const roleName = role.roles.find(r => r.id === role.store)?.name ?? role.store!;
+      const r = await checkRoleSwitch(task.id, role.store!, roleName, savedSecrets, role.roles, role.secrets, t);
+      if (!r.ok) {
+        role.reset();
+        return;
+      }
+      plan = r.plan;
+    }
     setBusy(true); setErr(null);
     try {
       const trimmed = name.trim();
@@ -353,7 +377,7 @@ export function EditTaskDialog() {
       if (cli !== task.cli) await taskSetCli(task.id, cli);
       if (yoloEff !== !!task.yolo) await taskSetYolo(task.id, yoloEff);
       if (resumeDirty) await taskSetResumeOverride(task.id, resume.trim());
-      if (sandboxDirty) {
+      if (cageDirty) {
         // Mark right before the kill IPC (TaskSandboxDialog's ordering):
         // marking earlier leaves a stale auto-respawn if a call above
         // throws and the docker change never lands.
@@ -379,7 +403,7 @@ export function EditTaskDialog() {
           } else if (mounted) {
             // Seatbelt→seatbelt only — a docker transition already killed
             // and auto-respawned the agents, so no restart is owed.
-            useUI.getState().pushToast(t("editTask.sandboxSavedToast"), "success", {
+            useUI.getState().pushToast(t(droppedRole ? "editTask.sandboxSavedDropsRoleToast" : "editTask.sandboxSavedToast"), "success", {
               action: { label: t("editTask.restartAgents"), onClick: () => { restartTaskAgents(task.id); } },
             });
           }
@@ -388,6 +412,12 @@ export function EditTaskDialog() {
       // role after the sandbox calls: Rust refuses a role until the task
       // blocks the Keychain, which the calls above may only now have set.
       if (role.dirty) await taskSetRole(task.id, role.store);
+      const waiting = restartWaits(plan?.note ?? null);
+      if (waiting.length) {
+        useUI.getState().pushToast(t(waiting.length === 1 ? "editTask.roleSavedToast_one" : "editTask.roleSavedToast_other", { secrets: secretNames(waiting, role.secrets) }), "success", {
+          action: { label: t("editTask.restartAgents"), onClick: () => { restartTaskAgents(task.id); } },
+        });
+      }
       if (removing.length > 0 || adding.length > 0) {
         const add: CreateMultiMember[] = adding.map(r => ({
           root_path: r.root_path,
@@ -837,6 +867,8 @@ export function EditTaskDialog() {
               onChange={withRoleCage(selMode, chooseSel, role.onPick)}
               disabledReason={roleDisabled}
               note={roleCageNote(t, { docker: selDocker, mode: selMode })}
+              switchNote={rolePlan?.note ? { kind: rolePlan.note.kind, text: switchNoteText(rolePlan.note, role.secrets, t) } : null}
+              dropNote={droppedRole ? t(selDocker ? "taskSandbox.dropsRoleDocker" : "taskSandbox.dropsRole", { role: droppedRole }) : null}
               compact
             />
           )}

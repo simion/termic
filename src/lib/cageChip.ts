@@ -3,6 +3,7 @@
 // cageChip.test.ts instead of a screenshot.
 
 import { effectiveSandboxMode, keychainBlocked, type BrokerCounts, type Role, type SandboxMode } from "./types";
+import type { SwitchNote } from "./secretsUi";
 
 export type CageMode = SandboxMode | "docker";
 
@@ -15,15 +16,23 @@ export type CageTail =
 export interface CageChipState {
   mode: CageMode;
   /** the role part, absent when the task has none. `applied` false = set but
-   *  cannot apply (no Keychain block, Monitor, Docker): drawn struck through. */
+   *  cannot apply (no Keychain block, Monitor, Docker): drawn struck through.
+   *  Always the task's saved role: a switch is live from the next request. */
   role: { role: Role; applied: boolean } | null;
-  /** the saved role, when a live spawn runs another one. */
-  savedRole: Role | null;
   tail: CageTail | null;
   /** a change saved while the agent runs: "restart to apply". */
   pending: boolean;
-  /** what the pending restart is for, so the popover can say which. */
-  pendingWhy: "switched" | "stale" | "keychain" | null;
+  /** what the pending restart is for, so the popover can say which.
+   *  `secrets`: some of the role's secrets have no slot in a running agent
+   *  (`pendingSecrets`), the rest applies now (`pendingNote`). `role`: no
+   *  running agent uses any of it (`broker_counts.serving` is empty), as
+   *  for an agent started with no broker. */
+  pendingWhy: "secrets" | "role" | "keychain" | null;
+  /** secret ids waiting for a restart (`broker_counts.pending`). */
+  pendingSecrets: string[];
+  /** the `secrets` banner, worded as the picker's line: what waits, and
+   *  what some agent or host already uses. */
+  pendingNote: SwitchNote | null;
 }
 
 type ChipTask = Parameters<typeof keychainBlocked>[0];
@@ -40,28 +49,40 @@ export function cageChipState(
   denyTotal: number,
   role: Role | null,
   configured: Role | null,
-  opts: { roles: Role[]; kcOpen: number | null; shells?: (BrokerCounts | null)[] },
+  opts: { kcOpen: number | null; shells?: (BrokerCounts | null)[] },
 ): CageChipState {
   const mode: CageMode = task?.docker_sandbox_enabled ? "docker" : effectiveSandboxMode(task ?? {});
+  const blocked = keychainBlocked(task);
   let shown: CageChipState["role"] = null;
-  let savedRole: Role | null = null;
   let pendingWhy: CageChipState["pendingWhy"] = null;
+  // only counts that describe the shown role: right after a save they still
+  // describe the old one until the immediate re-poll answers, and an id both
+  // roles hold would read as the new role's. The id filter covers a role
+  // whose secrets were edited between the poll and now.
+  const ofRole = (ids: string[] | undefined) =>
+    counts?.role === role?.id ? (ids ?? []).filter(id => role?.secrets.includes(id)) : [];
+  const pendingSecrets = ofRole(counts?.pending);
+  const serving = ofRole(counts?.serving);
+  let pendingNote: SwitchNote | null = null;
   if (role) {
-    // what the broker ENFORCES, which is not the saved pick after a switch
-    // (a role applies at spawn). The saved resolution stands in while nothing
-    // is live.
-    const live = counts?.roles ?? [];
-    const running = (live.length ? opts.roles.find(r => r.id === live[0]) : undefined) ?? role;
-    shown = { role: running, applied: true };
-    if (live.length > 0 && !live.includes(role.id)) { savedRole = role; pendingWhy = "switched"; }
-    else if (counts?.stale) pendingWhy = "stale";
+    shown = { role, applied: true };
+    if (pendingSecrets.length) pendingWhy = serving.length ? "secrets" : "role";
+    if (pendingWhy === "secrets") pendingNote = {
+      kind: "restart", live: counts?.live ?? 0,
+      secrets: pendingSecrets.filter(id => !serving.includes(id)),
+      some: pendingSecrets.filter(id => serving.includes(id)),
+      partial: serving.some(id => !pendingSecrets.includes(id)),
+    };
   } else if (configured) {
     shown = { role: configured, applied: false };
   }
-  if (!pendingWhy && keychainBlocked(task) && (opts.kcOpen ?? 0) > 0) pendingWhy = "keychain";
+  if (!pendingWhy && blocked && (opts.kcOpen ?? 0) > 0) pendingWhy = "keychain";
 
   let tail: CageTail | null = null;
-  const brokered = role ? counts : null;
+  // the footer polls while the task has a role or blocks the Keychain, so an
+  // agent switched to No secrets keeps its counts. Outside that they are a
+  // leftover from before the poll stopped.
+  const brokered = role || blocked ? counts : null;
   const shells = opts.shells ?? [];
   const shellSum = (f: (c: BrokerCounts) => number) => shells.reduce((n, c) => n + (c ? f(c) : 0), 0);
   const suspicious = (brokered?.suspicious ?? 0) + shellSum(c => c.suspicious);
@@ -74,5 +95,5 @@ export function cageChipState(
     const n = cage + (brokered?.blocked ?? 0) + shellBlocked;
     tail = n > 0 ? { kind: "blocked", count: n } : null;
   }
-  return { mode, role: shown, savedRole, tail, pending: pendingWhy !== null, pendingWhy };
+  return { mode, role: shown, tail, pending: pendingWhy !== null, pendingWhy, pendingSecrets, pendingNote };
 }

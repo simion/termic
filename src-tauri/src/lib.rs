@@ -993,6 +993,9 @@ impl Task {
     /// drops it once the block no longer applies. Turning the block back on
     /// later then starts from No secrets, not a forgotten pick. A role never
     /// set stays unset, so a create path still seeds it (see `Task::role`).
+    /// A running agent follows the drop from its next request (the broker
+    /// reads the task's role per request), while the cage change itself
+    /// waits for a restart.
     pub fn drop_role_unless_keychain_blocked(&mut self) {
         if !self.keychain_blocked() && self.role.is_some() {
             self.role = Some(String::new());
@@ -2782,7 +2785,42 @@ fn sort_tasks(list: &mut [Task]) {
 /// `w.profile` is the whole mechanism: a record loaded by id carries its
 /// profile, so a mutate-and-save round trip lands where it started without the
 /// caller having to know which window it is serving.
+///
+/// The fields the broker reads per request (`keep_live_fields`) are carried
+/// over from the file, never from `w`: most writers load, change something
+/// else and save without a lock, and a copy loaded before a role switch or a
+/// revoke would otherwise put the old role, allows or Keychain block back on
+/// a running agent. The writers that own those fields use `save_task_held`.
 fn save_task(w: &Task) -> Result<()> {
+    let _guard = task_rmw_lock().lock();
+    match load_task_in(&w.profile, &w.id) {
+        Some(disk) => write_task(&keep_live_fields(w, &disk)),
+        None => write_task(w),
+    }
+}
+
+/// `save_task` for a writer that owns a live field: it held `task_rmw_lock`
+/// across its own load, so `w` is fresh and is written as is.
+fn save_task_held(w: &Task, _held: &parking_lot::MutexGuard<'_, ()>) -> Result<()> {
+    write_task(w)
+}
+
+/// `w` with every field the broker reads live (`broker::live_view`: the
+/// role, the task's allows, and what `keychain_blocked` reads) taken from
+/// `disk`.
+fn keep_live_fields(w: &Task, disk: &Task) -> Task {
+    Task {
+        role: disk.role.clone(),
+        secret_allows: disk.secret_allows.clone(),
+        sandbox_mode: disk.sandbox_mode,
+        sandbox_enabled: disk.sandbox_enabled,
+        sandbox_block_keychain: disk.sandbox_block_keychain,
+        docker_sandbox_enabled: disk.docker_sandbox_enabled,
+        ..w.clone()
+    }
+}
+
+fn write_task(w: &Task) -> Result<()> {
     let f = tasks_dir_in(&w.profile)?.join(format!("{}.json", w.id));
     let json = serde_json::to_string_pretty(w)?;
     write_atomic(&f, json.as_bytes())?;
@@ -3042,6 +3080,7 @@ fn apply_hooks_auto_default_migration(s: &mut Settings) -> bool {
 fn migrate_task_roles_seeded() {
     let mut s = load_settings_inner();
     if s.task_roles_seeded_migrated { return; }
+    let guard = task_rmw_lock().lock();
     let mut tasks = load_tasks_all();
     let mut agents: HashMap<ProfileId, Vec<Agent>> = HashMap::new();
     let changed = seed_unset_roles(&mut tasks, &load_projects_all(), |p| {
@@ -3049,7 +3088,7 @@ fn migrate_task_roles_seeded() {
     });
     let mut ok = true;
     for t in tasks.iter().filter(|t| changed.contains(&t.id)) {
-        ok &= save_task(t).is_ok();
+        ok &= save_task_held(t, &guard).is_ok();
     }
     log_migration(&format!("task roles seeded: {} of {} tasks", changed.len(), tasks.len()));
     // a failed write leaves the marker off, so the next launch retries.
@@ -11954,6 +11993,7 @@ fn task_set_sandbox(
     // checkbox (Docker-dormant edits, leaving Docker) cannot clear it.
     block_keychain: Option<bool>,
 ) -> Result<usize, String> {
+    let guard = task_rmw_lock().lock();
     let mut list = load_tasks_all();
     let w = list.iter_mut().find(|w| w.id == id).ok_or("no such task")?;
     w.sandbox_mode = Some(mode);
@@ -11971,7 +12011,8 @@ fn task_set_sandbox(
     // wider than its creator's is accepting them.
     let wider = !wider_than_creator(w, &load_tasks_all()).is_empty();
     cli_policy::human_cage_edit(w, wider);
-    save_task(w).map_err(|e| e.to_string())?;
+    save_task_held(w, &guard).map_err(|e| e.to_string())?;
+    drop(guard);
 
     // `kill_live=false` is an INFORMED escape hatch: the user explicitly
     // chose "Save without restart" knowing the running agent keeps the
@@ -12000,6 +12041,7 @@ fn task_set_docker(
 ) -> Result<usize, String> {
     docker::validate_extra_args(&extra_args)?;
     docker::validate_extra_mounts(&extra_mounts)?;
+    let guard = task_rmw_lock().lock();
     let mut list = load_tasks_all();
     let w = list.iter_mut().find(|w| w.id == id).ok_or("no such task")?;
     w.docker_sandbox_enabled = enabled;
@@ -12009,7 +12051,8 @@ fn task_set_docker(
     w.drop_role_unless_keychain_blocked();
     // Docker reads as Off, below every floor, so the lists add nothing here.
     cli_policy::human_cage_edit(w, false);
-    save_task(w).map_err(|e| e.to_string())?;
+    save_task_held(w, &guard).map_err(|e| e.to_string())?;
+    drop(guard);
     let killed = kill_task_ptys(&state, &id);
     // Always reap the OLD container here, not just when Docker is being
     // turned off: killing the PTY only kills the local `docker run` client
@@ -12204,24 +12247,43 @@ fn checked_role(task: &Task, role: Option<String>, roles: &[secrets::Role]) -> R
     }
 }
 
-/// Persist a task's role. Like the account switch, it applies to the next
-/// spawn; a running agent keeps the broker it started with. Async: it scans
-/// every profile's tasks.
+/// Persist a task's role. No PTY kill: running agents of the task follow it
+/// from their next request, within the slots they started with; what no
+/// slot fits waits for their next spawn (`broker_counts.pending`). Async: it
+/// scans every profile's tasks.
 #[tauri::command]
 async fn task_set_role(id: String, role: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let guard = task_rmw_lock().lock();
         let mut t = load_tasks_all().into_iter().find(|t| t.id == id).ok_or("no such task")?;
         let roles = load_settings_in(&t.profile).roles;
         t.role = checked_role(&t, role, &roles)?;
-        save_task(&t).map_err(|e| e.to_string())
+        save_task_held(&t, &guard).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+/// Async: while an agent is live it reads the task file and parses settings
+/// (`pending`), and the footer polls it every 2s.
 #[tauri::command]
-fn broker_counts(id: String) -> broker::BrokerCounts {
-    broker::counts(&id)
+async fn broker_counts(id: String) -> Result<broker::BrokerCounts, String> {
+    tauri::async_runtime::spawn_blocking(move || broker::counts(&id)).await.map_err(|e| e.to_string())
+}
+
+/// What a switch of task `id` to `role` (an id, `""` for No secrets) would
+/// do to its running agents, with the broker's own fit check. Called when a
+/// picker's draft role changes, never on a timer.
+#[tauri::command]
+async fn broker_role_preview(window: tauri::Window, id: String, role: String) -> Result<broker::RolePreview, String> {
+    let profile = window_profile(&window);
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = load_settings_in(&profile);
+        let r = s.roles.iter().find(|r| !role.is_empty() && r.id == role);
+        broker::role_preview(&id, r, &s.secrets)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -12280,6 +12342,7 @@ fn broker_key_task<'a>(key: &'a str, scope: &str) -> Result<&'a str, String> {
 async fn broker_allow(id: String, scope: String, secret: String, host: String, rule: secrets::Rule, role: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let task_id = broker_key_task(&id, &scope)?;
+        let guard = task_rmw_lock().lock();
         let mut t = load_tasks_all().into_iter().find(|t| t.id == task_id).ok_or("no such task")?;
         let mut s = load_settings_in(&t.profile);
         secrets::check_allow(&s.secrets, &secret, &host, &rule)?;
@@ -12287,7 +12350,7 @@ async fn broker_allow(id: String, scope: String, secret: String, host: String, r
         match scope.as_str() {
             "task" => {
                 secrets::allow_on_task(&mut t.secret_allows, &secret, &host, rule);
-                save_task(&t).map_err(|e| e.to_string())?;
+                save_task_held(&t, &guard).map_err(|e| e.to_string())?;
             }
             "role" => {
                 let role_id = role.filter(|r| !r.is_empty()).ok_or("a role-scoped allow needs the role that blocked it")?;
@@ -12314,11 +12377,12 @@ async fn broker_allow(id: String, scope: String, secret: String, host: String, r
 async fn broker_unallow(id: String, scope: String, secret: String, host: String, rule: secrets::Rule, role: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let task_id = broker_key_task(&id, &scope)?;
+        let guard = task_rmw_lock().lock();
         let mut t = load_tasks_all().into_iter().find(|t| t.id == task_id).ok_or("no such task")?;
         match scope.as_str() {
             "task" => {
                 secrets::unallow_on_task(&mut t.secret_allows, &secret, &host, &rule);
-                save_task(&t).map_err(|e| e.to_string())
+                save_task_held(&t, &guard).map_err(|e| e.to_string())
             }
             "role" => {
                 let mut s = load_settings_in(&t.profile);
@@ -17542,7 +17606,12 @@ fn pr_lookup_github_url_fallback(
     })
 }
 
-fn pr_persist_lock() -> &'static Mutex<()> {
+/// Serializes task-file writes. `save_task` takes it for its own
+/// read-merge-write; a writer that owns a field the broker reads live (the
+/// role, allows, sandbox / Docker / Keychain gate) holds it across its whole
+/// load-modify-save and writes with `save_task_held`, as do the PR persist
+/// paths. Keep it to file IO: sync commands on the main thread wait on it.
+fn task_rmw_lock() -> &'static Mutex<()> {
     static L: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
     L.get_or_init(|| Mutex::new(()))
 }
@@ -17591,7 +17660,7 @@ fn persist_pr_identity(w: &Task, lookup: &PrLookup) {
     if !pr_cache_differs(w, p, provider) {
         return;
     }
-    let _guard = pr_persist_lock().lock();
+    let guard = task_rmw_lock().lock();
     let mut list = load_tasks_all();
     if let Some(wm) = list.iter_mut().find(|x| x.id == w.id) {
         let now = chrono::Utc::now().to_rfc3339();
@@ -17604,7 +17673,7 @@ fn persist_pr_identity(w: &Task, lookup: &PrLookup) {
             provider,
             &now,
         ) {
-            let _ = save_task(wm);
+            let _ = save_task_held(wm, &guard);
         }
     }
 }
@@ -17625,7 +17694,7 @@ fn persist_member_pr_updates(task_id: &str, updates: &[(&TaskMember, &PrLookup)]
     if diffs.is_empty() {
         return;
     }
-    let _guard = pr_persist_lock().lock();
+    let guard = task_rmw_lock().lock();
     let mut list = load_tasks_all();
     let Some(wm) = list.iter_mut().find(|x| x.id == task_id) else { return };
     let mut changed = false;
@@ -17645,7 +17714,7 @@ fn persist_member_pr_updates(task_id: &str, updates: &[(&TaskMember, &PrLookup)]
         }
     }
     if changed {
-        let _ = save_task(wm);
+        let _ = save_task_held(wm, &guard);
     }
 }
 
@@ -18728,13 +18797,15 @@ async fn task_pr_create(
             }
             Err(e) => return Err(e.into_message()),
         };
-        // Persist identity immediately under `pr_persist_lock` — then hydrate
+        // Persist identity immediately under `task_rmw_lock` — then hydrate
         // by the returned PR number rather than by branch, so a second active
         // PR on another base branch or a transient status hiccup never hijacks
         // or fails a just-created PR/MR.
         let (created_snapshot, next_num) = {
-            let _guard = pr_persist_lock().lock();
+            // the git call stays outside the lock: sync commands on the main
+            // thread (task_set_sandbox, task_set_docker) wait on it.
             let cur_branch = head_branch(&cwd);
+            let guard = task_rmw_lock().lock();
             let mut list = load_tasks_all();
             let mut snap = None;
             if let Some(wm) = list.iter_mut().find(|x| x.id == id) {
@@ -18750,7 +18821,7 @@ async fn task_pr_create(
                 if pr_changed && wm.pr_comments_seen_at.is_some() {
                     wm.pr_comments_seen_at = Some(chrono::Utc::now().to_rfc3339());
                 }
-                let _ = save_task(wm);
+                let _ = save_task_held(wm, &guard);
                 snap = Some((wm.clone(), n));
             }
             snap.unwrap_or_else(|| (w.clone(), forge::pr_number_from_url(&url)))
@@ -31667,7 +31738,7 @@ pub fn run() {
             projects_list, project_add, project_add_multi, project_set_members, project_update, project_remove, project_reorder, project_set_group,
             tasks_list, task_create, task_create_multi, task_update_members, task_open_repo, task_importable_worktrees, task_import_worktree, task_archive, task_set_cli, task_set_custom_command, task_set_resume_override, task_set_sandbox, task_set_docker, task_set_yolo, task_set_pinned,
             task_set_role, secret_probe, secret_store, secret_forget, secrets_protected_available, secrets_gh_accounts, secrets_exposed, secrets_test_request, env_guard_list, env_guard_save, agent_set_pass_env,
-            broker_counts, broker_events, broker_all_events, broker_set_paused, broker_allow, broker_unallow,
+            broker_counts, broker_role_preview, broker_events, broker_all_events, broker_set_paused, broker_allow, broker_unallow,
             sandbox_available, sandbox_deny_counts, sandbox_recent_denied_hosts, sandbox_recent_denied_paths, sandbox_access_counts, sandbox_recent_access_hosts, sandbox_recent_access_paths, sandbox_set_monitor_filters, task_sandbox_add_allowed_host, task_sandbox_add_allowed_path, sandbox_remove_allowed, agent_sandbox_add_allowed_path, agent_sandbox_add_allowed_host, task_recent_denials,
             repo_config_load, repo_config_load_at, repo_config_save, repo_config_scaffold, repo_config_add_allowed_host, repo_config_add_allowed_path,
 
@@ -32550,6 +32621,26 @@ mod tests {
         assert!(broker_key_task(&k, "task").is_err(), "a shell has no task allows");
     }
 
+    // a source guard: every writer of a live field (and the PR persist paths)
+    // holds the lock from its load to its save, and saves with
+    // `save_task_held`; a plain `save_task` there would deadlock on the lock.
+    #[test]
+    fn task_writers_that_can_race_a_role_switch_share_one_lock() {
+        let src = include_str!("lib.rs");
+        for func in [
+            "fn task_set_role(", "fn task_set_sandbox(", "fn task_set_docker(", "fn broker_allow(", "fn broker_unallow(",
+            "fn migrate_task_roles_seeded(", "fn persist_pr_identity(", "fn persist_member_pr_updates(",
+        ] {
+            let body = src.split_once(func).unwrap_or_else(|| panic!("{func} exists")).1;
+            let body = &body[..body.find("\n}\n").expect("function ends")];
+            let lock = body.find("task_rmw_lock().lock()").unwrap_or_else(|| panic!("{func} takes the lock"));
+            let load = body.find("load_tasks_all()").unwrap_or_else(|| panic!("{func} loads"));
+            assert!(lock < load, "{func}: lock before the load, not just the save");
+            assert!(body.contains("save_task_held("), "{func} saves with save_task_held");
+            assert!(!body.contains("save_task("), "{func}: plain save_task under the lock deadlocks");
+        }
+    }
+
     #[test]
     fn task_set_role_gate() {
         if !sandbox::available() { return; }
@@ -32998,6 +33089,35 @@ mod tests {
             let back = crate::load_tasks_in(&ProfileId::Slug("home".into()));
             assert_eq!(back.len(), 1);
             assert_eq!(back[0].name, "renamed");
+        });
+    }
+
+    #[test]
+    fn a_stale_save_cannot_put_back_what_the_broker_reads_live() {
+        // a writer that loaded the task before a role switch saves its copy
+        // after it: its own change lands, the switch survives.
+        with_scratch_data_dir(|data| {
+            crate::profiles::save_registry(data, &two_profile_registry()).unwrap();
+            let mut t = a_task("t1", ProfileId::Root);
+            t.role = Some("deploy".into());
+            t.sandbox_block_keychain = true;
+            crate::save_task(&t).unwrap();
+            let mut stale = crate::load_task_in(&ProfileId::Root, "t1").unwrap();
+
+            {
+                let guard = crate::task_rmw_lock().lock();
+                let mut owner = crate::load_task_in(&ProfileId::Root, "t1").unwrap();
+                owner.role = Some(String::new());
+                owner.sandbox_block_keychain = false;
+                crate::save_task_held(&owner, &guard).unwrap();
+            }
+
+            stale.name = "renamed".into();
+            crate::save_task(&stale).unwrap();
+            let back = crate::load_task_in(&ProfileId::Root, "t1").unwrap();
+            assert_eq!(back.name, "renamed", "the stale writer's own change lands");
+            assert_eq!(back.role.as_deref(), Some(""), "the old role came back");
+            assert!(!back.sandbox_block_keychain, "the old Keychain block came back");
         });
     }
 

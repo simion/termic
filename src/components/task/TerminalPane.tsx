@@ -57,7 +57,7 @@ import { failCliQueuedPrompts, reportCliPromptDelivery } from "@/lib/cliPromptRe
 import { waitForAgentReady, hooksOwnStartupReadiness } from "@/lib/agentReady";
 import { hasDueScheduled, lateBy, pickQueueItem } from "@/lib/scheduledQueue";
 import type { TerminalTab, Task, SandboxMode } from "@/lib/types";
-import { effectiveSandboxMode, isTaskCaged, type BrokerCounts } from "@/lib/types";
+import { effectiveSandboxMode, isTaskCaged, keychainBlocked, type BrokerCounts } from "@/lib/types";
 import { CageChip } from "@/components/task/CageChip";
 import { CageActivityPanel } from "@/components/task/CageActivity";
 import { useSecrets, useTaskRole } from "@/store/secrets";
@@ -4294,10 +4294,13 @@ export function FooterBar({ task, sandboxWarning }: {
   // Secrets role. Its counts ride the SAME tick, never a timer of their
   // own, and only for the task on screen: the chip is all that reads them.
   // A role needs Enforce / Enforce FS, so the tick always runs when it can.
+  // A Keychain block with No secrets polls too: an agent switched off its
+  // role keeps its broker and its counts, and one with no broker still
+  // makes a newly picked role pending.
   const { role: secretsRole, configured: secretsConfigured } = useTaskRole(task);
   const [brokerCounts, setBrokerCounts] = useState<BrokerCounts | null>(null);
   const brokerPoll = useRef(false);
-  brokerPoll.current = !!secretsRole && isActiveTask;
+  brokerPoll.current = (!!secretsRole || keychainBlocked(task)) && isActiveTask;
   // the task's role shells ride the same tick (active task only), so a
   // background shell's suspicious or blocked rows reach the chip's tail and
   // the sidebar key. A string selector, unpacked here (bear trap 8). Shells
@@ -4345,6 +4348,21 @@ export function FooterBar({ task, sandboxWarning }: {
     const id = window.setInterval(tick, 2000);
     return () => { cancelled = true; window.clearInterval(id); };
   }, [task.id, mode, hasShells]);
+  // a role switch asks once right away instead of waiting up to 2s for the
+  // tick, so the chip does not read "applied" for a switch that is pending.
+  // Skips the mount, which the tick's first run already covers.
+  const savedRoleId = task.role ?? "";
+  const lastRoleId = useRef(savedRoleId);
+  useEffect(() => {
+    if (lastRoleId.current === savedRoleId) return;
+    lastRoleId.current = savedRoleId;
+    if (!brokerPoll.current) return;
+    let cancelled = false;
+    ipc.brokerCounts(task.id)
+      .then(c => { if (!cancelled) setBrokerCounts(prev => (sameCounts(prev, c) ? prev : c)); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [task.id, savedRoleId]);
 
   return (
     <div
