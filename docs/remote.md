@@ -184,6 +184,13 @@ never go to a phone that is not showing them. The phone also dials the
 relay together with the direct addresses, not 1.5 s after them, when its
 last connection came through the relay.
 
+**The plan** (an agent's `termic todo` list, src-tauri/src/todos.rs)
+rides in each task's row as `todos: [{text, status}]`, left out when
+empty, so a change reaches the phone with the next task snapshot and it
+never asks for it. The phone shows it in a Plan tab after Chat and
+Terminal when the welcome has `todo` (an older computer has no
+`termic todo`, so no tab), with how to get one while the list is empty.
+
 **Transcripts** (the phone's chat) come from each agent's own session
 log, read by `termic-remote/src/transcript.rs` into the same turns
 (prompt, reply, one line per tool call). A tool call also carries a

@@ -760,6 +760,20 @@ pub fn machines_text(d: &termic_proto::MachinesData) -> String {
     d.machines.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// A to-do list, numbered as `todo start N` takes it.
+pub fn todo_text(t: &termic_proto::TodoData) -> String {
+    if t.items.is_empty() {
+        return "No to-do list yet. Write one with: termic todo set \"first step\" \"second step\"".into();
+    }
+    let done = t.items.iter().filter(|i| i.status == "completed").count();
+    let mut out = format!("{done}/{} done", t.items.len());
+    for (n, i) in t.items.iter().enumerate() {
+        let mark = match i.status.as_str() { "completed" => "[x]", "in_progress" => "[>]", _ => "[ ]" };
+        out.push_str(&format!("\n{}. {mark} {}", n + 1, i.text));
+    }
+    out
+}
+
 pub fn notify_text(n: &termic_proto::NotifyData) -> String {
     let why = |r: &str| match r {
         "open" => "Termic is open on it".to_string(),

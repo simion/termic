@@ -44,6 +44,8 @@ pub mod caps {
     /// `away` / `back`: a phone keeps its connection while the app is in the
     /// background, and is reached by push meanwhile, not by `notice`.
     pub const AWAY: &str = "away";
+    /// Task rows carry the agent's plan (`todos`), kept with `termic todo`.
+    pub const TODO: &str = "todo";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that
@@ -351,6 +353,15 @@ pub enum ServerMsg {
     Unknown,
 }
 
+/// One line of a task's to-do list (`termic todo`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TodoRow {
+    pub text: String,
+    /// "pending", "in_progress" or "completed".
+    pub status: String,
+}
+
 /// One task as a client lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -404,6 +415,9 @@ pub struct TaskRow {
     /// within the project. A client keeps them rather than re-sorting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_order: Option<u32>,
+    /// The agent's to-do list (`termic todo`); empty when it keeps none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub todos: Vec<TodoRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<u32>,
     /// The task's pull or merge request, as the host last read it.

@@ -54,6 +54,7 @@ import { useSeenWhenWatched } from "@/hooks/useSeenWhenWatched";
 import { useIsFullscreen } from "@/hooks/useIsFullscreen";
 import { useUpdate } from "@/store/update";
 import { onShownChanged } from "@/lib/shownTabs";
+import { initPlans } from "@/store/plans";
 import { listenCagedPartial, listenCagedSpawn } from "@/lib/cagedSpawnToast";
 import { listenCagedAsk } from "@/lib/cagedAsk";
 import { usePrefs } from "@/store/prefs";
@@ -221,6 +222,8 @@ export function App() {
     });
     // An agent showed the user a file (shown.rs): its task's Shown tab.
     const unlistenShown = listen<string>("shown://changed", (e) => { void onShownChanged(e.payload); });
+    // Each task's plan, its agent's `termic todo` list (store/plans.ts).
+    const stopPlans = initPlans();
     // A caged agent created a task (lib/cagedSpawnToast.ts): a toast, no
     // focus change.
     const unlistenCagedSpawn = listenCagedSpawn();
@@ -272,6 +275,7 @@ export function App() {
       unlistenStoreReload.then(u => u()).catch(() => {});
       unlistenRemoteSeen.then(u => u()).catch(() => {});
       unlistenShown.then(u => u()).catch(() => {});
+      stopPlans();
       unlistenCagedSpawn.then(u => u()).catch(() => {});
       unlistenCagedPartial.then(u => u()).catch(() => {});
       unlistenCagedAsk.then(u => u()).catch(() => {});

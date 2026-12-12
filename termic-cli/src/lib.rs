@@ -188,7 +188,9 @@ your own task (`rename`);label your own tab with what you are working on, shown 
 the task's sidebar row (`prop ticket ABC-1`); tell the user something with `notify`, when \
 they asked to be notified or it is news they would want now (never for the end of your \
 turn or a question: Termic notifies for those by itself, as their settings say; \
-`notify --status` shows them); and keep notes, plans, findings, logs and reports the user \
+`notify --status` shows them); keep a to-do list of your steps for any \
+multi-step work (`todo set`, then `todo start N` and `todo done N` as you go), \
+which the user watches as progress; and keep notes, plans, findings, logs and reports the user \
 should READ in a scratchpad (`scratchpad new`, `scratchpad write`), a tab \
 in your task that updates live and stays out of git: use one instead of \
 dropping temporary .md files into the repo, and tidy up after yourself with \
@@ -1161,6 +1163,30 @@ never delivered."
     #[command(subcommand, name = "scratchpad", alias = "pad")]
     Pad(PadCmd),
 
+    /// Your to-do list for this task: the steps you plan, and how far you got.
+    #[command(
+        after_help = "Keep one for any work with several steps, so the user sees your plan and \
+your progress (in Termic's footer, the sidebar and on their phone) without \
+reading the terminal. Write it when you start (`todo set`), mark the item you \
+begin (`todo start N`) and finish (`todo done N`), and change it when the plan \
+does (`todo add`, `todo rm N`). Bare `todo` prints the list with its numbers.\n\n\
+One list per task. Statuses: pending, in_progress, completed. Limits: 50 items, \
+one line of 200 characters each.\n\n\
+Exit codes: 0 ok, 1 error (no such item, bad list), 4 app not running, 5 CLI \
+disabled, 6 refused, 8 connection lost."
+    )]
+    Todo {
+        #[command(subcommand)]
+        cmd: Option<TodoCmd>,
+        /// Task name, task id, or qualified project/name. Default: your own
+        /// task ($TERMIC_TASK_ID), then the current directory.
+        #[arg(long, value_name = "TASK", global = true)]
+        task: Option<String>,
+        /// Project name, to disambiguate. Requires --task.
+        #[arg(long, global = true)]
+        project: Option<String>,
+    },
+
     /// Quit Termic: every running agent dies with it. For the human at the keyboard, not for agents driving Termic.
     ///
     /// The only shell-side teardown for a windowless instance. Asks for
@@ -1739,6 +1765,34 @@ pub struct PadTarget {
     /// Act on the global scratchpad. Shorthand for --scope global.
     #[arg(long, conflicts_with_all = ["task", "project", "scope"])]
     pub global: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TodoCmd {
+    /// Print the list with its numbers (what bare `todo` does).
+    List,
+    /// Replace the whole list; every item starts pending.
+    Set {
+        /// One argument per item, in order.
+        #[arg(required = true, num_args = 1..)]
+        items: Vec<String>,
+    },
+    /// Add items at the end.
+    Add {
+        #[arg(required = true, num_args = 1..)]
+        items: Vec<String>,
+    },
+    /// Mark item N in progress.
+    Start { n: usize },
+    /// Mark item N completed.
+    Done { n: usize },
+    /// Remove item N.
+    Rm { n: usize },
+    /// Empty the list (--done: only the completed items).
+    Clear {
+        #[arg(long)]
+        done: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -2424,6 +2478,7 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
     // `notify` too: launching the app to say something would be worse.
             | Cmd::Notify { .. }
             | Cmd::Show { .. }
+            | Cmd::Todo { .. }
     );
     let mut conn = match client::connect_or_launch(&paths, cli.no_launch || quitting || closing_tab)
     {
@@ -2878,6 +2933,31 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
         }
         Cmd::Project(p) => execute_project(&mut conn, &token, format, p, &paths),
         Cmd::Pad(p) => execute_pad(&mut conn, &token, format, p, pad_content),
+        Cmd::Todo { cmd, task, project } => {
+            use proto::TodoOp as Op;
+            let item = |t: &String| proto::TodoItem { text: t.clone(), status: "pending".into() };
+            let op = match cmd {
+                None | Some(TodoCmd::List) => Op::List,
+                Some(TodoCmd::Set { items }) => Op::Set { items: items.iter().map(item).collect() },
+                Some(TodoCmd::Add { items }) => Op::Add { texts: items.clone() },
+                Some(TodoCmd::Start { n }) => Op::Start { n: *n },
+                Some(TodoCmd::Done { n }) => Op::Done { n: *n },
+                Some(TodoCmd::Rm { n }) => Op::Remove { n: *n },
+                Some(TodoCmd::Clear { done: true }) => Op::ClearDone,
+                Some(TodoCmd::Clear { done: false }) => Op::Clear,
+            };
+            let data = client::request(
+                &mut conn,
+                proto::Command::Todo {
+                    op,
+                    task: task.clone().or_else(|| own_env("TERMIC_TASK_ID")),
+                    project: project.clone(),
+                    cwd: std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
+                },
+                &token,
+            )?;
+            render(&cli.cmd, format, data).map(Output::ok)
+        }
         Cmd::Schedule(s) => execute_schedule(&mut conn, &token, format, s, &paths, prompt),
         Cmd::Peer(p) => execute_peer(&mut conn, &token, format, p, &paths),
         // The Phase 0 read verbs: one request, one reply.
@@ -4341,6 +4421,11 @@ pub fn render(cmd: &Cmd, format: OutputFormat, data: proto::ReplyData) -> Result
             OutputFormat::Text => output::show_text(&s),
         }),
         (Cmd::Show { .. }, _) => Err(unexpected("show")),
+        (Cmd::Todo { .. }, proto::ReplyData::Todo(t)) => Ok(match format {
+            OutputFormat::Json | OutputFormat::StreamJson => output::json(&t),
+            OutputFormat::Text => output::todo_text(&t),
+        }),
+        (Cmd::Todo { .. }, _) => Err(unexpected("todo")),
         (Cmd::Mark { state, .. }, proto::ReplyData::Tab(t)) => Ok(match format {
             OutputFormat::Json | OutputFormat::StreamJson => output::json(&t),
             OutputFormat::Text => output::mark_text(&t, state),

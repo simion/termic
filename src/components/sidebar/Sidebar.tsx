@@ -59,6 +59,7 @@ import { useProfiles } from "@/store/profiles";
 import { accentCss, profileSidebarWashCss } from "@/lib/accents";
 import { TaskWorkBadge } from "@/components/TaskWorkBadge";
 import { TaskPrBadge } from "@/components/TaskPrBadge";
+import { PlanBadge } from "@/components/task/PlanButton";
 import { GroupActionsMenuItems } from "./GroupActionsMenuItems";
 import { ProjectFilterBar, ProjectFilterToggle } from "./ProjectTaskFilter";
 import { filterTasks, isFilterActive } from "@/lib/taskFilter";
@@ -3896,6 +3897,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             visited this session. Click opens the PR. Directly against the
             trailing slot and nothing optional between them, so the numbers
             share one right edge down the tree. */}
+        {!taskRenaming && <PlanBadge taskId={w.id} />}
         {!taskRenaming && prBadgeMode !== "none" && (
           <TaskPrBadge task={w} showNumber={prBadgeMode !== "icon"} showIcon={prBadgeMode !== "number"} />
         )}

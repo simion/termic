@@ -6,7 +6,10 @@ are generated from it. See the `release` skill for how entries are added.
 
 ## [2.5.21] - 2026-12-12
 
-Back in the phone app in an instant.
+Agents keep a plan you can watch. Back in the phone app in an instant.
+
+### Features
+- Plan: an agent can keep a to-do list of its steps with `termic todo` (or the `todo_write` MCP tool), and tick them off as it works. The task's bottom bar shows its progress ("Plan 3/7"); hover it to see every step, with the current one highlighted, and Clear done. The sidebar row shows the same count, and the phone app gets a Plan tab. With no plan yet, the button explains how to get one and copies a prompt to paste to the agent.
 
 ### Improvements
 - Remote: switching away from the phone app and back no longer reconnects. The app keeps its connection for a minute in the background, and Termic sends notifications to it as push notifications meanwhile, so none is missed. Away from home, reconnecting from scratch took several seconds each time. It needs the next phone app update; until then the phone works as before.

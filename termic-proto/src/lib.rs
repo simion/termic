@@ -152,7 +152,10 @@ use std::io::{self, BufRead, Read, Write};
 ///
 /// v31: the `notify` verb tells the user something (a desktop banner, paired
 /// phones), or reports how they would be reached. A v30 server does not know it.
-pub const PROTOCOL_VERSION: u32 = 32;
+///
+/// v33: the `todo` verb keeps an agent's to-do list for its task. A v32
+/// server does not know it.
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -752,6 +755,17 @@ pub enum Command {
         files: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caption: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// The CLI's working directory, for worktree-first resolution.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
+    /// v33: read or change the task's to-do list. Replies `ReplyData::Todo`.
+    Todo {
+        op: TodoOp,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1402,6 +1416,7 @@ pub enum ReplyData {
     Tab(TabData),
     Notify(NotifyData),
     Show(ShowData),
+    Todo(TodoData),
     Machines(MachinesData),
     TabClose(TabCloseData),
     Prop(PropData),
@@ -1470,6 +1485,36 @@ pub struct MachineInfo {
     /// Why it is offline, in one sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// One line of a task's to-do list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TodoItem {
+    pub text: String,
+    /// "pending", "in_progress" or "completed".
+    pub status: String,
+}
+
+/// What `todo` does. Numbers are 1-based, as the list prints.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TodoOp {
+    List,
+    /// Replace the whole list.
+    Set { items: Vec<TodoItem> },
+    Add { texts: Vec<String> },
+    Start { n: usize },
+    Done { n: usize },
+    Remove { n: usize },
+    ClearDone,
+    Clear,
+}
+
+/// A task's to-do list after `todo`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct TodoData {
+    pub task_id: String,
+    pub items: Vec<TodoItem>,
 }
 
 /// What `show` did.

@@ -1808,6 +1808,44 @@ const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
+        name: "todo_write",
+        cli_verb: "todo set",
+        description: "Write your to-do list for this task: the whole list, every time, each item with its status. Keep one for any work with several steps, so the user sees your plan and progress (in Termic's footer, the sidebar and on their phone) without reading your output. Write it when you start, then again whenever you begin or finish an item or the plan changes. One item in_progress at a time.",
+        params: &[
+            ParamDef { name: "todos", json_type: "array", required: true, description: "The whole list, in order. Up to 50 items of one line, 200 characters each. An empty array clears it.", cli_flag: Some("items") },
+            // `todo`'s --task and --project, which clap puts on the parent.
+            ParamDef { name: "task", json_type: "string", required: false, description: "Omitted: your own task.", cli_flag: None },
+            ParamDef { cli_flag: None, ..P_PROJECT },
+        ],
+        destructive: false,
+        read_only: false,
+        build: |a| {
+            let bad = || "\"todos\" must be an array of {content, status}".to_string();
+            let todos = a.get("todos").and_then(|v| v.as_array()).ok_or_else(bad)?;
+            let items = todos
+                .iter()
+                .map(|t| {
+                    let text = t.get("content").or_else(|| t.get("text")).and_then(|v| v.as_str()).ok_or_else(bad)?;
+                    let status = t.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
+                    Ok(termic_proto::TodoItem { text: text.into(), status: status.into() })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(Command::Todo { op: termic_proto::TodoOp::Set { items }, task: arg_str(a, "task")?, project: arg_str(a, "project")?, cwd: None })
+        },
+    },
+    ToolDef {
+        name: "todo_read",
+        cli_verb: "todo",
+        description: "Read the task's to-do list (yours, or another task's with task), numbered.",
+        params: &[
+            ParamDef { name: "task", json_type: "string", required: false, description: "Omitted: your own task.", cli_flag: Some("--task") },
+            P_PROJECT,
+        ],
+        destructive: false,
+        read_only: true,
+        build: |a| Ok(Command::Todo { op: termic_proto::TodoOp::List, task: arg_str(a, "task")?, project: arg_str(a, "project")?, cwd: None }),
+    },
+    ToolDef {
         name: "task_mark",
         cli_verb: "mark",
         description: "Set a tab's sidebar status by hand: done, attention (needs you), unread, or clear. ONLY when a human explicitly asks for it. Termic sets done and needs-attention itself from agent hooks and output parsing; never call this to report your own progress, the end of your turn, or that you are waiting on the user.",
@@ -2100,8 +2138,17 @@ fn tool_schema(t: &ToolDef) -> serde_json::Value {
     let mut required = Vec::new();
     for p in t.params {
         let mut schema = serde_json::json!({ "type": p.json_type, "description": p.description });
-        // The only array param shape we have: a list of strings.
-        if p.json_type == "array" {
+        // Arrays are lists of strings, but for the to-do list's items.
+        if p.json_type == "array" && p.name == "todos" {
+            schema["items"] = serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "content": { "type": "string" },
+                    "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] },
+                },
+                "required": ["content", "status"],
+            });
+        } else if p.json_type == "array" {
             schema["items"] = serde_json::json!({ "type": "string" });
         }
         props.insert(p.name.into(), schema);
@@ -4341,7 +4388,9 @@ mod tests {
         // 35820: show_user, parity with `termic show`: pictures and files for
         // the user to look at. Half of it says when, which is the point.
         // 35971: notify_user says to notify once when blocked on the user.
-        const RECORDED: usize = 35971;
+        // 37400: todo_write and todo_read, parity with `termic todo`: the
+        // agent's to-do list, the whole list each time, with its item schema.
+        const RECORDED: usize = 37400;
         assert!(
             size <= RECORDED,
             "serialized tools/list grew to {size} bytes (recorded {RECORDED}); grow it consciously"
@@ -4868,6 +4917,12 @@ mod tests {
             ("path", "prints a path for shell substitution; callers get it from task_status"),
             ("help", "the CLI's own help; tools/list is the MCP equivalent"),
             ("prompts show", "folded into the prompts tool's optional selector, matching the wire"),
+            ("todo list", "the same as bare `todo`, which todo_read is"),
+            ("todo add", "todo_write rewrites the whole list, the shape agents keep straight"),
+            ("todo start", "todo_write rewrites the whole list, the shape agents keep straight"),
+            ("todo done", "todo_write rewrites the whole list, the shape agents keep straight"),
+            ("todo rm", "todo_write rewrites the whole list, the shape agents keep straight"),
+            ("todo clear", "todo_write with an empty array"),
         ];
         for cmd in commands {
             let verb = cmd["name"].as_str().unwrap();

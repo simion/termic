@@ -363,6 +363,18 @@ export default {
   },
 
   // FooterBar：沙箱状态与底部分屏按钮。
+  plan: {
+    button: "计划",
+    tip: "智能体为此任务制定的计划：步骤与进度",
+    progress: "已完成 {{done}}/{{total}}",
+    clearDone: "清除已完成",
+    copyPrompt: "复制提示词",
+    copied: "已复制",
+    emptyTitle: "还没有计划",
+    emptyBody: "让智能体维护一份计划：它用 `termic todo`（或 MCP 工具 todo_write）列出步骤，并在工作中逐项勾选。你可以在这里、侧边栏和手机上看到进度。把这段提示词粘贴给智能体：",
+    prompt: "Keep a to-do list of your steps for this work with `termic todo`: write it when you start (`termic todo set \"first step\" \"second step\" ...`), run `termic todo start N` when you begin step N and `termic todo done N` when it is finished, and change it when the plan does (`todo add`, `todo rm N`). Bare `termic todo` prints it.",
+    sidebarTip: "计划：已完成 {{done}}/{{total}}",
+  },
   footer: {
     openBottomSplitTip: "打开底部终端分屏",
     terminal: "终端",

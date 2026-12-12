@@ -1,0 +1,149 @@
+// A task's plan: the to-do list its agent keeps with `termic todo`
+// (store/plans.ts). The footer button shows how far it got; hovering or
+// clicking it opens the list, with Clear done. With no list yet it explains
+// how to get one and copies the prompt to paste to the agent.
+
+import { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import * as HoverCard from "@radix-ui/react-hover-card";
+import { Check, Circle, CircleDot, ListChecks, Copy } from "lucide-react";
+import { usePlan, planProgress } from "@/store/plans";
+import { todosClearDone, type PlanItem } from "@/lib/ipc";
+import { writeClipboardText } from "@/lib/clipboard";
+import { cn } from "@/lib/utils";
+
+/** A ring filled to done/total, for the footer and the sidebar row. */
+export function PlanRing({ done, total, className }: { done: number; total: number; className?: string }) {
+  const r = 5.5, c = 2 * Math.PI * r;
+  return (
+    <svg viewBox="0 0 14 14" className={cn("h-3.5 w-3.5 shrink-0 -rotate-90", className)} aria-hidden>
+      <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" strokeOpacity={0.25} strokeWidth="2" />
+      <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray={`${(total ? done / total : 0) * c} ${c}`} />
+    </svg>
+  );
+}
+
+/** "3/7" on a task's sidebar row; nothing without a plan. */
+export function PlanBadge({ taskId }: { taskId: string }) {
+  const { t } = useTranslation("task");
+  const { done, total } = planProgress(usePlan(taskId));
+  if (!total) return null;
+  return (
+    <span data-testid="plan-badge" title={t("plan.sidebarTip", { done, total })} className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-[var(--color-fg-faint)]">
+      <PlanRing done={done} total={total} className="h-3 w-3" />
+      {done}/{total}
+    </span>
+  );
+}
+
+function ItemRow({ item, n }: { item: PlanItem; n: number }) {
+  const Icon = item.status === "completed" ? Check : item.status === "in_progress" ? CircleDot : Circle;
+  return (
+    <li
+      data-testid="plan-item"
+      data-status={item.status}
+      className={cn(
+        "flex items-start gap-2 rounded-md px-1.5 py-1 text-[13px]",
+        item.status === "in_progress" && "bg-[var(--color-accent)]/10 text-[var(--color-fg)]",
+        item.status === "completed" && "text-[var(--color-fg-faint)]",
+        item.status === "pending" && "text-[var(--color-fg-dim)]",
+      )}
+    >
+      <span className="w-4 shrink-0 pt-px text-right text-[11px] tabular-nums text-[var(--color-fg-faint)]">{n}</span>
+      <Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", item.status === "in_progress" && "text-[var(--color-accent)]", item.status === "completed" && "text-[var(--color-ok)]")} />
+      <span className={cn("min-w-0 break-words", item.status === "completed" && "line-through")}>{item.text}</span>
+    </li>
+  );
+}
+
+export function PlanButton({ taskId }: { taskId: string }) {
+  const { t } = useTranslation("task");
+  const items = usePlan(taskId);
+  const { done, total } = planProgress(items);
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  // A click keeps it open after the pointer leaves; hover alone does not.
+  const pinned = useRef(false);
+  const copy = () => {
+    void writeClipboardText(t("plan.prompt")).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
+  return (
+    <HoverCard.Root
+      open={open}
+      openDelay={150}
+      closeDelay={200}
+      onOpenChange={(o) => { if (o || !pinned.current) setOpen(o); }}
+    >
+      <HoverCard.Trigger asChild>
+        <button
+          type="button"
+          data-testid="plan-button"
+          data-done={done}
+          data-total={total}
+          title={total ? undefined : t("plan.tip")}
+          onClick={() => { pinned.current = !open || !pinned.current; setOpen(pinned.current || !open); }}
+          className={cn(
+            "flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12.5px] whitespace-nowrap hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]",
+            total ? "text-[var(--color-fg-dim)]" : "text-[var(--color-fg-faint)]",
+          )}
+        >
+          {total ? <PlanRing done={done} total={total} className={done === total ? "text-[var(--color-ok)]" : "text-[var(--color-accent)]"} /> : <ListChecks className="h-3.5 w-3.5" />}
+          <span className="@max-[680px]:hidden">{t("plan.button")}</span>
+          {total > 0 && <span className="tabular-nums">{done}/{total}</span>}
+        </button>
+      </HoverCard.Trigger>
+      <HoverCard.Portal>
+        <HoverCard.Content
+          side="top"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          onPointerDownOutside={() => { pinned.current = false; setOpen(false); }}
+          onEscapeKeyDown={() => { pinned.current = false; setOpen(false); }}
+          data-testid="plan-panel"
+          className="z-50 flex w-[380px] flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-1)] p-3 shadow-2xl outline-none"
+        >
+          {total ? (
+            <>
+              <div className="flex items-center gap-2 text-[12.5px] text-[var(--color-fg-dim)]">
+                <span className="font-medium text-[var(--color-fg)]">{t("plan.button")}</span>
+                <span className="tabular-nums">{t("plan.progress", { done, total })}</span>
+                {done > 0 && (
+                  <button
+                    type="button"
+                    data-testid="plan-clear-done"
+                    onClick={() => { void todosClearDone(taskId); }}
+                    className="ml-auto rounded px-1.5 py-0.5 text-[12px] text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"
+                  >
+                    {t("plan.clearDone")}
+                  </button>
+                )}
+              </div>
+              <ol className="flex max-h-[50vh] flex-col gap-0.5 overflow-y-auto">
+                {items.map((it, i) => <ItemRow key={i} item={it} n={i + 1} />)}
+              </ol>
+            </>
+          ) : (
+            <>
+              <div className="text-[13px] font-medium text-[var(--color-fg)]">{t("plan.emptyTitle")}</div>
+              <p className="text-[12.5px] leading-relaxed text-[var(--color-fg-dim)]">{t("plan.emptyBody")}</p>
+              <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg-2)] p-2 text-[11.5px] leading-snug text-[var(--color-fg-dim)]">{t("plan.prompt")}</pre>
+            </>
+          )}
+          <button
+            type="button"
+            data-testid="plan-copy-prompt"
+            onClick={copy}
+            className="flex items-center gap-1.5 self-start rounded-md bg-[var(--color-bg-2)] px-2 py-1 text-[12.5px] text-[var(--color-fg)] hover:bg-[var(--color-bg-3)]"
+          >
+            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? t("plan.copied") : t("plan.copyPrompt")}
+          </button>
+        </HoverCard.Content>
+      </HoverCard.Portal>
+    </HoverCard.Root>
+  );
+}
