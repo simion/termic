@@ -83,7 +83,12 @@ if [[ "$BUMP" == "promote" ]]; then
     echo "      make promote V=$PICK"
     exit 1
   fi
-  git add CHANGELOG.md changelog.json
+  # main now says the Stable version too: left at X.Y.Z-beta, a build of
+  # main (e2e) saw the shipped X.Y.Z as an update.
+  node scripts/stamp-version.mjs "$NEW" >/dev/null
+  ( cd src-tauri && cargo update -p termic >/dev/null 2>&1 || true )
+  git add CHANGELOG.md changelog.json package.json package-lock.json \
+    src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
   git commit -m "changelog: v$NEW"
   # The beta's own commit: Stable is exactly what Beta users ran. CI stamps
   # the version from the tag, and reads the notes from main.
