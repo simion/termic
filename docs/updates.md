@@ -128,9 +128,9 @@ on Stable.
 - No separate icon in the beta builds: the runtime one covers it, and the
   macOS icon cache would keep a BETA icon after leaving.
 
-## Not verified yet
+## Shipped
 
-The first beta is the first prerelease version this repo has ever built. If
-macOS or Windows bundling rejects `X.Y.Z-beta`, that build job fails and
-nothing is published (the release job needs the macOS build). Windows failing
-alone costs Windows users that beta, as for any release.
+Stable 2.5.19 is the first release with the switch: promoted from
+2.5.19-beta (after 2.5.18-beta), the first run of every path here (betas on
+macOS, Linux and Windows, `beta.json`, both changelog cuts, the promote and
+its drafted entry, `beta.json` following Stable).
