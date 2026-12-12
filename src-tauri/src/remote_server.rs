@@ -169,6 +169,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         caps_list.push(caps::AWAY.to_string());
         caps_list.push(caps::TODO.to_string());
         caps_list.push(caps::ACCOUNTS.to_string());
+        caps_list.push(caps::USAGE.to_string());
     }
     let welcome = ServerMsg::Welcome {
         v: wire::VERSION,
@@ -1049,6 +1050,7 @@ fn state_loop(s: &Session) {
                     diff: diffs.get(&t.id).cloned(),
                     created: (!t.created.is_empty()).then(|| t.created.clone()),
                     is_main_checkout: t.is_main_checkout,
+                    usage: snap.states.get(&t.id).and_then(|e| e.usage.clone()),
                     ..sidebar_fields(t, &projects, &tasks, &folder_colors, &registry, &folds, &server_names)
                 }
             })

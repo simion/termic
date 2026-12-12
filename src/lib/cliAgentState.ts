@@ -17,9 +17,11 @@ import type { DelegatedWork } from "./delegatedWork";
 import { invoke } from "@tauri-apps/api/core";
 import { useApp } from "@/store/app";
 import { isTerminalCli, workDoneCapable } from "@/lib/agents";
-import type { TerminalTab } from "@/lib/types";
+import type { Task, TerminalTab } from "@/lib/types";
 import { collectTaskProps, type CollectedProp } from "@/lib/tabProps";
 import { useRemote, type MachineView } from "@/lib/remote";
+import { useAgentUsage, usageKey } from "@/store/agentUsage";
+import type { UsageWindow } from "@/lib/agentUsage";
 
 export interface TaskAgentState {
   /** "working" | "waiting" | "done" | "idle" | "inactive". */
@@ -48,6 +50,37 @@ export interface TaskAgentState {
   /** The task's collected tab properties (GH #358), the view the sidebar
    *  row shows: `list` and `status` report it from here. */
   props: CollectedProp[];
+  /** Its agent's plan usage, as the footer shows it, for phones. */
+  usage?: TaskUsage;
+}
+
+interface UsageWin { used: number; resets_at?: number }
+export interface TaskUsage { session?: UsageWin; weekly?: UsageWin; account?: string; updated_ms: number }
+
+const win = (w: UsageWindow | null | undefined): UsageWin | undefined =>
+  w ? { used: Math.round(w.usedPercent * 10) / 10, ...(w.resetsAt ? { resets_at: w.resetsAt } : {}) } : undefined;
+
+/** The reading the task's footer shows: its agent, on the account its tab
+ *  runs on (else the one it is set to, else the ordinary login). Nothing
+ *  when it has reported no plan window. */
+export function taskUsage(task: Task, term: TerminalTab[], agents: AppState["agents"]): TaskUsage | undefined {
+  const cli = task.cli;
+  const agent = agents.find(a => a.id === cli);
+  const live = term.find(t => t.cli === cli && t.liveAccount !== undefined)?.liveAccount;
+  const configured = task.accounts?.[cli] ?? agent?.default_account ?? null;
+  const by = useAgentUsage.getState().byAgent;
+  for (const acct of live !== undefined ? [live] : [configured, null]) {
+    const e = by[usageKey(cli, acct)];
+    if (!e || (!e.session && !e.weekly)) continue;
+    const label = acct ? agent?.account_labels?.[acct] ?? acct : undefined;
+    return {
+      ...(e.session ? { session: win(e.session) } : {}),
+      ...(e.weekly ? { weekly: win(e.weekly) } : {}),
+      ...(label && (agent?.accounts?.length ?? 0) > 1 ? { account: label } : {}),
+      updated_ms: e.updatedAt,
+    };
+  }
+  return undefined;
 }
 
 /** One strip tab, as pushed to the Rust cache. Field names are the wire
@@ -174,11 +207,13 @@ export function computeAgentStates(s: AppState = useApp.getState(), machines: Ma
     const capable = term.some(t => workDoneCapable(t.cli, s.agents));
     const tab_states = term.filter(t => !t.paneId).map(t => computeTabState(t, s.agents));
     const pane_tab_states = term.filter(t => !!t.paneId).map(t => computeTabState(t, s.agents));
+    const usage = taskUsage(task, term, s.agents);
     states[task.id] = {
       state, tabs: term.length, queued, capable, tab_states,
       ...(pane_tab_states.length ? { pane_tab_states } : {}),
       hydrated: true,
       props: collectTaskProps(term),
+      ...(usage ? { usage } : {}),
     };
   }
   return states;
@@ -229,6 +264,8 @@ export function initAgentStatePush(): () => void {
   });
   // A server task's state moves on the box.
   const unsubRemote = useRemote.subscribe((s, prev) => { if (s.machines !== prev.machines) schedule(); });
+  // Phones show each task's plan usage.
+  const unsubUsage = useAgentUsage.subscribe((s, prev) => { if (s.byAgent !== prev.byAgent) schedule(); });
   const interval = window.setInterval(() => push(true), REFRESH_EVERY_MS);
   // Boot snapshot, but only once the store has hydrated: a reload's
   // pre-loadAll push would wipe the cache with an empty map under an
@@ -240,6 +277,7 @@ export function initAgentStatePush(): () => void {
     started = false;
     unsub();
     unsubRemote();
+    unsubUsage();
     window.clearInterval(interval);
     if (timer !== undefined) window.clearTimeout(timer);
   };

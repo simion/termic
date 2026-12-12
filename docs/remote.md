@@ -199,6 +199,13 @@ and, when its agent runs, asks the window to restart it there
 that is not signed in is refused: the phone cannot run a login. `auto`
 is the agent's automatic switch, for every task of it.
 
+**Usage** (capability `usage`): each task row carries its agent's plan
+usage as the footer shows it, `usage: {session?, weekly?, account?,
+updated_ms}` with `{used, resets_at}` windows, from the webview's push
+(`TaskAgentState.usage`, lib/cliAgentState.ts `taskUsage`). A limit the
+agent does not report is absent: some Claude plans have only the weekly
+one. The phone draws a ring in the task header and a Usage sheet.
+
 **Transcripts** (the phone's chat) come from each agent's own session
 log, read by `termic-remote/src/transcript.rs` into the same turns
 (prompt, reply, one line per tool call). A tool call also carries a

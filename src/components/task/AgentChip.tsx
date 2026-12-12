@@ -915,17 +915,16 @@ function UsageRow({ label, sub, window: w, driving, level, source, reset }: {
   // For codex it is a plan fact: a free plan genuinely has no session window
   // and never will, so "on this plan" is the useful thing to say.
   //
-  // For claude it is never a plan fact. Claude always has both windows, so a
-  // missing one means this particular payload did not carry it: measured, a
-  // `used_percentage` of null (or a null `five_hour`) drops the window, and
-  // the likely moment for that is just after the window resets. Telling a
-  // Claude Max user their plan has no session limit is simply wrong, and it
-  // is what this said until someone read it on their own screen.
+  // For claude (the status line) a missing window is left out: plans differ
+  // now, and some have only the weekly limit (measured, Dec 2026: the
+  // payload's `rate_limits` holds `seven_day` alone). Just after a reset the
+  // session row may also drop out for a turn, which reads the same.
+  if (!w && source !== "rpc") return null;
   if (!w) {
     return (
       <div className="flex items-baseline justify-between text-[var(--color-fg-faint)]">
         <span>{label}</span>
-        <span>{source === "rpc" ? t("agentChip.notOnPlan") : t("agentChip.notInReport")}</span>
+        <span>{t("agentChip.notOnPlan")}</span>
       </div>
     );
   }

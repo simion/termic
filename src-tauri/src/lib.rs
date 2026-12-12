@@ -32699,7 +32699,7 @@ mod tests {
         ids.iter().map(|s| s.to_string()).collect()
     }
     fn state(s: &str, queued: u32) -> crate::cli_server::TaskAgentState {
-        crate::cli_server::TaskAgentState { props: Default::default(),
+        crate::cli_server::TaskAgentState { usage: None, props: Default::default(),
             state: s.into(), tabs: 1, queued, capable: true,
             tab_states: vec![], pane_tab_states: vec![], hydrated: true,
         }

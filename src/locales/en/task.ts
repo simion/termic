@@ -623,7 +623,6 @@ export default {
     readBackground: "Read from {{agent}} in the background.",
     lastUpdated: " Last updated {{age}} ago.",
     notOnPlan: "not reported on this plan",
-    notInReport: "not in the last report",
     resetUnknown: "reset time not reported",
     addCredentials: "Running low? Add a second account...",
     usageNa: "usage n/a",

@@ -615,7 +615,6 @@ export default {
     readBackground: "在后台从 {{agent}} 读取。",
     lastUpdated: " 上次更新于 {{age}} 前。",
     notOnPlan: "此套餐不上报",
-    notInReport: "不在最近一次上报中",
     resetUnknown: "未上报重置时间",
     addCredentials: "快用完了？添加第二个账号...",
     usageNa: "用量不可用",

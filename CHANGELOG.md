@@ -4,6 +4,16 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.24] - 2026-12-12
+
+Plan usage on your phone. Only the limits Claude reports.
+
+### Features
+- Phones see each task's plan usage: a ring in the task's header with the limit closest to running out, and the limits with their resets when tapped. Needs the phone app 1.2.3 (build 98).
+
+### Bug fixes
+- Usage: Claude plans that report only a weekly limit no longer show an empty "Session" row in the footer's panel.
+
 ## [2.5.23] - 2026-12-12
 
 Switch a task's account from your phone.

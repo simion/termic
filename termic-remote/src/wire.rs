@@ -49,6 +49,8 @@ pub mod caps {
     /// The `account` call (CLI protocol v34): a task's agent accounts, move
     /// the task to another, and the automatic switch.
     pub const ACCOUNTS: &str = "accounts";
+    /// Task rows carry their agent's plan usage (`usage`).
+    pub const USAGE: &str = "usage";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that
@@ -365,6 +367,33 @@ pub struct TodoRow {
     pub status: String,
 }
 
+/// One plan limit: how much is used and when it starts again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UsageWindow {
+    /// 0 to 100.
+    pub used: f64,
+    /// Epoch seconds, when the host knows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<i64>,
+}
+
+/// A task's agent plan usage, as the desktop's footer shows it. A window the
+/// agent does not report is absent (Claude's plans with no session limit).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UsageRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<UsageWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<UsageWindow>,
+    /// The account it is for, as shown (its label), when it has a name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// When it was read, epoch ms: Claude reports only while it works.
+    pub updated_ms: i64,
+}
+
 /// One task as a client lists it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -421,6 +450,9 @@ pub struct TaskRow {
     /// The agent's to-do list (`termic todo`); empty when it keeps none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<TodoRow>,
+    /// The agent's plan usage, when it reports any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<u32>,
     /// The task's pull or merge request, as the host last read it.

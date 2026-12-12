@@ -4781,7 +4781,7 @@ mod tests {
         // Quiescent and capable: wait can settle immediately.
         host.push_states(&[(
             "w3",
-            crate::cli_server::TaskAgentState { props: Default::default(),
+            crate::cli_server::TaskAgentState { usage: None, props: Default::default(),
                 state: "done".into(),
                 tabs: 1,
                 queued: 0,
@@ -5383,7 +5383,7 @@ command = \"/bin/true\"\n";
         };
         host.push_states(&[(
             "w3",
-            cli_server::TaskAgentState {
+            cli_server::TaskAgentState { usage: None,
                 props: Default::default(),
                 state: "idle".into(),
                 tabs: 2,
