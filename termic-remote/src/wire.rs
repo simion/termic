@@ -38,6 +38,9 @@ pub mod caps {
     pub const KEYS: &str = "keys";
     /// `transcript`: the agent's turns.
     pub const TRANSCRIPT: &str = "transcript";
+    /// `chat_open`: the host pushes a task's turns as they change (`chat`),
+    /// so a client asks no `transcript` while one is open.
+    pub const CHAT: &str = "chat";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that
@@ -180,6 +183,11 @@ pub enum ClientMsg {
     /// The agent's turns, once. The client asks again when the task's
     /// state changes; nothing is polled on the host.
     Transcript { id: String, task: String },
+    /// Push `task`'s turns while it is open (`ServerMsg::Chat`): all of them
+    /// at once, then only what changed. Replaces an open one.
+    ChatOpen { task: String },
+    /// Stop pushing turns.
+    ChatClose {},
     /// The next piece of a file an agent showed (`Turn.files`), from byte
     /// `at`. By the id the turn carried: a client never names a path.
     FileGet { id: String, task: String, file: String, at: u64 },
@@ -277,6 +285,20 @@ pub enum ServerMsg {
     Transcript {
         id: String,
         task: String,
+        turns: Vec<Turn>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// The open chat's turns: the client's previous list (empty at first)
+    /// becomes `prev[drop..drop + keep]` followed by `turns`. `error`: why
+    /// there are none now (the list is then unchanged).
+    Chat {
+        task: String,
+        #[serde(default)]
+        drop: usize,
+        #[serde(default)]
+        keep: usize,
+        #[serde(default)]
         turns: Vec<Turn>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
@@ -597,6 +619,16 @@ pub struct TurnFile {
     pub src: String,
 }
 
+/// What turns `prev` into `next` as a `ServerMsg::Chat` does: `(drop, keep,
+/// the turns after them)`. The window slides (oldest turns fall off the
+/// front) and the newest turn grows, so the old list's tail is usually the
+/// new one's head.
+pub fn chat_delta(prev: &[Turn], next: &[Turn]) -> (usize, usize, Vec<Turn>) {
+    let drop = next.first().and_then(|f| prev.iter().position(|p| p == f)).unwrap_or(prev.len());
+    let keep = prev[drop..].iter().zip(next).take_while(|(a, b)| a == b).count();
+    (drop, keep, next[keep..].to_vec())
+}
+
 impl ClientMsg {
     pub fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).unwrap_or_default()
@@ -722,6 +754,26 @@ mod tests {
             ClientMsg::parse(br#"{"t":"push_reg","handle":"h","key":"k"}"#),
             Some(ClientMsg::PushReg { handle: "h".into(), key: "k".into(), ent: String::new(), state: String::new() })
         );
+    }
+
+    #[test]
+    fn a_chat_delta_rebuilds_the_new_list() {
+        let t = |s: &str| Turn { role: "user".into(), text: s.into(), ..Default::default() };
+        let apply = |prev: &[Turn], (d, k, rest): (usize, usize, Vec<Turn>)| [&prev[d..d + k], &rest[..]].concat();
+        let cases: [(Vec<Turn>, Vec<Turn>); 5] = [
+            (vec![], vec![t("a"), t("b")]),
+            (vec![t("a"), t("b")], vec![t("a"), t("b"), t("c")]),
+            (vec![t("a"), t("b")], vec![t("a"), t("B")]),
+            (vec![t("a"), t("b"), t("c")], vec![t("b"), t("c"), t("d")]),
+            (vec![t("a")], vec![t("x")]),
+        ];
+        for (prev, next) in cases {
+            let d = chat_delta(&prev, &next);
+            assert_eq!(apply(&prev, d.clone()), next);
+            if next.starts_with(&prev) {
+                assert_eq!(d.2.len(), next.len() - prev.len(), "only the new turns are sent");
+            }
+        }
     }
 
     #[test]

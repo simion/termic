@@ -99,14 +99,14 @@ One long-lived connection, client to host.
   Request, run through `dispatch_authenticated` like the CLI and MCP),
   `term_open` / `term_input` / `term_close` / `resync`, `term_size` (to
   a host offering `resize` only), `keys`,
-  `interrupt`, `transcript`, `ping`. Host: `welcome`, `tasks`, `reply`,
+  `interrupt`, `transcript`, `chat_open` / `chat_close`, `ping`. Host: `welcome`, `tasks`, `reply`,
   `call_progress` (phones only: a `new` call's creation log, the
   worktree add, copy and setup lines the desktop shows while creating),
   `term_reset` / `term_data` / `term_resize` / `term_closed`, `ack`,
-  `transcript`, `pong`, `error`.
+  `transcript`, `chat`, `pong`, `error`.
 - **Versions.** Additive: unknown types and fields are ignored, the hello
   and welcome carry a version and capabilities (`tasks`, `call`,
-  `terminal`, `keys`, `transcript`, and `resize` from a termic-server,
+  `terminal`, `keys`, `transcript`, `chat` from a desktop, and `resize` from a termic-server,
   whose PTYs have no screen of their own so the viewing pane sizes
   them), and fields added after v1 are
   optional. A client uses only what the welcome lists.
@@ -155,6 +155,20 @@ ends the turn as it would for a watched Escape
 (`src/lib/remoteInterrupt.ts`); without it a hooks agent stopped from a
 phone read "working" until its next prompt (docs/agent-hooks.md,
 "Interrupts").
+
+**The open chat is pushed** to a client that sees `chat` in the welcome:
+`chat_open {task}` makes the desktop read the task's turns every second
+(a server task's every 3 s, over its connection) and send a `chat`
+message only when they changed: `{task, drop, keep, turns}`, which turns
+the client's last list into `prev[drop..drop+keep]` followed by `turns`
+(`wire::chat_delta`; the window slides and the last turn grows, so it is
+usually one or two turns). The first one carries the whole list; one that
+does not fit the client's list makes it send `chat_open` again, as a
+reconnect does. `chat_close`, or another `chat_open`, ends it. Before,
+the phone asked for the whole `transcript` every 5 s while an agent
+worked: 100-250 KB each time for a long session, which used up the relay's
+hourly budget in about 25 minutes and queued taps behind it. A client
+without `chat` (an older desktop) still asks with `transcript`.
 
 **Transcripts** (the phone's chat) come from each agent's own session
 log, read by `termic-remote/src/transcript.rs` into the same turns

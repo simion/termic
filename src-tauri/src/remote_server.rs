@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -101,6 +101,9 @@ struct Session {
     out: Outbox,
     term: Arc<Mutex<Option<TermState>>>,
     done: Arc<AtomicBool>,
+    /// Bumped by each `chat_open` / `chat_close`: the chat loop pushing an
+    /// older one sees it and ends.
+    chat: AtomicU64,
 }
 
 /// Serve one upgraded connection until it ends. Called on the listener's
@@ -151,7 +154,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
     let host = node.host();
     let mut caps_list = vec![caps::CALL.to_string(), caps::NOISE.to_string()];
     if client.drives() {
-        caps_list.extend([caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT].map(String::from));
+        caps_list.extend([caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::CHAT].map(String::from));
         // The last window to be worked in owns the size: a viewer claims it
         // with `term_size` when its terminal is focused, clicked or typed in,
         // and this computer's pane scales its drawing meanwhile
@@ -193,6 +196,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         out,
         term: Arc::new(Mutex::new(None)),
         done: Arc::new(AtomicBool::new(false)),
+        chat: AtomicU64::new(0),
     });
 
     let writer_thread = {
@@ -267,6 +271,66 @@ fn seen_by_remote(s: &Session, task: &str) {
     let (projects, tasks) = s.host.projects_tasks();
     if let Ok(t) = crate::cli_server::resolve_by_name(&projects, &tasks, task, None) {
         crate::server_projects::emit_all("remote://seen", t.id.clone());
+    }
+}
+
+/// A task's turns as a phone shows them: from the box for a server task,
+/// else read here. The task's id (when it resolves) and its turns.
+fn chat_turns(s: &Session, task: &str) -> (String, Result<Vec<wire::Turn>, String>) {
+    if let Some((server, task_id)) = server_task(s, task) {
+        let rid = crate::remote_client::fresh_id();
+        let r = match crate::remote_client::ask(&server, &rid, ClientMsg::Transcript { id: rid.clone(), task: task_id.clone() }, Duration::from_secs(20)) {
+            Ok(ServerMsg::Transcript { turns, error: None, .. }) => Ok(turns),
+            Ok(ServerMsg::Transcript { error: Some(e), .. }) => Err(e),
+            Ok(_) => Err("unexpected answer from the server".into()),
+            Err(e) => Err(e),
+        };
+        return (task_id, r);
+    }
+    match crate::cli_server::transcript_turns(s.host.as_ref(), task) {
+        Ok((task_id, mut turns)) => {
+            let caged = s.host.projects_tasks().1.iter().find(|t| t.id == task_id)
+                .is_none_or(|t| t.docker_sandbox_enabled || t.effective_sandbox_mode() != crate::SandboxMode::Off);
+            crate::shown::merge(&task_id, &mut turns, caged);
+            (task_id, Ok(turns))
+        }
+        Err(e) => (task.to_string(), Err(e)),
+    }
+}
+
+/// Push `task`'s turns while it is the open chat (`chat_open`): all of them,
+/// then what changed. Read here every second (a server task's every 3, over
+/// its connection), so the phone's link carries only changes.
+fn chat_loop(s: &Session, gen: u64, task: &str) {
+    let mut sent: Vec<wire::Turn> = Vec::new();
+    let mut first = true;
+    let mut last_err: Option<String> = None;
+    let every = if server_task(s, task).is_some() { Duration::from_secs(3) } else { Duration::from_secs(1) };
+    while !s.done.load(Ordering::SeqCst) && s.chat.load(Ordering::SeqCst) == gen {
+        let (task_id, turns) = chat_turns(s, task);
+        if s.chat.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        match turns {
+            Ok(turns) if first || turns != sent || last_err.is_some() => {
+                let (drop, keep, rest) = wire::chat_delta(&sent, &turns);
+                seen_by_remote(s, &task_id);
+                if cfg!(debug_assertions) {
+                    dlog(&format!("[remote] chat push: {} new of {} turns", rest.len(), turns.len()));
+                }
+                send(s, ServerMsg::Chat { task: task_id, drop, keep, turns: rest, error: None });
+                sent = turns;
+                first = false;
+                last_err = None;
+            }
+            Ok(_) => {}
+            Err(e) if last_err.as_ref() != Some(&e) => {
+                send(s, ServerMsg::Chat { task: task_id, drop: 0, keep: sent.len(), turns: Vec::new(), error: Some(e.clone()) });
+                last_err = Some(e);
+            }
+            Err(_) => {}
+        }
+        std::thread::sleep(every);
     }
 }
 
@@ -397,32 +461,25 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             }
             let s = s.clone();
             std::thread::spawn(move || {
-                if let Some((server, task_id)) = server_task(&s, &task) {
-                    let rid = crate::remote_client::fresh_id();
-                    let msg = match crate::remote_client::ask(&server, &rid, ClientMsg::Transcript { id: rid.clone(), task: task_id.clone() }, Duration::from_secs(20)) {
-                        Ok(ServerMsg::Transcript { turns, error, .. }) => ServerMsg::Transcript { id, task: task_id, turns, error },
-                        Ok(_) => ServerMsg::Transcript { id, task: task_id, turns: Vec::new(), error: Some("unexpected answer from the server".into()) },
-                        Err(e) => ServerMsg::Transcript { id, task: task_id, turns: Vec::new(), error: Some(e) },
-                    };
-                    // The ask marked it seen on the box, whose state is only
-                    // shown while the task is not open here (state_loop).
-                    if let ServerMsg::Transcript { task, error: None, .. } = &msg {
-                        seen_by_remote(&s, task);
-                    }
-                    return send(&s, msg);
+                let (task, turns) = chat_turns(&s, &task);
+                if turns.is_ok() {
+                    seen_by_remote(&s, &task);
                 }
-                let msg = match crate::cli_server::transcript_turns(s.host.as_ref(), &task) {
-                    Ok((task_id, mut turns)) => {
-                        seen_by_remote(&s, &task_id);
-                        let caged = s.host.projects_tasks().1.iter().find(|t| t.id == task_id)
-                            .is_none_or(|t| t.docker_sandbox_enabled || t.effective_sandbox_mode() != crate::SandboxMode::Off);
-                        crate::shown::merge(&task_id, &mut turns, caged);
-                        ServerMsg::Transcript { id, task: task_id, turns, error: None }
-                    }
-                    Err(e) => ServerMsg::Transcript { id, task, turns: Vec::new(), error: Some(e) },
-                };
-                send(&s, msg);
+                let (turns, error) = match turns { Ok(t) => (t, None), Err(e) => (Vec::new(), Some(e)) };
+                send(&s, ServerMsg::Transcript { id, task, turns, error });
             });
+        }
+        ClientMsg::ChatOpen { task } => {
+            if !s.client.drives() {
+                return error(s, "this computer only lets yours reply to its tasks");
+            }
+            let gen = s.chat.fetch_add(1, Ordering::SeqCst) + 1;
+            dlog(&format!("[remote] {} opened a chat (pushed)", s.client.name));
+            let s = s.clone();
+            std::thread::spawn(move || chat_loop(&s, gen, &task));
+        }
+        ClientMsg::ChatClose {} => {
+            s.chat.fetch_add(1, Ordering::SeqCst);
         }
         ClientMsg::FileGet { id, task, file, at } => {
             if !s.client.drives() {
