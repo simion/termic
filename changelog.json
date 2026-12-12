@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.21",
+      "date": "2026-12-12",
+      "summary": "Agents keep a plan you can watch. Back in the phone app in an instant."
+    },
+    {
       "version": "2.5.20",
       "date": "2026-12-12",
       "summary": "Phone chats stay quick away from home."
