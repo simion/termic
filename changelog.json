@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.20",
+      "date": "2026-12-12",
+      "summary": "Phone chats stay quick away from home."
+    },
+    {
       "version": "2.5.19",
       "date": "2026-12-11",
       "summary": "Beta updates: try new versions first. Pi keeps the right conversation."

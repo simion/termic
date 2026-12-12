@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.20] - 2026-12-12
+
+Phone chats stay quick away from home.
+
+### Improvements
+- Remote: while a chat is open on the phone, Termic now sends only the new or changed messages, as they happen. The phone used to download the whole conversation again every 5 seconds while an agent worked, often 100 to 250 KB each time, which made the app slow over mobile data and the relay. It needs the next phone app update; until then the phone works as before.
+
 ## [2.5.19] - 2026-12-11
 
 Beta updates: try new versions first. Pi keeps the right conversation.
