@@ -774,6 +774,26 @@ pub fn todo_text(t: &termic_proto::TodoData) -> String {
     out
 }
 
+pub fn account_text(a: &termic_proto::AccountData) -> String {
+    if a.accounts.is_empty() {
+        return format!("{} has no named accounts. Add them in Settings, Agents.", a.agent);
+    }
+    let mut out = format!("{} accounts", a.agent);
+    for r in &a.accounts {
+        let mark = if a.current.as_deref() == Some(r.name.as_str()) { "*" } else { " " };
+        let mut notes = Vec::new();
+        if r.is_default { notes.push("default"); }
+        if !r.signed_in { notes.push("not signed in"); }
+        let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
+        out.push_str(&format!("\n{mark} {}{notes}", r.label));
+    }
+    if a.restarted { out.push_str("\nRestarted the agent on it."); }
+    if a.can_auto {
+        out.push_str(&format!("\nAutomatic switch: {}", if a.auto_switch { "on" } else { "off" }));
+    }
+    out
+}
+
 pub fn notify_text(n: &termic_proto::NotifyData) -> String {
     let why = |r: &str| match r {
         "open" => "Termic is open on it".to_string(),

@@ -168,6 +168,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
     if client.kind == ClientKind::Phone {
         caps_list.push(caps::AWAY.to_string());
         caps_list.push(caps::TODO.to_string());
+        caps_list.push(caps::ACCOUNTS.to_string());
     }
     let welcome = ServerMsg::Welcome {
         v: wire::VERSION,

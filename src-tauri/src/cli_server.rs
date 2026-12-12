@@ -1112,6 +1112,7 @@ pub(crate) fn dispatch_authenticated(
             handle_show(&req.id, host, files, caption.as_deref(), task.as_deref(), project.as_deref(), cwd.as_deref())
         }
         Command::Todo { op, task, project, cwd } => handle_todo(&req.id, host, op, task.as_deref(), project.as_deref(), cwd.as_deref()),
+        Command::Account { op, task, project, cwd } => handle_account(&req.id, host, op, task.as_deref(), project.as_deref(), cwd.as_deref()),
         Command::Mark { task, project, tab, state, cwd } => handle_mark(
             &req.id,
             host,
@@ -4907,6 +4908,28 @@ fn handle_todo(id: &str, host: &dyn CliHost, op: &proto::TodoOp, task: Option<&s
         Ok(items) => Reply::ok(id, ReplyData::Todo(proto::TodoData { task_id: t.id, items })),
         Err(e) => Reply::err(id, ErrorCode::BadRequest, &e),
     }
+}
+
+fn handle_account(id: &str, host: &dyn CliHost, op: &proto::AccountOp, task: Option<&str>, project: Option<&str>, cwd: Option<&str>) -> Reply {
+    let (projects, tasks) = host.projects_tasks();
+    let t = match resolve_task_arg(&projects, &tasks, task, project, cwd) {
+        Ok(t) => t.clone(),
+        Err(e) => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
+    };
+    let (mut data, switched) = match crate::task_account_op(&t, op) {
+        Ok(v) => v,
+        Err(e) => return Reply::err(id, ErrorCode::BadRequest, &e),
+    };
+    // The setting is written; the running agent still has the old login until
+    // it restarts, which the window does (it resumes the conversation).
+    if switched {
+        data.restarted = host
+            .rpc("account_restart", serde_json::json!({ "taskId": t.id, "agentId": data.agent }), OPEN_TIMEOUT)
+            .ok()
+            .and_then(|v| v.get("restarted").and_then(|r| r.as_bool()))
+            .unwrap_or(false);
+    }
+    Reply::ok(id, ReplyData::Account(data))
 }
 
 fn handle_mark(

@@ -4923,6 +4923,10 @@ mod tests {
             ("todo done", "todo_write rewrites the whole list, the shape agents keep straight"),
             ("todo rm", "todo_write rewrites the whole list, the shape agents keep straight"),
             ("todo clear", "todo_write with an empty array"),
+            ("account", "moving a task between paid logins is the person's call, not an agent's"),
+            ("account list", "moving a task between paid logins is the person's call, not an agent's"),
+            ("account use", "moving a task between paid logins is the person's call, not an agent's"),
+            ("account auto", "moving a task between paid logins is the person's call, not an agent's"),
         ];
         for cmd in commands {
             let verb = cmd["name"].as_str().unwrap();

@@ -4,6 +4,14 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.23] - 2026-12-12
+
+Switch a task's account from your phone.
+
+### Features
+- Accounts on the phone: a task's ⋯ menu has Account…, to move the task to another signed-in account (its agent restarts there and resumes the conversation) and to turn the automatic switch on or off. Needs the phone app 1.2.3.
+- `termic account` lists a task's agent accounts, `account use NAME` moves the task, `account auto on|off` sets the automatic switch.
+
 ## [2.5.22] - 2026-12-12
 
 Plan closes when you click it again.

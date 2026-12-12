@@ -6975,7 +6975,14 @@ fn account_set_default(window: tauri::Window, agent_id: String, name: Option<Str
 /// limit.
 #[tauri::command]
 fn account_set_auto_switch(window: tauri::Window, agent_id: String, on: bool) -> Result<(), String> {
-    let profile = window_profile(&window);
+    set_auto_switch(&window_profile(&window), &agent_id, on)?;
+    { use tauri::Manager; emit_accounts_changed(window.app_handle()); }
+    Ok(())
+}
+
+fn set_auto_switch(profile: &ProfileId, agent_id: &str, on: bool) -> Result<(), String> {
+    let profile = profile.clone();
+    let agent_id = agent_id.to_string();
     let mut settings = load_settings_in(&profile);
     let base = docker::base_agent_id(&settings.agents, &agent_id).to_string();
     if on && !agent_dirs::reports_usage(&base) {
@@ -6986,7 +6993,6 @@ fn account_set_auto_switch(window: tauri::Window, agent_id: String, on: bool) ->
     };
     entry.auto_switch_account = on;
     save_settings_in(&profile, &settings)?;
-    { use tauri::Manager; emit_accounts_changed(window.app_handle()); }
     Ok(())
 }
 
@@ -7004,6 +7010,52 @@ fn task_set_account(id: String, agent_id: String, name: Option<String>) -> Resul
         None => { t.accounts.remove(&agent_id); }
     }
     save_task(&t).map_err(|e| e.to_string())
+}
+
+/// `termic account` and the phone's account switcher (GH #278): show, switch
+/// or set the automatic switch for a task's own agent. Returns the view after
+/// the change and, for `use`, whether the running agent must be restarted
+/// onto it (the caller does that: only the window owns the PTY).
+pub(crate) fn task_account_op(task: &Task, op: &termic_proto::AccountOp) -> Result<(termic_proto::AccountData, bool), String> {
+    use termic_proto::AccountOp;
+    let agent = task.cli.clone();
+    let agents = load_settings_in(&task.profile).agents;
+    let realm = if task.docker_sandbox_enabled { LoginRealm::Docker } else { LoginRealm::Host };
+    let view = accounts_view_for(&agent, &agents, realm);
+    let mut switched = false;
+    match op {
+        AccountOp::Show => {}
+        AccountOp::Use { name } => {
+            let Some(a) = view.accounts.iter().find(|a| a.name == *name || a.label.eq_ignore_ascii_case(name)) else {
+                return Err(format!("{agent} has no account called {name:?}"));
+            };
+            // The phone cannot run an agent's login, and a restart onto an
+            // empty store drops the conversation on a login screen.
+            if !a.signed_in {
+                return Err(format!("{} has no login yet: sign it in on the desktop first", a.label));
+            }
+            let mut t = load_tasks_all().into_iter().find(|t| t.id == task.id).ok_or("no task")?;
+            switched = account_for_spawn(Some(&t), &agent, &agents).as_deref() != Some(a.name.as_str());
+            t.accounts.insert(agent.clone(), a.name.clone());
+            save_task(&t).map_err(|e| e.to_string())?;
+        }
+        AccountOp::Auto { on } => set_auto_switch(&task.profile, &agent, *on)?,
+    }
+    if !matches!(op, AccountOp::Show) {
+        crate::server_projects::emit_all("termic://agent-accounts-changed", ());
+    }
+    let agents = load_settings_in(&task.profile).agents;
+    let view = accounts_view_for(&agent, &agents, realm);
+    let fresh = load_tasks_all().into_iter().find(|t| t.id == task.id);
+    Ok((termic_proto::AccountData {
+        task_id: task.id.clone(),
+        current: account_for_spawn(fresh.as_ref(), &agent, &agents),
+        accounts: view.accounts.into_iter().map(|a| termic_proto::AccountRow { name: a.name, label: a.label, signed_in: a.signed_in, is_default: a.is_default }).collect(),
+        auto_switch: view.auto_switch,
+        can_auto: view.reports_usage,
+        restarted: false,
+        agent,
+    }, switched))
 }
 
 /// Which account a task's agent is actually running as, for the footer pill.

@@ -46,6 +46,9 @@ pub mod caps {
     pub const AWAY: &str = "away";
     /// Task rows carry the agent's plan (`todos`), kept with `termic todo`.
     pub const TODO: &str = "todo";
+    /// The `account` call (CLI protocol v34): a task's agent accounts, move
+    /// the task to another, and the automatic switch.
+    pub const ACCOUNTS: &str = "accounts";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that

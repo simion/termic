@@ -155,7 +155,11 @@ use std::io::{self, BufRead, Read, Write};
 ///
 /// v33: the `todo` verb keeps an agent's to-do list for its task. A v32
 /// server does not know it.
-pub const PROTOCOL_VERSION: u32 = 33;
+///
+/// v34: the `account` verb shows a task's agent accounts, moves the task to
+/// another one, and turns the automatic switch on or off. A v33 server does
+/// not know it.
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -766,6 +770,17 @@ pub enum Command {
     /// v33: read or change the task's to-do list. Replies `ReplyData::Todo`.
     Todo {
         op: TodoOp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// The CLI's working directory, for worktree-first resolution.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
+    /// v34 (GH #278): a task's agent accounts. Replies `ReplyData::Account`.
+    Account {
+        op: AccountOp,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1417,6 +1432,7 @@ pub enum ReplyData {
     Notify(NotifyData),
     Show(ShowData),
     Todo(TodoData),
+    Account(AccountData),
     Machines(MachinesData),
     TabClose(TabCloseData),
     Prop(PropData),
@@ -1515,6 +1531,44 @@ pub enum TodoOp {
 pub struct TodoData {
     pub task_id: String,
     pub items: Vec<TodoItem>,
+}
+
+/// What `account` does.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum AccountOp {
+    Show,
+    /// Move the task's agent to this account, restarting it if it runs.
+    Use { name: String },
+    /// The automatic switch, for the task's agent (every task of it).
+    Auto { on: bool },
+}
+
+/// One of an agent's accounts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AccountRow {
+    pub name: String,
+    /// What to show: the user's label, or the name.
+    pub label: String,
+    pub signed_in: bool,
+    pub is_default: bool,
+}
+
+/// A task's agent accounts after `account`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AccountData {
+    pub task_id: String,
+    pub agent: String,
+    pub accounts: Vec<AccountRow>,
+    /// The account the task uses (its own pick, else the agent's default).
+    pub current: Option<String>,
+    pub auto_switch: bool,
+    /// Can the agent switch on its own at all (it reports plan usage)?
+    pub can_auto: bool,
+    /// `use` restarted the running agent onto the new account.
+    pub restarted: bool,
 }
 
 /// What `show` did.

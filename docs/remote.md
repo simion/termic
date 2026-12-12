@@ -191,6 +191,14 @@ never asks for it. The phone shows it in a Plan tab after Chat and
 Terminal when the welcome has `todo` (an older computer has no
 `termic todo`, so no tab), with how to get one while the list is empty.
 
+**Accounts** (GH #278): with `accounts` in the welcome, the task menu
+has Account…, which calls `account` (CLI protocol v34) with `op`
+`show`, `use {name}` or `auto {on}`. `use` writes the task's account
+and, when its agent runs, asks the window to restart it there
+(`account_restart` RPC), which resumes the conversation. An account
+that is not signed in is refused: the phone cannot run a login. `auto`
+is the agent's automatic switch, for every task of it.
+
 **Transcripts** (the phone's chat) come from each agent's own session
 log, read by `termic-remote/src/transcript.rs` into the same turns
 (prompt, reply, one line per tool call). A tool call also carries a

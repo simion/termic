@@ -77,6 +77,7 @@ import {
 import { slugify } from "@/lib/utils";
 import { checkoutTaskName, remoteNames } from "@/lib/existingBranch";
 import { padHandler } from "@/lib/scratchCli";
+import { restartAgentForAccount } from "@/lib/accountRestart";
 import { scheduleHandler } from "@/lib/scheduleCli";
 import type { CreatedBy, CreateMultiMember, CreateTaskArgs, SandboxMode, Task, TerminalTab } from "@/lib/types";
 import {
@@ -1740,6 +1741,14 @@ export async function notifyUserHandler(params: unknown): Promise<{ title: strin
   return out("shown");
 }
 
+/** `termic account use` and the phone's switcher: the account is written, so
+ *  restart the task's running agent onto it (it resumes the conversation). */
+export function accountRestartHandler(params: unknown): { restarted: boolean } {
+  const p = params as { taskId?: unknown; agentId?: unknown };
+  if (typeof p?.taskId !== "string" || typeof p?.agentId !== "string") throw new Error("account_restart requires a taskId and an agentId");
+  return { restarted: restartAgentForAccount(p.taskId, p.agentId) };
+}
+
 // ─────────────────────────── dispatch ────────────────────────────────
 
 const handlers: Record<string, Handler> = {
@@ -1751,6 +1760,7 @@ const handlers: Record<string, Handler> = {
   tab_props: tabPropsHandler,
   mark_tab: markTabHandler,
   notify_user: notifyUserHandler,
+  account_restart: accountRestartHandler,
   list_agents: listAgentsHandler,
   list_prompts: listPromptsHandler,
   send_prompt: sendPromptHandler,

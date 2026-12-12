@@ -1187,6 +1187,29 @@ disabled, 6 refused, 8 connection lost."
         project: Option<String>,
     },
 
+    /// A task's agent accounts: which one it runs on, move it to another, and the automatic switch. For the human, not for agents.
+    #[command(
+        after_help = "Bare `account` lists the task agent's accounts and marks the one the task \
+uses. `account use NAME` moves the task to another signed-in account and restarts \
+its agent there, resuming the conversation. `account auto on|off` sets the \
+automatic switch for that agent (every task of it): when an account's plan is \
+spent, Termic moves the task to the next one by itself.\n\n\
+Add and sign in accounts in Settings, Agents.\n\n\
+Exit codes: 0 ok, 1 error (no such account, not signed in), 4 app not running, \
+5 CLI disabled, 6 refused, 8 connection lost."
+    )]
+    Account {
+        #[command(subcommand)]
+        cmd: Option<AccountCmd>,
+        /// Task name, task id, or qualified project/name. Default: your own
+        /// task ($TERMIC_TASK_ID), then the current directory.
+        #[arg(long, value_name = "TASK", global = true)]
+        task: Option<String>,
+        /// Project name, to disambiguate. Requires --task.
+        #[arg(long, global = true)]
+        project: Option<String>,
+    },
+
     /// Quit Termic: every running agent dies with it. For the human at the keyboard, not for agents driving Termic.
     ///
     /// The only shell-side teardown for a windowless instance. Asks for
@@ -1792,6 +1815,19 @@ pub enum TodoCmd {
     Clear {
         #[arg(long)]
         done: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AccountCmd {
+    /// List the accounts (what bare `account` does).
+    List,
+    /// Move the task to this account (its name or label).
+    Use { name: String },
+    /// The automatic switch for the task's agent.
+    Auto {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
     },
 }
 
@@ -2479,6 +2515,7 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
             | Cmd::Notify { .. }
             | Cmd::Show { .. }
             | Cmd::Todo { .. }
+            | Cmd::Account { .. }
     );
     let mut conn = match client::connect_or_launch(&paths, cli.no_launch || quitting || closing_tab)
     {
@@ -2949,6 +2986,25 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
             let data = client::request(
                 &mut conn,
                 proto::Command::Todo {
+                    op,
+                    task: task.clone().or_else(|| own_env("TERMIC_TASK_ID")),
+                    project: project.clone(),
+                    cwd: std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
+                },
+                &token,
+            )?;
+            render(&cli.cmd, format, data).map(Output::ok)
+        }
+        Cmd::Account { cmd, task, project } => {
+            use proto::AccountOp as Op;
+            let op = match cmd {
+                None | Some(AccountCmd::List) => Op::Show,
+                Some(AccountCmd::Use { name }) => Op::Use { name: name.clone() },
+                Some(AccountCmd::Auto { state }) => Op::Auto { on: state == "on" },
+            };
+            let data = client::request(
+                &mut conn,
+                proto::Command::Account {
                     op,
                     task: task.clone().or_else(|| own_env("TERMIC_TASK_ID")),
                     project: project.clone(),
@@ -4426,6 +4482,11 @@ pub fn render(cmd: &Cmd, format: OutputFormat, data: proto::ReplyData) -> Result
             OutputFormat::Text => output::todo_text(&t),
         }),
         (Cmd::Todo { .. }, _) => Err(unexpected("todo")),
+        (Cmd::Account { .. }, proto::ReplyData::Account(a)) => Ok(match format {
+            OutputFormat::Json | OutputFormat::StreamJson => output::json(&a),
+            OutputFormat::Text => output::account_text(&a),
+        }),
+        (Cmd::Account { .. }, _) => Err(unexpected("account")),
         (Cmd::Mark { state, .. }, proto::ReplyData::Tab(t)) => Ok(match format {
             OutputFormat::Json | OutputFormat::StreamJson => output::json(&t),
             OutputFormat::Text => output::mark_text(&t, state),
