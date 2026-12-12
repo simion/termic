@@ -372,7 +372,7 @@ export default {
     copied: "已复制",
     emptyTitle: "还没有计划",
     emptyBody: "让智能体维护一份计划：它用 `termic todo`（或 MCP 工具 todo_write）列出步骤，并在工作中逐项勾选。你可以在这里、侧边栏和手机上看到进度。把这段提示词粘贴给智能体：",
-    prompt: "Keep a to-do list of your steps for this work with `termic todo`: write it when you start (`termic todo set \"first step\" \"second step\" ...`), run `termic todo start N` when you begin step N and `termic todo done N` when it is finished, and change it when the plan does (`todo add`, `todo rm N`). Bare `termic todo` prints it.",
+    prompt: "Keep a to-do list for this work: `termic todo set \"step 1\" \"step 2\"`, then `termic todo start N` and `termic todo done N` as you go (with Termic's MCP: todo_write).",
     sidebarTip: "计划：已完成 {{done}}/{{total}}",
   },
   footer: {

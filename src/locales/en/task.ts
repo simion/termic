@@ -380,7 +380,7 @@ export default {
     copied: "Copied",
     emptyTitle: "No plan yet",
     emptyBody: "Ask the agent to keep one: it lists its steps with `termic todo` (or the todo_write MCP tool) and ticks them off as it works. You see the progress here, on the sidebar and on your phone. Paste this prompt to the agent:",
-    prompt: "Keep a to-do list of your steps for this work with `termic todo`: write it when you start (`termic todo set \"first step\" \"second step\" ...`), run `termic todo start N` when you begin step N and `termic todo done N` when it is finished, and change it when the plan does (`todo add`, `todo rm N`). Bare `termic todo` prints it.",
+    prompt: "Keep a to-do list for this work: `termic todo set \"step 1\" \"step 2\"`, then `termic todo start N` and `termic todo done N` as you go (with Termic's MCP: todo_write).",
     sidebarTip: "Plan: {{done}} of {{total}} done",
   },
   footer: {
