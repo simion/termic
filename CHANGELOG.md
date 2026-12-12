@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.22] - 2026-12-12
+
+Plan closes when you click it again.
+
+### Bug fixes
+- Plan: clicking the button of an open plan closed it and opened it again at once. A click now keeps a plan open after the pointer leaves, and the next click closes it; hovering still opens it for a look.
+
 ## [2.5.21] - 2026-12-12
 
 Agents keep a plan you can watch. Back in the phone app in an instant.

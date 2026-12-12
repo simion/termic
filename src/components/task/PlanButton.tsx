@@ -5,7 +5,7 @@
 
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import * as HoverCard from "@radix-ui/react-hover-card";
+import * as P from "@radix-ui/react-popover";
 import { Check, Circle, CircleDot, ListChecks, Copy } from "lucide-react";
 import { usePlan, planProgress } from "@/store/plans";
 import { todosClearDone, type PlanItem } from "@/lib/ipc";
@@ -62,8 +62,27 @@ export function PlanButton({ taskId }: { taskId: string }) {
   const { done, total } = planProgress(items);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  // A click keeps it open after the pointer leaves; hover alone does not.
-  const pinned = useRef(false);
+  // Hover opens it for a look, and it goes when the pointer leaves. A click
+  // keeps it (one opened by hover stays), and a click on an open one that
+  // was kept closes it.
+  const byHover = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const later = (f: () => void, ms: number) => { clearTimeout(timer.current); timer.current = setTimeout(f, ms); };
+  const enter = () => later(() => { if (!open) { byHover.current = true; setOpen(true); } }, open ? 0 : 150);
+  const leave = () => { if (byHover.current) later(() => { byHover.current = false; setOpen(false); }, 200); };
+  const button = useRef<HTMLButtonElement>(null);
+  const click = () => {
+    clearTimeout(timer.current);
+    const kept = open && !byHover.current;
+    byHover.current = false;
+    setOpen(!kept);
+  };
+  // Radix only ever closes it (a click elsewhere, Escape).
+  const onOpenChange = (o: boolean) => {
+    clearTimeout(timer.current);
+    byHover.current = false;
+    setOpen(o);
+  };
   const copy = () => {
     void writeClipboardText(t("plan.prompt")).then(() => {
       setCopied(true);
@@ -71,20 +90,18 @@ export function PlanButton({ taskId }: { taskId: string }) {
     });
   };
   return (
-    <HoverCard.Root
-      open={open}
-      openDelay={150}
-      closeDelay={200}
-      onOpenChange={(o) => { if (o || !pinned.current) setOpen(o); }}
-    >
-      <HoverCard.Trigger asChild>
+    <P.Root open={open} onOpenChange={onOpenChange}>
+      <P.Anchor asChild>
         <button
           type="button"
           data-testid="plan-button"
           data-done={done}
           data-total={total}
           title={total ? undefined : t("plan.tip")}
-          onClick={() => { pinned.current = !open || !pinned.current; setOpen(pinned.current || !open); }}
+          ref={button}
+          onClick={click}
+          onMouseEnter={enter}
+          onMouseLeave={leave}
           className={cn(
             "flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12.5px] whitespace-nowrap hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]",
             total ? "text-[var(--color-fg-dim)]" : "text-[var(--color-fg-faint)]",
@@ -94,15 +111,20 @@ export function PlanButton({ taskId }: { taskId: string }) {
           <span className="@max-[680px]:hidden">{t("plan.button")}</span>
           {total > 0 && <span className="tabular-nums">{done}/{total}</span>}
         </button>
-      </HoverCard.Trigger>
-      <HoverCard.Portal>
-        <HoverCard.Content
+      </P.Anchor>
+      <P.Portal>
+        <P.Content
           side="top"
           align="start"
           sideOffset={6}
           collisionPadding={8}
-          onPointerDownOutside={() => { pinned.current = false; setOpen(false); }}
-          onEscapeKeyDown={() => { pinned.current = false; setOpen(false); }}
+          onMouseEnter={() => clearTimeout(timer.current)}
+          onMouseLeave={leave}
+          // A look on hover must not take focus from the terminal.
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          // The button is outside the panel: its own click decides.
+          onInteractOutside={(e) => { if (button.current?.contains(e.target as Node)) e.preventDefault(); }}
           data-testid="plan-panel"
           className="z-50 flex w-[380px] flex-col gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-1)] p-3 shadow-2xl outline-none"
         >
@@ -142,8 +164,8 @@ export function PlanButton({ taskId }: { taskId: string }) {
             {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             {copied ? t("plan.copied") : t("plan.copyPrompt")}
           </button>
-        </HoverCard.Content>
-      </HoverCard.Portal>
-    </HoverCard.Root>
+        </P.Content>
+      </P.Portal>
+    </P.Root>
   );
 }
