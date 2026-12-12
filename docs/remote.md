@@ -99,14 +99,14 @@ One long-lived connection, client to host.
   Request, run through `dispatch_authenticated` like the CLI and MCP),
   `term_open` / `term_input` / `term_close` / `resync`, `term_size` (to
   a host offering `resize` only), `keys`,
-  `interrupt`, `transcript`, `chat_open` / `chat_close`, `ping`. Host: `welcome`, `tasks`, `reply`,
+  `interrupt`, `transcript`, `chat_open` / `chat_close`, `away` / `back`, `ping`. Host: `welcome`, `tasks`, `reply`,
   `call_progress` (phones only: a `new` call's creation log, the
   worktree add, copy and setup lines the desktop shows while creating),
   `term_reset` / `term_data` / `term_resize` / `term_closed`, `ack`,
   `transcript`, `chat`, `pong`, `error`.
 - **Versions.** Additive: unknown types and fields are ignored, the hello
   and welcome carry a version and capabilities (`tasks`, `call`,
-  `terminal`, `keys`, `transcript`, `chat` from a desktop, and `resize` from a termic-server,
+  `terminal`, `keys`, `transcript`, `chat`, `away` (to phones) from a desktop, and `resize` from a termic-server,
   whose PTYs have no screen of their own so the viewing pane sizes
   them), and fields added after v1 are
   optional. A client uses only what the welcome lists.
@@ -169,6 +169,20 @@ the phone asked for the whole `transcript` every 5 s while an agent
 worked: 100-250 KB each time for a long session, which used up the relay's
 hourly budget in about 25 minutes and queued taps behind it. A client
 without `chat` (an older desktop) still asks with `transcript`.
+
+**A phone keeps its connection in the background** when the welcome has
+`away`: going to the background it sends `away`, and the desktop treats
+it as gone for notifications (pushes go to it, agents' `notice`s do not)
+while the connection stays. On return it sends `back` and a `ping`; an
+answer within 1.5 s means the app is live at once, with nothing to
+reload, and none means a new connection. Back after more than 60 s it
+reconnects straight away (the desktop drops a silent connection at
+75 s). Before, the phone closed the connection on every app switch and
+reconnected from scratch on return, several seconds over the relay. A
+desktop without `away` still gets the connection closed, so its notices
+never go to a phone that is not showing them. The phone also dials the
+relay together with the direct addresses, not 1.5 s after them, when its
+last connection came through the relay.
 
 **Transcripts** (the phone's chat) come from each agent's own session
 log, read by `termic-remote/src/transcript.rs` into the same turns

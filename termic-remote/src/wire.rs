@@ -41,6 +41,9 @@ pub mod caps {
     /// `chat_open`: the host pushes a task's turns as they change (`chat`),
     /// so a client asks no `transcript` while one is open.
     pub const CHAT: &str = "chat";
+    /// `away` / `back`: a phone keeps its connection while the app is in the
+    /// background, and is reached by push meanwhile, not by `notice`.
+    pub const AWAY: &str = "away";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that
@@ -217,6 +220,11 @@ pub enum ClientMsg {
     /// -1 never. Answered with `ServerMsg::NotifyPrefs`.
     NotifyPrefs { attention_s: i32, done_s: i32 },
     Ping {},
+    /// The app went to the background with this connection kept: treat the
+    /// phone as away (push, no notices) until `back`.
+    Away {},
+    /// The app is in front again.
+    Back {},
     #[serde(other)]
     Unknown,
 }

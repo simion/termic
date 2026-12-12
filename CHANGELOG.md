@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.21] - 2026-12-12
+
+Back in the phone app in an instant.
+
+### Improvements
+- Remote: switching away from the phone app and back no longer reconnects. The app keeps its connection for a minute in the background, and Termic sends notifications to it as push notifications meanwhile, so none is missed. Away from home, reconnecting from scratch took several seconds each time. It needs the next phone app update; until then the phone works as before.
+
 ## [2.5.20] - 2026-12-12
 
 Phone chats stay quick away from home.

@@ -104,6 +104,10 @@ struct Session {
     /// Bumped by each `chat_open` / `chat_close`: the chat loop pushing an
     /// older one sees it and ends.
     chat: AtomicU64,
+    /// This connection in peers' live list (`Node::set_away`).
+    live: u64,
+    /// Its notices registration while the app is in front (`away` drops it).
+    notices: Mutex<Option<u64>>,
 }
 
 /// Serve one upgraded connection until it ends. Called on the listener's
@@ -145,12 +149,12 @@ pub(crate) fn serve_conn(r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, kill: Tc
     };
     let live = node.register_live(&client.id, kill);
     dlog(&format!("[remote] {} ({:?}) connected from {from}{}", client.name, client.kind, if accepted.noise { ", Noise" } else { "" }));
-    run(node.clone(), client.clone(), accepted.reader, accepted.writer);
+    run(node.clone(), client.clone(), accepted.reader, accepted.writer, live);
     node.unregister_live(live);
     dlog(&format!("[remote] {} disconnected", client.name));
 }
 
-fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer: MsgWriter) {
+fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer: MsgWriter, live: u64) {
     let host = node.host();
     let mut caps_list = vec![caps::CALL.to_string(), caps::NOISE.to_string()];
     if client.drives() {
@@ -160,6 +164,9 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         // and this computer's pane scales its drawing meanwhile
         // (`termic://pty-resized`) until it is worked in here again.
         caps_list.push(caps::RESIZE.to_string());
+    }
+    if client.kind == ClientKind::Phone {
+        caps_list.push(caps::AWAY.to_string());
     }
     let welcome = ServerMsg::Welcome {
         v: wire::VERSION,
@@ -197,6 +204,8 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         term: Arc::new(Mutex::new(None)),
         done: Arc::new(AtomicBool::new(false)),
         chat: AtomicU64::new(0),
+        live,
+        notices: Mutex::new(None),
     });
 
     let writer_thread = {
@@ -212,11 +221,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         std::thread::spawn(move || state_loop(&s))
     });
 
-    // An agent's `notify` reaches a phone that has the app open this way.
-    let notices = client.wants_notices.then(|| {
-        let weak = Arc::downgrade(&s);
-        node.register_notices(&client.id, Box::new(move |m| weak.upgrade().is_some_and(|s| { s.out.send(m); true })))
-    });
+    register_notices(&s);
 
     loop {
         match reader.recv::<ClientMsg>() {
@@ -230,7 +235,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
             }
         }
     }
-    if let Some(seq) = notices {
+    if let Some(seq) = s.notices.lock().unwrap().take() {
         node.unregister_notices(seq);
     }
     s.done.store(true, Ordering::SeqCst);
@@ -241,6 +246,17 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
     if let Some(t) = state_thread {
         let _ = t.join();
     }
+}
+
+/// An agent's `notify` reaches a phone that has the app open this way;
+/// not while it is in the background (`away`), when it is pushed to.
+fn register_notices(s: &Arc<Session>) {
+    let mut n = s.notices.lock().unwrap();
+    if !s.client.wants_notices || n.is_some() {
+        return;
+    }
+    let weak = Arc::downgrade(s);
+    *n = Some(s.node.register_notices(&s.client.id, Box::new(move |m| weak.upgrade().is_some_and(|s| { s.out.send(m); true }))));
 }
 
 /// What tells a phone this computer is on the relay, while it is.
@@ -347,6 +363,18 @@ fn error(s: &Session, message: impl Into<String>) {
 fn handle(s: &Arc<Session>, msg: ClientMsg) {
     match msg {
         ClientMsg::Ping {} => send(s, ServerMsg::Pong {}),
+        ClientMsg::Away {} => {
+            dlog(&format!("[remote] {} went to the background (kept, push on)", s.client.name));
+            s.node.set_away(s.live, true);
+            if let Some(seq) = s.notices.lock().unwrap().take() {
+                s.node.unregister_notices(seq);
+            }
+        }
+        ClientMsg::Back {} => {
+            dlog(&format!("[remote] {} is back", s.client.name));
+            s.node.set_away(s.live, false);
+            register_notices(s);
+        }
         ClientMsg::Call { id, req, proto } => {
             // Calls can block for minutes (wait, archive scripts): each
             // runs on its own thread and answers through the queue.

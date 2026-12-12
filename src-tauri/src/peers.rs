@@ -670,6 +670,8 @@ pub(crate) struct Node {
     live: Mutex<Vec<LiveConn>>,
     /// Phones with the app open that show notices: (seq, phone id, send).
     notices: Mutex<Vec<(u64, String, NoticeSend)>>,
+    /// Live connections (by seq) whose phone is in the background.
+    away: Mutex<std::collections::HashSet<u64>>,
     live_seq: std::sync::atomic::AtomicU64,
     bind_error: Mutex<Option<String>>,
     discovery_error: Mutex<Option<String>>,
@@ -753,6 +755,7 @@ impl Node {
             phone_pairing: Mutex::new(None),
             live: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
+            away: Mutex::new(Default::default()),
             live_seq: std::sync::atomic::AtomicU64::new(1),
             bind_error: Mutex::new(None),
             discovery_error: Mutex::new(None),
@@ -1922,6 +1925,13 @@ impl Node {
         }
     }
 
+    /// A connection whose phone went to the background (`away`): still
+    /// connected, but pushed to as if it were not.
+    pub(crate) fn set_away(&self, seq: u64, on: bool) {
+        let mut a = self.away.lock().unwrap();
+        if on { a.insert(seq); } else { a.remove(&seq); }
+    }
+
     fn connected_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.live.lock().unwrap().iter().map(|l| l.client_id.clone()).collect();
         ids.sort();
@@ -2063,7 +2073,10 @@ impl Node {
     /// The push registrations of paired phones that are not connected now
     /// (a phone looking at the app already sees the change), by phone id.
     pub(crate) fn away_push_targets(&self) -> Vec<(String, PushReg)> {
-        let live = self.connected_ids();
+        let live: Vec<String> = {
+            let away = self.away.lock().unwrap();
+            self.live.lock().unwrap().iter().filter(|l| !away.contains(&l.seq)).map(|l| l.client_id.clone()).collect()
+        };
         let s = self.store.lock().unwrap();
         s.phones
             .iter()
@@ -2234,6 +2247,7 @@ impl Node {
 
     pub(crate) fn unregister_live(&self, seq: u64) {
         self.live.lock().unwrap().retain(|l| l.seq != seq);
+        self.away.lock().unwrap().remove(&seq);
         self.ui.changed();
     }
 
@@ -3849,6 +3863,34 @@ mod tests {
         assert!(m.node.relay_wanted());
         m.node.stop();
         assert!(!m.node.relay_wanted(), "sharing off");
+    }
+
+    /// A connected phone is not pushed to (it sees the app), until it says
+    /// it went to the background (`away`) and is again once it is `back`;
+    /// its notices stop meanwhile.
+    #[test]
+    fn a_phone_in_the_background_is_pushed_to_and_gets_no_notices() {
+        let m = machine("Mac");
+        let (phone, key) = paired_phone(&m, "e5");
+        m.node.set_phone_push(&phone, Some(reg(&["push"])));
+        let mut c = stream_as(&m, &phone, &key, ClientKind::Phone, &["tasks", "notice"]).unwrap();
+        let ServerMsg::Welcome { caps, .. } = c.welcome.clone() else { panic!() };
+        assert!(caps.iter().any(|x| x == "away"), "{caps:?}");
+        let ping = |c: &mut Connected| { c.writer.send(&ClientMsg::Ping {}).unwrap(); assert_eq!(next_non_tasks(c), ServerMsg::Pong {}); };
+        ping(&mut c);
+        let notice = ServerMsg::Notice { title: "t".into(), body: "b".into(), task: None };
+        assert!(m.node.away_push_targets().is_empty(), "open in front: no push");
+        assert!(m.node.send_notice(&phone, &notice));
+        assert_eq!(next_non_tasks(&mut c), notice);
+        c.writer.send(&ClientMsg::Away {}).unwrap();
+        ping(&mut c);
+        assert_eq!(m.node.away_push_targets().len(), 1, "in the background: pushed to");
+        assert!(!m.node.send_notice(&phone, &notice), "no notice to a phone in the background");
+        c.writer.send(&ClientMsg::Back {}).unwrap();
+        ping(&mut c);
+        assert!(m.node.away_push_targets().is_empty(), "back in front");
+        assert!(m.node.send_notice(&phone, &notice));
+        assert_eq!(next_non_tasks(&mut c), notice);
     }
 
     /// A phone's registration is kept on its pairing, a 410 forgets only
