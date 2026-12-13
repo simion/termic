@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.26",
+      "date": "2026-12-13",
+      "summary": "Switching a task to another Claude account no longer stops on \"This session belongs to another account\", and a task's PR follows the branch it is on."
+    },
+    {
       "version": "2.5.25",
       "date": "2026-12-13",
       "summary": "The agent's to-do list is now its plan, everywhere, and you decide how much of it the sidebar shows."
