@@ -1634,7 +1634,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                       </DropdownItem>
                     ))}
                     <DropdownSeparator />
-                    <DropdownItem data-testid="sidebar-plan-copy-prompt" onSelect={() => { void writeClipboardText(t("task:plan.prompt")); }} className="items-center">
+                    <DropdownItem data-testid="sidebar-plan-copy-prompt" onSelect={() => { void copyToClipboard(t("task:plan.prompt"), t("planBadgePromptLabel")); }} className="items-center">
                       <Copy className="h-4 w-4 shrink-0" />
                       <span className="flex-1">{t("task:plan.copyPrompt")}</span>
                     </DropdownItem>

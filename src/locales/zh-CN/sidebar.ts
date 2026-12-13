@@ -70,6 +70,7 @@ export default {
   taskBranchNameBelow: "名称下方",
   taskPrBadge: "PR 标记",
   planBadge: "智能体计划",
+  planBadgePromptLabel: "计划提示词",
   planBadgeAbout: "智能体为任务维护的步骤清单，边做边勾选。把提示词粘贴给智能体，让它维护一份。",
   planBadgeFull: "圆环和计数",
   planBadgeRing: "圆环（紧凑）",

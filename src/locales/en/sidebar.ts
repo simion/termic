@@ -70,6 +70,7 @@ export default {
   taskBranchNameBelow: "Below the name",
   taskPrBadge: "PR badge",
   planBadge: "Agent plan",
+  planBadgePromptLabel: "the plan prompt",
   planBadgeAbout: "The step list an agent keeps for its task and ticks off as it works. Paste the prompt to an agent to have it keep one.",
   planBadgeFull: "Ring and count",
   planBadgeRing: "Ring (compact)",

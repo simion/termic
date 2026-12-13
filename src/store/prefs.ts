@@ -1523,7 +1523,8 @@ function readStoredPrefs() {
   const initialStatusSectionCollapsed = lsGet(LS_STATUS_SECTION_COLLAPSED, "") === "1";
   const initialShowBoard = lsGet(LS_SHOW_BOARD, "") !== "0";
   const initialShowTodos = lsGet(LS_SHOW_TODOS, "") !== "0";
-  const initialPlanBadge = ((v) => v === "ring" || v === "none" ? v : "full")(lsGet(LS_PLAN_BADGE, ""));
+  const storedPlanBadge = lsGet(LS_PLAN_BADGE, "");
+  const initialPlanBadge: PrefsState["planBadge"] = storedPlanBadge === "ring" || storedPlanBadge === "none" ? storedPlanBadge : "full";
   const initialScheduledNav = parseScheduledNav(lsGet(LS_SCHEDULED_NAV, ""));
   const initialNewTaskButton = parseNewTaskButton(lsGet(LS_NEW_TASK_BUTTON, ""));
   const initialRemoteDisplay = parseRemoteDisplay(lsGet(LS_REMOTE_DISPLAY, ""));
