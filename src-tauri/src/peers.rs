@@ -348,7 +348,15 @@ struct PhoneRecord {
     push_reg: Option<PushReg>,
     /// What the phone last said about being notified (wire `PushReg.state`).
     notify_state: String,
+    /// Unix seconds the latest relay entitlement it sent runs to. Kept when
+    /// the phone's Pro lapses (it then sends none): the relay stays on for
+    /// RELAY_GRACE_S after, so a renewed phone can reach this computer away
+    /// from home and hand over its new token.
+    relay_until: i64,
 }
+
+/// How long the relay stays on after a phone's Pro ran out.
+const RELAY_GRACE_S: i64 = 30 * 86_400;
 
 /// A phone's push registration, as its `push_reg` sent it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1968,6 +1976,9 @@ impl Node {
             if p.push_reg == reg {
                 return;
             }
+            if let Some(exp) = reg.as_ref().and_then(|r| crate::entitlement::expiry(&r.ent, crate::entitlement::RELAY)) {
+                p.relay_until = p.relay_until.max(exp);
+            }
             p.push_reg = reg;
             self.save(&s);
         }
@@ -2086,16 +2097,16 @@ impl Node {
     }
 
     /// The relay's on/off rule (docs/remote.md, Relay): sharing is on and
-    /// at least one paired phone holds a valid entitlement with "relay".
+    /// at least one paired phone holds a valid entitlement with "relay", or
+    /// held one until less than RELAY_GRACE_S ago. The relay itself checks
+    /// each phone's token as it connects.
     pub(crate) fn relay_wanted(&self) -> bool {
+        let now = crate::entitlement::now_s();
         self.sharing_on()
-            && self
-                .store
-                .lock()
-                .unwrap()
-                .phones
-                .iter()
-                .any(|p| p.push_reg.as_ref().is_some_and(|r| crate::entitlement::valid(&r.ent, crate::entitlement::RELAY)))
+            && self.store.lock().unwrap().phones.iter().any(|p| {
+                p.relay_until + RELAY_GRACE_S > now
+                    || p.push_reg.as_ref().is_some_and(|r| crate::entitlement::valid(&r.ent, crate::entitlement::RELAY))
+            })
     }
 
     /// This machine's relay address, made and saved on first use.
@@ -2221,6 +2232,7 @@ impl Node {
                 addr: src.map(|a| a.to_string()),
                 // A fresh pairing: the phone registers again on connect.
                 push_reg: None,
+                relay_until: 0,
             });
             self.save(&s);
         }
@@ -3861,6 +3873,13 @@ mod tests {
         assert!(!m.node.relay_wanted(), "an entitlement that does not verify");
         m.node.set_phone_push(&phone, Some(reg(&["relay", "push"])));
         assert!(m.node.relay_wanted());
+        // Pro ran out: the phone sends no token now. The relay stays on, so
+        // the phone can come back through it once renewed.
+        m.node.set_phone_push(&phone, Some(PushReg { ent: String::new(), ..reg(&[]) }));
+        assert!(m.node.relay_wanted(), "within the grace after a lapse");
+        m.node.store.lock().unwrap().phones[0].relay_until = crate::entitlement::now_s() - RELAY_GRACE_S - 1;
+        assert!(!m.node.relay_wanted(), "the grace is over");
+        m.node.set_phone_push(&phone, Some(reg(&["relay", "push"])));
         m.node.stop();
         assert!(!m.node.relay_wanted(), "sharing off");
     }

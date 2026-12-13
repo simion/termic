@@ -27,26 +27,35 @@ struct Payload {
 
 /// Whether `token` grants `feature` now.
 pub(crate) fn valid(token: &str, feature: &str) -> bool {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    expiry(token, feature).is_some_and(|exp| exp > now_s())
+}
+
+pub(crate) fn now_s() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// When `token` stops granting `feature`, expired or not; None when it is
+/// not a genuine token for it.
+pub(crate) fn expiry(token: &str, feature: &str) -> Option<i64> {
     // Tests sign with one process-wide test keypair (tests::issue); the
     // real key's seed is in no repo.
     #[cfg(test)]
-    return valid_with(token, feature, ring::signature::KeyPair::public_key(tests::test_keypair()).as_ref(), now);
+    return expiry_with(token, feature, ring::signature::KeyPair::public_key(tests::test_keypair()).as_ref());
     #[cfg(not(test))]
-    let Some(key) = termic_remote::unb64url(ENT_PUBLIC_KEY) else { return false };
-    #[cfg(not(test))]
-    valid_with(token, feature, &key, now)
+    expiry_with(token, feature, &termic_remote::unb64url(ENT_PUBLIC_KEY)?)
 }
 
 pub(crate) fn valid_with(token: &str, feature: &str, public_key: &[u8], now_s: i64) -> bool {
-    let Some((payload_b64, sig_b64)) = token.trim().split_once('.') else { return false };
-    let Some(sig) = termic_remote::unb64url(sig_b64) else { return false };
+    expiry_with(token, feature, public_key).is_some_and(|exp| exp > now_s)
+}
+
+fn expiry_with(token: &str, feature: &str, public_key: &[u8]) -> Option<i64> {
+    let (payload_b64, sig_b64) = token.trim().split_once('.')?;
+    let sig = termic_remote::unb64url(sig_b64)?;
     let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key);
-    if key.verify(payload_b64.as_bytes(), &sig).is_err() {
-        return false;
-    }
-    let Some(p) = termic_remote::unb64url(payload_b64).and_then(|b| serde_json::from_slice::<Payload>(&b).ok()) else { return false };
-    p.exp > now_s && p.ent.iter().any(|e| e == feature)
+    key.verify(payload_b64.as_bytes(), &sig).ok()?;
+    let p = termic_remote::unb64url(payload_b64).and_then(|b| serde_json::from_slice::<Payload>(&b).ok())?;
+    p.ent.iter().any(|e| e == feature).then_some(p.exp)
 }
 
 #[cfg(test)]

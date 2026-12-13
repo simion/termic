@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.27] - 2026-12-13
+
+A phone whose Termic Remote Pro ran out and was renewed reaches this computer away from home again.
+
+### Fixes
+- When a phone's Pro ran out, this computer closed its relay connection, so the renewed phone could only hand over its new pass on the same network or a VPN. The relay now stays on for 30 days after a phone's Pro runs out, so renewing is enough.
+
 ## [2.5.26] - 2026-12-13
 
 Switching a task to another Claude account no longer stops on "This session belongs to another account", and a task's PR follows the branch it is on.

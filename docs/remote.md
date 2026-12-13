@@ -879,10 +879,13 @@ relay, which splices two WebSockets and copies bytes it cannot read: the
 sealed handshake runs end to end, exactly as on the LAN.
 
 - **When**: while sharing is on AND at least one paired phone's last
-  `push_reg` carries a valid entitlement with `relay`
-  (`Node::relay_wanted`). Re-checked when sharing is switched, when a
-  phone registers, and on every 25 s ping (so an expired entitlement or
-  the last entitled phone being unpaired closes it within a ping).
+  `push_reg` carries a valid entitlement with `relay`, or one it sent ran
+  out less than 30 days ago (`relay_until`, `Node::relay_wanted`): a phone
+  renewed after a lapse must reach the computer through the relay to hand
+  over its new token, and the relay checks the phone's token anyway.
+  Re-checked when sharing is switched, when a phone registers, and on
+  every 25 s ping (so the grace ending or the last entitled phone being
+  unpaired closes it within a ping).
 - **What the desktop does** (src-tauri/src/relay.rs): keeps one control
   socket open to `wss://relay-eu-central.termic.dev/v1/host?addr=A`,
   where A is 16 random bytes (base64url) made once and saved in
