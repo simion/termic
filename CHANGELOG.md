@@ -4,6 +4,14 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [Unreleased]
+
+Control over the plan on sidebar rows, and a way to delete a plan.
+
+### Features
+- Settings › Appearance › Sidebar has a "Task plan progress" toggle to hide the done/total ring on task rows.
+- The Plan panel has "Delete plan", which removes the task's whole to-do list after a second click.
+
 ## [2.5.24] - 2026-12-12
 
 Plan usage on your phone. Only the limits Claude reports.

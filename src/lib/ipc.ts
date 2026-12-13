@@ -1633,6 +1633,7 @@ async function resolveCompletionSoundValue(
 /** An agent's to-do list for its task (todos.rs, `termic todo`). */
 export interface PlanItem { text: string; status: "pending" | "in_progress" | "completed" }
 export const todosAll = () => invoke<Record<string, PlanItem[]>>("todos_all");
+export const todosClear = (taskId: string) => invoke<PlanItem[]>("todos_clear", { taskId });
 export const todosClearDone = (taskId: string) => invoke<PlanItem[]>("todos_clear_done", { taskId });
 
 /** Files an agent showed the user (shown.rs), by id. */

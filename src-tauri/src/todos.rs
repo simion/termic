@@ -127,6 +127,12 @@ pub async fn todos_clear_done(task_id: String) -> Result<Vec<Item>, String> {
     put(&task_id, apply(get(&task_id), &termic_proto::TodoOp::ClearDone)?)
 }
 
+/// Deletes the whole list: the person's call from the Plan panel.
+#[tauri::command]
+pub async fn todos_clear(task_id: String) -> Result<Vec<Item>, String> {
+    put(&task_id, vec![])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

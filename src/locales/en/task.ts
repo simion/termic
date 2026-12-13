@@ -376,6 +376,8 @@ export default {
     tip: "The agent's plan for this task: its steps and how far it got",
     progress: "{{done}} of {{total}} done",
     clearDone: "Clear done",
+    deleteList: "Delete plan",
+    deleteConfirm: "Delete?",
     copyPrompt: "Copy prompt",
     copied: "Copied",
     emptyTitle: "No plan yet",

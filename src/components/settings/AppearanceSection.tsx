@@ -469,6 +469,8 @@ function SidebarSection() {
   const setTaskBranchName = usePrefs(s => s.setTaskBranchName);
   const taskPrBadge = usePrefs(s => s.taskPrBadge);
   const setTaskPrBadge = usePrefs(s => s.setTaskPrBadge);
+  const showPlanBadge = usePrefs(s => s.showPlanBadge);
+  const setShowPlanBadge = usePrefs(s => s.setShowPlanBadge);
   const sidebarHoverReveal = usePrefs(s => s.sidebarHoverReveal);
   const showRemote = usePrefs(s => s.showRemote);
   const setShowRemote = usePrefs(s => s.setShowRemote);
@@ -692,6 +694,12 @@ function SidebarSection() {
           ))}
         </div>
       </div>
+      <Toggle
+        label={t("appearance.planBadge.label")}
+        hint={t("appearance.planBadge.hint")}
+        value={showPlanBadge}
+        onChange={setShowPlanBadge}
+      />
       <div className="flex items-start justify-between gap-6" data-testid="new-task-button-setting">
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-medium">{t("appearance.newTaskButton.label")}</div>

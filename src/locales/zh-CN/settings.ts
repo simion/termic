@@ -700,6 +700,10 @@ export default {
       number: "编号",
       none: "无",
     },
+    planBadge: {
+      label: "任务计划进度",
+      hint: "在侧边栏的任务行上显示计划进度（已完成/总数）。任务里的“计划”按钮始终保留。",
+    },
     newTaskButton: {
       label: "新建任务按钮",
       hint: "项目任务下方的虚线“新建任务”按钮，新任务就出现在那里。",

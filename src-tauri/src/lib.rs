@@ -31678,6 +31678,7 @@ pub fn run() {
             shown::shown_list,
             todos::todos_all,
             todos::todos_clear_done,
+            todos::todos_clear,
             shown::shown_read,
             shown::shown_remove,
             shown::shown_hide,

@@ -1106,6 +1106,7 @@
  "themes_list": [],
  "themes_save_import": "",
  "todos_all": {},
+ "todos_clear": [],
  "todos_clear_done": [],
  "token_usage_report": [],
  "tray_set_attention": null,

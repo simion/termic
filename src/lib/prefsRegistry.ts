@@ -163,6 +163,7 @@ export const PREF_KEYS: readonly PrefKey[] = [
   { key: "uppercaseNames", scoped: true, class: "sync" },
   { key: "showBoard", scoped: true, class: "sync" },
   { key: "showTodos", scoped: true, class: "sync" },
+  { key: "showPlanBadge", scoped: true, class: "sync" },
   { key: "scheduledNav", scoped: true, class: "sync" },
   { key: "newTaskButton", scoped: true, class: "sync" },
   { key: "remoteDisplay", scoped: true, class: "sync" },

@@ -3252,6 +3252,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // rows whose glyph comes or goes
   const showLocation = usePrefs(s => taskLocationIconShown(s.taskLocationIcon, w.is_main_checkout));
   const prBadgeMode = usePrefs(s => s.taskPrBadge);
+  const showPlanBadge = usePrefs(s => s.showPlanBadge);
   // A boolean, so a switch re-renders the two rows it touches, not all of them.
   const isActiveTask = useApp(s => s.activeTaskId === w.id);
   const setActive = useApp(s => s.setActiveTask);
@@ -3897,7 +3898,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             visited this session. Click opens the PR. Directly against the
             trailing slot and nothing optional between them, so the numbers
             share one right edge down the tree. */}
-        {!taskRenaming && <PlanBadge taskId={w.id} />}
+        {!taskRenaming && showPlanBadge && <PlanBadge taskId={w.id} />}
         {!taskRenaming && prBadgeMode !== "none" && (
           <TaskPrBadge task={w} showNumber={prBadgeMode !== "icon"} showIcon={prBadgeMode !== "number"} />
         )}

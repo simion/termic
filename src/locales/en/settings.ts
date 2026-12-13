@@ -689,6 +689,10 @@ export default {
       number: "Number",
       none: "None",
     },
+    planBadge: {
+      label: "Task plan progress",
+      hint: "Show a task's plan progress (done/total) on its sidebar row. The Plan button in the task stays either way.",
+    },
     hoverReveal: {
       label: "Hover to reveal the collapsed sidebar",
       hint: "Slides the full sidebar out over the icon rail on hover.",

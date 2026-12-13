@@ -3,12 +3,12 @@
 // clicking it opens the list, with Clear done. With no list yet it explains
 // how to get one and copies the prompt to paste to the agent.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import * as P from "@radix-ui/react-popover";
 import { Check, Circle, CircleDot, ListChecks, Copy } from "lucide-react";
 import { usePlan, planProgress } from "@/store/plans";
-import { todosClearDone, type PlanItem } from "@/lib/ipc";
+import { todosClear, todosClearDone, type PlanItem } from "@/lib/ipc";
 import { writeClipboardText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
@@ -62,6 +62,9 @@ export function PlanButton({ taskId }: { taskId: string }) {
   const { done, total } = planProgress(items);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Delete asks once more on the same button; closing the panel forgets it.
+  const [arming, setArming] = useState(false);
+  useEffect(() => { if (!open) setArming(false); }, [open]);
   // Hover opens it for a look, and it goes when the pointer leaves. A click
   // keeps it (one opened by hover stays), and a click on an open one that
   // was kept closes it.
@@ -143,6 +146,18 @@ export function PlanButton({ taskId }: { taskId: string }) {
                     {t("plan.clearDone")}
                   </button>
                 )}
+                <button
+                  type="button"
+                  data-testid="plan-delete"
+                  onClick={() => { if (arming) void todosClear(taskId); else setArming(true); }}
+                  className={cn(
+                    "rounded px-1.5 py-0.5 text-[12px] hover:bg-[var(--color-bg-2)]",
+                    done > 0 ? "" : "ml-auto",
+                    arming ? "text-[var(--color-err)]" : "text-[var(--color-fg-dim)] hover:text-[var(--color-fg)]",
+                  )}
+                >
+                  {arming ? t("plan.deleteConfirm") : t("plan.deleteList")}
+                </button>
               </div>
               <ol className="flex max-h-[50vh] flex-col gap-0.5 overflow-y-auto">
                 {items.map((it, i) => <ItemRow key={i} item={it} n={i + 1} />)}

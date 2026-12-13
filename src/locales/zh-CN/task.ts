@@ -368,6 +368,8 @@ export default {
     tip: "智能体为此任务制定的计划：步骤与进度",
     progress: "已完成 {{done}}/{{total}}",
     clearDone: "清除已完成",
+    deleteList: "删除计划",
+    deleteConfirm: "确定删除？",
     copyPrompt: "复制提示词",
     copied: "已复制",
     emptyTitle: "还没有计划",
