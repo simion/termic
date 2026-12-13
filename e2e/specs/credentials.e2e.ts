@@ -379,13 +379,15 @@ describe("agent credentials", () => {
 
   it("relabels a set without moving its login, and shows the label everywhere", async () => {
     // The NAME is the login's folder (and, for claude, its Keychain item), so a
-    // rename is a label on top. Driven through the pencil, as a user would.
-    await clickWhenVisible(`[data-testid="account-rename-${AGENT}-Work"]`);
+    // rename is a label on top. Driven through the chip's gear menu, as a user would.
+    await clickWhenVisible(`[data-testid="account-settings-${AGENT}-Work"]`);
     await setInputValue(`[data-testid="account-label-input-${AGENT}-Work"]`, "Acme seat");
     await browser.keys(["Enter"]);
     await browser.waitUntil(async () => (await accounts()).accounts
       .find((a: any) => a.name === "Work")?.label === "Acme seat",
       { timeoutMsg: "the label was not saved" });
+    // Enter saves and leaves the menu open; Escape closes it.
+    await browser.keys(["Escape"]);
     const chip = await browser.execute((a) =>
       document.querySelector(`[data-testid="account-chip-${a}-Work"]`)?.textContent ?? "", AGENT);
     expect(chip).toContain("Acme seat");
@@ -414,7 +416,7 @@ describe("agent credentials", () => {
     expect((await accounts()).accounts.find((a: any) => a.name === "Work").label).toBe("Acme seat");
 
     // Clearing it goes back to the name.
-    await clickWhenVisible(`[data-testid="account-rename-${AGENT}-Work"]`);
+    await clickWhenVisible(`[data-testid="account-settings-${AGENT}-Work"]`);
     await setInputValue(`[data-testid="account-label-input-${AGENT}-Work"]`, "");
     await browser.keys(["Enter"]);
     await browser.waitUntil(async () => (await accounts()).accounts

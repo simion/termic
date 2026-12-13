@@ -9,7 +9,7 @@ are generated from it. See the `release` skill for how entries are added.
 Each extra account chooses what it shares with your main login, and MCP servers are its own by default.
 
 ### Features
-- A share icon on each extra account's chip, in Settings > Agents, lists what it shares with your main login: settings and permissions, instructions, skills and commands, plugins, and MCP servers with their sign-ins. Untick one and that account keeps its own copy, starting from yours; tick it again and its copy is kept aside, not deleted. Conversations are always shared, so a task keeps its session when it switches account.
+- A settings icon on each extra account's chip, in Settings > Agents, lists what it shares with your main login: settings and permissions, instructions, skills and commands, plugins, and MCP servers with their sign-ins. Untick one and that account keeps its own copy, starting from yours; tick it again and its copy is kept aside, not deleted. Conversations are always shared, so a task keeps its session when it switches account.
 
 ### Changes
 - An extra Claude account now has its own MCP servers and signs in to each itself. Until now Termic copied your main login's servers and sign-ins into every account. Existing accounts lose those copies (servers and sign-ins they added themselves stay); tick MCP servers on an account to share yours again.

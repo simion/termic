@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
-import { Plus, Star, X, AlertTriangle, Pencil, Share2 } from "lucide-react";
+import { Plus, Star, X, AlertTriangle, Settings } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Input } from "@/components/ui/Input";
@@ -52,10 +52,6 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
   const submitting = useRef(false);
   /** The SECOND name, asked for only the first time (see `submit`). */
   const [second, setSecond] = useState("");
-  /** The account being relabelled, by name, and its draft label. */
-  const [editing, setEditing] = useState<string | null>(null);
-  const [labelDraft, setLabelDraft] = useState("");
-  const savingLabel = useRef(false);
 
   const refresh = useCallback(() => {
     void ipc.agentAccounts(agentId, false).then(setView).catch(() => setView(null));
@@ -70,22 +66,6 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
   // ...unless the header just asked for one, which is when this row becomes
   // the place that form appears.
   if (!view || (view.accounts.length === 0 && !adding)) return null;
-
-  // Enter and blur both fire here too (committing unmounts the input).
-  const saveLabel = async (name: string) => {
-    if (savingLabel.current) return;
-    savingLabel.current = true;
-    try {
-      await ipc.accountSetLabel(agentId, name, labelDraft);
-      setErr(null);
-      setEditing(null);
-      refresh();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      savingLabel.current = false;
-    }
-  };
 
   /** Is this the first time? Then the form asks for TWO names. */
   const first = view.accounts.length === 0;
@@ -140,22 +120,6 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
                 : "border-[var(--color-border-soft)] text-[var(--color-fg-dim)]",
             )}
           >
-            {editing === a.name ? (
-              <Input
-                autoFocus
-                value={labelDraft}
-                placeholder={a.name}
-                aria-label={t("agents.accounts.renameAria", { name: a.label ?? a.name })}
-                data-testid={`account-label-input-${agentId}-${a.name}`}
-                onChange={e => setLabelDraft(e.target.value)}
-                onBlur={() => void saveLabel(a.name)}
-                onKeyDown={e => {
-                  if (e.key === "Enter") void saveLabel(a.name);
-                  if (e.key === "Escape") { setEditing(null); setErr(null); }
-                }}
-                className="h-5 w-32 text-[12px]"
-              />
-            ) : (
             <button
               type="button"
               // The stored name stays the identity (the login's folder), so
@@ -177,31 +141,16 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
                   is what this account looks like on a second machine. */}
               {!a.signedIn && <span className="text-[10.5px] opacity-55">{t("agents.accounts.notSignedIn")}</span>}
             </button>
-            )}
-            {editing !== a.name && !!a.share?.length && (
-              <SharePopover
-                agentId={agentId}
-                name={a.name}
-                label={a.label ?? a.name}
-                main={(() => { const m = view.accounts.find(x => !x.share?.length); return m ? (m.label ?? m.name) : t("agents.accounts.ordinaryLogin"); })()}
-                share={a.share}
-                onChanged={refresh}
-                onError={setErr}
-              />
-            )}
-            {editing !== a.name && (
-              <button
-                type="button"
-                aria-label={t("agents.accounts.renameAria", { name: a.label ?? a.name })}
-                title={t("agents.accounts.renameTip")}
-                data-testid={`account-rename-${agentId}-${a.name}`}
-                onClick={() => { setLabelDraft(a.label ?? a.name); setEditing(a.name); setErr(null); }}
-                // Dimmed, not hidden, for the same reason as remove below.
-                className="opacity-45 transition-opacity hover:opacity-100"
-              >
-                <Pencil className="h-3 w-3" />
-              </button>
-            )}
+            {/* Name and what it shares, in one menu: the chip stays a chip. */}
+            <AccountSettings
+              agentId={agentId}
+              name={a.name}
+              label={a.label ?? a.name}
+              main={(() => { const m = view.accounts.find(x => !x.share?.length); return m ? (m.label ?? m.name) : t("agents.accounts.ordinaryLogin"); })()}
+              share={a.share ?? []}
+              onChanged={refresh}
+              onError={setErr}
+            />
             <button
               type="button"
               aria-label={t("agents.accounts.removeAria", { name: a.label ?? a.name })}
@@ -336,48 +285,75 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
 }
 
 
-/** What one extra account shares with the main login. Off gives it its own
- *  copy, starting from the main login's; MCP servers and their sign-ins are
- *  its own unless shared here. */
-function SharePopover({ agentId, name, label, main, share, onChanged, onError }: {
+/** One account's menu, behind the gear on its chip: its name, and for an
+ *  extra account what it shares with the main login. Unticked, an item is
+ *  the account's own copy, starting from the main login's; MCP servers and
+ *  their sign-ins are its own unless ticked. */
+function AccountSettings({ agentId, name, label, main, share, onChanged, onError }: {
   agentId: string; name: string; label: string; main: string; share: AccountShare[];
   onChanged: () => void; onError: (e: string | null) => void;
 }) {
   const { t } = useTranslation("settings");
   const [busy, setBusy] = useState<string | null>(null);
+  const [draft, setDraft] = useState(label);
+  const saving = useRef(false);
   const set = async (key: string, shared: boolean) => {
     setBusy(key);
     try { await ipc.accountSetShare(agentId, name, key, shared); onError(null); onChanged(); }
     catch (e) { onError(String(e)); }
     finally { setBusy(null); }
   };
+  // Enter and blur both fire (Enter closes nothing, blur follows on close).
+  const saveLabel = async () => {
+    if (saving.current || draft.trim() === label) return;
+    saving.current = true;
+    try { await ipc.accountSetLabel(agentId, name, draft); onError(null); onChanged(); }
+    catch (e) { onError(String(e)); setDraft(label); }
+    finally { saving.current = false; }
+  };
   return (
-    <PopoverRoot>
+    <PopoverRoot onOpenChange={open => { if (open) setDraft(label); }}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={t("agents.accounts.shareAria", { name: label })}
-          title={t("agents.accounts.shareAria", { name: label })}
-          data-testid={`account-share-${agentId}-${name}`}
+          aria-label={t("agents.accounts.settingsAria", { name: label })}
+          title={t("agents.accounts.settingsAria", { name: label })}
+          data-testid={`account-settings-${agentId}-${name}`}
           className="opacity-45 transition-opacity hover:opacity-100"
         >
-          <Share2 className="h-3 w-3" />
+          <Settings className="h-3 w-3" />
         </button>
       </PopoverTrigger>
       <PopoverContent side="bottom" align="start" className="w-80 p-3">
-        <p className="mb-2 text-[12.5px] font-medium text-[var(--color-fg)]">{t("agents.accounts.shareTitle", { name: label, main })}</p>
-        <div className="flex flex-col gap-2">
-          {share.map(s => (
-            <label key={s.key} className={cn("flex items-start gap-2", s.locked ? "opacity-70" : "cursor-pointer")} data-testid={`account-share-${agentId}-${name}-${s.key}`}>
-              <Checkbox checked={s.shared} disabled={s.locked || busy !== null} onChange={next => void set(s.key, next)} className="mt-0.5" />
-              <span className="min-w-0">
-                <span className="block text-[12.5px] text-[var(--color-fg)]">{t(`agents.accounts.share.${s.key}`)}</span>
-                <span className="block text-[11.5px] text-[var(--color-fg-faint)]">{t(`agents.accounts.shareHint.${s.key}`)}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        <p className="mt-2.5 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.shareFoot")}</p>
+        <label className="mb-1 block text-[11px] uppercase tracking-wide text-[var(--color-fg-faint)]">{t("agents.accounts.nameLabel")}</label>
+        <Input
+          value={draft}
+          placeholder={name}
+          aria-label={t("agents.accounts.renameAria", { name: label })}
+          data-testid={`account-label-input-${agentId}-${name}`}
+          onChange={e => setDraft(e.target.value)}
+          onBlur={() => void saveLabel()}
+          onKeyDown={e => { if (e.key === "Enter") void saveLabel(); }}
+          className="h-7 text-[12.5px]"
+        />
+        <p className="mt-1 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.renameTip")}</p>
+        {share.length > 0 && (
+          <>
+            <p className="mb-2 mt-3 text-[12.5px] font-medium text-[var(--color-fg)]">{t("agents.accounts.shareTitle", { name: label, main })}</p>
+            <div className="flex flex-col gap-2">
+              {share.map(s => (
+                <label key={s.key} className={cn("flex items-start gap-2", s.locked ? "opacity-70" : "cursor-pointer")} data-testid={`account-share-${agentId}-${name}-${s.key}`}>
+                  <Checkbox checked={s.shared} disabled={s.locked || busy !== null} onChange={next => void set(s.key, next)} className="mt-0.5" />
+                  <span className="min-w-0">
+                    <span className="block text-[12.5px] text-[var(--color-fg)]">{t(`agents.accounts.share.${s.key}`)}</span>
+                    <span className="block text-[11.5px] text-[var(--color-fg-faint)]">{t(`agents.accounts.shareHint.${s.key}`)}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="mt-2.5 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.shareFoot")}</p>
+          </>
+        )}
       </PopoverContent>
     </PopoverRoot>
   );
