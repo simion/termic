@@ -6,52 +6,27 @@ are generated from it. See the `release` skill for how entries are added.
 
 ## [2.5.29] - 2026-12-14
 
-A main checkout no longer picks up an old PR, and a wrong PR can be unlinked.
-
-### Fixes
-- A main checkout on your default branch no longer shows an old PR that merged that branch into another one. A PR found from the branch name alone now attaches only while it is open or a draft, and never when it comes from the default branch.
+Each Claude account chooses what it shares, switching accounts keeps the conversation, a task's PR follows its branch, and the agent's to-do list is now its plan.
 
 ### Features
-- An Unlink button on a task's PR card removes a PR that does not belong to the task. It stays unlinked; a new PR on the branch still shows.
-
-## [2.5.28] - 2026-12-13
-
-Each extra account chooses what it shares with your main login, and MCP servers are its own by default.
-
-### Features
-- Each account's settings icon, in Settings > Agents, lists what it shares with your main login: settings and permissions, instructions, skills and commands, plugins, and MCP servers with their sign-ins. Untick one and that account keeps its own copy, starting from yours; tick it again and its copy is kept aside, not deleted. Conversations are always shared, so a task keeps its session when it switches account.
-
-### Changes
 - Credentials in Settings > Agents are one compact row: a chip per account with a radio for the one new tasks use, and a settings icon that opens its name, what it shares, and Remove. Hover a chip to see its email.
-- Which secrets role each agent gets by default moved to Settings > Secrets > Roles, beside the roles themselves.
-- An extra Claude account now has its own MCP servers and signs in to each itself. Until now Termic copied your main login's servers and sign-ins into every account. Existing accounts lose those copies (servers and sign-ins they added themselves stay); tick MCP servers on an account to share yours again.
-
-## [2.5.27] - 2026-12-13
-
-A phone whose Termic Remote Pro ran out and was renewed reaches this computer away from home again, and a Claude session copied to another account stays the task's.
-
-### Fixes
-- After "Copy to <account> and continue" in Claude (offered when a session started on another account), the task's chat kept showing the conversation from before the copy, and a relaunch went back to it. Termic now follows the copy.
-- When a phone's Pro ran out, this computer closed its relay connection, so the renewed phone could only hand over its new pass on the same network or a VPN. The relay now stays on for 30 days after a phone's Pro runs out, so renewing is enough.
-
-## [2.5.26] - 2026-12-13
-
-Switching a task to another Claude account no longer stops on "This session belongs to another account", and a task's PR follows the branch it is on.
-
-### Fixes
-- Claude now records which account started each session and asks before resuming it on another one, so every account switch (by hand or automatic) stopped on that screen. Termic now hands the session to the account it is switching to, so the conversation resumes in place, under the same session, on the new login.
-- A main checkout now shows the PR of the branch checked out in it, and drops it when you switch to a branch without one. It used to keep the first PR it ever saw, and a branch opened from a remote never showed its PR. A merge there never archives the main checkout.
-- A task whose PR was merged or closed and that moved on to another branch picks up that branch's new PR, instead of staying on the old one.
-
-## [2.5.25] - 2026-12-13
-
-The agent's to-do list is now its plan, everywhere, and you decide how much of it the sidebar shows.
-
-### Features
+- Each account chooses what it shares with your main login: settings and permissions, instructions, skills and commands, plugins, and MCP servers with their sign-ins. Untick one and that account keeps its own copy, starting from yours; tick it again and its copy is kept aside, not deleted. Conversations are always shared, so a task keeps its session when it switches account.
+- An Unlink button on a task's PR card removes a PR that does not belong to the task. It stays unlinked; a new PR on the branch still shows.
 - The agent's list is called a plan everywhere: `termic plan` (set, add, start, done, rm, clear), the MCP tools `plan_write` and `plan_read`, the prompt you copy, and the phone. `termic todo`, `todo_write` and `todo_read` still work for agents told the old names.
 - Task rows' plan progress has three looks: the ring with done/total, Ring (compact) with the count on hover, or none. Choose it in the sidebar's options menu under Agent plan, which also says what a plan is and copies the prompt, or in Settings › Appearance › Sidebar (Task plan).
 - The Plan panel has Collapse done, which folds the finished steps into one line and stays that way, and Clear done, both as icons. Delete plan removes the whole list after a second click.
+
+### Changes
+- An extra Claude account now has its own MCP servers and signs in to each itself. Until now Termic copied your main login's servers and sign-ins into every account. Existing accounts lose those copies (servers and sign-ins they added themselves stay); tick MCP servers on an account to share yours again.
+- Which secrets role each agent gets by default moved to Settings > Secrets > Roles, beside the roles themselves.
 - Scrollbars show only while the pointer is over what scrolls.
+
+### Fixes
+- Switching a task to another Claude account no longer stops on "This session belongs to another account". Termic hands the session to the account it is switching to, so the conversation resumes in place on the new login.
+- After "Copy to <account> and continue" in Claude, the task's chat kept showing the conversation from before the copy, and a relaunch went back to it. Termic now follows the copy.
+- A main checkout shows the PR of the branch checked out in it and drops it when you switch to a branch without one. Only an open or draft PR attaches this way, never an old merged one and never one from your default branch (such as main merged into a feature branch).
+- A task whose PR was merged or closed and that moved on to another branch picks up that branch's new PR.
+- When a phone's Pro ran out, this computer closed its relay connection, so the renewed phone could only reach it on the same network or a VPN. The relay now stays on for 30 days after a phone's Pro runs out, so renewing is enough.
 
 ## [2.5.24] - 2026-12-12
 

@@ -1,24 +1,9 @@
 {
   "versions": [
     {
-      "version": "2.5.28",
-      "date": "2026-12-13",
-      "summary": "Each extra account chooses what it shares with your main login, and MCP servers are its own by default."
-    },
-    {
-      "version": "2.5.27",
-      "date": "2026-12-13",
-      "summary": "A phone whose Termic Remote Pro ran out and was renewed reaches this computer away from home again, and a Claude session copied to another account stays the task's."
-    },
-    {
-      "version": "2.5.26",
-      "date": "2026-12-13",
-      "summary": "Switching a task to another Claude account no longer stops on \"This session belongs to another account\", and a task's PR follows the branch it is on."
-    },
-    {
-      "version": "2.5.25",
-      "date": "2026-12-13",
-      "summary": "The agent's to-do list is now its plan, everywhere, and you decide how much of it the sidebar shows."
+      "version": "2.5.29",
+      "date": "2026-12-14",
+      "summary": "Each Claude account chooses what it shares, switching accounts keeps the conversation, a task's PR follows its branch, and the agent's to-do list is now its plan."
     },
     {
       "version": "2.5.24",
