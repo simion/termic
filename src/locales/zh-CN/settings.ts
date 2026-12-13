@@ -1280,7 +1280,7 @@ export default {
     },
     accounts: {
       firstLabel: "为当前登录命名",
-      label: "账号",
+      label: "凭据",
       notSignedIn: "未登录",
       defaultTip: "新任务使用",
       useTip: "新任务改用这一个",

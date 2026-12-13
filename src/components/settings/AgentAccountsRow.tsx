@@ -141,6 +141,7 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
 
       {view.accounts.length > 0 && (
         <div role="radiogroup" aria-label={t("agents.accounts.defaultGroup")} className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-[13px] font-medium text-[var(--color-fg)]">{t("agents.accounts.label")}</span>
           {view.accounts.map(a => (
             <AccountRow
               key={a.name}

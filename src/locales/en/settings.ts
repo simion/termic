@@ -1303,7 +1303,7 @@ export default {
     },
     accounts: {
       firstLabel: "Name your current login",
-      label: "Accounts",
+      label: "Credentials",
       notSignedIn: "not signed in",
       defaultTip: "Used by new tasks",
       useTip: "Use this one for new tasks",
