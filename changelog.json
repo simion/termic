@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.25",
+      "date": "2026-12-13",
+      "summary": "The agent's to-do list is now its plan, everywhere, and you decide how much of it the sidebar shows."
+    },
+    {
       "version": "2.5.24",
       "date": "2026-12-12",
       "summary": "Plan usage on your phone. Only the limits Claude reports."
