@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.26] - 2026-12-13
+
+Switching a task to another Claude account no longer stops on "This session belongs to another account".
+
+### Fixes
+- Claude now records which account started each session and asks before resuming it on another one, so every account switch (by hand or automatic) stopped on that screen. Termic now hands the session to the account it is switching to, so the conversation resumes in place, under the same session, on the new login.
+
 ## [2.5.25] - 2026-12-13
 
 The agent's to-do list is now its plan, everywhere, and you decide how much of it the sidebar shows.

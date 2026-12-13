@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 pub mod agent_hooks;
 pub mod agent_usage;
+mod claude_owner;
 pub mod codex_trust;
 mod fd_limit;
 mod sandbox;
@@ -6006,6 +6007,22 @@ fn pty_spawn(
         if overlay.iter().any(|(k, _)| k.starts_with("XDG_")) {
             if let Ok(dir) = global_dir() {
                 cmd.env("TERMIC_SOCKET", dir.join(termic_proto::SOCKET_FILE));
+            }
+        }
+        // Claude refuses to resume a session another account started
+        // (claude_owner.rs), which every account switch does: hand it over.
+        if docker::base_agent_id(&agents, &agent_id) == "claude" {
+            if let Some(sid) = claude_owner::resumed_session(&args.args) {
+                let dir_env = overlay.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR").map(|(_, v)| v.clone())
+                    .or_else(|| args.env.get("CLAUDE_CONFIG_DIR").cloned());
+                let home = PathBuf::from(home_dir());
+                let (dir, json) = match dir_env {
+                    Some(d) => { let d = agent_dirs::expand_home(&d, &home); let j = d.join(".claude.json"); (d, j) }
+                    None => (home.join(".claude"), home.join(".claude.json")),
+                };
+                if claude_owner::claim(&dir, &json, sid) {
+                    eprintln!("[accounts] session {sid} handed to the account in {}", dir.display());
+                }
             }
         }
         for (k, v) in overlay {
