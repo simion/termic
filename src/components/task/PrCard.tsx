@@ -14,11 +14,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import {
   GitPullRequest, GitPullRequestDraft, GitPullRequestClosed, GitMerge,
-  CircleCheck, CircleX, ExternalLink, RefreshCw, Plus, Bell, BellOff,
+  CircleCheck, CircleX, ExternalLink, RefreshCw, Plus, Bell, BellOff, Unlink,
 } from "lucide-react";
 import type { MemberPrLookup, PrStatus, Task } from "@/lib/types";
 import { azurePatLoginCmd, forgeCli, forgeInstallCmd, forgeLoginCmd, forgeName, prRef } from "@/lib/forge";
-import { openPath } from "@/lib/ipc";
+import { openPath, prUnlink } from "@/lib/ipc";
 import { batchable, usePr, watchTickNow } from "@/store/pr";
 import { lookupMessage } from "@/store/forgeRate";
 import { useApp } from "@/store/app";
@@ -148,6 +148,16 @@ export function PrCard({ task }: { task: Task }) {
   // the comment-watcher tick (normally on its own 60s loop, see
   // initCommentWatcher) - a manual "check now" should check everything
   // this card knows how to check, not just the status pill.
+  // Wrongly attached PR: forget it for good (the backend remembers its
+  // number), then drop the cached url the sidebar badge falls back to.
+  const doUnlink = () => {
+    void prUnlink(task.id).then(() => {
+      useApp.setState(s => ({ tasks: s.tasks.map(x => x.id === task.id
+        ? { ...x, pr_url: null, pr_number: null, pr_title: null, pr_state: null, pr_head: null } : x) }));
+      return refresh(task.id, { force: true });
+    }).catch(e => console.error("pr_unlink failed:", e));
+  };
+
   const doRefresh = () => {
     setManualSpin(true);
     Promise.resolve(refreshForges())
@@ -291,6 +301,16 @@ export function PrCard({ task }: { task: Task }) {
           </Tip>
         )}
         <RefreshBtn spinning={spinning} onClick={doRefresh} />
+        <Tip content={t("pr.unlink", { noun: numberLabel })} side="bottom">
+          <button
+            onClick={doUnlink}
+            aria-label={t("pr.unlink", { noun: numberLabel })}
+            data-testid="pr-unlink"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+          >
+            <Unlink className="h-3.5 w-3.5" />
+          </button>
+        </Tip>
         <Tip content={t("pr.openOn", { provider: providerLabel })} side="bottom">
           <button
             onClick={() => openPath(pr.url).catch(() => {})}

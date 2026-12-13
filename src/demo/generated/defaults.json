@@ -416,6 +416,7 @@
  "plans_clear": [],
  "plans_clear_done": [],
  "play_completion_sound": null,
+ "pr_unlink": null,
  "procmon_open_window": null,
  "procmon_sample": {
   "session": 0,

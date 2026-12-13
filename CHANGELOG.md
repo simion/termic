@@ -4,6 +4,16 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.29] - 2026-12-14
+
+A main checkout no longer picks up an old PR, and a wrong PR can be unlinked.
+
+### Fixes
+- A main checkout on your default branch no longer shows an old PR that merged that branch into another one. A PR found from the branch name alone now attaches only while it is open or a draft, and never when it comes from the default branch.
+
+### Features
+- An Unlink button on a task's PR card removes a PR that does not belong to the task. It stays unlinked; a new PR on the branch still shows.
+
 ## [2.5.28] - 2026-12-13
 
 Each extra account chooses what it shares with your main login, and MCP servers are its own by default.

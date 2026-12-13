@@ -427,6 +427,7 @@ export default {
     createNew: "Create new {{noun}}",
     stateTip: "{{state}} · {{provider}}",
     openOn: "Open on {{provider}}",
+    unlink: "Not this task's: unlink {{noun}}",
     watchAlways: "Watching comments (always on for this project - see its Repository settings). New comments are queued into the main agent.",
     watchOn: "Watching comments: new PR comments are queued into the main agent to address. Click to stop.",
     watchOff: "Watch comments: when new PR comments arrive, queue them into the main agent to address.",

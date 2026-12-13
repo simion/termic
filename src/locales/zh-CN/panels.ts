@@ -420,6 +420,7 @@ export default {
     createNew: "创建新的{{noun}}",
     stateTip: "{{state}} · {{provider}}",
     openOn: "在 {{provider}} 上打开",
+    unlink: "不属于此任务：取消关联 {{noun}}",
     watchAlways: "正在关注评论（此项目始终开启，见其仓库设置）。新评论会排入主智能体处理。",
     watchOn: "正在关注评论：新的 PR 评论会排入主智能体处理。点击停止。",
     watchOff: "关注评论：有新的 PR 评论时，将其排入主智能体处理。",

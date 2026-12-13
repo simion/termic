@@ -1140,6 +1140,8 @@ export const taskPrComments = (id: string) =>
  *  rate-paused (forge_rate.rs). */
 export const taskPrCommentsBackground = (id: string) =>
   invoke<PrComment[] | null>("task_pr_comments", { id, background: true });
+/** Forget a wrongly attached PR for good (lookups skip its number). */
+export const prUnlink = (taskId: string) => invoke<void>("pr_unlink", { taskId });
 export const taskSetPrWatch = (id: string, watch: boolean) =>
   invoke<void>("task_set_pr_watch", { id, watch });
 export const taskSetPrCommentsSeen = (id: string, iso: string) =>

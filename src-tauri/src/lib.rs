@@ -746,6 +746,10 @@ pub struct Task {
     /// `pr_state` so replacement discovery stays scoped to the same branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_head: Option<String>,
+    /// A PR the user unlinked from this task (the PR card's Unlink). Lookups
+    /// never attach that number again; another PR on the branch still can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_unlinked: Option<u64>,
     /// Comment watcher opt-in for this task (the bell on the PR
     /// card). Persisted so a relaunch resumes watching. The per-project
     /// `watch_pr_comments` setting force-enables it for every task
@@ -8806,6 +8810,7 @@ async fn task_open_repo(
         pr_state: None,
         pr_state_at: None,
         pr_head: None,
+        pr_unlinked: None,
         pr_watch: false,
         pr_comments_seen_at: None,
         // New tasks are unordered: they append below any manually
@@ -9292,6 +9297,7 @@ fn task_import_worktree(
         pr_state: None,
         pr_state_at: None,
         pr_head: None,
+        pr_unlinked: None,
         pr_watch: false,
         pr_comments_seen_at: None,
         // New tasks are unordered: they append below any manually
@@ -9861,6 +9867,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         pr_state: None,
         pr_state_at: None,
         pr_head: None,
+        pr_unlinked: None,
         pr_watch: false,
         pr_comments_seen_at: None,
         // New tasks are unordered: they append below any manually
@@ -10384,6 +10391,7 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
         pr_state: None,
         pr_state_at: None,
         pr_head: None,
+        pr_unlinked: None,
         pr_watch: false,
         pr_comments_seen_at: None,
         // New tasks are unordered: they append below any manually
@@ -17655,7 +17663,7 @@ where
         // A review checkout of this same PR (`pr-<n>-<head>`) is not a move.
         if cur_branch.is_some_and(|b| !forge::branch_matches_pr(b, k_head, k.number)) {
             if let Ok(Some(moved)) = fetch(None, None) {
-                if moved.number != k.number && cur_branch.is_some_and(|b| forge::branch_matches_pr(b, &moved.head, moved.number)) {
+                if moved.number != k.number && pr_is_live(&moved.state) && cur_branch.is_some_and(|b| forge::branch_matches_pr(b, &moved.head, moved.number)) {
                     return Ok(Some(moved));
                 }
             }
@@ -17824,11 +17832,17 @@ fn pr_lookup_task(w: &Task) -> PrLookup {
     // pin it to a PR the checkout has since left. The record follows, cleared
     // when the branch has none, because the sidebar badge falls back to it.
     if w.is_main_checkout {
-        let lookup = pr_lookup_at(Path::new(&w.path), None);
+        let mut lookup = pr_lookup_at(Path::new(&w.path), None);
+        // Found by branch name alone, so only a live PR counts: on `main` the
+        // match is often an old merged PR from a fork whose branch was `main`.
+        if lookup.pr.as_ref().is_some_and(|p| !pr_is_live(&p.state) || w.pr_unlinked == Some(p.number)
+            || is_default_branch(Path::new(&w.path), &p.head)) {
+            lookup.pr = None;
+        }
         if lookup.status == "ok" {
             match &lookup.pr {
                 Some(_) => persist_pr_identity(w, &lookup),
-                None if w.pr_url.is_some() || w.pr_number.is_some() => clear_pr_identity(&w.id),
+                None if w.pr_url.is_some() || w.pr_number.is_some() => clear_pr_identity(&w.id, false),
                 None => {}
             }
         }
@@ -17856,8 +17870,19 @@ fn pr_lookup_task(w: &Task) -> PrLookup {
             }
         }
     }
+    if lookup.pr.as_ref().is_some_and(|p| w.pr_unlinked == Some(p.number) || is_default_branch(Path::new(&w.path), &p.head)) {
+        lookup.pr = None;
+    }
     persist_pr_identity(w, &lookup);
     lookup
+}
+
+/// The PR card's Unlink: this task stops showing its PR, for good.
+#[tauri::command]
+async fn pr_unlink(task_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || clear_pr_identity(&task_id, true))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn pr_lookup_github_url_fallback(
@@ -17971,10 +17996,14 @@ fn persist_pr_identity(w: &Task, lookup: &PrLookup) {
 }
 
 /// Forget a task's cached PR (a main checkout whose branch has none now).
-fn clear_pr_identity(id: &str) {
+/// `unlink` also remembers its number, so no lookup attaches it again.
+fn clear_pr_identity(id: &str, unlink: bool) {
     let _guard = pr_persist_lock().lock();
     let mut list = load_tasks_all();
     if let Some(wm) = list.iter_mut().find(|x| x.id == id) {
+        if unlink {
+            wm.pr_unlinked = wm.pr_number.or(wm.pr_unlinked);
+        }
         wm.pr_url = None;
         wm.pr_number = None;
         wm.pr_provider = None;
@@ -18395,8 +18424,29 @@ fn moved_branch_pr(t: &Task, branch: &str, batch_pr: forge::PrStatus, now: u64, 
     }
     *budget -= 1;
     match forge::pr_status(forge::GITHUB, path, None) {
-        Ok(Some(own)) => own,
+        Ok(Some(own)) if pr_is_live(&own.state) && !is_default_branch(path, &own.head) => own,
         _ => batch_pr,
+    }
+}
+
+/// Open or draft. A PR found by branch name alone attaches only then: an old
+/// merged or closed one that shares the branch name is someone else's past.
+fn pr_is_live(state: &str) -> bool {
+    matches!(state, "open" | "draft")
+}
+
+/// Is `head` the repo's default branch? A PR FROM it (main into a feature
+/// branch, a fork's main) is never a task's PR. The remote's `HEAD`, else
+/// whichever of main or master it has.
+fn is_default_branch(cwd: &Path, head: &str) -> bool {
+    if head.is_empty() {
+        return false;
+    }
+    let remote = detect_default_remote(cwd);
+    let has = |b: &str| git(&["rev-parse", "--verify", "-q", &format!("refs/remotes/{remote}/{b}")], cwd).is_ok();
+    match git(&["symbolic-ref", "--short", "-q", &format!("refs/remotes/{remote}/HEAD")], cwd) {
+        Ok(r) => r.trim().trim_start_matches(&format!("{remote}/")) == head,
+        Err(_) => ["main", "master"].into_iter().find(|b| has(b)) == Some(head),
     }
 }
 
@@ -32088,7 +32138,7 @@ pub fn run() {
             desktop_integration_status, desktop_integration_add, desktop_integration_remove, task_list_files_for_finder, task_match_ignored_files, task_send_diff_to_main,
             task_changes, task_git_status, task_git_branches, project_git_branches, project_branch_context, project_git_current_branch, task_git_checkout, task_git_update, task_git_update_all, task_git_update_info, task_stage, task_unstage, task_commit, task_discard,
             task_git_log, task_git_refs, task_git_push, task_git_commit_files, task_git_compare, task_git_blame, task_git_commit_meta, task_git_commit_offset,
-            detect_forges, forge_rate_status, task_pr_status, task_pr_status_batch, project_forge_lists, task_member_pr_status, task_pr_create, task_pr_comments, task_set_pr_watch, task_set_pr_comments_seen,
+            detect_forges, forge_rate_status, task_pr_status, task_pr_status_batch, project_forge_lists, task_member_pr_status, task_pr_create, task_pr_comments, task_set_pr_watch, task_set_pr_comments_seen, pr_unlink,
             project_forge_issues, project_forge_provider, project_forge_prs, project_fetch_pr_branch, project_git_checkout,
             caged_spawn_answer, setup_rerun_uncaged,
             task_file_diff, task_file_diff_sides, task_file_read, file_read_external, clipboard_image_save, clipboard_image_capture, server_paste_image, clipboard_image_png_b64, task_file_read_base64, task_file_fp, task_file_write, task_file_writable, task_dir_list, task_path_stat,
@@ -38146,6 +38196,27 @@ mod tests {
     fn read_capped_file_rejects_directory() {
         let dir = tempdir().unwrap();
         assert!(read_capped_file(dir.path(), 10).is_err());
+    }
+
+    #[test]
+    fn a_pr_from_the_default_branch_is_never_a_tasks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(d).output().unwrap().status.success(), "{args:?}");
+        run(&["init", "-q", "-b", "trunk"]);
+        run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+        run(&["remote", "add", "origin", "https://github.com/acme/app.git"]);
+        // No origin/HEAD: main or master, whichever the remote has.
+        run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert!(is_default_branch(d, "main"));
+        assert!(!is_default_branch(d, "feature"));
+        // origin/HEAD names it.
+        run(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+        run(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+        assert!(is_default_branch(d, "trunk"));
+        assert!(!is_default_branch(d, "main"));
+        assert!(!is_default_branch(d, ""));
+        assert!(pr_is_live("open") && pr_is_live("draft") && !pr_is_live("merged") && !pr_is_live("closed"));
     }
 
     #[test]
