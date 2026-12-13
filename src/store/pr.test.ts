@@ -176,7 +176,7 @@ describe("usePr.refresh", () => {
     expect(usePr.getState().byTask["ws1"].members).toEqual([member]);
   });
 
-  it("polls members but never the host PR for a main-checkout task", async () => {
+  it("polls a main checkout's host PR (its current branch's) and its members", async () => {
     seedApp("off", {
       is_main_checkout: true,
       composition: [
@@ -186,10 +186,9 @@ describe("usePr.refresh", () => {
     const member: MemberPrLookup = { ...lookupWith("open"), dir_name: "api", branch: "feat" };
     vi.mocked(ipc.taskMemberPrStatus).mockResolvedValue([member]);
     await usePr.getState().refresh("ws1", { force: true });
-    // The host repo is the user's live checkout - resolving its PR would
-    // persist a foreign identity and can auto-archive the task on an
-    // unrelated merge. Members still poll normally.
-    expect(ipc.taskPrStatus).not.toHaveBeenCalled();
+    // Rust resolves the host by the branch checked out now; a merge never
+    // archives a main checkout (maybeHandleMerged).
+    expect(ipc.taskPrStatus).toHaveBeenCalledWith("ws1");
     expect(usePr.getState().byTask["ws1"].members).toEqual([member]);
   });
 
@@ -287,7 +286,7 @@ describe("usePr.refresh", () => {
     expect(useUI.getState().toasts).toHaveLength(0);
   });
 
-  it("prFocusEligible: a main checkout is eligible only via members", () => {
+  it("prFocusEligible: a main checkout is eligible, with or without members", () => {
     seedApp("off", {
       is_main_checkout: true,
       composition: [
@@ -296,7 +295,7 @@ describe("usePr.refresh", () => {
     });
     expect(prFocusEligible("ws1")).toBe(true);
     seedApp("off", { is_main_checkout: true });
-    expect(prFocusEligible("ws1")).toBe(false);
+    expect(prFocusEligible("ws1")).toBe(true);
   });
 });
 
@@ -409,6 +408,16 @@ describe("merged-PR lifecycle (issue #21)", () => {
     vi.mocked(ipc.taskPrStatus).mockResolvedValue(lookupWith("merged"));
     await usePr.getState().refresh("ws-auto-notify", { force: true });
     expect(ipc.notify).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("archiving"));
+  });
+
+  it("auto: never archives a main checkout when the PR of a branch it visited merges", async () => {
+    seedApp("auto", { id: "ws-main", is_main_checkout: true });
+    vi.mocked(ipc.taskPrStatus).mockResolvedValue(lookupWith("open"));
+    await usePr.getState().refresh("ws-main", { force: true });
+    vi.mocked(ipc.taskPrStatus).mockResolvedValue(lookupWith("merged"));
+    await usePr.getState().refresh("ws-main", { force: true });
+    expect(archiveAndRefresh).not.toHaveBeenCalled();
+    expect(useUI.getState().toasts).toHaveLength(0);
   });
 
   it("off: badge only, no toast, no archive", async () => {
@@ -1341,12 +1350,12 @@ describe("refresh on focus", () => {
     expect(tasksThatStoppedWorking({ t: [] }, { t: working })).toEqual([]);
   });
 
-  it("skips tasks a PR lookup means nothing for", async () => {
+  it("refreshes a main checkout on focus too: a branch switch there can bring a new PR", async () => {
     seedApp(undefined, { is_main_checkout: true });
     initPrRefreshOnFocus();
     useApp.setState({ activeTaskId: "ws1" });
     await Promise.resolve();
-    expect(ipc.taskPrStatus).not.toHaveBeenCalled();
+    expect(ipc.taskPrStatus).toHaveBeenCalledWith("ws1");
     stopPrRefreshOnFocus();
   });
 });

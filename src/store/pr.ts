@@ -399,10 +399,9 @@ export const usePr = create<PrStore>((set, get) => ({
     set(s => ({ byTask: { ...s.byTask, [taskId]: { ...cur, loading: true } } }));
     try {
       // `composition` lists NON-host members only; the host is the task's
-      // own path, covered by taskPrStatus. A main checkout never polls a
-      // host PR (its branch is the user's live work, and persisting a
-      // found PR could auto-archive the task on an unrelated merge) but
-      // still gets member rows.
+      // own path, covered by taskPrStatus. A main checkout's host PR is the
+      // one on whatever branch it has checked out now (Rust looks it up by
+      // branch alone), and its merge never archives it (maybeHandleMerged).
       const task = useApp.getState().tasks.find(t => t.id === taskId);
       // Independent calls, awaited together: each lands on its own
       // spawn_blocking, so serializing them would double the latency.
@@ -411,8 +410,7 @@ export const usePr = create<PrStore>((set, get) => ({
       // blanking the rows for the rest of the cadence window.
       const hasMembers = (task?.composition?.length ?? 0) > 0;
       const [hostRes, memberRes] = await Promise.allSettled([
-        task?.is_main_checkout ? Promise.resolve(cur.lookup)
-          : background ? taskPrStatusBackground(taskId) : taskPrStatus(taskId),
+        background ? taskPrStatusBackground(taskId) : taskPrStatus(taskId),
         !hasMembers ? Promise.resolve(undefined)
           : background ? taskMemberPrStatusBackground(taskId) : taskMemberPrStatus(taskId),
       ]);
@@ -442,7 +440,7 @@ export const usePr = create<PrStore>((set, get) => ({
         }));
         return;
       }
-      if (hostRes.value === null && !task?.is_main_checkout) {
+      if (hostRes.value === null) {
         // Rate-paused (background only): nothing was asked. Record the
         // attempt so this task waits its cadence like any other, instead of
         // staying the stalest and taking a poll slot every tick.
@@ -713,12 +711,9 @@ async function statusPass() {
 // however often you switch. Once a lookup finds the PR, `refresh` records
 // the identity and the background tick keeps it fresh from then on.
 
-/** Does this task have any PR/MR surface worth polling? A normal task's
- *  host branch; a main checkout has none of its own, but multi-repo MEMBERS
- *  are real checkouts whose PRs still resolve (refresh() skips the host
- *  lookup itself, so callers only need this one test). */
-export const prRelevant = (t: Task) =>
-  !t.is_main_checkout || (t.composition?.length ?? 0) > 0;
+/** Does this task have any PR/MR surface worth polling? Every git task: a
+ *  main checkout's is the PR of the branch it has checked out now. */
+export const prRelevant = (_t: Task) => true;
 
 /** Would a PR lookup mean anything for this task? The background poller's
  *  own exclusions: a plain folder has no forge, and a repo-less checkout
@@ -1157,6 +1152,12 @@ function maybeHandleMerged(taskId: string, prev: PrLookup | null | undefined, ne
   // the window it belongs to).
   const project = app.projects.find(p => p.id === task.project_id);
   if (!project) return;
+  // A main checkout is the project itself, not a piece of work that ends
+  // when one of the branches it visited merges: never toast or archive it.
+  if (task.is_main_checkout) {
+    rememberMergeHandled(taskId, next.pr.provider, next.pr.number);
+    return;
+  }
   const knewPr = prev?.pr != null || task.pr_number != null;
   const samePr = !!prev?.pr
     && prev.pr.number === next.pr.number

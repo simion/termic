@@ -17384,6 +17384,17 @@ where
         if settled { b == k_head } else { forge::branch_matches_pr(b, k_head, k.number) }
     });
     if !same_checkout {
+        // The checkout moved to another branch: a PR on THAT branch is the
+        // task's now. Only when there is none does the old one stay, so a
+        // merged PR keeps showing after switching back to main.
+        // A review checkout of this same PR (`pr-<n>-<head>`) is not a move.
+        if cur_branch.is_some_and(|b| !forge::branch_matches_pr(b, k_head, k.number)) {
+            if let Ok(Some(moved)) = fetch(None, None) {
+                if moved.number != k.number && cur_branch.is_some_and(|b| forge::branch_matches_pr(b, &moved.head, moved.number)) {
+                    return Ok(Some(moved));
+                }
+            }
+        }
         if settled {
             return fetch(Some(k.number), None);
         }
@@ -17543,6 +17554,21 @@ fn pr_lookup_blocking(id: &str) -> Result<PrLookup, String> {
 
 /// A task's own lookup, its identity persisted.
 fn pr_lookup_task(w: &Task) -> PrLookup {
+    // A main checkout is on whatever branch the user checked out last, so its
+    // PR is that branch's, found by branch alone: a remembered number would
+    // pin it to a PR the checkout has since left. The record follows, cleared
+    // when the branch has none, because the sidebar badge falls back to it.
+    if w.is_main_checkout {
+        let lookup = pr_lookup_at(Path::new(&w.path), None);
+        if lookup.status == "ok" {
+            match &lookup.pr {
+                Some(_) => persist_pr_identity(w, &lookup),
+                None if w.pr_url.is_some() || w.pr_number.is_some() => clear_pr_identity(&w.id),
+                None => {}
+            }
+        }
+        return lookup;
+    }
     let known_head = w.pr_head.as_deref().filter(|h| !h.is_empty());
     let known = w.pr_number.map(|number| KnownPr {
         number,
@@ -17676,6 +17702,22 @@ fn persist_pr_identity(w: &Task, lookup: &PrLookup) {
         ) {
             let _ = save_task(wm);
         }
+    }
+}
+
+/// Forget a task's cached PR (a main checkout whose branch has none now).
+fn clear_pr_identity(id: &str) {
+    let _guard = pr_persist_lock().lock();
+    let mut list = load_tasks_all();
+    if let Some(wm) = list.iter_mut().find(|x| x.id == id) {
+        wm.pr_url = None;
+        wm.pr_number = None;
+        wm.pr_provider = None;
+        wm.pr_title = None;
+        wm.pr_state = None;
+        wm.pr_state_at = None;
+        wm.pr_head = None;
+        let _ = save_task(wm);
     }
 }
 
@@ -18031,6 +18073,9 @@ fn batch_route(answer: Option<&forge::PrStatus>, branch: Option<&str>) -> BatchR
         // same-branch replacements only apply when continuing work on `branch == p.head`.
         Some(p) if p.state == "closed" || p.state == "merged" => match branch {
             Some(b) if b == p.head => BatchRoute::SettledSameBranch,
+            // Moved to another branch, which may have a PR of its own. A
+            // review checkout of this PR (`pr-<n>-<head>`) stays pinned.
+            Some(b) if !forge::branch_matches_pr(b, &p.head, p.number) => BatchRoute::Moved,
             _ => BatchRoute::Trusted,
         },
         // Detached HEAD (a PR review checkout) has no branch to disagree.
@@ -37773,6 +37818,38 @@ mod tests {
     }
 
     #[test]
+    fn a_checkout_moved_off_a_settled_pr_takes_the_new_branchs_pr() {
+        let mk = |n: u64, state: &str, head: &str| forge::PrStatus {
+            provider: "github".into(), number: n, url: format!("https://github.com/acme/app/pull/{n}"),
+            title: format!("PR {n}"), state: state.into(), checks: "none".into(), review: "none".into(),
+            base: "main".into(), head: head.into(),
+        };
+        let known = Some(KnownPr { number: 7, provider: Some("github"), state: Some("merged"), head: Some("feat") });
+        // On `next`, which has #9: #9, not the merged #7.
+        let r = resolve_pr_with(Some("next"), known, |num, _| match num {
+            Some(7) => Ok(Some(mk(7, "merged", "feat"))),
+            None => Ok(Some(mk(9, "open", "next"))),
+            _ => Ok(None),
+        }).unwrap().unwrap();
+        assert_eq!(r.number, 9);
+        // Back on main, which has none: the merged #7 still shows.
+        let known = Some(KnownPr { number: 7, provider: Some("github"), state: Some("merged"), head: Some("feat") });
+        let r = resolve_pr_with(Some("main"), known, |num, _| match num {
+            Some(7) => Ok(Some(mk(7, "merged", "feat"))),
+            _ => Ok(None),
+        }).unwrap().unwrap();
+        assert_eq!(r.number, 7);
+        // Still open #7, moved to `next` with #9: #9.
+        let known = Some(KnownPr { number: 7, provider: Some("github"), state: Some("open"), head: Some("feat") });
+        let r = resolve_pr_with(Some("next"), known, |num, _| match num {
+            Some(7) => Ok(Some(mk(7, "open", "feat"))),
+            None => Ok(Some(mk(9, "open", "next"))),
+            _ => Ok(None),
+        }).unwrap().unwrap();
+        assert_eq!(r.number, 9);
+    }
+
+    #[test]
     fn resolve_pr_with_handles_fallback_legacy_head_and_same_branch_rollover() {
         let mk = |n: u64, state: &str, head: &str| forge::PrStatus {
             provider: "github".into(),
@@ -37928,16 +38005,19 @@ mod tests {
                 calls.push((num, hint));
                 match num {
                     Some(7) => Ok(Some(mk(7, cached_state, "feat"))),
-                    None => panic!("settled PR off its branch or detached must never call by-branch lookup"),
+                    // Another branch is asked for its own PR first; it has none here.
+                    None => Ok(None),
                     _ => unreachable!(),
                 }
             });
             assert_eq!(res.unwrap().unwrap().number, 7);
-            assert_eq!(calls, vec![(Some(7), None)], "cur_branch={cur_branch:?}, state={cached_state}");
+            // Detached and a review checkout of #7 never ask by branch.
+            let expected = if cur_branch == Some("other") { vec![(None, None), (Some(7), None)] } else { vec![(Some(7), None)] };
+            assert_eq!(calls, expected, "cur_branch={cur_branch:?}, state={cached_state}");
         }
 
         // Cached state was still open before switching branches / detaching, and live check shows it settled:
-        // stays pinned on #7 without falling through to by-branch lookup.
+        // stays on #7 when the new branch has no PR of its own (detached: never asks by branch).
         for cur_branch in [Some("other"), None] {
             let mut calls = Vec::new();
             let known_open = Some(KnownPr {
@@ -37947,12 +38027,13 @@ mod tests {
                 calls.push((num, hint));
                 match num {
                     Some(7) => Ok(Some(mk(7, "merged", "feat"))),
-                    None => panic!("must stay pinned when stored PR is already settled"),
+                    None => Ok(None),
                     _ => unreachable!(),
                 }
             });
             assert_eq!(res.unwrap().unwrap().number, 7);
-            assert_eq!(calls, vec![(Some(7), None)], "cur_branch={cur_branch:?}");
+            let expected = if cur_branch.is_some() { vec![(None, None), (Some(7), None)] } else { vec![(Some(7), None)] };
+            assert_eq!(calls, expected, "cur_branch={cur_branch:?}");
         }
     }
 
@@ -38969,12 +39050,14 @@ mod tests {
         // Fork checkouts and a detached review checkout stay pinned on the tracked PR.
         assert_eq!(batch_route(Some(&pr("open", "feat", 5)), Some("pr-5-feat")), BatchRoute::Trusted);
         assert_eq!(batch_route(Some(&pr("merged", "feat", 5)), Some("pr-5-feat")), BatchRoute::Trusted);
+        assert_eq!(batch_route(Some(&pr("merged", "feat", 5)), Some("next")), BatchRoute::Moved);
         assert_eq!(batch_route(Some(&pr("open", "feat", 5)), None), BatchRoute::Trusted);
         assert_eq!(batch_route(Some(&pr("open", "feat", 5)), Some("follow-up")), BatchRoute::Moved);
         assert_eq!(batch_route(Some(&pr("closed", "feat", 5)), Some("feat")), BatchRoute::SettledSameBranch);
-        // Once settled, switching to another branch or detaching stays on the old PR.
-        assert_eq!(batch_route(Some(&pr("merged", "feat", 5)), Some("follow-up")), BatchRoute::Trusted);
-        assert_eq!(batch_route(Some(&pr("closed", "feat", 5)), Some("follow-up")), BatchRoute::Trusted);
+        // Once settled, another branch gets a recheck for a PR of its own
+        // (`moved_branch_pr` keeps the old one when it has none); detaching stays.
+        assert_eq!(batch_route(Some(&pr("merged", "feat", 5)), Some("follow-up")), BatchRoute::Moved);
+        assert_eq!(batch_route(Some(&pr("closed", "feat", 5)), Some("follow-up")), BatchRoute::Moved);
         assert_eq!(batch_route(Some(&pr("merged", "feat", 5)), None), BatchRoute::Trusted);
         assert_eq!(batch_route(None, Some("feat")), BatchRoute::Single);
     }

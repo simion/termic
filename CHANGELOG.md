@@ -6,10 +6,12 @@ are generated from it. See the `release` skill for how entries are added.
 
 ## [2.5.26] - 2026-12-13
 
-Switching a task to another Claude account no longer stops on "This session belongs to another account".
+Switching a task to another Claude account no longer stops on "This session belongs to another account", and a task's PR follows the branch it is on.
 
 ### Fixes
 - Claude now records which account started each session and asks before resuming it on another one, so every account switch (by hand or automatic) stopped on that screen. Termic now hands the session to the account it is switching to, so the conversation resumes in place, under the same session, on the new login.
+- A main checkout now shows the PR of the branch checked out in it, and drops it when you switch to a branch without one. It used to keep the first PR it ever saw, and a branch opened from a remote never showed its PR. A merge there never archives the main checkout.
+- A task whose PR was merged or closed and that moved on to another branch picks up that branch's new PR, instead of staying on the old one.
 
 ## [2.5.25] - 2026-12-13
 
