@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.28",
+      "date": "2026-12-13",
+      "summary": "Each extra account chooses what it shares with your main login, and MCP servers are its own by default."
+    },
+    {
       "version": "2.5.27",
       "date": "2026-12-13",
       "summary": "A phone whose Termic Remote Pro ran out and was renewed reaches this computer away from home again, and a Claude session copied to another account stays the task's."
