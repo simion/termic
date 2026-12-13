@@ -1300,6 +1300,7 @@ export default {
       secondAccountTip: "用第二个账号登录此智能体，并按任务切换。不复制任何内容：每个账号保留自己的登录，当前的登录继续可用。",
       settingsAria: "{{name}} 设置",
       nameLabel: "名称",
+      removeNote: "其登录仍保留在此电脑上：再次添加同名账号即可恢复。",
       shareTitle: "{{name}} 与 {{main}} 共享的内容",
       shareFoot: "取消勾选后，此账号会保留自己的副本，初始内容来自主登录。再次勾选会把该副本放到一旁保留。正在运行的任务会在重启后生效。",
       ownNote: "<1>{{name}}</1> 使用自己的{{items}}。",

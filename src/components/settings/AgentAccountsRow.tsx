@@ -150,26 +150,13 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
               share={a.share ?? []}
               onChanged={refresh}
               onError={setErr}
-            />
-            <button
-              type="button"
-              aria-label={t("agents.accounts.removeAria", { name: a.label ?? a.name })}
-              data-testid={`account-remove-${agentId}-${a.name}`}
-              onClick={() => void ipc.accountRemove(agentId, a.name).then(async () => {
+              onRemove={() => void ipc.accountRemove(agentId, a.name).then(async () => {
                 // Fire onEmptied only on the TRANSITION to empty, from the
-                // action that caused it. Doing it inside `refresh` looped:
-                // the parent re-mounts this component on the signal, which
-                // refreshes, which signals again.
+                // action that caused it: the parent re-mounts on the signal.
                 const next = await ipc.agentAccounts(agentId, false).catch(() => null);
                 if (next && next.accounts.length === 0) onEmptied?.(); else setView(next);
               })}
-              // Dimmed, not hidden. A hover-only control is unreachable by
-              // keyboard and invisible to a test, and this one REMOVES a
-              // credential set: discoverability matters more than tidiness.
-              className="opacity-45 transition-opacity hover:opacity-100"
-            >
-              <X className="h-3 w-3" />
-            </button>
+            />
           </span>
         ))}
 
@@ -289,9 +276,9 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
  *  extra account what it shares with the main login. Unticked, an item is
  *  the account's own copy, starting from the main login's; MCP servers and
  *  their sign-ins are its own unless ticked. */
-function AccountSettings({ agentId, name, label, main, share, onChanged, onError }: {
+function AccountSettings({ agentId, name, label, main, share, onChanged, onError, onRemove }: {
   agentId: string; name: string; label: string; main: string; share: AccountShare[];
-  onChanged: () => void; onError: (e: string | null) => void;
+  onChanged: () => void; onError: (e: string | null) => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("settings");
   const [busy, setBusy] = useState<string | null>(null);
@@ -354,6 +341,17 @@ function AccountSettings({ agentId, name, label, main, share, onChanged, onError
             <p className="mt-2.5 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.shareFoot")}</p>
           </>
         )}
+        <div className="mt-3 border-t border-[var(--color-border-soft)] pt-2.5">
+          <button
+            type="button"
+            data-testid={`account-remove-${agentId}-${name}`}
+            onClick={onRemove}
+            className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--color-danger)] hover:underline"
+          >
+            <X className="h-3 w-3" /> {t("agents.accounts.removeAria", { name: label })}
+          </button>
+          <p className="mt-1 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.removeNote")}</p>
+        </div>
       </PopoverContent>
     </PopoverRoot>
   );

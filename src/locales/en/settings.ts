@@ -1323,6 +1323,7 @@ export default {
       secondAccountTip: "Sign in to this agent with a second account and switch between them per task. Nothing is copied: each account keeps its own login, and the one you have now keeps working.",
       settingsAria: "{{name}} settings",
       nameLabel: "Name",
+      removeNote: "Its login stays on this Mac: add the same name again to get it back.",
       shareTitle: "What {{name}} shares with {{main}}",
       shareFoot: "Unticked, this account keeps its own copy, starting from the main login's. Ticking one again keeps that copy aside. A running task picks it up when it restarts.",
       ownNote: "<1>{{name}}</1> keeps its own {{items}}.",

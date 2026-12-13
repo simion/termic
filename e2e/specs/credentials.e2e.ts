@@ -1403,6 +1403,7 @@ describe("agent credentials", () => {
     // "Work" is the default by now (the case above made it one), so this is
     // also the removal that has to promote a survivor.
     await waitVisible(`[data-testid="account-chip-${AGENT}-Work"]`);
+    await clickWhenVisible(`[data-testid="account-settings-${AGENT}-Work"]`);
     await clickWhenVisible(`[data-testid="account-remove-${AGENT}-Work"]`);
     await waitGone(`[data-testid="account-chip-${AGENT}-Work"]`);
     const v = await accounts();
@@ -1419,6 +1420,7 @@ describe("agent credentials", () => {
     // count above this case has changed twice, and each time this one failed
     // for a reason that had nothing to do with what it tests.
     for (const name of ["Personal", "Client"]) {
+      await clickWhenVisible(`[data-testid="account-settings-${AGENT}-${name}"]`);
       await clickWhenVisible(`[data-testid="account-remove-${AGENT}-${name}"]`);
       await waitGone(`[data-testid="account-chip-${AGENT}-${name}"]`);
     }
