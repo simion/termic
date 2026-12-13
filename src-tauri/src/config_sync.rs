@@ -146,6 +146,7 @@ pub(crate) const AGENT_SYNC: &[&str] = &[
     // Account NAMES only. The login each one names lives in `logins/`, which
     // never syncs; on another machine the account shows as not signed in.
     "accounts", "default_account", "auto_switch_account", "account_labels",
+    "account_share",
 ];
 
 // Read only by the classification test: export and apply need just SYNC.
@@ -3698,6 +3699,7 @@ mod tests {
             default_account: Some("Work".into()),
             auto_switch_account: true,
             account_labels: [("Work".to_string(), "Acme seat".to_string())].into(),
+            account_share: [("Work".to_string(), [("mcp".to_string(), true)].into())].into(),
             adopted_account: Some("Work".into()),
             extends: Some("claude".into()),
             kind: "agent".into(),

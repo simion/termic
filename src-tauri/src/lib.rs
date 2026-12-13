@@ -1438,10 +1438,12 @@ fn ensure_account_store(agent_id: &str, account: &str, realm: LoginRealm, agents
     }
     let Some(store) = login_store_dir(agent_id, Some(account), realm) else { return };
     let base = docker::base_agent_id(agents, agent_id);
-    let entries = agent_dirs::shared_config_entries(base);
-    if entries.is_empty() {
+    let items = agent_dirs::share_items(base);
+    if items.is_empty() {
         return;
     }
+    let choices = agents.iter().find(|a| a.id == agent_id).and_then(|a| a.account_share.get(account));
+    let shared = |key: &str| items.iter().find(|i| i.key == key).is_some_and(|i| agent_dirs::item_shared(i, choices));
     let home = PathBuf::from(home_dir());
     let Some(primary) = agent_dirs::instance_config_dir(agents, agent_id, &home) else { return };
     // A store that IS the primary dir would link every entry to itself. That
@@ -1453,21 +1455,182 @@ fn ensure_account_store(agent_id: &str, account: &str, realm: LoginRealm, agents
     // Not marker-gated: MCP servers live in a file the account owns, so they
     // are a copy and have to be refreshed on every spawn to stay the same.
     if base == "claude" {
-        sync_claude_mcp(&primary, &store);
         // The primary's own CLAUDE_CONFIG_DIR (a clone), or None for claude's
         // default, which is what names its Keychain item.
         let primary_env = agent_dirs::resolve_agent(agents, agent_id)
             .and_then(|a| a.env.get("CLAUDE_CONFIG_DIR").cloned())
             .map(|raw| agent_dirs::expand_home(&raw, &home))
             .filter(|p| !p.as_os_str().is_empty());
-        sync_claude_mcp_oauth(&primary, primary_env.as_deref(), &store);
+        if shared("mcp") {
+            let _ = fs::remove_file(store.join(CLAUDE_MCP_OWN));
+            sync_claude_mcp(&primary, &store);
+            sync_claude_mcp_oauth(&primary, primary_env.as_deref(), &store);
+        } else if !store.join(CLAUDE_MCP_OWN).exists() {
+            unshare_claude_mcp(&primary, primary_env.as_deref(), &store);
+        }
     }
-    if store.join(ACCOUNT_FARM_MARKER).exists() {
-        return;
-    }
-    if let Err(e) = build_account_farm(&primary, &store, entries) {
+    let (on, off): (Vec<&str>, Vec<&str>) = {
+        let on = items.iter().filter(|i| shared(i.key)).flat_map(|i| i.entries.iter().copied()).collect();
+        let off = items.iter().filter(|i| !shared(i.key)).flat_map(|i| i.entries.iter().copied()).collect();
+        (on, off)
+    };
+    unshare_entries(&primary, &store, &off);
+    // Every spawn: an entry the primary gains later (a first skill) is
+    // linked then. It never replaces what the account has.
+    if let Err(e) = build_account_farm(&primary, &store, &on) {
         dlog(&format!("[accounts] could not wire {agent_id}/{account}: {e}"));
     }
+}
+
+/// Marks an account whose MCP servers and sign-ins are its own: the copies
+/// termic made while they were shared have been taken out once.
+const CLAUDE_MCP_OWN: &str = ".termic-mcp-own";
+/// Entries termic COPIED into an account (an item it keeps its own of), so
+/// they are not taken as evidence of a sign-in (`farm_planted`).
+const ACCOUNT_COPIED: &str = ".termic-copied.json";
+/// An account's own copy of an entry, set aside while it is shared again.
+const OWN_SUFFIX: &str = ".termic-own";
+
+fn copied_list(store: &Path) -> Vec<String> {
+    fs::read(store.join(ACCOUNT_COPIED)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn set_copied_list(store: &Path, list: &[String]) {
+    if list.is_empty() {
+        let _ = fs::remove_file(store.join(ACCOUNT_COPIED));
+    } else if let Ok(b) = serde_json::to_vec(list) {
+        let _ = write_atomic(&store.join(ACCOUNT_COPIED), &b);
+    }
+}
+
+/// A link termic planted (a symlink; on Windows also a hard-linked file).
+fn is_planted_link(p: &Path) -> bool {
+    let link = p.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false);
+    #[cfg(windows)]
+    {
+        return link || (p.is_file() && file_is_hardlinked(p));
+    }
+    #[cfg(not(windows))]
+    link
+}
+
+/// Give an account its own copy of each entry: the shared link goes, and the
+/// account's earlier own copy comes back, or else the primary's is copied
+/// (a clone that diverges from here). Idempotent: an entry the account
+/// already owns is left alone.
+fn unshare_entries(primary: &Path, store: &Path, names: &[&str]) {
+    let mut copied = copied_list(store);
+    let before = copied.len();
+    for name in names {
+        let dst = store.join(name);
+        if dst.symlink_metadata().is_ok() && !is_planted_link(&dst) {
+            continue;
+        }
+        if is_planted_link(&dst) && fs::remove_file(&dst).is_err() && fs::remove_dir(&dst).is_err() {
+            continue;
+        }
+        let own = store.join(format!("{name}{OWN_SUFFIX}"));
+        let src = primary.join(name);
+        let r = if own.symlink_metadata().is_ok() {
+            fs::rename(&own, &dst)
+        } else if src.is_dir() {
+            copy_dir_all(&src, &dst).map(|_| copied.push(name.to_string()))
+        } else if src.is_file() {
+            fs::copy(&src, &dst).map(|_| copied.push(name.to_string()))
+        } else {
+            Ok(())
+        };
+        if let Err(e) = r {
+            dlog(&format!("[accounts] could not give {} its own {name}: {e}", store.display()));
+        }
+    }
+    if copied.len() != before {
+        set_copied_list(store, &copied);
+    }
+}
+
+/// Share entries again: the account's own copy is set aside (never deleted)
+/// and the link to the primary takes its place. Only on the user's say-so
+/// (`account_set_share`), never on a spawn.
+fn reshare_entries(primary: &Path, store: &Path, names: &[&str]) {
+    let mut copied = copied_list(store);
+    for name in names {
+        let dst = store.join(name);
+        if dst.symlink_metadata().is_err() || is_planted_link(&dst) || !primary.join(name).exists() {
+            continue;
+        }
+        let mut own = store.join(format!("{name}{OWN_SUFFIX}"));
+        if own.symlink_metadata().is_ok() {
+            own = store.join(format!("{name}{OWN_SUFFIX}-{}", chrono::Utc::now().timestamp()));
+        }
+        if let Err(e) = fs::rename(&dst, &own) {
+            dlog(&format!("[accounts] could not set aside {}: {e}", dst.display()));
+        }
+        copied.retain(|c| c != name);
+    }
+    set_copied_list(store, &copied);
+    let _ = build_account_farm(primary, store, names);
+}
+
+/// MCP made the account's own (once): the servers termic copied in while it
+/// was shared go (termic's own `termic` server stays), and so do the MCP
+/// sign-ins it copied, the ones still identical to the primary's. What the
+/// account added or signed in to itself is left alone.
+fn unshare_claude_mcp(primary: &Path, primary_env: Option<&Path>, store: &Path) {
+    let dst = store.join(".claude.json");
+    let read = |p: &Path| fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if let (Some(mut to), Some(synced)) = (read(&dst), read(&store.join(CLAUDE_MCP_SYNCED))) {
+        if remove_synced_mcp(&mut to, &synced) {
+            let Ok(doc) = serde_json::to_vec_pretty(&to) else { return };
+            if let Err(e) = write_atomic(&dst, &doc) {
+                dlog(&format!("[accounts] could not separate MCP servers in {}: {e}", store.display()));
+                return;
+            }
+        }
+    }
+    let _ = fs::remove_file(store.join(CLAUDE_MCP_SYNCED));
+    if let (Some(from), Some(mut to)) = (claude_cred::read(primary, primary_env), claude_cred::read(store, Some(store))) {
+        if remove_copied_mcp_oauth(&from, &mut to) > 0 {
+            if let Err(e) = claude_cred::write(store, Some(store), &to) {
+                dlog(&format!("[accounts] could not separate MCP sign-ins in {}: {e}", store.display()));
+                return;
+            }
+        }
+    }
+    let _ = fs::write(store.join(CLAUDE_MCP_OWN), b"");
+}
+
+/// Takes out the servers `synced` lists ("" = user scope, else a project
+/// path), all but termic's own. Returns whether anything changed.
+fn remove_synced_mcp(to: &mut serde_json::Value, synced: &serde_json::Value) -> bool {
+    let Some(scopes) = synced.as_object() else { return false };
+    let mut changed = false;
+    for (scope, names) in scopes {
+        let servers = if scope.is_empty() {
+            to.get_mut("mcpServers")
+        } else {
+            to.get_mut("projects").and_then(|p| p.get_mut(scope)).and_then(|p| p.get_mut("mcpServers"))
+        };
+        let Some(servers) = servers.and_then(|s| s.as_object_mut()) else { continue };
+        for n in names.as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
+            if n != "termic" && servers.remove(n).is_some() {
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Takes out the account's `mcpOAuth` entries that are the primary's,
+/// unchanged: the ones `merge_mcp_oauth` copied. Returns how many.
+fn remove_copied_mcp_oauth(from: &serde_json::Value, to: &mut serde_json::Value) -> usize {
+    let Some(src) = from.get("mcpOAuth").and_then(|v| v.as_object()) else { return 0 };
+    let Some(dst) = to.get_mut("mcpOAuth").and_then(|v| v.as_object_mut()) else { return 0 };
+    let copies: Vec<String> = dst.iter().filter(|(k, v)| src.get(*k) == Some(*v)).map(|(k, _)| k.clone()).collect();
+    for k in &copies {
+        dst.remove(k);
+    }
+    copies.len()
 }
 
 /// Which MCP server names the last sync copied into an account, per scope
@@ -6666,6 +6829,18 @@ pub struct AccountView {
     /// its first login there.
     pub signed_in: bool,
     pub is_default: bool,
+    /// What this account shares with the main login (`agent_dirs::ShareItem`),
+    /// minus termic's own hook scripts. Empty for the main login itself, a
+    /// Docker account and an agent with nothing to share.
+    pub share: Vec<ShareView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareView {
+    pub key: String,
+    pub shared: bool,
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -6741,8 +6916,10 @@ fn account_signed_in(agent_id: &str, account: &str, realm: LoginRealm, agents: &
 /// carries more than one link in the file's link count; a file the agent
 /// wrote fresh has exactly one.
 fn farm_planted(entry: &std::fs::DirEntry) -> bool {
-    if entry.file_name() == std::ffi::OsStr::new(ACCOUNT_FARM_MARKER)
-        || entry.file_name() == std::ffi::OsStr::new(CLAUDE_MCP_SYNCED)
+    let name = entry.file_name();
+    if [ACCOUNT_FARM_MARKER, CLAUDE_MCP_SYNCED, CLAUDE_MCP_OWN, ACCOUNT_COPIED].iter().any(|m| name == std::ffi::OsStr::new(m))
+        || name.to_string_lossy().contains(OWN_SUFFIX)
+        || entry.path().parent().is_some_and(|d| copied_list(d).iter().any(|c| std::ffi::OsStr::new(c) == name))
     {
         return true;
     }
@@ -6814,6 +6991,15 @@ fn accounts_view_for(agent_id: &str, agents: &[Agent], realm: LoginRealm) -> Age
             label: e.account_labels.get(n).cloned().unwrap_or_else(|| n.clone()),
             signed_in: account_signed_in(agent_id, n, realm, agents),
             is_default: e.default_account.as_deref() == Some(n.as_str()),
+            share: if realm == LoginRealm::Host && e.adopted_account.as_deref() != Some(n.as_str()) {
+                agent_dirs::share_items(base).iter().filter(|i| i.key != "termic").map(|i| ShareView {
+                    key: i.key.to_string(),
+                    shared: agent_dirs::item_shared(i, e.account_share.get(n)),
+                    locked: i.locked,
+                }).collect()
+            } else {
+                Vec::new()
+            },
         }).collect()).unwrap_or_default(),
         supported: store.is_some(),
         unsupported_reason: agent_dirs::login_unsupported_reason(base).map(str::to_string),
@@ -6963,6 +7149,54 @@ fn set_account_label(entry: &mut Agent, name: &str, label: &str) -> Result<(), S
     } else {
         entry.account_labels.insert(name.to_string(), label.to_string());
     }
+    Ok(())
+}
+
+/// Share one item with the main login, or give the account its own (see
+/// `agent_dirs::ShareItem`). Applied at once; a task already running on the
+/// account sees it at its next start.
+#[tauri::command]
+fn account_set_share(window: tauri::Window, agent_id: String, name: String, item: String, shared: bool) -> Result<(), String> {
+    let profile = window_profile(&window);
+    let mut settings = load_settings_in(&profile);
+    let base = docker::base_agent_id(&settings.agents, &agent_id).to_string();
+    let Some(it) = agent_dirs::share_items(&base).iter().find(|i| i.key == item) else {
+        return Err(format!("{base} has nothing called {item:?} to share"));
+    };
+    if it.locked {
+        return Err(format!("{item} is always shared"));
+    }
+    let Some(entry) = settings.agents.iter_mut().find(|a| a.id == agent_id) else {
+        return Err(format!("no such agent: {agent_id}"));
+    };
+    if !entry.accounts.iter().any(|a| *a == name) || entry.adopted_account.as_deref() == Some(name.as_str()) {
+        return Err(format!("{name:?} is not an extra account of this agent"));
+    }
+    let choices = entry.account_share.entry(name.clone()).or_default();
+    if shared == it.default_on {
+        choices.remove(&item);
+    } else {
+        choices.insert(item.clone(), shared);
+    }
+    if choices.is_empty() {
+        entry.account_share.remove(&name);
+    }
+    save_settings_in(&profile, &settings)?;
+    // Turning one back on moves the account's own copy aside first: the
+    // spawn-time pass never replaces what an account has.
+    if shared {
+        let home = PathBuf::from(home_dir());
+        if let (Some(store), Some(primary)) = (
+            login_store_dir(&agent_id, Some(&name), LoginRealm::Host),
+            agent_dirs::instance_config_dir(&settings.agents, &agent_id, &home),
+        ) {
+            if store != primary {
+                reshare_entries(&primary, &store, it.entries);
+            }
+        }
+    }
+    ensure_account_store(&agent_id, &name, LoginRealm::Host, &settings.agents);
+    { use tauri::Manager; emit_accounts_changed(window.app_handle()); }
     Ok(())
 }
 
@@ -27416,6 +27650,11 @@ pub struct Agent {
     /// Absent means the name is the label.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub account_labels: HashMap<String, String>,
+    /// What each extra account shares with the main login, by account name
+    /// then `agent_dirs::ShareItem` key. Absent: the item's default (all
+    /// shared but MCP).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub account_share: HashMap<String, HashMap<String, bool>>,
     /// Move a task to another account on its own when this one is spent
     /// (GH #278). Opt-in, per agent, and therefore profile-scoped like every
     /// other field here: a work profile can rotate work accounts while a
@@ -27644,6 +27883,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: None,
@@ -27710,6 +27950,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: None,
@@ -27780,6 +28021,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: None,
@@ -27832,6 +28074,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: None,
@@ -27890,6 +28133,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: None,
@@ -27942,6 +28186,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: None,
@@ -27993,6 +28238,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: Some(PostLaunchCapture {
@@ -28108,6 +28354,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             // It IS opencode's shape after all: muse cannot be TOLD an id, but
@@ -28207,6 +28454,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             post_launch_capture: None,
@@ -28300,6 +28548,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             // Backstop for the hook path: `devin list --format csv` prints a
@@ -28405,6 +28654,7 @@ fn default_agents() -> Vec<Agent> {
             adopted_account: None,
             auto_switch_account: false,
             account_labels: Default::default(),
+            account_share: Default::default(),
             extends: None,
             kind: "agent".into(),
             // No backstop capture: the plugin reports the id on session_start
@@ -31778,7 +32028,7 @@ pub fn run() {
             agent_usage::agent_context_devin,
             perf_boot_elapsed_ms,
             deep_link_take_pending,
-            agent_accounts, account_add, account_remove, account_set_label, account_set_default, account_set_auto_switch,
+            agent_accounts, account_add, account_remove, account_set_label, account_set_share, account_set_default, account_set_auto_switch,
             task_set_account, task_account,
             window_close_if_not_last,
             profiles_list, profiles_disable, profile_create, profile_close, profile_seeded_tasks_path, profile_update, profile_open, profile_delete_preview, profile_delete,
@@ -34622,6 +34872,56 @@ mod tests {
             format!("Claude Code-credentials-{:02x}{:02x}{:02x}{:02x}", h[0], h[1], h[2], h[3])
         };
         assert_eq!(crate::claude_cred::service(Some(std::path::Path::new("/Users/u/.claude-work"))), expect);
+    }
+
+    /// An item made the account's own: the link goes and a copy takes its
+    /// place, which does not read as a sign-in. Shared again: the account's
+    /// copy is set aside, never deleted, and comes back when unshared.
+    #[test]
+    fn an_account_can_keep_its_own_copy_and_share_again_without_losing_it() {
+        let tmp = std::env::temp_dir().join(format!("termic-share-{}", Uuid::new_v4()));
+        let (primary, store) = (tmp.join("primary"), tmp.join("store"));
+        fs::create_dir_all(primary.join("skills/a")).unwrap();
+        fs::write(primary.join("skills/a/SKILL.md"), b"p").unwrap();
+        fs::write(primary.join("CLAUDE.md"), b"primary").unwrap();
+        crate::build_account_farm(&primary, &store, &["skills", "CLAUDE.md"]).unwrap();
+        assert!(crate::is_planted_link(&store.join("CLAUDE.md")));
+
+        crate::unshare_entries(&primary, &store, &["skills", "CLAUDE.md"]);
+        assert!(!crate::is_planted_link(&store.join("CLAUDE.md")), "its own now");
+        assert_eq!(fs::read(store.join("skills/a/SKILL.md")).unwrap(), b"p", "a copy of the primary's");
+        let planted = |n: &str| fs::read_dir(&store).unwrap().flatten().filter(|e| e.file_name() == n).all(|e| crate::farm_planted(&e));
+        assert!(planted("CLAUDE.md") && planted("skills"), "a copy termic made is not a sign-in");
+        fs::write(store.join("CLAUDE.md"), b"mine").unwrap();
+        crate::unshare_entries(&primary, &store, &["CLAUDE.md"]);
+        assert_eq!(fs::read(store.join("CLAUDE.md")).unwrap(), b"mine", "idempotent: never overwrites the account's");
+
+        crate::reshare_entries(&primary, &store, &["CLAUDE.md"]);
+        assert_eq!(fs::read(store.join("CLAUDE.md")).unwrap(), b"primary", "shared again");
+        assert_eq!(fs::read(store.join("CLAUDE.md.termic-own")).unwrap(), b"mine", "set aside");
+        crate::unshare_entries(&primary, &store, &["CLAUDE.md"]);
+        assert_eq!(fs::read(store.join("CLAUDE.md")).unwrap(), b"mine", "its own copy is back");
+        assert!(fs::read(primary.join("CLAUDE.md")).unwrap() == b"primary", "the primary's never touched");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// MCP made the account's own: what termic copied in goes (termic's own
+    /// server stays), what the account added or signed in to itself stays.
+    #[test]
+    fn separating_mcp_takes_out_only_what_was_copied() {
+        let mut to = serde_json::json!({
+            "mcpServers": { "linear": {"u": 1}, "mine": {"u": 2}, "termic": {"u": 3} },
+            "projects": { "/w": { "mcpServers": { "db": {}, "local": {} } } },
+        });
+        let synced = serde_json::json!({ "": ["linear", "termic"], "/w": ["db"] });
+        assert!(crate::remove_synced_mcp(&mut to, &synced));
+        assert_eq!(to["mcpServers"], serde_json::json!({ "mine": {"u": 2}, "termic": {"u": 3} }));
+        assert_eq!(to["projects"]["/w"]["mcpServers"], serde_json::json!({ "local": {} }));
+        let from = serde_json::json!({ "mcpOAuth": { "linear|x": {"t": "p"}, "notion|y": {"t": "p"} } });
+        let mut cred = serde_json::json!({ "claudeAiOauth": {"t": "acct"}, "mcpOAuth": { "linear|x": {"t": "p"}, "notion|y": {"t": "own"} } });
+        assert_eq!(crate::remove_copied_mcp_oauth(&from, &mut cred), 1);
+        assert_eq!(cred["mcpOAuth"], serde_json::json!({ "notion|y": {"t": "own"} }), "its own sign-in stays");
+        assert_eq!(cred["claudeAiOauth"]["t"], "acct", "the login is never touched");
     }
 
     #[test]

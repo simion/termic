@@ -45,6 +45,7 @@ pub(crate) fn expiry(token: &str, feature: &str) -> Option<i64> {
     expiry_with(token, feature, &termic_remote::unb64url(ENT_PUBLIC_KEY)?)
 }
 
+#[cfg(test)]
 pub(crate) fn valid_with(token: &str, feature: &str, public_key: &[u8], now_s: i64) -> bool {
     expiry_with(token, feature, public_key).is_some_and(|exp| exp > now_s)
 }

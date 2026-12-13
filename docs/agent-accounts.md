@@ -428,11 +428,45 @@ stays the account's own, which is the safe direction. Getting it backwards
 shares a credential. `the_shared_list_never_names_a_credential` pins that
 `.credentials.json`, `.claude.json` and `auth.json` can never appear in it.
 
+### What each account shares is its choice (2.5.28)
+
+`agent_dirs::share_items` groups the shared entries into items an extra
+account can share or keep its own copy of, per account
+(`Agent.account_share`, set from the share icon on its chip in Settings >
+Agents, `account_set_share`):
+
+| Item | claude | codex | Default |
+|---|---|---|---|
+| conversations | `projects`, `history.jsonl`, `shell-snapshots` | `sessions`, `history.jsonl` | always shared (a switch resumes the same session) |
+| settings / config | `settings.json` | `config.toml` (holds its MCP servers too) | shared |
+| instructions | `CLAUDE.md` | `AGENTS.md` | shared |
+| skills | `skills`, `commands`, `agents` | `prompts` | shared |
+| plugins | `plugins` | | shared |
+| mcp | MCP servers and their sign-ins (below) | | **the account's own** |
+
+termic's own `termic-hooks` is always shared and not shown.
+
+Unshared, an entry is the account's own: the link goes and the account's
+earlier copy (`<name>.termic-own`) comes back, or else the primary's is
+copied once and diverges from there (listed in `.termic-copied.json`, so it
+is not taken for a sign-in). Shared again, the account's copy is set aside as
+`<name>.termic-own`, never deleted. Every spawn re-applies the choices
+(`ensure_account_store`); only `account_set_share` moves a real entry aside.
+
+MCP is the account's own by default because each account should sign in to
+its servers itself. Making it its own (the default, for accounts made before
+this too) takes out once what termic copied while it was shared: the servers
+`.termic-mcp-synced.json` lists, except termic's own `termic` server, and the
+`mcpOAuth` entries still identical to the primary's. What the account added
+or signed in to itself stays. `.termic-mcp-own` marks it done. Shared, the
+two copies below run as before.
+
 **MCP servers are the part a symlink cannot share.** claude keeps user-scope
 servers (`mcpServers`) and project-local ones (`projects[path].mcpServers`,
 plus the `.mcp.json` approvals) in `.claude.json`, which is the account's own
-because it also holds the identity. So `sync_claude_mcp` COPIES those keys
-from the primary's file on every spawn, primary winning; a sidecar
+because it also holds the identity. So, when the account shares MCP,
+`sync_claude_mcp` COPIES those keys from the primary's file on every spawn,
+primary winning; a sidecar
 (`.termic-mcp-synced.json`) remembers what it copied, so a server removed from
 the primary leaves the account too while one added on the account itself
 stays. It only writes into a `.claude.json` claude already created, because
@@ -446,8 +480,8 @@ claude keeps MCP OAuth tokens in the SAME credential blob as the login
 (`mcpOAuth` beside `claudeAiOauth`, Keychain item `Claude Code-credentials`
 or `...-<sha256(CLAUDE_CONFIG_DIR)[..8]>`, `.credentials.json` off macOS).
 Copying the server list alone therefore left every OAuth server on a second
-account asking to sign in again, so `sync_claude_mcp_oauth` copies those
-entries too, on every spawn. It is the one place termic touches a credential,
+account asking to sign in again, so, when the account shares MCP,
+`sync_claude_mcp_oauth` copies those entries too, on every spawn. It is the one place termic touches a credential,
 and it is kept narrow:
 
 - only `mcpOAuth` entries, never `claudeAiOauth`;

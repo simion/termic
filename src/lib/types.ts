@@ -2311,6 +2311,17 @@ export interface AccountView {
    *  looks like, and what Docker looks like before its first login there. */
   signedIn: boolean;
   isDefault: boolean;
+  /** What this account shares with the main login; empty for the main login
+   *  itself and agents with nothing to share. Optional for test fixtures. */
+  share?: AccountShare[];
+}
+
+export interface AccountShare {
+  /** conversations | settings | instructions | skills | plugins | mcp | config */
+  key: string;
+  shared: boolean;
+  /** Always shared (conversations): switching a task resumes its session. */
+  locked: boolean;
 }
 
 export interface AgentAccountsView {

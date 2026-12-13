@@ -5,6 +5,7 @@
  "account_set_auto_switch": null,
  "account_set_default": null,
  "account_set_label": null,
+ "account_set_share": null,
  "agent_accounts": {
   "agentId": "",
   "accounts": [],

@@ -39,6 +39,9 @@ export const accountRemove = (agentId: string, name: string) =>
 /** Relabel an account. The name (its store) never changes; "" clears. */
 export const accountSetLabel = (agentId: string, name: string, label: string) =>
   invoke<void>("account_set_label", { agentId, name, label });
+/** Share one item of an extra account with the main login, or give it its own. */
+export const accountSetShare = (agentId: string, name: string, item: string, shared: boolean) =>
+  invoke<void>("account_set_share", { agentId, name, item, shared });
 /** Close this window unless it is the last one open (GH #280).
  *
  *  The last-window check is Rust's, deliberately: the difference between

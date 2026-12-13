@@ -413,6 +413,56 @@ pub fn shared_config_entries(base_id: &str) -> &'static [&'static str] {
     }
 }
 
+/// One thing an extra account shares with the agent's main login (a symlink
+/// to it), or keeps a copy of its own. `shared_config_entries` is the union
+/// of their entries (a test holds them equal); `mcp` has none: claude keeps
+/// MCP servers in `.claude.json` and their sign-ins with the login, so it is
+/// a copy kept in step (lib.rs `sync_claude_mcp`), not a link.
+pub struct ShareItem {
+    pub key: &'static str,
+    pub entries: &'static [&'static str],
+    /// Shared unless the user says otherwise. MCP is not: each account signs
+    /// in to its own servers (2.5.28).
+    pub default_on: bool,
+    /// Always shared. Conversations, because switching a task between
+    /// accounts resumes the same session; termic's hook scripts, because the
+    /// settings name them.
+    pub locked: bool,
+}
+
+pub fn share_items(base_id: &str) -> &'static [ShareItem] {
+    const fn item(key: &'static str, entries: &'static [&'static str], default_on: bool, locked: bool) -> ShareItem {
+        ShareItem { key, entries, default_on, locked }
+    }
+    const CLAUDE: &[ShareItem] = &[
+        item("conversations", &["projects", "history.jsonl", "shell-snapshots"], true, true),
+        item("termic", &[SCRIPT_DIR_NAME], true, true),
+        item("settings", &["settings.json"], true, false),
+        item("instructions", &["CLAUDE.md"], true, false),
+        item("skills", &["skills", "commands", "agents"], true, false),
+        item("plugins", &["plugins"], true, false),
+        item("mcp", &[], false, false),
+    ];
+    const CODEX: &[ShareItem] = &[
+        item("conversations", &["sessions", "history.jsonl"], true, true),
+        item("termic", &[SCRIPT_DIR_NAME], true, true),
+        // codex keeps its MCP servers in config.toml with everything else.
+        item("config", &["config.toml"], true, false),
+        item("instructions", &["AGENTS.md"], true, false),
+        item("skills", &["prompts"], true, false),
+    ];
+    match base_id {
+        "claude" => CLAUDE,
+        "codex" => CODEX,
+        _ => &[],
+    }
+}
+
+/// Is `item` shared for an account, given its saved choices?
+pub fn item_shared(it: &ShareItem, choices: Option<&std::collections::HashMap<String, bool>>) -> bool {
+    it.locked || choices.and_then(|c| c.get(it.key)).copied().unwrap_or(it.default_on)
+}
+
 /// Does this agent tell termic how much of its plan is spent (GH #277)?
 ///
 /// The automatic account switch needs a number to act on, so it is offered
@@ -694,6 +744,22 @@ mod instance_dir_tests {
                 "{agent} shares its config but not the hook scripts that config points at",
             );
         }
+    }
+
+    #[test]
+    fn the_share_items_cover_exactly_the_shared_entries() {
+        for base in ["claude", "codex"] {
+            let mut a: Vec<&str> = share_items(base).iter().flat_map(|i| i.entries.iter().copied()).collect();
+            let mut b = shared_config_entries(base).to_vec();
+            a.sort(); b.sort();
+            assert_eq!(a, b, "{base}");
+        }
+        let mcp = share_items("claude").iter().find(|i| i.key == "mcp").unwrap();
+        assert!(!item_shared(mcp, None), "MCP is each account's own unless asked");
+        let on = [("mcp".to_string(), true)].into();
+        assert!(item_shared(mcp, Some(&on)));
+        let conv = &share_items("claude")[0];
+        assert!(item_shared(conv, Some(&[("conversations".to_string(), false)].into())), "locked");
     }
 
     #[test]

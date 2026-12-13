@@ -12,11 +12,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
-import { Plus, Star, X, AlertTriangle, Pencil } from "lucide-react";
+import { Plus, Star, X, AlertTriangle, Pencil, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Checkbox } from "@/components/ui/Checkbox";
 import { Input } from "@/components/ui/Input";
+import { PopoverContent, PopoverRoot, PopoverTrigger } from "@/components/ui/Popover";
 import * as ipc from "@/lib/ipc";
-import type { AgentAccountsView } from "@/lib/types";
+import type { AccountShare, AgentAccountsView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, nonce }: {
@@ -176,6 +178,17 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
               {!a.signedIn && <span className="text-[10.5px] opacity-55">{t("agents.accounts.notSignedIn")}</span>}
             </button>
             )}
+            {editing !== a.name && !!a.share?.length && (
+              <SharePopover
+                agentId={agentId}
+                name={a.name}
+                label={a.label ?? a.name}
+                main={(() => { const m = view.accounts.find(x => !x.share?.length); return m ? (m.label ?? m.name) : t("agents.accounts.ordinaryLogin"); })()}
+                share={a.share}
+                onChanged={refresh}
+                onError={setErr}
+              />
+            )}
             {editing !== a.name && (
               <button
                 type="button"
@@ -284,6 +297,23 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
         </p>
       )}
 
+      {/* What each extra account keeps its own, said without opening
+          anything: MCP is its own by default, and that should not surprise. */}
+      {!isAdding && view.accounts.map(a => {
+        const own = (a.share ?? []).filter(s => !s.shared);
+        if (!own.length) return null;
+        return (
+          <p key={a.name} className="mt-1 text-[11.5px] text-[var(--color-fg-faint)]" data-testid={`account-own-${agentId}-${a.name}`}>
+            <Trans
+              t={t}
+              i18nKey="agents.accounts.ownNote"
+              values={{ name: a.label ?? a.name, items: own.map(s => t(`agents.accounts.share.${s.key}`)).join(", ") }}
+              components={{ 1: <span className="text-[var(--color-fg-dim)]" /> }}
+            />
+          </p>
+        );
+      })}
+
       {/* opencode and muse ride a GENERIC variable other tools in the same
           shell read. Saying so beats pretending it is agent-local. */}
       {view.envIsSharedRoot && view.accounts.length > 0 && (
@@ -305,6 +335,53 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
   );
 }
 
+
+/** What one extra account shares with the main login. Off gives it its own
+ *  copy, starting from the main login's; MCP servers and their sign-ins are
+ *  its own unless shared here. */
+function SharePopover({ agentId, name, label, main, share, onChanged, onError }: {
+  agentId: string; name: string; label: string; main: string; share: AccountShare[];
+  onChanged: () => void; onError: (e: string | null) => void;
+}) {
+  const { t } = useTranslation("settings");
+  const [busy, setBusy] = useState<string | null>(null);
+  const set = async (key: string, shared: boolean) => {
+    setBusy(key);
+    try { await ipc.accountSetShare(agentId, name, key, shared); onError(null); onChanged(); }
+    catch (e) { onError(String(e)); }
+    finally { setBusy(null); }
+  };
+  return (
+    <PopoverRoot>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={t("agents.accounts.shareAria", { name: label })}
+          title={t("agents.accounts.shareAria", { name: label })}
+          data-testid={`account-share-${agentId}-${name}`}
+          className="opacity-45 transition-opacity hover:opacity-100"
+        >
+          <Share2 className="h-3 w-3" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="bottom" align="start" className="w-80 p-3">
+        <p className="mb-2 text-[12.5px] font-medium text-[var(--color-fg)]">{t("agents.accounts.shareTitle", { name: label, main })}</p>
+        <div className="flex flex-col gap-2">
+          {share.map(s => (
+            <label key={s.key} className={cn("flex items-start gap-2", s.locked ? "opacity-70" : "cursor-pointer")} data-testid={`account-share-${agentId}-${name}-${s.key}`}>
+              <Checkbox checked={s.shared} disabled={s.locked || busy !== null} onChange={next => void set(s.key, next)} className="mt-0.5" />
+              <span className="min-w-0">
+                <span className="block text-[12.5px] text-[var(--color-fg)]">{t(`agents.accounts.share.${s.key}`)}</span>
+                <span className="block text-[11.5px] text-[var(--color-fg-faint)]">{t(`agents.accounts.shareHint.${s.key}`)}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <p className="mt-2.5 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.shareFoot")}</p>
+      </PopoverContent>
+    </PopoverRoot>
+  );
+}
 
 /** The dormant and unsupported states, in the card HEADER beside Enable.
  *
