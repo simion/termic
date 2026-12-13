@@ -760,10 +760,10 @@ pub fn machines_text(d: &termic_proto::MachinesData) -> String {
     d.machines.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
-/// A to-do list, numbered as `todo start N` takes it.
-pub fn todo_text(t: &termic_proto::TodoData) -> String {
+/// A plan, numbered as `plan start N` takes it.
+pub fn plan_text(t: &termic_proto::PlanData) -> String {
     if t.items.is_empty() {
-        return "No to-do list yet. Write one with: termic todo set \"first step\" \"second step\"".into();
+        return "No plan yet. Write one with: termic plan set \"first step\" \"second step\"".into();
     }
     let done = t.items.iter().filter(|i| i.status == "completed").count();
     let mut out = format!("{done}/{} done", t.items.len());

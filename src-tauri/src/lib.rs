@@ -104,7 +104,7 @@ mod schedules;
 mod build_dirs;
 mod sudo_touchid;
 mod shown;
-mod todos;
+mod plans;
 mod updates;
 mod token_usage;
 mod caffeinate;
@@ -31676,9 +31676,9 @@ pub fn run() {
             relaunch_after_update,
             accessibility::accessibility_requested,
             shown::shown_list,
-            todos::todos_all,
-            todos::todos_clear_done,
-            todos::todos_clear,
+            plans::plans_all,
+            plans::plans_clear_done,
+            plans::plans_clear,
             shown::shown_read,
             shown::shown_remove,
             shown::shown_hide,

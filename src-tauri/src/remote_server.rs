@@ -167,7 +167,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
     }
     if client.kind == ClientKind::Phone {
         caps_list.push(caps::AWAY.to_string());
-        caps_list.push(caps::TODO.to_string());
+        caps_list.push(caps::PLAN.to_string());
         caps_list.push(caps::ACCOUNTS.to_string());
         caps_list.push(caps::USAGE.to_string());
     }
@@ -873,7 +873,7 @@ fn sidebar_fields(t: &crate::Task, projects: &[crate::Project], tasks: &[crate::
         project_order: project_pos.map(|i| i as u32),
         order: order.map(|i| i as u32),
         pr,
-        todos: crate::todos::get(&t.id).into_iter().map(|i| termic_remote::wire::TodoRow { text: i.text, status: i.status }).collect(),
+        plan: crate::plans::get(&t.id).into_iter().map(|i| termic_remote::wire::PlanRow { text: i.text, status: i.status }).collect(),
         ..Default::default()
     }
 }

@@ -469,8 +469,8 @@ function SidebarSection() {
   const setTaskBranchName = usePrefs(s => s.setTaskBranchName);
   const taskPrBadge = usePrefs(s => s.taskPrBadge);
   const setTaskPrBadge = usePrefs(s => s.setTaskPrBadge);
-  const showPlanBadge = usePrefs(s => s.showPlanBadge);
-  const setShowPlanBadge = usePrefs(s => s.setShowPlanBadge);
+  const planBadge = usePrefs(s => s.planBadge);
+  const setPlanBadge = usePrefs(s => s.setPlanBadge);
   const sidebarHoverReveal = usePrefs(s => s.sidebarHoverReveal);
   const showRemote = usePrefs(s => s.showRemote);
   const setShowRemote = usePrefs(s => s.setShowRemote);
@@ -694,12 +694,33 @@ function SidebarSection() {
           ))}
         </div>
       </div>
-      <Toggle
-        label={t("appearance.planBadge.label")}
-        hint={t("appearance.planBadge.hint")}
-        value={showPlanBadge}
-        onChange={setShowPlanBadge}
-      />
+      <div className="flex items-start justify-between gap-6" data-testid="plan-badge-setting">
+        <div className="min-w-0 flex-1">
+          <div className="text-[14px] font-medium">{t("appearance.planBadge.label")}</div>
+          <div className="mt-0.5 text-[12.5px] text-[var(--color-fg-dim)]">{t("appearance.planBadge.hint")}</div>
+        </div>
+        <div className="inline-flex items-stretch rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-[3px]">
+          {([
+            ["full", t("appearance.planBadge.full")],
+            ["ring", t("appearance.planBadge.ring")],
+            ["none", t("appearance.planBadge.none")],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              data-value={id}
+              aria-pressed={planBadge === id}
+              onClick={() => setPlanBadge(id)}
+              className={cn(
+                "h-7 rounded-[5px] px-2.5 text-[12px] transition-colors",
+                planBadge === id
+                  ? "bg-[var(--color-accent-deep)] text-white"
+                  : "text-[var(--color-fg-dim)] hover:text-[var(--color-fg)]",
+              )}
+            >{label}</button>
+          ))}
+        </div>
+      </div>
       <div className="flex items-start justify-between gap-6" data-testid="new-task-button-setting">
         <div className="min-w-0 flex-1">
           <div className="text-[14px] font-medium">{t("appearance.newTaskButton.label")}</div>

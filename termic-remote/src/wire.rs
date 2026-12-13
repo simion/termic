@@ -44,8 +44,9 @@ pub mod caps {
     /// `away` / `back`: a phone keeps its connection while the app is in the
     /// background, and is reached by push meanwhile, not by `notice`.
     pub const AWAY: &str = "away";
-    /// Task rows carry the agent's plan (`todos`), kept with `termic todo`.
-    pub const TODO: &str = "todo";
+    /// Task rows carry the agent's plan, kept with `termic plan`. The wire
+    /// keeps the name it shipped with ("todo"), which phones look for.
+    pub const PLAN: &str = "todo";
     /// The `account` call (CLI protocol v34): a task's agent accounts, move
     /// the task to another, and the automatic switch.
     pub const ACCOUNTS: &str = "accounts";
@@ -358,10 +359,10 @@ pub enum ServerMsg {
     Unknown,
 }
 
-/// One line of a task's to-do list (`termic todo`).
+/// One step of a task's plan (`termic plan`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct TodoRow {
+pub struct PlanRow {
     pub text: String,
     /// "pending", "in_progress" or "completed".
     pub status: String,
@@ -447,9 +448,10 @@ pub struct TaskRow {
     /// within the project. A client keeps them rather than re-sorting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_order: Option<u32>,
-    /// The agent's to-do list (`termic todo`); empty when it keeps none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub todos: Vec<TodoRow>,
+    /// The agent's plan (`termic plan`); empty when it keeps none. On the
+    /// wire as `todos`, the name phones already read.
+    #[serde(rename = "todos", skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<PlanRow>,
     /// The agent's plan usage, when it reports any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<UsageRow>,

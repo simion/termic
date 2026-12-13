@@ -1111,7 +1111,7 @@ pub(crate) fn dispatch_authenticated(
         Command::Show { files, caption, task, project, cwd } => {
             handle_show(&req.id, host, files, caption.as_deref(), task.as_deref(), project.as_deref(), cwd.as_deref())
         }
-        Command::Todo { op, task, project, cwd } => handle_todo(&req.id, host, op, task.as_deref(), project.as_deref(), cwd.as_deref()),
+        Command::Plan { op, task, project, cwd } => handle_plan(&req.id, host, op, task.as_deref(), project.as_deref(), cwd.as_deref()),
         Command::Account { op, task, project, cwd } => handle_account(&req.id, host, op, task.as_deref(), project.as_deref(), cwd.as_deref()),
         Command::Mark { task, project, tab, state, cwd } => handle_mark(
             &req.id,
@@ -4893,19 +4893,19 @@ fn handle_show(id: &str, host: &dyn CliHost, files: &[String], caption: Option<&
     )
 }
 
-fn handle_todo(id: &str, host: &dyn CliHost, op: &proto::TodoOp, task: Option<&str>, project: Option<&str>, cwd: Option<&str>) -> Reply {
+fn handle_plan(id: &str, host: &dyn CliHost, op: &proto::PlanOp, task: Option<&str>, project: Option<&str>, cwd: Option<&str>) -> Reply {
     let (projects, tasks) = host.projects_tasks();
     let t = match resolve_task_arg(&projects, &tasks, task, project, cwd) {
         Ok(t) => t.clone(),
         Err(e) => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
     };
-    let items = match crate::todos::apply(crate::todos::get(&t.id), op) {
-        Ok(items) if *op == proto::TodoOp::List => Ok(items),
-        Ok(items) => crate::todos::put(&t.id, items),
+    let items = match crate::plans::apply(crate::plans::get(&t.id), op) {
+        Ok(items) if *op == proto::PlanOp::List => Ok(items),
+        Ok(items) => crate::plans::put(&t.id, items),
         Err(e) => Err(e),
     };
     match items {
-        Ok(items) => Reply::ok(id, ReplyData::Todo(proto::TodoData { task_id: t.id, items })),
+        Ok(items) => Reply::ok(id, ReplyData::Plan(proto::PlanData { task_id: t.id, items })),
         Err(e) => Reply::err(id, ErrorCode::BadRequest, &e),
     }
 }

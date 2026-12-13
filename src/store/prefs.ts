@@ -122,7 +122,8 @@ const LS_SHOW_SEND_TO_MAIN = "showSendToMain";
 const LS_STATUS_SECTION_COLLAPSED = scoped("statusSectionCollapsed");
 const LS_SHOW_BOARD = scoped("showBoard");
 const LS_SHOW_TODOS = scoped("showTodos");
-const LS_SHOW_PLAN_BADGE = scoped("showPlanBadge");
+const LS_PLAN_BADGE = scoped("planBadge");
+const LS_PLAN_COLLAPSE_DONE = scoped("planCollapseDone");
 const LS_SCHEDULED_NAV = scoped("scheduledNav");
 const LS_NEW_TASK_BUTTON = scoped("newTaskButton");
 const LS_REMOTE_DISPLAY = scoped("remoteDisplay");
@@ -924,8 +925,11 @@ interface PrefsState {
   /** The Todos entry in the sidebar's primary nav, the triage workspace.
    *  On by default; off hides the entry for people who never use it. */
   showTodos: boolean;
-  /** A task row's plan progress (ring and done/total) in the sidebar. */
-  showPlanBadge: boolean;
+  /** A task row's plan progress in the sidebar: the ring and done/total,
+   *  the ring alone, or nothing. */
+  planBadge: "full" | "ring" | "none";
+  /** The Plan panel folds its completed steps into one line. */
+  planCollapseDone: boolean;
   /** The Scheduled entry in the sidebar's primary nav: never, only while
    *  this profile has a schedule ("auto"), or always. Always by default, the
    *  shape it shipped in. */
@@ -1169,7 +1173,8 @@ interface PrefsState {
   setStatusSectionCollapsed: (v: boolean) => void;
   setShowBoard: (v: boolean) => void;
   setShowTodos: (v: boolean) => void;
-  setShowPlanBadge: (v: boolean) => void;
+  setPlanBadge: (v: "full" | "ring" | "none") => void;
+  setPlanCollapseDone: (v: boolean) => void;
   setScheduledNav: (m: ScheduledNavMode) => void;
   setNewTaskButton: (m: NewTaskButtonMode) => void;
   setRemoteDisplay: (patch: Partial<RemoteDisplay>) => void;
@@ -1518,7 +1523,7 @@ function readStoredPrefs() {
   const initialStatusSectionCollapsed = lsGet(LS_STATUS_SECTION_COLLAPSED, "") === "1";
   const initialShowBoard = lsGet(LS_SHOW_BOARD, "") !== "0";
   const initialShowTodos = lsGet(LS_SHOW_TODOS, "") !== "0";
-  const initialShowPlanBadge = lsGet(LS_SHOW_PLAN_BADGE, "") !== "0";
+  const initialPlanBadge = ((v) => v === "ring" || v === "none" ? v : "full")(lsGet(LS_PLAN_BADGE, ""));
   const initialScheduledNav = parseScheduledNav(lsGet(LS_SCHEDULED_NAV, ""));
   const initialNewTaskButton = parseNewTaskButton(lsGet(LS_NEW_TASK_BUTTON, ""));
   const initialRemoteDisplay = parseRemoteDisplay(lsGet(LS_REMOTE_DISPLAY, ""));
@@ -1636,7 +1641,8 @@ function readStoredPrefs() {
     statusSectionCollapsed: initialStatusSectionCollapsed,
     showBoard: initialShowBoard,
     showTodos: initialShowTodos,
-    showPlanBadge: initialShowPlanBadge,
+    planBadge: initialPlanBadge,
+    planCollapseDone: lsGet(LS_PLAN_COLLAPSE_DONE, "") === "1",
     scheduledNav: initialScheduledNav,
     newTaskButton: initialNewTaskButton,
     remoteDisplay: initialRemoteDisplay,
@@ -2124,10 +2130,15 @@ export const usePrefs = create<PrefsState>(set => ({
     try { localStorage.setItem(LS_SHOW_TODOS, v ? "1" : "0"); } catch {}
     return { showTodos: v };
   }),
-  setShowPlanBadge: (v) => set(s => {
-    if (s.showPlanBadge === v) return s;
-    try { localStorage.setItem(LS_SHOW_PLAN_BADGE, v ? "1" : "0"); } catch {}
-    return { showPlanBadge: v };
+  setPlanBadge: (v) => set(s => {
+    if (s.planBadge === v) return s;
+    try { localStorage.setItem(LS_PLAN_BADGE, v); } catch {}
+    return { planBadge: v };
+  }),
+  setPlanCollapseDone: (v) => set(s => {
+    if (s.planCollapseDone === v) return s;
+    try { localStorage.setItem(LS_PLAN_COLLAPSE_DONE, v ? "1" : "0"); } catch {}
+    return { planCollapseDone: v };
   }),
   setScheduledNav: (m) => set(s => {
     if (s.scheduledNav === m) return s;

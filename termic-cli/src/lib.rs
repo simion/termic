@@ -188,8 +188,8 @@ your own task (`rename`);label your own tab with what you are working on, shown 
 the task's sidebar row (`prop ticket ABC-1`); tell the user something with `notify`, when \
 they asked to be notified or it is news they would want now (never for the end of your \
 turn or a question: Termic notifies for those by itself, as their settings say; \
-`notify --status` shows them); keep a to-do list of your steps for any \
-multi-step work (`todo set`, then `todo start N` and `todo done N` as you go), \
+`notify --status` shows them); keep a plan of your steps for any \
+multi-step work (`plan set`, then `plan start N` and `plan done N` as you go), \
 which the user watches as progress; and keep notes, plans, findings, logs and reports the user \
 should READ in a scratchpad (`scratchpad new`, `scratchpad write`), a tab \
 in your task that updates live and stays out of git: use one instead of \
@@ -1163,21 +1163,22 @@ never delivered."
     #[command(subcommand, name = "scratchpad", alias = "pad")]
     Pad(PadCmd),
 
-    /// Your to-do list for this task: the steps you plan, and how far you got.
+    /// Your plan for this task: the steps you mean to take, and how far you got.
     #[command(
+        alias = "todo",
         after_help = "Keep one for any work with several steps, so the user sees your plan and \
 your progress (in Termic's footer, the sidebar and on their phone) without \
-reading the terminal. Write it when you start (`todo set`), mark the item you \
-begin (`todo start N`) and finish (`todo done N`), and change it when the plan \
-does (`todo add`, `todo rm N`). Bare `todo` prints the list with its numbers.\n\n\
-One list per task. Statuses: pending, in_progress, completed. Limits: 50 items, \
-one line of 200 characters each.\n\n\
+reading the terminal. Write it when you start (`plan set`), mark the step you \
+begin (`plan start N`) and finish (`plan done N`), and change it when the plan \
+does (`plan add`, `plan rm N`). Bare `plan` prints it with its numbers.\n\n\
+One plan per task. Statuses: pending, in_progress, completed. Limits: 50 steps, \
+one line of 200 characters each. `todo` is an older name for this command.\n\n\
 Exit codes: 0 ok, 1 error (no such item, bad list), 4 app not running, 5 CLI \
 disabled, 6 refused, 8 connection lost."
     )]
-    Todo {
+    Plan {
         #[command(subcommand)]
-        cmd: Option<TodoCmd>,
+        cmd: Option<PlanCmd>,
         /// Task name, task id, or qualified project/name. Default: your own
         /// task ($TERMIC_TASK_ID), then the current directory.
         #[arg(long, value_name = "TASK", global = true)]
@@ -1791,8 +1792,8 @@ pub struct PadTarget {
 }
 
 #[derive(Subcommand, Debug)]
-pub enum TodoCmd {
-    /// Print the list with its numbers (what bare `todo` does).
+pub enum PlanCmd {
+    /// Print the plan with its numbers (what bare `plan` does).
     List,
     /// Replace the whole list; every item starts pending.
     Set {
@@ -2514,7 +2515,7 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
     // `notify` too: launching the app to say something would be worse.
             | Cmd::Notify { .. }
             | Cmd::Show { .. }
-            | Cmd::Todo { .. }
+            | Cmd::Plan { .. }
             | Cmd::Account { .. }
     );
     let mut conn = match client::connect_or_launch(&paths, cli.no_launch || quitting || closing_tab)
@@ -2970,22 +2971,22 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
         }
         Cmd::Project(p) => execute_project(&mut conn, &token, format, p, &paths),
         Cmd::Pad(p) => execute_pad(&mut conn, &token, format, p, pad_content),
-        Cmd::Todo { cmd, task, project } => {
-            use proto::TodoOp as Op;
-            let item = |t: &String| proto::TodoItem { text: t.clone(), status: "pending".into() };
+        Cmd::Plan { cmd, task, project } => {
+            use proto::PlanOp as Op;
+            let item = |t: &String| proto::PlanItem { text: t.clone(), status: "pending".into() };
             let op = match cmd {
-                None | Some(TodoCmd::List) => Op::List,
-                Some(TodoCmd::Set { items }) => Op::Set { items: items.iter().map(item).collect() },
-                Some(TodoCmd::Add { items }) => Op::Add { texts: items.clone() },
-                Some(TodoCmd::Start { n }) => Op::Start { n: *n },
-                Some(TodoCmd::Done { n }) => Op::Done { n: *n },
-                Some(TodoCmd::Rm { n }) => Op::Remove { n: *n },
-                Some(TodoCmd::Clear { done: true }) => Op::ClearDone,
-                Some(TodoCmd::Clear { done: false }) => Op::Clear,
+                None | Some(PlanCmd::List) => Op::List,
+                Some(PlanCmd::Set { items }) => Op::Set { items: items.iter().map(item).collect() },
+                Some(PlanCmd::Add { items }) => Op::Add { texts: items.clone() },
+                Some(PlanCmd::Start { n }) => Op::Start { n: *n },
+                Some(PlanCmd::Done { n }) => Op::Done { n: *n },
+                Some(PlanCmd::Rm { n }) => Op::Remove { n: *n },
+                Some(PlanCmd::Clear { done: true }) => Op::ClearDone,
+                Some(PlanCmd::Clear { done: false }) => Op::Clear,
             };
             let data = client::request(
                 &mut conn,
-                proto::Command::Todo {
+                proto::Command::Plan {
                     op,
                     task: task.clone().or_else(|| own_env("TERMIC_TASK_ID")),
                     project: project.clone(),
@@ -4477,11 +4478,11 @@ pub fn render(cmd: &Cmd, format: OutputFormat, data: proto::ReplyData) -> Result
             OutputFormat::Text => output::show_text(&s),
         }),
         (Cmd::Show { .. }, _) => Err(unexpected("show")),
-        (Cmd::Todo { .. }, proto::ReplyData::Todo(t)) => Ok(match format {
+        (Cmd::Plan { .. }, proto::ReplyData::Plan(t)) => Ok(match format {
             OutputFormat::Json | OutputFormat::StreamJson => output::json(&t),
-            OutputFormat::Text => output::todo_text(&t),
+            OutputFormat::Text => output::plan_text(&t),
         }),
-        (Cmd::Todo { .. }, _) => Err(unexpected("todo")),
+        (Cmd::Plan { .. }, _) => Err(unexpected("plan")),
         (Cmd::Account { .. }, proto::ReplyData::Account(a)) => Ok(match format {
             OutputFormat::Json | OutputFormat::StreamJson => output::json(&a),
             OutputFormat::Text => output::account_text(&a),

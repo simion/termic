@@ -6,11 +6,13 @@ are generated from it. See the `release` skill for how entries are added.
 
 ## [2.5.25] - 2026-12-13
 
-Control over the plan on sidebar rows, and a way to delete a plan.
+The agent's to-do list is now its plan, everywhere, and you decide how much of it the sidebar shows.
 
 ### Features
-- Settings › Appearance › Sidebar has a "Task plan progress" toggle to hide the done/total ring on task rows.
-- The Plan panel has "Delete plan", which removes the task's whole to-do list after a second click.
+- The agent's list is called a plan everywhere: `termic plan` (set, add, start, done, rm, clear), the MCP tools `plan_write` and `plan_read`, the prompt you copy, and the phone. `termic todo`, `todo_write` and `todo_read` still work for agents told the old names.
+- Task rows' plan progress has three looks: the ring with done/total, Ring (compact) with the count on hover, or none. Choose it in the sidebar's options menu under Agent plan, which also says what a plan is and copies the prompt, or in Settings › Appearance › Sidebar (Task plan).
+- The Plan panel has Collapse done, which folds the finished steps into one line and stays that way, and Clear done, both as icons. Delete plan removes the whole list after a second click.
+- Scrollbars show only while the pointer is over what scrolls.
 
 ## [2.5.24] - 2026-12-12
 

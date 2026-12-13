@@ -222,7 +222,7 @@ export function App() {
     });
     // An agent showed the user a file (shown.rs): its task's Shown tab.
     const unlistenShown = listen<string>("shown://changed", (e) => { void onShownChanged(e.payload); });
-    // Each task's plan, its agent's `termic todo` list (store/plans.ts).
+    // Each task's plan, its agent's `termic plan` (store/plans.ts).
     const stopPlans = initPlans();
     // A caged agent created a task (lib/cagedSpawnToast.ts): a toast, no
     // focus change.

@@ -610,7 +610,10 @@
     color-scheme: dark;
   }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 6px; }
+  /* The thumb shows only while the pointer is over what scrolls, the way
+     macOS overlay scrollbars behave; at rest nothing is drawn. */
+  ::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+  :hover::-webkit-scrollbar-thumb { background: var(--color-border); }
   ::-webkit-scrollbar-thumb:hover { background: var(--color-border-soft); }
   ::-webkit-scrollbar-track { background: transparent; }
   ::placeholder { color: var(--color-fg-faint); opacity: 0.65; }

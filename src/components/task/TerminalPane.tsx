@@ -4386,7 +4386,7 @@ export function FooterBar({ task, sandboxWarning }: {
           so it's safe to render unconditionally — keeps the "N comments · Send"
           affordance reachable from any tab regardless of split state. */}
       <ReviewCommentsBar taskId={task.id} />
-      {/* The agent's plan (`termic todo`): progress, and the list on hover. */}
+      {/* The agent's plan (`termic plan`): progress, and the list on hover. */}
       <PlanButton taskId={task.id} />
       {/* +Terminal opens the bottom split. Hidden when the split is already
           open — no point offering to add what's there. Goes through

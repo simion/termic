@@ -690,8 +690,11 @@ export default {
       none: "None",
     },
     planBadge: {
-      label: "Task plan progress",
-      hint: "Show a task's plan progress (done/total) on its sidebar row. The Plan button in the task stays either way.",
+      label: "Task plan",
+      hint: "What a sidebar task row shows for its plan: the progress ring with done/total, the ring with the count on hover, or nothing. Also in the sidebar's options menu. The Plan button in the task stays either way.",
+      full: "Ring and count",
+      ring: "Ring (compact)",
+      none: "None",
     },
     hoverReveal: {
       label: "Hover to reveal the collapsed sidebar",

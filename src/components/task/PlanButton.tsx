@@ -1,14 +1,16 @@
-// A task's plan: the to-do list its agent keeps with `termic todo`
+// A task's plan: the steps its agent keeps with `termic plan`
 // (store/plans.ts). The footer button shows how far it got; hovering or
-// clicking it opens the list, with Clear done. With no list yet it explains
+// clicking it opens the list, with Collapse done and Clear done. With no list yet it explains
 // how to get one and copies the prompt to paste to the agent.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import * as P from "@radix-ui/react-popover";
-import { Check, Circle, CircleDot, ListChecks, Copy } from "lucide-react";
+import { Check, Circle, CircleDot, ListChecks, Copy, ChevronsDownUp, ChevronsUpDown, ListX } from "lucide-react";
+import { Tip } from "@/components/ui/Tooltip";
+import { usePrefs } from "@/store/prefs";
 import { usePlan, planProgress } from "@/store/plans";
-import { todosClear, todosClearDone, type PlanItem } from "@/lib/ipc";
+import { planClear, planClearDone, type PlanItem } from "@/lib/ipc";
 import { writeClipboardText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
@@ -24,14 +26,15 @@ export function PlanRing({ done, total, className }: { done: number; total: numb
 }
 
 /** "3/7" on a task's sidebar row; nothing without a plan. */
-export function PlanBadge({ taskId }: { taskId: string }) {
+export function PlanBadge({ taskId, ringOnly }: { taskId: string; ringOnly?: boolean }) {
   const { t } = useTranslation("task");
   const { done, total } = planProgress(usePlan(taskId));
   if (!total) return null;
   return (
     <span data-testid="plan-badge" title={t("plan.sidebarTip", { done, total })} className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-[var(--color-fg-faint)]">
       <PlanRing done={done} total={total} className="h-3 w-3" />
-      {done}/{total}
+      {/* Ring only: the count shows while the sidebar row is hovered. */}
+      <span className={ringOnly ? "hidden group-hover/wsrow:inline" : undefined}>{done}/{total}</span>
     </span>
   );
 }
@@ -64,6 +67,8 @@ export function PlanButton({ taskId }: { taskId: string }) {
   const [copied, setCopied] = useState(false);
   // Delete asks once more on the same button; closing the panel forgets it.
   const [arming, setArming] = useState(false);
+  const collapseDone = usePrefs((s) => s.planCollapseDone);
+  const setCollapseDone = usePrefs((s) => s.setPlanCollapseDone);
   useEffect(() => { if (!open) setArming(false); }, [open]);
   // Hover opens it for a look, and it goes when the pointer leaves. A click
   // keeps it (one opened by hover stays), and a click on an open one that
@@ -137,19 +142,36 @@ export function PlanButton({ taskId }: { taskId: string }) {
                 <span className="font-medium text-[var(--color-fg)]">{t("plan.button")}</span>
                 <span className="tabular-nums">{t("plan.progress", { done, total })}</span>
                 {done > 0 && (
-                  <button
-                    type="button"
-                    data-testid="plan-clear-done"
-                    onClick={() => { void todosClearDone(taskId); }}
-                    className="ml-auto rounded px-1.5 py-0.5 text-[12px] text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"
-                  >
-                    {t("plan.clearDone")}
-                  </button>
+                  <>
+                    <Tip content={collapseDone ? t("plan.showDone") : t("plan.collapseDone")} side="top">
+                      <button
+                        type="button"
+                        data-testid="plan-collapse-done"
+                        aria-label={collapseDone ? t("plan.showDone") : t("plan.collapseDone")}
+                        aria-pressed={collapseDone}
+                        onClick={() => setCollapseDone(!collapseDone)}
+                        className="ml-auto rounded p-1 text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"
+                      >
+                        {collapseDone ? <ChevronsUpDown className="h-3.5 w-3.5" /> : <ChevronsDownUp className="h-3.5 w-3.5" />}
+                      </button>
+                    </Tip>
+                    <Tip content={t("plan.clearDone")} side="top">
+                      <button
+                        type="button"
+                        data-testid="plan-clear-done"
+                        aria-label={t("plan.clearDone")}
+                        onClick={() => { void planClearDone(taskId); }}
+                        className="rounded p-1 text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"
+                      >
+                        <ListX className="h-3.5 w-3.5" />
+                      </button>
+                    </Tip>
+                  </>
                 )}
                 <button
                   type="button"
                   data-testid="plan-delete"
-                  onClick={() => { if (arming) void todosClear(taskId); else setArming(true); }}
+                  onClick={() => { if (arming) void planClear(taskId); else setArming(true); }}
                   className={cn(
                     "rounded px-1.5 py-0.5 text-[12px] hover:bg-[var(--color-bg-2)]",
                     done > 0 ? "" : "ml-auto",
@@ -160,7 +182,20 @@ export function PlanButton({ taskId }: { taskId: string }) {
                 </button>
               </div>
               <ol className="flex max-h-[50vh] flex-col gap-0.5 overflow-y-auto">
-                {items.map((it, i) => <ItemRow key={i} item={it} n={i + 1} />)}
+                {collapseDone && done > 0 && (
+                  <li>
+                    <button
+                      type="button"
+                      data-testid="plan-done-folded"
+                      onClick={() => setCollapseDone(false)}
+                      className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12.5px] text-[var(--color-fg-faint)] hover:bg-[var(--color-bg-2)]"
+                    >
+                      <Check className="ml-6 h-3.5 w-3.5 shrink-0 text-[var(--color-ok)]" />
+                      {t("plan.doneFolded", { count: done })}
+                    </button>
+                  </li>
+                )}
+                {items.map((it, i) => (collapseDone && it.status === "completed") ? null : <ItemRow key={i} item={it} n={i + 1} />)}
               </ol>
             </>
           ) : (

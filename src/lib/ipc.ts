@@ -1630,11 +1630,11 @@ async function resolveCompletionSoundValue(
   return completionSoundMacName(selected);
 }
 
-/** An agent's to-do list for its task (todos.rs, `termic todo`). */
+/** An agent's plan for its task (plans.rs, `termic plan`). */
 export interface PlanItem { text: string; status: "pending" | "in_progress" | "completed" }
-export const todosAll = () => invoke<Record<string, PlanItem[]>>("todos_all");
-export const todosClear = (taskId: string) => invoke<PlanItem[]>("todos_clear", { taskId });
-export const todosClearDone = (taskId: string) => invoke<PlanItem[]>("todos_clear_done", { taskId });
+export const plansAll = () => invoke<Record<string, PlanItem[]>>("plans_all");
+export const planClear = (taskId: string) => invoke<PlanItem[]>("plans_clear", { taskId });
+export const planClearDone = (taskId: string) => invoke<PlanItem[]>("plans_clear_done", { taskId });
 
 /** Files an agent showed the user (shown.rs), by id. */
 export interface ShownItem { id: string; name: string; mime: string; size: number; caption: string; at: string }

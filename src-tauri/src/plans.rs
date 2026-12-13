@@ -1,16 +1,17 @@
-//! An agent's to-do list, one per task (`termic todo`, MCP `todo_write`):
-//! what it plans to do and how far it got, shown as progress in the task's
-//! footer, on its sidebar row and in the phone's To-do tab.
+//! An agent's plan, one per task (`termic plan`, MCP `plan_write`): the
+//! steps it means to take and how far it got, shown as progress in the
+//! task's footer, on its sidebar row and in the phone's Plan tab.
 //!
-//! Kept in `<global dir>/todos/<task id>.json`, outside the worktree, and in
-//! memory: the phone's task list reads it every second.
+//! Kept in `<global dir>/plans/<task id>.json`, outside the worktree, and in
+//! memory: the phone's task list reads it every second. Lists written
+//! before the rename sit in `todos/` and are read from there until rewritten.
 
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-pub use termic_proto::TodoItem as Item;
+pub use termic_proto::PlanItem as Item;
 
 pub const MAX_ITEMS: usize = 50;
 pub const MAX_CHARS: usize = 200;
@@ -23,8 +24,17 @@ fn id_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+fn path_in(dir: &str, task: &str) -> Option<PathBuf> {
+    id_ok(task).then(|| crate::global_dir().ok().map(|d| d.join(dir).join(format!("{task}.json")))).flatten()
+}
+
 fn path(task: &str) -> Option<PathBuf> {
-    id_ok(task).then(|| crate::global_dir().ok().map(|d| d.join("todos").join(format!("{task}.json")))).flatten()
+    path_in("plans", task)
+}
+
+/// Where lists lived before the rename (2.5.25).
+fn legacy_path(task: &str) -> Option<PathBuf> {
+    path_in("todos", task)
 }
 
 pub fn get(task: &str) -> Vec<Item> {
@@ -34,6 +44,7 @@ pub fn get(task: &str) -> Vec<Item> {
     }
     let v: Vec<Item> = path(task)
         .and_then(|p| std::fs::read_to_string(p).ok())
+        .or_else(|| legacy_path(task).and_then(|p| std::fs::read_to_string(p).ok()))
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     c.insert(task.into(), v.clone());
@@ -44,6 +55,9 @@ pub fn get(task: &str) -> Vec<Item> {
 pub fn put(task: &str, items: Vec<Item>) -> Result<Vec<Item>, String> {
     check(&items)?;
     let p = path(task).ok_or_else(|| format!("bad task id {task:?}"))?;
+    if let Some(old) = legacy_path(task) {
+        let _ = std::fs::remove_file(old);
+    }
     if items.is_empty() {
         let _ = std::fs::remove_file(&p);
     } else {
@@ -51,7 +65,7 @@ pub fn put(task: &str, items: Vec<Item>) -> Result<Vec<Item>, String> {
         crate::write_atomic(&p, &serde_json::to_vec_pretty(&items).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     }
     CACHE.lock().unwrap().insert(task.into(), items.clone());
-    crate::server_projects::emit_all("todos://changed", Changed { task: task.into(), items: items.clone() });
+    crate::server_projects::emit_all("plans://changed", Changed { task: task.into(), items: items.clone() });
     Ok(items)
 }
 
@@ -83,9 +97,9 @@ pub fn item(text: &str) -> Item {
     Item { text: text.trim().into(), status: "pending".into() }
 }
 
-/// What `termic todo` does to a list. `n` is 1-based, as the list prints.
-pub fn apply(mut items: Vec<Item>, op: &termic_proto::TodoOp) -> Result<Vec<Item>, String> {
-    use termic_proto::TodoOp as Op;
+/// What `termic plan` does to a list. `n` is 1-based, as the list prints.
+pub fn apply(mut items: Vec<Item>, op: &termic_proto::PlanOp) -> Result<Vec<Item>, String> {
+    use termic_proto::PlanOp as Op;
     let at = |items: &Vec<Item>, n: usize| -> Result<usize, String> {
         (1..=items.len()).contains(&n).then(|| n - 1).ok_or_else(|| format!("no item {n}: the list has {}", items.len()))
     };
@@ -112,10 +126,12 @@ pub fn apply(mut items: Vec<Item>, op: &termic_proto::TodoOp) -> Result<Vec<Item
 }
 
 #[tauri::command]
-pub async fn todos_all() -> HashMap<String, Vec<Item>> {
-    let Ok(dir) = crate::global_dir().map(|d| d.join("todos")) else { return HashMap::new() };
-    let Ok(rd) = std::fs::read_dir(dir) else { return HashMap::new() };
-    rd.flatten()
+pub async fn plans_all() -> HashMap<String, Vec<Item>> {
+    let Ok(root) = crate::global_dir() else { return HashMap::new() };
+    ["plans", "todos"]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
+        .flat_map(|rd| rd.flatten())
         .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(String::from))
         .map(|t| (t.clone(), get(&t)))
         .filter(|(_, v)| !v.is_empty())
@@ -123,20 +139,20 @@ pub async fn todos_all() -> HashMap<String, Vec<Item>> {
 }
 
 #[tauri::command]
-pub async fn todos_clear_done(task_id: String) -> Result<Vec<Item>, String> {
-    put(&task_id, apply(get(&task_id), &termic_proto::TodoOp::ClearDone)?)
+pub async fn plans_clear_done(task_id: String) -> Result<Vec<Item>, String> {
+    put(&task_id, apply(get(&task_id), &termic_proto::PlanOp::ClearDone)?)
 }
 
 /// Deletes the whole list: the person's call from the Plan panel.
 #[tauri::command]
-pub async fn todos_clear(task_id: String) -> Result<Vec<Item>, String> {
+pub async fn plans_clear(task_id: String) -> Result<Vec<Item>, String> {
     put(&task_id, vec![])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use termic_proto::TodoOp as Op;
+    use termic_proto::PlanOp as Op;
 
     #[test]
     fn the_cli_steps_change_the_list_by_its_numbers() {

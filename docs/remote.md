@@ -184,12 +184,14 @@ never go to a phone that is not showing them. The phone also dials the
 relay together with the direct addresses, not 1.5 s after them, when its
 last connection came through the relay.
 
-**The plan** (an agent's `termic todo` list, src-tauri/src/todos.rs)
+**The plan** (an agent's `termic plan`, src-tauri/src/plans.rs)
 rides in each task's row as `todos: [{text, status}]`, left out when
 empty, so a change reaches the phone with the next task snapshot and it
 never asks for it. The phone shows it in a Plan tab after Chat and
 Terminal when the welcome has `todo` (an older computer has no
-`termic todo`, so no tab), with how to get one while the list is empty.
+`termic plan`, so no tab), with how to get one while the list is empty. The wire keeps
+the names it shipped with (`todos`, `todo`) from before the plan was
+called a plan, so phones already installed keep reading it.
 
 **Accounts** (GH #278): with `accounts` in the welcome, the task menu
 has Account…, which calls `account` (CLI protocol v34) with `op`

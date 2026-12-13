@@ -226,6 +226,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
   const setTaskBranchName = usePrefs(s => s.setTaskBranchName);
   const taskPrBadge = usePrefs(s => s.taskPrBadge);
   const setTaskPrBadge = usePrefs(s => s.setTaskPrBadge);
+  const planBadgeMode = usePrefs(s => s.planBadge);
+  const setPlanBadge = usePrefs(s => s.setPlanBadge);
   const showBoard = usePrefs(s => s.showBoard);
   const showTodos = usePrefs(s => s.showTodos);
   const scheduledNav = usePrefs(s => s.scheduledNav);
@@ -1611,6 +1613,31 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                         <span className="ml-4 flex items-center"><TaskPrSamples value={id} /></span>
                       </DropdownItem>
                     ))}
+                  </DropdownSubContent>
+                </DropdownSub>
+                {/* Mirrored in Settings > Appearance > Sidebar. */}
+                <DropdownSub>
+                  <DropdownSubTrigger data-testid="sidebar-plan-badge" className="justify-between">
+                    <span>{t("planBadge")}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-[12px] text-[var(--color-fg-faint)]">{t(PLAN_BADGE_LABELS[planBadgeMode])}</span>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-faint)]" />
+                    </span>
+                  </DropdownSubTrigger>
+                  <DropdownSubContent className="max-w-[300px]">
+                    <div className="px-2 pb-1.5 pt-1 text-[12px] leading-snug text-[var(--color-fg-dim)]">{t("planBadgeAbout")}</div>
+                    <DropdownSeparator />
+                    {(["full", "ring", "none"] as const).map(id => (
+                      <DropdownItem key={id} data-plan-value={id} onSelect={(e) => { e.preventDefault(); setPlanBadge(id); }} className="items-center">
+                        <Check className={cn("h-4 w-4 shrink-0 text-[var(--color-accent)]", planBadgeMode === id ? "opacity-100" : "opacity-0")} />
+                        <span className="flex-1">{t(PLAN_BADGE_LABELS[id])}</span>
+                      </DropdownItem>
+                    ))}
+                    <DropdownSeparator />
+                    <DropdownItem data-testid="sidebar-plan-copy-prompt" onSelect={() => { void writeClipboardText(t("task:plan.prompt")); }} className="items-center">
+                      <Copy className="h-4 w-4 shrink-0" />
+                      <span className="flex-1">{t("task:plan.copyPrompt")}</span>
+                    </DropdownItem>
                   </DropdownSubContent>
                 </DropdownSub>
                 <DropdownSeparator />
@@ -3252,7 +3279,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // rows whose glyph comes or goes
   const showLocation = usePrefs(s => taskLocationIconShown(s.taskLocationIcon, w.is_main_checkout));
   const prBadgeMode = usePrefs(s => s.taskPrBadge);
-  const showPlanBadge = usePrefs(s => s.showPlanBadge);
+  const planBadge = usePrefs(s => s.planBadge);
   // A boolean, so a switch re-renders the two rows it touches, not all of them.
   const isActiveTask = useApp(s => s.activeTaskId === w.id);
   const setActive = useApp(s => s.setActiveTask);
@@ -3898,7 +3925,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             visited this session. Click opens the PR. Directly against the
             trailing slot and nothing optional between them, so the numbers
             share one right edge down the tree. */}
-        {!taskRenaming && showPlanBadge && <PlanBadge taskId={w.id} />}
+        {!taskRenaming && planBadge !== "none" && <PlanBadge taskId={w.id} ringOnly={planBadge === "ring"} />}
         {!taskRenaming && prBadgeMode !== "none" && (
           <TaskPrBadge task={w} showNumber={prBadgeMode !== "icon"} showIcon={prBadgeMode !== "number"} />
         )}
@@ -4616,6 +4643,7 @@ function TaskLocationSamples({ value }: { value: "both" | "main" | "worktree" | 
   );
 }
 
+const PLAN_BADGE_LABELS = { full: "planBadgeFull", ring: "planBadgeRing", none: "planBadgeNone" } as const;
 const TASK_BRANCH_NAME_LABELS = {
   none: "taskBranchNameNone",
   inline: "taskBranchNameInline",

@@ -156,10 +156,13 @@ use std::io::{self, BufRead, Read, Write};
 /// v33: the `todo` verb keeps an agent's to-do list for its task. A v32
 /// server does not know it.
 ///
+/// v35: that verb is `plan` (Command::Plan); a server still takes `todo`
+/// from an older CLI.
+///
 /// v34: the `account` verb shows a task's agent accounts, moves the task to
 /// another one, and turns the automatic switch on or off. A v33 server does
 /// not know it.
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 35;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -767,9 +770,10 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
     },
-    /// v33: read or change the task's to-do list. Replies `ReplyData::Todo`.
-    Todo {
-        op: TodoOp,
+    /// v35 (v33 as `todo`): read or change the task's plan. Replies `ReplyData::Plan`.
+    #[serde(alias = "todo")]
+    Plan {
+        op: PlanOp,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1431,7 +1435,8 @@ pub enum ReplyData {
     Tab(TabData),
     Notify(NotifyData),
     Show(ShowData),
-    Todo(TodoData),
+    #[serde(alias = "todo")]
+    Plan(PlanData),
     Account(AccountData),
     Machines(MachinesData),
     TabClose(TabCloseData),
@@ -1503,21 +1508,21 @@ pub struct MachineInfo {
     pub error: Option<String>,
 }
 
-/// One line of a task's to-do list.
+/// One step of a task's plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct TodoItem {
+pub struct PlanItem {
     pub text: String,
     /// "pending", "in_progress" or "completed".
     pub status: String,
 }
 
-/// What `todo` does. Numbers are 1-based, as the list prints.
+/// What `plan` does. Numbers are 1-based, as the list prints.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-pub enum TodoOp {
+pub enum PlanOp {
     List,
     /// Replace the whole list.
-    Set { items: Vec<TodoItem> },
+    Set { items: Vec<PlanItem> },
     Add { texts: Vec<String> },
     Start { n: usize },
     Done { n: usize },
@@ -1526,11 +1531,11 @@ pub enum TodoOp {
     Clear,
 }
 
-/// A task's to-do list after `todo`.
+/// A task's plan after `plan`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct TodoData {
+pub struct PlanData {
     pub task_id: String,
-    pub items: Vec<TodoItem>,
+    pub items: Vec<PlanItem>,
 }
 
 /// What `account` does.

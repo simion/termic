@@ -1808,42 +1808,43 @@ const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
-        name: "todo_write",
-        cli_verb: "todo set",
-        description: "Write your to-do list for this task: the whole list, every time, each item with its status. Keep one for any work with several steps, so the user sees your plan and progress (in Termic's footer, the sidebar and on their phone) without reading your output. Write it when you start, then again whenever you begin or finish an item or the plan changes. One item in_progress at a time.",
+        name: "plan_write",
+        cli_verb: "plan set",
+        description: "Write your plan for this task: every step, every time, each with its status. Keep one for any work with several steps, so the user sees your plan and progress (in Termic's footer, the sidebar and on their phone) without reading your output. Write it when you start, then again whenever you begin or finish a step or the plan changes. One step in_progress at a time.",
         params: &[
-            ParamDef { name: "todos", json_type: "array", required: true, description: "The whole list, in order. Up to 50 items of one line, 200 characters each. An empty array clears it.", cli_flag: Some("items") },
-            // `todo`'s --task and --project, which clap puts on the parent.
+            ParamDef { name: "steps", json_type: "array", required: true, description: "The whole plan, in order. Up to 50 steps of one line, 200 characters each. An empty array clears it.", cli_flag: Some("items") },
+            // `plan`'s --task and --project, which clap puts on the parent.
             ParamDef { name: "task", json_type: "string", required: false, description: "Omitted: your own task.", cli_flag: None },
             ParamDef { cli_flag: None, ..P_PROJECT },
         ],
         destructive: false,
         read_only: false,
         build: |a| {
-            let bad = || "\"todos\" must be an array of {content, status}".to_string();
-            let todos = a.get("todos").and_then(|v| v.as_array()).ok_or_else(bad)?;
-            let items = todos
+            let bad = || "\"steps\" must be an array of {content, status}".to_string();
+            // "todos": what todo_write took before the rename.
+            let steps = a.get("steps").or_else(|| a.get("todos")).and_then(|v| v.as_array()).ok_or_else(bad)?;
+            let items = steps
                 .iter()
                 .map(|t| {
                     let text = t.get("content").or_else(|| t.get("text")).and_then(|v| v.as_str()).ok_or_else(bad)?;
                     let status = t.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
-                    Ok(termic_proto::TodoItem { text: text.into(), status: status.into() })
+                    Ok(termic_proto::PlanItem { text: text.into(), status: status.into() })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            Ok(Command::Todo { op: termic_proto::TodoOp::Set { items }, task: arg_str(a, "task")?, project: arg_str(a, "project")?, cwd: None })
+            Ok(Command::Plan { op: termic_proto::PlanOp::Set { items }, task: arg_str(a, "task")?, project: arg_str(a, "project")?, cwd: None })
         },
     },
     ToolDef {
-        name: "todo_read",
-        cli_verb: "todo",
-        description: "Read the task's to-do list (yours, or another task's with task), numbered.",
+        name: "plan_read",
+        cli_verb: "plan",
+        description: "Read the task's plan (yours, or another task's with task), numbered.",
         params: &[
             ParamDef { name: "task", json_type: "string", required: false, description: "Omitted: your own task.", cli_flag: Some("--task") },
             P_PROJECT,
         ],
         destructive: false,
         read_only: true,
-        build: |a| Ok(Command::Todo { op: termic_proto::TodoOp::List, task: arg_str(a, "task")?, project: arg_str(a, "project")?, cwd: None }),
+        build: |a| Ok(Command::Plan { op: termic_proto::PlanOp::List, task: arg_str(a, "task")?, project: arg_str(a, "project")?, cwd: None }),
     },
     ToolDef {
         name: "task_mark",
@@ -2133,13 +2134,22 @@ const TOOLS: &[ToolDef] = &[
     },
 ];
 
+/// Tools under the name they shipped with, for agents still told the old one.
+fn renamed_tool(name: &str) -> &str {
+    match name {
+        "todo_write" => "plan_write",
+        "todo_read" => "plan_read",
+        n => n,
+    }
+}
+
 fn tool_schema(t: &ToolDef) -> serde_json::Value {
     let mut props = serde_json::Map::new();
     let mut required = Vec::new();
     for p in t.params {
         let mut schema = serde_json::json!({ "type": p.json_type, "description": p.description });
-        // Arrays are lists of strings, but for the to-do list's items.
-        if p.json_type == "array" && p.name == "todos" {
+        // Arrays are lists of strings, but for the plan's steps.
+        if p.json_type == "array" && p.name == "steps" {
             schema["items"] = serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -2230,6 +2240,7 @@ fn tools_call(
     let Some(name) = params.get("name").and_then(|n| n.as_str()) else {
         return rpc_error(id, 200, -32602, "params.name is required");
     };
+    let name = renamed_tool(name);
     let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
         return rpc_error(id, 200, -32602, &format!("unknown tool \"{name}\""));
     };
@@ -2333,6 +2344,7 @@ fn peer_call_command(args: &Args) -> Result<(Command, String), String> {
     if name.starts_with("peer_") {
         return Err(format!("{name} acts on this machine; call it directly, not through peer_call"));
     }
+    let name = renamed_tool(&name).to_string();
     let tool = TOOLS
         .iter()
         .find(|t| t.name == name)
@@ -4390,6 +4402,7 @@ mod tests {
         // 35971: notify_user says to notify once when blocked on the user.
         // 37400: todo_write and todo_read, parity with `termic todo`: the
         // agent's to-do list, the whole list each time, with its item schema.
+        // Since renamed plan_write and plan_read.
         const RECORDED: usize = 37400;
         assert!(
             size <= RECORDED,
@@ -4917,12 +4930,12 @@ mod tests {
             ("path", "prints a path for shell substitution; callers get it from task_status"),
             ("help", "the CLI's own help; tools/list is the MCP equivalent"),
             ("prompts show", "folded into the prompts tool's optional selector, matching the wire"),
-            ("todo list", "the same as bare `todo`, which todo_read is"),
-            ("todo add", "todo_write rewrites the whole list, the shape agents keep straight"),
-            ("todo start", "todo_write rewrites the whole list, the shape agents keep straight"),
-            ("todo done", "todo_write rewrites the whole list, the shape agents keep straight"),
-            ("todo rm", "todo_write rewrites the whole list, the shape agents keep straight"),
-            ("todo clear", "todo_write with an empty array"),
+            ("plan list", "the same as bare `plan`, which plan_read is"),
+            ("plan add", "plan_write rewrites the whole plan, the shape agents keep straight"),
+            ("plan start", "plan_write rewrites the whole plan, the shape agents keep straight"),
+            ("plan done", "plan_write rewrites the whole plan, the shape agents keep straight"),
+            ("plan rm", "plan_write rewrites the whole plan, the shape agents keep straight"),
+            ("plan clear", "plan_write with an empty array"),
             ("account", "moving a task between paid logins is the person's call, not an agent's"),
             ("account list", "moving a task between paid logins is the person's call, not an agent's"),
             ("account use", "moving a task between paid logins is the person's call, not an agent's"),
