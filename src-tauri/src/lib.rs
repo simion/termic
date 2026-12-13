@@ -6833,6 +6833,10 @@ pub struct AccountView {
     /// minus termic's own hook scripts. Empty for the main login itself, a
     /// Docker account and an agent with nothing to share.
     pub share: Vec<ShareView>,
+    /// Who the agent is signed in as, and on what plan, from its own login
+    /// file (claude's `oauthAccount`). None where the agent says nothing.
+    pub email: Option<String>,
+    pub plan: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -7000,6 +7004,13 @@ fn accounts_view_for(agent_id: &str, agents: &[Agent], realm: LoginRealm) -> Age
             } else {
                 Vec::new()
             },
+            email: None,
+            plan: None,
+        }).map(|mut v| {
+            if base == "claude" && realm == LoginRealm::Host {
+                (v.email, v.plan) = claude_identity(agent_id, &v.name, agents);
+            }
+            v
         }).collect()).unwrap_or_default(),
         supported: store.is_some(),
         unsupported_reason: agent_dirs::login_unsupported_reason(base).map(str::to_string),
@@ -7018,6 +7029,26 @@ fn accounts_view_for(agent_id: &str, agents: &[Agent], realm: LoginRealm) -> Age
             && entry.map(|e| e.auto_switch_account).unwrap_or(false),
         agent_id: agent_id.to_string(),
     }
+}
+
+/// The email and plan claude records for one account (`oauthAccount` in
+/// its `.claude.json`): the main login's own file, or the account store's.
+fn claude_identity(agent_id: &str, account: &str, agents: &[Agent]) -> (Option<String>, Option<String>) {
+    let adopted = agents.iter().find(|a| a.id == agent_id).and_then(|a| a.adopted_account.as_deref()) == Some(account);
+    let files: Vec<PathBuf> = if adopted {
+        let home = PathBuf::from(home_dir());
+        let Some(dir) = agent_dirs::instance_config_dir(agents, agent_id, &home) else { return (None, None) };
+        // claude's default dir keeps the file at HOME root; a relocated one inside.
+        vec![dir.join(".claude.json"), dir.parent().map(|p| p.join(".claude.json")).unwrap_or_default()]
+    } else {
+        login_store_dir(agent_id, Some(account), LoginRealm::Host).map(|d| vec![d.join(".claude.json")]).unwrap_or_default()
+    };
+    let Some(acct) = files.iter().filter(|f| f.is_file()).find_map(|f| {
+        let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(f).ok()?).ok()?;
+        v.get("oauthAccount").cloned()
+    }) else { return (None, None) };
+    let s = |k: &str| acct.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
+    (s("emailAddress"), s("planDisplayName"))
 }
 
 /// Tell every window an agent's account list or default changed (GH #278).

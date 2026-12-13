@@ -12,13 +12,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
-import { Plus, Star, X, AlertTriangle, Settings } from "lucide-react";
+import { Plus, AlertTriangle, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Input } from "@/components/ui/Input";
-import { PopoverContent, PopoverRoot, PopoverTrigger } from "@/components/ui/Popover";
 import * as ipc from "@/lib/ipc";
-import type { AccountShare, AgentAccountsView } from "@/lib/types";
+import type { AccountView, AgentAccountsView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, nonce }: {
@@ -31,19 +30,12 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
   /** Removing the LAST set has to bring the header affordance back, and that
    *  component fetches on mount, so the card is told to re-mount both. */
   onEmptied?: () => void;
-  /** The header's "Second account" button was pressed. The form lives HERE,
-   *  in the body, not up there: the header is a single line holding the id,
-   *  the badges and the Enable switch, and an input in it pushed "BUILT-IN"
-   *  onto two lines and made the whole strip look broken. */
+  /** The header's "Second account" button was pressed; the form renders here. */
   adding?: boolean;
   onDoneAdding?: () => void;
 }) {
-  // One card renders at a time (the section has an agent tab strip above it),
-  // so this is one call per card shown, not one per agent.
   const { t } = useTranslation("settings");
   const [view, setView] = useState<AgentAccountsView | null>(null);
-  // Local for the "add another" button on an agent that already has sets; the
-  // FIRST one is driven from the header, through `adding`.
   const [addingLocal, setAddingLocal] = useState(false);
   const isAdding = !!adding || addingLocal;
   const stopAdding = () => { setAddingLocal(false); onDoneAdding?.(); };
@@ -52,46 +44,39 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
   const submitting = useRef(false);
   /** The SECOND name, asked for only the first time (see `submit`). */
   const [second, setSecond] = useState("");
+  /** The account whose details are open below its row. */
+  const [open, setOpen] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     void ipc.agentAccounts(agentId, false).then(setView).catch(() => setView(null));
   }, [agentId]);
   useEffect(refresh, [refresh, nonce]);
 
-  // Nothing to show until the user has actually named a credential set. The
-  // dormant and unsupported states live in the card HEADER instead
-  // (`AgentAccountsAction`): a full row is a lot of vertical space for the
-  // case almost every install stays in forever, and this row sits above the
-  // fields people came here to edit.
-  // ...unless the header just asked for one, which is when this row becomes
-  // the place that form appears.
+  // Nothing until the user has named a credential set: the dormant state is
+  // the header's "Second account" (`AgentAccountsAction`).
   if (!view || (view.accounts.length === 0 && !adding)) return null;
 
   /** Is this the first time? Then the form asks for TWO names. */
   const first = view.accounts.length === 0;
+  const mainName = (() => {
+    const m = view.accounts.find(a => a.name === view.adoptedAccount) ?? view.accounts.find(a => !a.share?.length);
+    return m ? (m.label ?? m.name) : t("agents.accounts.ordinaryLogin");
+  })();
 
   const submit = async () => {
     // Enter and blur BOTH fire: committing unmounts the input, which blurs it.
-    // Without this the second call ran with an empty draft, bumped the card's
-    // nonce again and cost a second refetch.
     if (submitting.current) return;
     const name = draft.trim();
     if (!name) { stopAdding(); return; }
     // FIRST TIME: two names in one step, because the first name does not
-    // create an account, it NAMES THE LOGIN THE AGENT ALREADY HAS. Asking for
-    // one name behind a button that says "Second account" ended with the
-    // user's existing login renamed and still no second account, which is
-    // exactly the confusion this removes. Same shape as the New profile
-    // dialog, which names the current setup and the new one together.
+    // create an account, it NAMES THE LOGIN THE AGENT ALREADY HAS.
     if (first && !second.trim()) { setErr(t("agents.accounts.errSecond")); return; }
     submitting.current = true;
     try {
       await ipc.accountAdd(agentId, name);
       if (first) await ipc.accountAdd(agentId, second.trim());
-      // Read the new list BEFORE leaving the adding state. Leaving it first
-      // put this row back on "no accounts and not adding", which is the branch
-      // that renders nothing, so the whole row vanished for a frame and came
-      // back with the chip in it. That is the flicker.
+      // Read the new list BEFORE leaving the adding state, or the row
+      // vanishes for a frame (the flicker).
       const next = await ipc.agentAccounts(agentId, false).catch(() => null);
       if (next) setView(next);
       setDraft(""); setSecond(""); setErr(null); stopAdding();
@@ -102,258 +87,236 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
     }
   };
 
-  return (
-    <div className="mb-3" data-testid={`agent-accounts-${agentId}`}>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-[var(--color-fg-faint)]">
-          {first ? t("agents.accounts.firstLabel") : t("agents.accounts.label")}
-        </span>
+  const remove = (name: string) => void ipc.accountRemove(agentId, name).then(async () => {
+    // onEmptied only on the TRANSITION to empty: the parent re-mounts on it.
+    const next = await ipc.agentAccounts(agentId, false).catch(() => null);
+    setOpen(null);
+    if (next && next.accounts.length === 0) onEmptied?.(); else setView(next);
+  });
 
-        {view.accounts.map(a => (
-          <span
-            key={a.name}
-            data-testid={`account-chip-${agentId}-${a.name}`}
-            className={cn(
-              "group inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[12px]",
-              a.isDefault
-                ? "border-[var(--color-accent)] text-[var(--color-fg)]"
-                : "border-[var(--color-border-soft)] text-[var(--color-fg-dim)]",
-            )}
-          >
-            <button
-              type="button"
-              // The stored name stays the identity (the login's folder), so
-              // say what it is when the label hides it.
-              title={(a.isDefault ? t("agents.accounts.defaultTip") : t("agents.accounts.useTip"))
-                + (a.label && a.label !== a.name ? ` (${t("agents.accounts.storedAs", { name: a.name })})` : "")}
-              onClick={() => void ipc.accountSetDefault(agentId, a.name).then(refresh)}
-              className="inline-flex items-center gap-1.5"
-            >
-              {/* The footer panel's star: on every chip, filled on the default,
-                  so moving the default never changes a chip's width. */}
-              <Star
-                data-default={a.isDefault ? "1" : "0"}
-                className={cn("h-3 w-3 shrink-0", a.isDefault ? "text-[var(--color-fg)]" : "opacity-30")}
-                fill={a.isDefault ? "currentColor" : "none"}
-              />
-              {a.label ?? a.name}
-              {/* "Named but never signed in" is a real state, not an error: it
-                  is what this account looks like on a second machine. */}
-              {!a.signedIn && <span className="text-[10.5px] opacity-55">{t("agents.accounts.notSignedIn")}</span>}
-            </button>
-            {/* Name and what it shares, in one menu: the chip stays a chip. */}
-            <AccountSettings
-              agentId={agentId}
-              name={a.name}
-              label={a.label ?? a.name}
-              main={(() => { const m = view.accounts.find(x => !x.share?.length); return m ? (m.label ?? m.name) : t("agents.accounts.ordinaryLogin"); })()}
-              share={a.share ?? []}
-              onChanged={refresh}
-              onError={setErr}
-              onRemove={() => void ipc.accountRemove(agentId, a.name).then(async () => {
-                // Fire onEmptied only on the TRANSITION to empty, from the
-                // action that caused it: the parent re-mounts on the signal.
-                const next = await ipc.agentAccounts(agentId, false).catch(() => null);
-                if (next && next.accounts.length === 0) onEmptied?.(); else setView(next);
-              })}
-            />
-          </span>
-        ))}
-
-        {isAdding ? (
-          <>
-            <Input
-              autoFocus
-              value={draft}
-              // Naming the login the agent ALREADY has, when this is the first
-              // one: the placeholder has to be a name for that, not for a new
-              // account the user has not created.
-              placeholder={first ? t("agents.accounts.placeholderPersonal") : t("agents.accounts.placeholderWork")}
-              data-testid={`account-name-${agentId}`}
-              onChange={e => setDraft(e.target.value)}
-              // No blur-to-submit while there are two fields: tabbing from the
-              // first to the second would commit a half-finished form.
-              onBlur={first ? undefined : () => void submit()}
-              onKeyDown={e => {
-                if (e.key === "Enter") void submit();
-                if (e.key === "Escape") { setDraft(""); setSecond(""); stopAdding(); setErr(null); }
-              }}
-              className="h-6 w-32 text-[12px]"
-            />
-            {first && (
-              <>
-                <span className="text-[11px] uppercase tracking-wide text-[var(--color-fg-faint)]">
-                  {t("agents.accounts.andAdd")}
-                </span>
-                <Input
-                  value={second}
-                  placeholder={t("agents.accounts.placeholderWork")}
-                  data-testid={`account-second-${agentId}`}
-                  onChange={e => setSecond(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === "Enter") void submit();
-                    if (e.key === "Escape") { setDraft(""); setSecond(""); stopAdding(); setErr(null); }
-                  }}
-                  className="h-6 w-32 text-[12px]"
-                />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  data-testid={`account-add-confirm-${agentId}`}
-                  disabled={!draft.trim() || !second.trim()}
-                  onClick={() => void submit()}
-                >{t("common:add")}</Button>
-              </>
-            )}
-          </>
-        ) : (
-          <button
-            type="button"
-            data-testid={`account-add-${agentId}`}
-            onClick={() => { setAddingLocal(true); setErr(null); }}
-            className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--color-border)] px-2 py-0.5 text-[12px] text-[var(--color-fg-dim)] hover:text-[var(--color-fg)]"
-          >
-            <Plus className="h-3 w-3" />
-            {view.accounts.length === 0 ? t("agents.accounts.addLogin") : t("common:add")}
-          </button>
-        )}
-      </div>
-
-      {/* What the tick MEANS, and how to move it. The accent border and the
-          check mark say "this one is special" without saying which special,
-          and nothing on screen suggested the chips were clickable at all. */}
-      {view.accounts.length > 0 && !isAdding && (
-        <p className="mt-1.5 text-[11.5px] text-[var(--color-fg-faint)]">
-          <Trans
-            t={t}
-            i18nKey="agents.accounts.defaultNote"
-            values={{ name: (() => { const d = view.accounts.find(a => a.isDefault); return d ? (d.label ?? d.name) : t("agents.accounts.ordinaryLogin"); })() }}
-            components={{ 1: <span className="text-[var(--color-fg-dim)]" /> }}
+  const addForm = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Input
+        autoFocus
+        value={draft}
+        placeholder={first ? t("agents.accounts.placeholderPersonal") : t("agents.accounts.placeholderWork")}
+        aria-label={first ? t("agents.accounts.firstLabel") : t("agents.accounts.newName")}
+        data-testid={`account-name-${agentId}`}
+        onChange={e => setDraft(e.target.value)}
+        // No blur-to-submit with two fields: tabbing between them would commit.
+        onBlur={first ? undefined : () => void submit()}
+        onKeyDown={e => {
+          if (e.key === "Enter") void submit();
+          if (e.key === "Escape") { setDraft(""); setSecond(""); stopAdding(); setErr(null); }
+        }}
+        className="h-8 w-44 text-[13px]"
+      />
+      {first && (
+        <>
+          <span className="text-[12.5px] text-[var(--color-fg-dim)]">{t("agents.accounts.andAdd")}</span>
+          <Input
+            value={second}
+            placeholder={t("agents.accounts.placeholderWork")}
+            aria-label={t("agents.accounts.newName")}
+            data-testid={`account-second-${agentId}`}
+            onChange={e => setSecond(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter") void submit();
+              if (e.key === "Escape") { setDraft(""); setSecond(""); stopAdding(); setErr(null); }
+            }}
+            className="h-8 w-44 text-[13px]"
           />
-        </p>
+          <Button size="sm" variant="ghost" data-testid={`account-add-confirm-${agentId}`}
+            disabled={!draft.trim() || !second.trim()} onClick={() => void submit()}>{t("common:add")}</Button>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mb-4" data-testid={`agent-accounts-${agentId}`}>
+      {first && (
+        <div className="mb-2 text-[13px] font-medium text-[var(--color-fg)]">{t("agents.accounts.firstLabel")}</div>
       )}
 
-      {/* What each extra account keeps its own, said without opening
-          anything: MCP is its own by default, and that should not surprise. */}
-      {!isAdding && view.accounts.map(a => {
-        const own = (a.share ?? []).filter(s => !s.shared);
-        if (!own.length) return null;
-        return (
-          <p key={a.name} className="mt-1 text-[11.5px] text-[var(--color-fg-faint)]" data-testid={`account-own-${agentId}-${a.name}`}>
-            <Trans
-              t={t}
-              i18nKey="agents.accounts.ownNote"
-              values={{ name: a.label ?? a.name, items: own.map(s => t(`agents.accounts.share.${s.key}`)).join(", ") }}
-              components={{ 1: <span className="text-[var(--color-fg-dim)]" /> }}
+      {view.accounts.length > 0 && (
+        <div role="radiogroup" aria-label={t("agents.accounts.defaultGroup")} className="flex flex-wrap items-center gap-2">
+          {view.accounts.map(a => (
+            <AccountRow
+              key={a.name}
+              agentId={agentId}
+              a={a}
+              open={open === a.name}
+              onToggle={() => setOpen(o => o === a.name ? null : a.name)}
+              onChanged={refresh}
             />
-          </p>
+          ))}
+          {!isAdding && (
+            <button
+              type="button"
+              data-testid={`account-add-${agentId}`}
+              onClick={() => { setAddingLocal(true); setErr(null); }}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12.5px] text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+            >
+              <Plus className="h-3.5 w-3.5" /> {t("agents.accounts.addAccount")}
+            </button>
+          )}
+        </div>
+      )}
+      {(() => {
+        const a = view.accounts.find(x => x.name === open);
+        return a && (
+          <AccountDetails key={a.name} agentId={agentId} a={a} label={a.label ?? a.name} mainName={mainName}
+            onClose={() => setOpen(null)} onChanged={refresh} onError={setErr} onRemove={() => remove(a.name)} />
         );
-      })}
+      })()}
+
+      {isAdding && <div className="mt-2">{addForm}</div>}
+
+      {view.accounts.length > 0 && view.reportsUsage && view.accounts.length > 1 && (
+        <label className="mt-2 flex cursor-pointer items-start gap-2">
+          <Checkbox
+            checked={view.autoSwitch}
+            data-testid={`account-auto-setting-${agentId}`}
+            onChange={on => void ipc.accountSetAutoSwitch(agentId, on).then(refresh).catch(e => setErr(String(e)))}
+            className="mt-0.5"
+          />
+          <span className="text-[12.5px] text-[var(--color-fg-dim)]">{t("agents.accounts.autoSwitch")}</span>
+        </label>
+      )}
 
       {/* opencode and muse ride a GENERIC variable other tools in the same
           shell read. Saying so beats pretending it is agent-local. */}
       {view.envIsSharedRoot && view.accounts.length > 0 && (
-        <p className="mt-1.5 flex items-start gap-1.5 text-[11.5px] text-[var(--color-fg-faint)]">
+        <p className="mt-2 flex items-start gap-1.5 text-[12px] text-[var(--color-fg-faint)]">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
           <span>
-            <Trans
-              t={t}
-              i18nKey="agents.accounts.sharedEnv"
-              values={{ var: view.envVar }}
-              components={{ 1: <code className="mono" /> }}
-            />
+            <Trans t={t} i18nKey="agents.accounts.sharedEnv" values={{ var: view.envVar }} components={{ 1: <code className="mono" /> }} />
           </span>
         </p>
       )}
 
-      {err && <p className="mt-1.5 text-[11.5px] text-[var(--color-danger)]">{err}</p>}
+      {err && <p className="mt-2 text-[12px] text-[var(--color-err)]">{err}</p>}
     </div>
   );
 }
 
+/** One account: the radio makes it the default, the gear opens its
+ *  details below the row. */
+function AccountRow({ agentId, a, open, onToggle, onChanged }: {
+  agentId: string; a: AccountView; open: boolean;
+  onToggle: () => void; onChanged: () => void;
+}) {
+  const { t } = useTranslation("settings");
+  const label = a.label ?? a.name;
+  return (
+    <div
+      data-testid={`account-chip-${agentId}-${a.name}`}
+      title={a.email ?? undefined}
+      className={cn("inline-flex h-8 items-center gap-1 rounded-md border bg-[var(--color-bg-1)] pl-2.5 pr-1",
+        a.isDefault ? "border-[var(--color-accent)]" : "border-[var(--color-border-soft)]")}
+    >
+      <button
+        type="button"
+        role="radio"
+        aria-checked={a.isDefault}
+        title={a.isDefault ? t("agents.accounts.defaultTip") : t("agents.accounts.useTip")}
+        onClick={() => void ipc.accountSetDefault(agentId, a.name).then(onChanged)}
+        className="flex items-center gap-2 rounded text-[13px] text-[var(--color-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"
+      >
+        <span
+          data-default={a.isDefault ? "1" : "0"}
+          className={cn("flex h-3 w-3 shrink-0 items-center justify-center rounded-full border",
+            a.isDefault ? "border-[var(--color-accent)]" : "border-[var(--color-border)]")}
+        >
+          {a.isDefault && <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />}
+        </span>
+        {label}
+      </button>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={t("agents.accounts.settingsAria", { name: label })}
+        title={t("agents.accounts.settingsAria", { name: label })}
+        data-testid={`account-settings-${agentId}-${a.name}`}
+        onClick={onToggle}
+        className={cn("rounded p-1 hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]",
+          open ? "bg-[var(--color-hover)] text-[var(--color-fg)]" : "text-[var(--color-fg-faint)]")}
+      >
+        <Settings2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
 
-/** One account's menu, behind the gear on its chip: its name, and for an
- *  extra account what it shares with the main login. Unticked, an item is
- *  the account's own copy, starting from the main login's; MCP servers and
- *  their sign-ins are its own unless ticked. */
-function AccountSettings({ agentId, name, label, main, share, onChanged, onError, onRemove }: {
-  agentId: string; name: string; label: string; main: string; share: AccountShare[];
-  onChanged: () => void; onError: (e: string | null) => void; onRemove: () => void;
+/** An account's details, open in place: its name, what it shares with the
+ *  main login (extra accounts), and Remove. */
+function AccountDetails({ agentId, a, label, mainName, onClose, onChanged, onError, onRemove }: {
+  agentId: string; a: AccountView; label: string; mainName: string;
+  onClose: () => void; onChanged: () => void; onError: (e: string | null) => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("settings");
   const [busy, setBusy] = useState<string | null>(null);
   const [draft, setDraft] = useState(label);
   const saving = useRef(false);
+  const share = a.share ?? [];
   const set = async (key: string, shared: boolean) => {
     setBusy(key);
-    try { await ipc.accountSetShare(agentId, name, key, shared); onError(null); onChanged(); }
+    try { await ipc.accountSetShare(agentId, a.name, key, shared); onError(null); onChanged(); }
     catch (e) { onError(String(e)); }
     finally { setBusy(null); }
   };
-  // Enter and blur both fire (Enter closes nothing, blur follows on close).
   const saveLabel = async () => {
     if (saving.current || draft.trim() === label) return;
     saving.current = true;
-    try { await ipc.accountSetLabel(agentId, name, draft); onError(null); onChanged(); }
+    try { await ipc.accountSetLabel(agentId, a.name, draft); onError(null); onChanged(); }
     catch (e) { onError(String(e)); setDraft(label); }
     finally { saving.current = false; }
   };
   return (
-    <PopoverRoot onOpenChange={open => { if (open) setDraft(label); }}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t("agents.accounts.settingsAria", { name: label })}
-          title={t("agents.accounts.settingsAria", { name: label })}
-          data-testid={`account-settings-${agentId}-${name}`}
-          className="opacity-45 transition-opacity hover:opacity-100"
-        >
-          <Settings className="h-3 w-3" />
+    <div className="mt-2 rounded-lg border border-[var(--color-border-soft)] bg-[var(--color-bg-1)] p-3" data-testid={`account-details-${agentId}-${a.name}`}>
+      <label className="block text-[12.5px] text-[var(--color-fg-dim)]" htmlFor={`account-label-${agentId}-${a.name}`}>{t("agents.accounts.nameLabel")}</label>
+      <Input
+        id={`account-label-${agentId}-${a.name}`}
+        value={draft}
+        placeholder={a.name}
+        data-testid={`account-label-input-${agentId}-${a.name}`}
+        onChange={e => setDraft(e.target.value)}
+        onBlur={() => void saveLabel()}
+        onKeyDown={e => {
+          if (e.key === "Enter") void saveLabel();
+          if (e.key === "Escape") { void saveLabel(); onClose(); }
+        }}
+        className="mt-1 h-8 max-w-xs text-[13px]"
+      />
+      <p className="mt-1 text-[12px] text-[var(--color-fg-faint)]">{t("agents.accounts.renameTip")}</p>
+
+      {share.length > 0 && (
+        <>
+          <div className="mt-4 text-[12.5px] font-medium text-[var(--color-fg)]">{t("agents.accounts.shareTitle", { name: label, main: mainName })}</div>
+          <div className="mt-2 grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
+            {share.map(s => (
+              <label key={s.key} className={cn("flex items-start gap-2", s.locked ? "opacity-70" : "cursor-pointer")} data-testid={`account-share-${agentId}-${a.name}-${s.key}`}>
+                <Checkbox checked={s.shared} disabled={s.locked || busy !== null} onChange={next => void set(s.key, next)} className="mt-0.5" />
+                <span className="min-w-0">
+                  <span className="block text-[13px] text-[var(--color-fg)]">{t(`agents.accounts.share.${s.key}`)}</span>
+                  <span className="block text-[12px] text-[var(--color-fg-faint)]">{t(`agents.accounts.shareHint.${s.key}`)}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="mt-2.5 text-[12px] text-[var(--color-fg-faint)]">{t("agents.accounts.shareFoot")}</p>
+        </>
+      )}
+
+      <div className="mt-4 flex items-center gap-3">
+        <button type="button" data-testid={`account-remove-${agentId}-${a.name}`} onClick={onRemove}
+          className="rounded text-[13px] text-[var(--color-err)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]">
+          {t("agents.accounts.removeAria", { name: label })}
         </button>
-      </PopoverTrigger>
-      <PopoverContent side="bottom" align="start" className="w-80 p-3">
-        <label className="mb-1 block text-[11px] uppercase tracking-wide text-[var(--color-fg-faint)]">{t("agents.accounts.nameLabel")}</label>
-        <Input
-          value={draft}
-          placeholder={name}
-          aria-label={t("agents.accounts.renameAria", { name: label })}
-          data-testid={`account-label-input-${agentId}-${name}`}
-          onChange={e => setDraft(e.target.value)}
-          onBlur={() => void saveLabel()}
-          onKeyDown={e => { if (e.key === "Enter") void saveLabel(); }}
-          className="h-7 text-[12.5px]"
-        />
-        <p className="mt-1 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.renameTip")}</p>
-        {share.length > 0 && (
-          <>
-            <p className="mb-2 mt-3 text-[12.5px] font-medium text-[var(--color-fg)]">{t("agents.accounts.shareTitle", { name: label, main })}</p>
-            <div className="flex flex-col gap-2">
-              {share.map(s => (
-                <label key={s.key} className={cn("flex items-start gap-2", s.locked ? "opacity-70" : "cursor-pointer")} data-testid={`account-share-${agentId}-${name}-${s.key}`}>
-                  <Checkbox checked={s.shared} disabled={s.locked || busy !== null} onChange={next => void set(s.key, next)} className="mt-0.5" />
-                  <span className="min-w-0">
-                    <span className="block text-[12.5px] text-[var(--color-fg)]">{t(`agents.accounts.share.${s.key}`)}</span>
-                    <span className="block text-[11.5px] text-[var(--color-fg-faint)]">{t(`agents.accounts.shareHint.${s.key}`)}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-            <p className="mt-2.5 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.shareFoot")}</p>
-          </>
-        )}
-        <div className="mt-3 border-t border-[var(--color-border-soft)] pt-2.5">
-          <button
-            type="button"
-            data-testid={`account-remove-${agentId}-${name}`}
-            onClick={onRemove}
-            className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--color-danger)] hover:underline"
-          >
-            <X className="h-3 w-3" /> {t("agents.accounts.removeAria", { name: label })}
-          </button>
-          <p className="mt-1 text-[11px] text-[var(--color-fg-faint)]">{t("agents.accounts.removeNote")}</p>
-        </div>
-      </PopoverContent>
-    </PopoverRoot>
+        <span className="text-[12px] text-[var(--color-fg-faint)]">{t("agents.accounts.removeNote")}</span>
+      </div>
+    </div>
   );
 }
 

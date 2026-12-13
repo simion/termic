@@ -383,6 +383,7 @@ describe("agent credentials", () => {
     await clickWhenVisible(`[data-testid="account-settings-${AGENT}-Work"]`);
     await setInputValue(`[data-testid="account-label-input-${AGENT}-Work"]`, "Acme seat");
     await browser.keys(["Enter"]);
+    await snap("credentials-02c-details-open.png");
     await browser.waitUntil(async () => (await accounts()).accounts
       .find((a: any) => a.name === "Work")?.label === "Acme seat",
       { timeoutMsg: "the label was not saved" });

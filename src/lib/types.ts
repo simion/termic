@@ -2314,6 +2314,9 @@ export interface AccountView {
   /** What this account shares with the main login; empty for the main login
    *  itself and agents with nothing to share. Optional for test fixtures. */
   share?: AccountShare[];
+  /** Who it is signed in as and on what plan (claude), when known. */
+  email?: string | null;
+  plan?: string | null;
 }
 
 export interface AccountShare {
