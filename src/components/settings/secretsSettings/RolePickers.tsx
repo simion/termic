@@ -7,6 +7,7 @@ import { isTerminalEntry } from "@/lib/agents";
 import { useApp } from "@/store/app";
 import { ensureSecretsSync, useSecrets } from "@/store/secrets";
 import { RoleOptions, roleOptions } from "@/components/secretsUi/RolePicker";
+import { agentsSave, settingsLoad } from "@/lib/ipc";
 
 /** The shared mirror (store/secrets.ts), which the Secrets page updates on
  *  every save, so a role made there shows here without a reload. */
@@ -15,37 +16,42 @@ function useRoles() {
   return { roles: useSecrets(s => s.roles), secrets: useSecrets(s => s.secrets) };
 }
 
-function ManageRoles() {
+/** Which role each agent's new tasks start with, on the Secrets page's
+ *  Roles tab beside the roles themselves. Only seeds new tasks. */
+export function AgentRoleDefaults() {
   const { t } = useTranslation("secrets");
+  const { roles } = useRoles();
+  const agents = useApp(s => s.agents).filter(a => !a.disabled && !isTerminalEntry(a));
+  const set = async (id: string, role: string) => {
+    // Fresh from disk: the Agents page may hold edits this window has not seen.
+    const s = await settingsLoad();
+    const next = (s.agents || []).map(a => a.id === id ? { ...a, default_role: role || null } : a);
+    await agentsSave(next);
+    useApp.setState({ agents: next });
+  };
   return (
-    <button
-      type="button"
-      onClick={() => useApp.getState().openSettings("secrets")}
-      className="text-[12.5px] text-[var(--color-fg-dim)] hover:text-[var(--color-accent)]"
-    >
-      {t("manage.agentDefault.manage")}
-    </button>
-  );
-}
-
-/** The role row on an agent's card in Agents & Terminals. */
-export function AgentRoleField({ agentId, agentName, value, onChange }: {
-  agentId: string; agentName: string; value: string | null | undefined; onChange: (v: string | null) => void;
-}) {
-  const { t } = useTranslation("secrets");
-  const { roles, secrets } = useRoles();
-  // A role deleted since keeps showing as "No secrets", which is what a new
-  // task would be seeded with anyway.
-  const current = value && roles.some(r => r.id === value) ? value : "";
-  const label = t("manage.agentDefault.label", { agent: agentName });
-  return (
-    <div data-testid="agent-default-role" data-agent={agentId}>
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="text-[13px] font-medium">{label}</div>
-        <ManageRoles />
+    <div data-testid="agent-role-defaults">
+      <div className="text-[14px] font-medium">{t("manage.agentDefault.title")}</div>
+      <div className="mt-0.5 mb-3 text-[12.5px] text-[var(--color-fg-dim)]">{t("manage.agentDefault.hint")}</div>
+      <div className="grid max-w-xl grid-cols-[1fr_minmax(0,16rem)] items-center gap-x-4 gap-y-2">
+        {agents.map(a => {
+          const current = a.default_role && roles.some(r => r.id === a.default_role) ? a.default_role : "";
+          return (
+            <div key={a.id} className="contents" data-testid="agent-default-role" data-agent={a.id}>
+              <span className="text-[13px]">{a.display_name || a.id}</span>
+              <select
+                value={current}
+                aria-label={t("manage.agentDefault.label", { agent: a.display_name || a.id })}
+                onChange={e => void set(a.id, e.target.value)}
+                className="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] pl-3 pr-8 text-[13px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]"
+              >
+                <option value="">{t("task.noSecrets")}</option>
+                {roles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </div>
+          );
+        })}
       </div>
-      <div className="mt-0.5 mb-1.5 text-[12px] text-[var(--color-fg-dim)]">{t("manage.agentDefault.hint")}</div>
-      <RoleOptions options={roleOptions(roles, secrets, t)} value={current} onChange={id => onChange(id || null)} label={label} compact />
     </div>
   );
 }

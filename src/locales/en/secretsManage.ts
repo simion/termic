@@ -538,9 +538,9 @@ export default {
   },
 
   agentDefault: {
+    title: "New tasks start as, per agent",
     label: "New {{agent}} tasks start as",
-    hint: "Seeds the role of a new task with this agent, unless its project sets one. Changing it never moves an existing task. A role only applies to caged tasks with the Keychain blocked.",
-    manage: "Manage roles",
+    hint: "The role a new task with each agent starts with, unless its project sets one. Changing it never moves an existing task. A role only applies to caged tasks with the Keychain blocked.",
   },
 
   project: {

@@ -14,6 +14,7 @@ import { Checkbox } from "@/components/ui/Checkbox";
 import { cn } from "@/lib/utils";
 import { defaultsFor, duplicateRole, hostConflicts, tasksByRole, toggleSecret } from "./model";
 import { NewRolePanel } from "./NewRolePanel";
+import { AgentRoleDefaults } from "./RolePickers";
 import { Eyebrow, InfoTip, RoleDot } from "./parts";
 import { RoleEditor } from "./RoleEditor";
 import { RoleJsonPanel } from "./RoleJsonPanel";
@@ -163,6 +164,8 @@ export function RolesTab({ model, initialRole }: { model: SecretsModel; initialR
           </tbody>
         </table>
       </div>
+
+      <AgentRoleDefaults />
 
       {panel === "new" && <NewRolePanel secrets={secrets} roles={roles} onCreate={r => void create(r)} onJson={() => setPanel("json")} onClose={() => setPanel(null)} />}
       {panel === "json" && <RoleJsonPanel example={sel ?? undefined} secrets={secrets} onAdd={d => void addFromJson(d)} onClose={() => setPanel(null)} />}

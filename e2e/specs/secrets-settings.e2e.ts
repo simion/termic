@@ -767,18 +767,26 @@ describe("settings: secrets and roles", () => {
   });
 
   it("defaults an agent to the role", async () => {
+    // On the Roles tab, beside the roles: one select per agent.
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("agents"));
-    await clickPresent('[data-agent-id="fakeagent"]');
-    const sel = '[data-testid="agent-default-role"][data-agent="fakeagent"]';
-    // the role list loads per mount; wait for the option before picking it.
-    await waitVisible(`${sel} [data-role-option="${roleId}"]`, 10_000);
-    expect(await browser.execute((s) => document.querySelector(s)?.textContent ?? "", sel)).toContain("New FakeAgent tasks start as");
-    expect(await browser.execute((s) => document.querySelector(`${s} [data-role-option="none"]`)?.getAttribute("aria-checked"), sel)).toBe("true");
-    await clickPresent(`${sel} [data-role-option="${roleId}"]`);
+    await waitGone('[data-testid="secrets-section"]');
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("secrets"));
+    await secretsTab("roles");
+    const sel = '[data-testid="agent-default-role"][data-agent="fakeagent"] select';
+    await browser.waitUntil(() => browser.execute((s, id) =>
+      !!document.querySelector(`${s} option[value="${id}"]`), sel, roleId),
+    { timeout: 10_000, timeoutMsg: "the role never showed in the agent's select" });
+    expect(await browser.execute((s) => (document.querySelector(s) as HTMLSelectElement).value, sel)).toBe("");
+    await browser.execute((s, id) => {
+      const el = document.querySelector(s) as HTMLSelectElement;
+      const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      set.call(el, id);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, sel, roleId);
     await waitSaved(s => s.agents.find((a: any) => a.id === "fakeagent")?.default_role === roleId, "agent default never saved");
     await browser.waitUntil(() => browser.execute((s, id) =>
-      document.querySelector(`${s} [data-role-option="${id}"]`)?.getAttribute("aria-checked") === "true", sel, roleId),
-    { timeout: 5_000, timeoutMsg: "the agent's picker never showed the role picked" });
+      (document.querySelector(s) as HTMLSelectElement).value === id, sel, roleId),
+    { timeout: 5_000, timeoutMsg: "the agent's select never showed the role picked" });
     await snap("secrets-picker-agent.png");
   });
 
