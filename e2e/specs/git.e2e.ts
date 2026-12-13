@@ -3002,20 +3002,17 @@ describe("pr card (#21)", () => {
     }
   });
 
-  it("never polls at all for a main checkout - there is no branch that could have a PR", async () => {
+  it("looks up a main checkout's PR by its current branch, without a PR card", async () => {
     const mainTaskId = await openTask("e2e-pr-card-main");
     try {
       await clickByText("Git");
       await waitForText("Working tree is clean");
-      // No lookup ever starts: the card isn't in the tree to trigger one,
-      // not just hidden after the fact. usePr's byTask entry stays entirely
-      // absent, the same as it would for a task nobody ever opened the Git
-      // tab on.
-      const entry = await browser.execute(
-        (id) => window.__termic!.usePr.getState().byTask[id!] ?? null,
-        mainTaskId,
-      );
-      expect(entry).toBeNull();
+      // The checkout's branch can have a PR (a branch switched to there, or
+      // one checked out from a remote), so focusing it looks one up. The
+      // card itself stays a worktree task's.
+      await browser.waitUntil(async () => (await browser.execute(
+        (id) => window.__termic!.usePr.getState().byTask[id!]?.fetchedAt ?? 0, mainTaskId)) > 0,
+        { timeout: 15_000, timeoutMsg: "a main checkout never looked up its branch's PR" });
       await waitGone("[data-testid='pr-card']");
     } finally {
       await archiveTask(mainTaskId);

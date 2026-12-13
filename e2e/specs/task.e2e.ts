@@ -4584,7 +4584,7 @@ describe("PR lookup on task focus", () => {
   const fetchedAt = (id: string) =>
     browser.execute((t) => window.__termic!.usePr.getState().byTask[t]?.fetchedAt ?? 0, id) as Promise<number>;
 
-  it("runs a lookup when a worktree task becomes active, and never for a main checkout", async () => {
+  it("runs a lookup when a worktree task or a main checkout becomes active", async () => {
     await waitForAppShell();
     await requireTermicApi();
     const r = await cliRpc({ cmd: "new", name: `pr-focus-${Date.now()}`, project: "fixture-repo", agent: "fakeagent", mode: "worktree" });
@@ -4613,11 +4613,11 @@ describe("PR lookup on task focus", () => {
       () => document.querySelector('[data-testid="right-tab"][data-tab="Git"][aria-selected="true"]') !== null,
     )).toBe(false);
 
+    // A main checkout too: its branch's PR (store/pr.ts prRelevant).
     await browser.execute((id) => window.__termic!.useApp.getState().setActiveTask(id), main);
-    // Give a wrongly-fired lookup the time the one above took, then check.
-    await browser.waitUntil(async () => (await browser.execute(
-      (id) => window.__termic!.useApp.getState().activeTaskId === id, main)), { timeout: 5_000 });
-    expect(await fetchedAt(main)).toBe(0);
+    await browser.waitUntil(async () => (await fetchedAt(main!)) > 0, {
+      timeout: 15_000, timeoutMsg: "focusing a main checkout did not look up its branch's PR",
+    });
   });
 });
 
