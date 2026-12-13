@@ -6,9 +6,10 @@ are generated from it. See the `release` skill for how entries are added.
 
 ## [2.5.27] - 2026-12-13
 
-A phone whose Termic Remote Pro ran out and was renewed reaches this computer away from home again.
+A phone whose Termic Remote Pro ran out and was renewed reaches this computer away from home again, and a Claude session copied to another account stays the task's.
 
 ### Fixes
+- After "Copy to <account> and continue" in Claude (offered when a session started on another account), the task's chat kept showing the conversation from before the copy, and a relaunch went back to it. Termic now follows the copy.
 - When a phone's Pro ran out, this computer closed its relay connection, so the renewed phone could only hand over its new pass on the same network or a VPN. The relay now stays on for 30 days after a phone's Pro runs out, so renewing is enough.
 
 ## [2.5.26] - 2026-12-13

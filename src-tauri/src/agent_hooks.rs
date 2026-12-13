@@ -135,7 +135,11 @@ use std::path::{Path, PathBuf};
 // v23 has pi report its session id when it MOVES (/new, /resume, /fork).
 // Stale-and-harmful: a v22 pi tab resumes the session termic minted after a
 // relaunch, losing everything said after the move (GH #509).
-pub const SCHEMA_VERSION: u32 = 23;
+// v24 has claude report its session id on a `fork` too: "Copy to <account>
+// and continue" (the session-owner prompt) and a branch move the
+// conversation to a new id. Stale-and-harmful: a v23 claude tab's chat stays
+// on the session before the copy, and a relaunch resumes that one.
+pub const SCHEMA_VERSION: u32 = 24;
 
 /// Directory we create inside the agent's config dir. Also the prefix that
 /// identifies our entries for removal, which is why it must never be renamed
@@ -1277,7 +1281,9 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
         // env. `session_id` is the first field. `source` is `startup` at
         // launch, `clear` with a NEW id on every `/clear`, `resume` with the
         // resumed id on `/resume <id>`, `compact` with the SAME id. So the id
-        // is taken on those three and never on `startup`.
+        // is taken on those three and never on `startup`. 2.1.346: `fork`
+        // with a NEW id when "Copy to <account> and continue" (the
+        // session-owner prompt) or a branch carries the conversation over.
         //
         // `CLAUDE_CODE_ENTRYPOINT` must be `cli`. A `claude -p` started from
         // inside the agent inherits `TERMIC_TASK_ID` and `TERMIC_PTY`, so its
@@ -1297,7 +1303,7 @@ pub fn script_body(agent: &str, sig: Signal) -> String {
             "    ;;\n",
             "esac\n",
             "case \"$src:$CLAUDE_CODE_ENTRYPOINT\" in\n",
-            "  clear:cli|resume:cli|compact:cli)\n",
+            "  clear:cli|resume:cli|compact:cli|fork:cli)\n",
             "    case \"$flat\" in\n",
             "      *'\"session_id\":\"'*)\n",
             "        sid=${flat#*'\"session_id\":\"'}\n",
@@ -5279,7 +5285,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
         // dialogs, v4 holds a tab on `working` for the rest of the session,
         // v14 says nothing at all when a done is held and spins until the
         // ceiling, v16 is refused outright by opencode 2's plugin loader.
-        assert_eq!(SCHEMA_VERSION, 23, "bump me with the hook set, or installs go stale silently");
+        assert_eq!(SCHEMA_VERSION, 24, "bump me with the hook set, or installs go stale silently");
     }
 
     #[test]
@@ -5755,7 +5761,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
     #[cfg(unix)]
     fn claude_ready_reports_the_new_session_after_clear_resume_and_compact() {
         let sid = "992f21c0-b227-4ae2-9c3c-245e63b4eeb8";
-        for source in ["clear", "resume", "compact"] {
+        for source in ["clear", "resume", "compact", "fork"] {
             let out = ready_output_with_env(
                 "claude", &claude_session_start_payload(sid, source),
                 &[("CLAUDE_CODE_ENTRYPOINT", "cli")],
@@ -5783,7 +5789,7 @@ fn a_v3_config_gains_the_readiness_event_without_losing_the_others() {
             // No entrypoint at all: not provably the tab's own process.
             ("clear", &[]),
             // A source this build does not know.
-            ("fork", &[("CLAUDE_CODE_ENTRYPOINT", "cli")]),
+            ("someday", &[("CLAUDE_CODE_ENTRYPOINT", "cli")]),
         ];
         for (source, vars) in cases {
             let out = ready_output_with_env("claude", &claude_session_start_payload(sid, source), vars);
