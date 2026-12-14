@@ -1,6 +1,6 @@
 // A task's plan: the steps its agent keeps with `termic plan`
-// (store/plans.ts). The footer button shows how far it got; hovering or
-// clicking it opens the list, with Collapse done and Clear done. With no list yet it explains
+// (store/plans.ts). The footer button shows how far it got; clicking it
+// opens the list (not hover: it opened by accident too often), with Collapse done and Clear done. With no list yet it explains
 // how to get one and copies the prompt to paste to the agent.
 
 import { useEffect, useRef, useState } from "react";
@@ -70,27 +70,8 @@ export function PlanButton({ taskId }: { taskId: string }) {
   const collapseDone = usePrefs((s) => s.planCollapseDone);
   const setCollapseDone = usePrefs((s) => s.setPlanCollapseDone);
   useEffect(() => { if (!open) setArming(false); }, [open]);
-  // Hover opens it for a look, and it goes when the pointer leaves. A click
-  // keeps it (one opened by hover stays), and a click on an open one that
-  // was kept closes it.
-  const byHover = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const later = (f: () => void, ms: number) => { clearTimeout(timer.current); timer.current = setTimeout(f, ms); };
-  const enter = () => later(() => { if (!open) { byHover.current = true; setOpen(true); } }, open ? 0 : 150);
-  const leave = () => { if (byHover.current) later(() => { byHover.current = false; setOpen(false); }, 200); };
   const button = useRef<HTMLButtonElement>(null);
-  const click = () => {
-    clearTimeout(timer.current);
-    const kept = open && !byHover.current;
-    byHover.current = false;
-    setOpen(!kept);
-  };
-  // Radix only ever closes it (a click elsewhere, Escape).
-  const onOpenChange = (o: boolean) => {
-    clearTimeout(timer.current);
-    byHover.current = false;
-    setOpen(o);
-  };
+  const click = () => setOpen(!open);
   const copy = () => {
     void writeClipboardText(t("plan.prompt")).then(() => {
       setCopied(true);
@@ -98,7 +79,7 @@ export function PlanButton({ taskId }: { taskId: string }) {
     });
   };
   return (
-    <P.Root open={open} onOpenChange={onOpenChange}>
+    <P.Root open={open} onOpenChange={setOpen}>
       <P.Anchor asChild>
         <button
           type="button"
@@ -108,8 +89,6 @@ export function PlanButton({ taskId }: { taskId: string }) {
           title={total ? undefined : t("plan.tip")}
           ref={button}
           onClick={click}
-          onMouseEnter={enter}
-          onMouseLeave={leave}
           className={cn(
             "flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12.5px] whitespace-nowrap hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]",
             total ? "text-[var(--color-fg-dim)]" : "text-[var(--color-fg-faint)]",
@@ -126,9 +105,7 @@ export function PlanButton({ taskId }: { taskId: string }) {
           align="start"
           sideOffset={6}
           collisionPadding={8}
-          onMouseEnter={() => clearTimeout(timer.current)}
-          onMouseLeave={leave}
-          // A look on hover must not take focus from the terminal.
+          // Opening it must not take focus from the terminal.
           onOpenAutoFocus={(e) => e.preventDefault()}
           onCloseAutoFocus={(e) => e.preventDefault()}
           // The button is outside the panel: its own click decides.
