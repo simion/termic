@@ -138,7 +138,7 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
                 let text = text.trim();
                 sent(&mut queue, text);
                 if !text.is_empty() {
-                    out.push(Turn { role: "user".into(), text: text.into(), tool: None, ts, detail: None, pending: false, files: Vec::new() });
+                    out.push(Turn { role: "user".into(), text: unwrap_pastes(text), tool: None, ts, detail: None, pending: false, files: Vec::new() });
                 }
             }
             continue;
@@ -221,7 +221,7 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
         }
     }
     mark_pending(&mut out, &calls, &results);
-    out.extend(queue.into_iter().filter(|(t, _)| !injected(t)).map(|(text, ts)| Turn { role: "queued".into(), text, tool: None, ts, detail: None, pending: false, files: Vec::new() }));
+    out.extend(queue.into_iter().filter(|(t, _)| !injected(t)).map(|(text, ts)| Turn { role: "queued".into(), text: unwrap_pastes(&text), tool: None, ts, detail: None, pending: false, files: Vec::new() }));
     out
 }
 
@@ -1487,6 +1487,18 @@ text(result);"#;
         assert_eq!(t, vec!["look: \nline one\n thanks".to_string()]);
         // The closing tag can carry the id too.
         assert_eq!(unwrap_pastes("<pasted_content id=\"c771\">\nwhat is next?\n</pasted_content id=\"c771\">"), "what is next?");
+    }
+
+    #[test]
+    fn a_paste_sent_mid_turn_loses_its_tags_too() {
+        let p = r#"<pasted_content id=\"6991\">\nrun status\n</pasted_content>"#;
+        let jsonl = [
+            format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","commandMode":"prompt","prompt":"{p}"}}}}"#),
+            format!(r#"{{"type":"queue-operation","operation":"enqueue","content":"{p} later"}}"#),
+        ]
+        .join("\n");
+        let t: Vec<String> = parse_claude_jsonl(&jsonl).into_iter().map(|t| t.text).collect();
+        assert_eq!(t, vec!["run status".to_string(), "run status\n later".to_string()]);
     }
 
     #[test]
