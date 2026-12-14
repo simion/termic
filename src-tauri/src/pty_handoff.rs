@@ -339,6 +339,12 @@ fn adopted((m, fd): (Meta, OwnedFd)) -> (String, Adopted) {
     (m.claim, Adopted { pid: m.pid, fd, backlog: b64().decode(&m.backlog).unwrap_or_default() })
 }
 
+/// Every taken-over terminal no tab has claimed yet, out of the map: the
+/// next update hands them on, a quit stops them.
+pub(crate) fn unclaimed() -> Vec<(String, Adopted)> {
+    ADOPTED.lock().unwrap().take().map(|m| m.into_iter().collect()).unwrap_or_default()
+}
+
 /// The running terminal for `claim`, once.
 pub(crate) fn take(claim: &str) -> Option<Adopted> {
     ADOPTED.lock().unwrap().as_mut()?.remove(claim)

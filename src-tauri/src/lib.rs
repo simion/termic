@@ -31267,7 +31267,11 @@ fn relaunch(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut helper = {
         let bundle = updates::own_bundle().ok_or("not inside an .app bundle")?;
-        updates::start_after(std::process::id(), &["/usr/bin/open".as_ref(), bundle.as_os_str()])
+        // `-n`: a holder keeping terminals through the update (pty_handoff)
+        // shares our coalition, so LaunchServices can still list this app as
+        // running ("exited-with-subordinates") and a plain `open` only
+        // activates that entry. We are gone by then (start_after waits).
+        updates::start_after(std::process::id(), &["/usr/bin/open".as_ref(), "-n".as_ref(), bundle.as_os_str()])
     };
     #[cfg(target_os = "linux")]
     let mut helper = {
@@ -32663,6 +32667,12 @@ fn hand_off_ptys(mgr: &PtyManager) {
     let mut map = mgr.inner.lock();
     let mut ids = Vec::new();
     let mut outs = Vec::new();
+    // Still waiting for their tab since the last update: handed on too, or a
+    // second update before the tab opens would orphan them.
+    let unclaimed = pty_handoff::unclaimed();
+    for (claim, a) in &unclaimed {
+        outs.push(pty_handoff::Out { claim: claim.clone(), pid: a.pid, fd: std::os::fd::AsRawFd::as_raw_fd(&a.fd), backlog: a.backlog.clone() });
+    }
     for (id, s) in map.iter().filter(|(_, s)| hands_off(s)) {
         let (Some(claim), Some(pid), Some(fd)) = (pty_claim(s.role.as_ref(), s.owner.as_ref()), s.child_pid, s.master.as_raw_fd()) else { continue };
         ids.push(id.clone());
@@ -32673,7 +32683,7 @@ fn hand_off_ptys(mgr: &PtyManager) {
     }
     match pty_handoff::hand_off(&outs) {
         Ok(()) => {
-            dlog(&format!("[handoff] {} terminal(s) kept running through the restart", ids.len()));
+            dlog(&format!("[handoff] {} terminal(s) kept running through the restart", outs.len()));
             // Leaked, never dropped: portable-pty's writer types a newline and
             // EOF into the terminal on drop (UnixMasterWriter), which submits
             // the agent's draft and ends its input. This process exits next.
@@ -32683,7 +32693,15 @@ fn hand_off_ptys(mgr: &PtyManager) {
                 }
             }
         }
-        Err(e) => dlog(&format!("[handoff] not handed off, stopping them: {e}")),
+        Err(e) => {
+            dlog(&format!("[handoff] not handed off, stopping them: {e}"));
+            let pids: Vec<u32> = unclaimed.iter().map(|(_, a)| a.pid).collect();
+            for &pid in &pids {
+                proc_ctl::signal_pid(pid as i32, proc_ctl::Sig::Term);
+            }
+            drop(map);
+            wait_then_kill(&pids);
+        }
     }
 }
 
@@ -32755,6 +32773,14 @@ fn cleanup_children(app: &tauri::AppHandle) {
         #[cfg(unix)]
         if pty_handoff::ON_EXIT.load(Ordering::SeqCst) {
             hand_off_ptys(&mgr);
+        } else {
+            // Taken over from the last version but never opened in a tab:
+            // stopped like every other agent on a quit.
+            let pids: Vec<u32> = pty_handoff::unclaimed().into_iter().map(|(_, a)| a.pid).collect();
+            for &pid in &pids {
+                proc_ctl::signal_pid(pid as i32, proc_ctl::Sig::Term);
+            }
+            wait_then_kill(&pids);
         }
         let victims: Vec<(Option<u32>, PtyWriter, bool)> = mgr
             .inner
