@@ -1,7 +1,7 @@
 {
   "versions": [
     {
-      "version": "2.5.29",
+      "version": "2.5.30",
       "date": "2026-12-14",
       "summary": "Each Claude account chooses what it shares, switching accounts keeps the conversation, a task's PR follows its branch, and the agent's to-do list is now its plan."
     },

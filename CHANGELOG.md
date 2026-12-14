@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.29] - 2026-12-14
+## [2.5.30] - 2026-12-14
 
 Each Claude account chooses what it shares, switching accounts keeps the conversation, a task's PR follows its branch, and the agent's to-do list is now its plan.
 
@@ -14,6 +14,7 @@ Each Claude account chooses what it shares, switching accounts keeps the convers
 - An Unlink button on a task's PR card removes a PR that does not belong to the task. It stays unlinked; a new PR on the branch still shows.
 - The agent's list is called a plan everywhere: `termic plan` (set, add, start, done, rm, clear), the MCP tools `plan_write` and `plan_read`, the prompt you copy, and the phone. `termic todo`, `todo_write` and `todo_read` still work for agents told the old names.
 - Task rows' plan progress has three looks: the ring with done/total, Ring (compact) with the count on hover, or none. Choose it in the sidebar's options menu under Agent plan, which also says what a plan is and copies the prompt, or in Settings › Appearance › Sidebar (Task plan).
+- Codex's and Antigravity's questions reach the phone as one screen of questions, like Claude's: pick or type an answer for each and submit once, instead of arrowing through them in the terminal.
 - The Plan panel has Collapse done, which folds the finished steps into one line and stays that way, and Clear done, both as icons. Delete plan removes the whole list after a second click.
 
 ### Changes
@@ -26,6 +27,8 @@ Each Claude account chooses what it shares, switching accounts keeps the convers
 - After "Copy to <account> and continue" in Claude, the task's chat kept showing the conversation from before the copy, and a relaunch went back to it. Termic now follows the copy.
 - A main checkout shows the PR of the branch checked out in it and drops it when you switch to a branch without one. Only an open or draft PR attaches this way, never an old merged one and never one from your default branch (such as main merged into a feature branch).
 - A task whose PR was merged or closed and that moved on to another branch picks up that branch's new PR.
+- Antigravity's questions never reached the phone, because the task still looked busy while agy waited for an answer.
+- On the phone, Codex's tools showed as raw script in the chat. They now show by name (`exec_command`, `apply_patch`), and a question shows as its text.
 - When a phone's Pro ran out, this computer closed its relay connection, so the renewed phone could only reach it on the same network or a VPN. The relay now stays on for 30 days after a phone's Pro runs out, so renewing is enough.
 
 ## [2.5.24] - 2026-12-12
