@@ -502,10 +502,14 @@ pub fn parse_codex_jsonl(jsonl: &str) -> Vec<Turn> {
                         .filter_map(|l| ["*** Update File: ", "*** Add File: ", "*** Delete File: "].iter().find_map(|k| l.strip_prefix(k)))
                         .collect();
                     let summary = one_line(&files.join(", "));
-                    push(&mut out, "tool", summary, Some(str_of("name").to_string()), bounded(&patch));
+                    push(&mut out, "tool", summary, Some(exec_tool_name(input).unwrap_or_else(|| str_of("name").to_string())), bounded(&patch));
+                } else if let Some(qs) = js_call_arg(input).as_ref().and_then(|a| a.get("questions")).and_then(|q| q.as_array()) {
+                    // Questions asked through `exec`: what was asked, not the script.
+                    let asked: Vec<&str> = qs.iter().filter_map(|q| q.get("question").and_then(|t| t.as_str())).collect();
+                    push(&mut out, "tool", one_line(&asked.join("  ")), Some("request_user_input".into()), None);
                 } else {
                     let summary = exec_command_of(input).unwrap_or_else(|| input.to_string());
-                    push(&mut out, "tool", one_line(&summary), Some(str_of("name").to_string()), None);
+                    push(&mut out, "tool", one_line(&summary), Some(exec_tool_name(input).unwrap_or_else(|| str_of("name").to_string())), None);
                 }
             }
             ("web_search_call", _) => {
@@ -519,6 +523,19 @@ pub fn parse_codex_jsonl(jsonl: &str) -> Vec<Turn> {
     let skip = out.len().saturating_sub(TRANSCRIPT_TURNS);
     out.drain(..skip);
     out
+}
+
+/// The tool a Codex `exec` script calls, when it calls exactly one:
+/// `tools.exec_command(...)` is `exec_command`, and a namespaced
+/// `tools.message_user__request_user_input` is `request_user_input`.
+fn exec_tool_name(script: &str) -> Option<String> {
+    let mut names = script.match_indices("tools.").filter_map(|(i, _)| {
+        let rest = &script[i + 6..];
+        let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_'))?;
+        rest[end..].trim_start().starts_with('(').then(|| rest[..end].rsplit("__").next().unwrap_or(&rest[..end]).to_string())
+    });
+    let first = names.next()?;
+    names.all(|n| n == first).then_some(first)
 }
 
 /// A block Codex adds to the person's message: a tagged block (the whole
@@ -650,6 +667,31 @@ fn agy_edit_diff(args: &serde_json::Value) -> Option<String> {
         return bounded(&d.join("\n"));
     }
     s("Content").and_then(|c| bounded(&c.lines().map(|l| format!("+{l}")).collect::<Vec<_>>().join("\n")))
+}
+
+/// The questions of the last `ask_question` in an agy conversation, as
+/// asked (screen::attach_agy_quiz checks they are the ones on screen):
+/// `{"questions":[{"question","options":["..."],"is_multi_select"}]}`.
+pub fn last_agy_quiz(db: &std::path::Path) -> Option<Vec<crate::wire::QuizItem>> {
+    use crate::wire::{QuizChoice, QuizItem};
+    let rows = antigravity_rows(db, None).ok()?;
+    let args = rows.iter().rev().filter(|(k, _)| *k == AGY_AGENT).find_map(|(_, p)| {
+        crate::pb::get(p, &[20, 7]).into_iter().rev()
+            .find(|c| crate::pb::text(c, &[2]).as_deref() == Some("ask_question"))
+            .and_then(|c| crate::pb::text(c, &[3]))
+    })?;
+    let v: serde_json::Value = serde_json::from_str(&args).ok()?;
+    let items: Vec<QuizItem> = v.get("questions")?.as_array()?.iter().map(|q| QuizItem {
+        header: String::new(),
+        question: q.get("question").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
+        multi: q.get("is_multi_select").and_then(|m| m.as_bool()).unwrap_or(false),
+        options: q.get("options").and_then(|o| o.as_array()).into_iter().flatten()
+            .filter_map(|o| o.as_str())
+            .map(|l| QuizChoice { label: l.to_string(), ..Default::default() })
+            .collect(),
+    }).collect();
+    let ok = !items.is_empty() && items.iter().all(|i| !i.question.is_empty() && !i.options.is_empty());
+    ok.then_some(items)
 }
 
 /// Read an agy conversation file. Read-only: agy may be writing it (WAL).
@@ -1104,6 +1146,12 @@ text(result);"#;
         let q = last_codex_quiz(&both).expect("the function-call shape");
         assert_eq!((q.len(), q[0].question.as_str()), (1, "Q?"));
         assert!(last_codex_quiz("{\"payload\":{\"type\":\"message\",\"text\":\"request_user_input\"}}").is_none());
+
+        // In the chat: the questions, named for the tool, not the script.
+        let turns = parse_codex_jsonl(&line);
+        assert_eq!((turns[0].tool.as_deref(), turns[0].text.as_str()), (Some("request_user_input"), "Which language? What output?"));
+        assert_eq!(exec_tool_name("const r = await tools.exec_command({cmd:\"ls\"}); text(r.output);").as_deref(), Some("exec_command"));
+        assert_eq!(exec_tool_name("await tools.exec_command({}); await tools.view_image({})"), None);
     }
 
     #[test]
@@ -1620,3 +1668,4 @@ text(result);"#;
     }
 
 }
+

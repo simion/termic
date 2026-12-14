@@ -564,6 +564,8 @@ pub struct Quiz {
     /// answer goes on the row after the options, a Submit step ends it).
     /// "codex": Enter answers and moves on (the last submits all), a typed
     /// answer is a note on "None of the above" (Tab), no Submit step.
+    /// "agy": Enter answers and moves on (the last submits all), a typed
+    /// answer is Enter on "Write-in..." then the text, no Submit step.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub flow: String,
 }

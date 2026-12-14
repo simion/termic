@@ -449,6 +449,37 @@ pub fn codex_quiz_progress(lines: &[String]) -> Option<(usize, usize, usize)> {
     })
 }
 
+/// agy's ask_question, `Question 1/2: Which language?` over its options with
+/// `enter Select` or `enter Submit All` in the footer: the question on
+/// screen (from 0), how many there are, and its text.
+pub fn agy_quiz_progress(lines: &[String]) -> Option<(usize, usize, String)> {
+    if !lines.iter().any(|l| l.contains("enter Select") || l.contains("enter Submit All")) {
+        return None;
+    }
+    lines.iter().map(|l| unbox(l).trim().to_string()).find_map(|l| {
+        let rest = l.strip_prefix("Question ")?;
+        let (pos, rest) = rest.split_once('/')?;
+        let (total, text) = rest.split_once(':')?;
+        let (pos, total): (usize, usize) = (pos.trim().parse().ok()?, total.trim().parse().ok()?);
+        (pos >= 1 && pos <= total && !text.trim().is_empty()).then(|| (pos - 1, total, text.trim().to_string()))
+    })
+}
+
+/// `items` (agy's ask_question, from its conversation) as the quiz of `q`
+/// when the screen is that question, single-choice ones only (agy's
+/// multi-select keys are unmeasured). Its title becomes the question alone.
+pub fn attach_agy_quiz(q: &mut Question, lines: &[String], items: Vec<QuizItem>) {
+    let Some((current, total, text)) = agy_quiz_progress(lines) else { return };
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    if total != items.len() || items.iter().any(|i| i.multi) || squash(&items[current].question) != squash(&text) {
+        return;
+    }
+    let Some(cursor) = q.options.iter().position(|o| o.selected) else { return };
+    q.title = text;
+    let items = items.into_iter().skip(current).collect();
+    q.quiz = Some(Quiz { cursor, items, flow: "agy".into() });
+}
+
 /// `items` (Codex's request_user_input questions, from its rollout) as the
 /// quiz of `q`, when the screen is that question: the same count, the
 /// screen's question is the one at its position, nothing after it answered
@@ -934,6 +965,46 @@ Enter to confirm · Esc to cancel",
         let mut q = question(&s1).unwrap();
         attach_codex_quiz(&mut q, &s1, vec![item("Something else?", "A", "B"), items[1].clone()]);
         assert!(q.quiz.is_none());
+    }
+
+    /// agy's ask_question (1.5.30): `Question 1/2: ...` with its options and
+    /// a Write-in row; the footer says Select, or Submit All on the last.
+    #[test]
+    fn agy_questions_are_a_quiz() {
+        use crate::wire::QuizChoice;
+        let screen = |n: usize, q: &str, a: &str, b: &str, foot: &str| lines(&format!("\
+? Which language?
+? Which greeting?
+Question
+────────────────────────────────────────
+Question {n}/2: {q}
+> 1. (Recommended) {a}
+  2. {b}
+  3. Write-in...
+  ↑/↓ Navigate · → Next · {foot} · esc Skip"));
+        let item = |q: &str, a: &str, b: &str| QuizItem {
+            header: String::new(), question: q.into(), multi: false,
+            options: vec![QuizChoice { label: format!("(Recommended) {a}"), ..Default::default() }, QuizChoice { label: b.into(), ..Default::default() }],
+        };
+        let items = vec![item("Which language?", "Python", "Ruby"), item("Which greeting?", "Hello", "Salut")];
+        let s1 = screen(1, "Which language?", "Python", "Ruby", "enter Select");
+        let mut q = question(&s1).expect("a question");
+        attach_agy_quiz(&mut q, &s1, items.clone());
+        assert_eq!(q.title, "Which language?");
+        let quiz = q.quiz.expect("both");
+        assert_eq!((quiz.cursor, quiz.items.len(), quiz.flow.as_str()), (0, 2, "agy"));
+        let s2 = screen(2, "Which greeting?", "Hello", "Salut", "enter Submit All");
+        let mut q = question(&s2).unwrap();
+        attach_agy_quiz(&mut q, &s2, items.clone());
+        assert_eq!(q.quiz.unwrap().items.len(), 1);
+        // A multi-select one is left to the screen.
+        let mut multi = items.clone();
+        multi[1].multi = true;
+        let mut q = question(&s1).unwrap();
+        attach_agy_quiz(&mut q, &s1, multi);
+        assert!(q.quiz.is_none());
+        // Not agy's question footer: nothing.
+        assert!(agy_quiz_progress(&lines("Question 1/2: Which language?\n> 1. Python")).is_none());
     }
 
     /// Codex's folder trust: no line ENDS in '?' (the explanation runs on

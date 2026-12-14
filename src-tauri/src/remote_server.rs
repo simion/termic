@@ -969,7 +969,12 @@ fn state_loop(s: &Session) {
                 let screen = (state != "inactive" && state != "unknown")
                     .then(|| s.host.find_role_pty(&t.id, "agent").ok().and_then(|p| screen_of(s, &p)))
                     .flatten();
-                let mut question = screen.as_deref().filter(|_| state != "working").and_then(termic_remote::screen::question);
+                // agy's hooks keep a turn "working" through its ask_question
+                // (no hook says it is waiting), so its question screen counts
+                // whatever the state.
+                let mut question = screen.as_deref()
+                    .filter(|l| state != "working" || termic_remote::screen::agy_quiz_progress(l).is_some())
+                    .and_then(termic_remote::screen::question);
                 if question.is_some() {
                     state = "waiting".into();
                 }
@@ -1023,6 +1028,19 @@ fn state_loop(s: &Session) {
                         }
                         if let Some(items) = quizzes.get(&q.id) {
                             termic_remote::screen::attach_quiz(q, lines, items.clone());
+                        }
+                    } else if matches!(t.cli.as_str(), "agy" | "antigravity") && termic_remote::screen::agy_quiz_progress(lines).is_some() {
+                        // agy's ask_question: the same, from its conversation.
+                        if !quizzes.contains_key(&q.id) {
+                            if quizzes.len() > 64 {
+                                quizzes.clear();
+                            }
+                            if let Some(items) = crate::cli_server::agy_quiz(s.host.as_ref(), t) {
+                                quizzes.insert(q.id.clone(), items);
+                            }
+                        }
+                        if let Some(items) = quizzes.get(&q.id) {
+                            termic_remote::screen::attach_agy_quiz(q, lines, items.clone());
                         }
                     } else if t.cli == "codex" && termic_remote::screen::codex_quiz_progress(lines).is_some() {
                         // Codex's request_user_input: the same, from its rollout.

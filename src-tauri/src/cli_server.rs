@@ -3903,6 +3903,22 @@ pub(crate) fn codex_quiz(host: &dyn CliHost, t: &Task) -> Option<Vec<termic_remo
     termic_remote::transcript::last_codex_quiz_file(&file).ok()?
 }
 
+/// The questions of the ask_question agy is asking in `t`, from its
+/// conversation on this computer (screen::attach_agy_quiz checks them).
+/// A server task's conversation is not fetched for this.
+pub(crate) fn agy_quiz(host: &dyn CliHost, t: &Task) -> Option<Vec<termic_remote::wire::QuizItem>> {
+    if files_of(host, t).is_server() {
+        return None;
+    }
+    let sid = t.persisted_tabs.iter().chain(&t.right_split_tabs).filter(|p| p.cli == t.cli && p.session_id.is_some()).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
+    if sid.is_none() && t.is_main_checkout {
+        return None;
+    }
+    let made = chrono::DateTime::parse_from_rfc3339(&t.created).ok().map(std::time::SystemTime::from);
+    let dir = host.home_dir()?.join(".gemini/antigravity-cli/conversations");
+    termic_remote::transcript::last_agy_quiz(&termic_remote::transcript::antigravity_conversation(&dir, sid.as_deref(), &t.path, made)?)
+}
+
 pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String, Vec<termic_remote::wire::Turn>), String> {
     let (projects, tasks) = host.projects_tasks();
     let t = resolve_by_name(&projects, &tasks, task, None).map_err(|e| e.message)?.clone();
