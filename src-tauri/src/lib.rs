@@ -32674,8 +32674,13 @@ fn hand_off_ptys(mgr: &PtyManager) {
     match pty_handoff::hand_off(&outs) {
         Ok(()) => {
             dlog(&format!("[handoff] {} terminal(s) kept running through the restart", ids.len()));
+            // Leaked, never dropped: portable-pty's writer types a newline and
+            // EOF into the terminal on drop (UnixMasterWriter), which submits
+            // the agent's draft and ends its input. This process exits next.
             for id in &ids {
-                map.remove(id);
+                if let Some(slot) = map.remove(id) {
+                    std::mem::forget(slot);
+                }
             }
         }
         Err(e) => dlog(&format!("[handoff] not handed off, stopping them: {e}")),
