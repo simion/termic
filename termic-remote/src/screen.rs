@@ -433,7 +433,38 @@ pub fn attach_quiz(q: &mut Question, lines: &[String], items: Vec<QuizItem>) {
             choice.checked = q.options.get(k).is_some_and(|o| o.label.starts_with("[✔]"));
         }
     }
-    q.quiz = Some(Quiz { cursor, items });
+    q.quiz = Some(Quiz { cursor, items, flow: String::new() });
+}
+
+/// Codex's `Question 2/3 (1 unanswered)` above a request_user_input: the
+/// question on screen (from 0), how many there are, how many are unanswered.
+pub fn codex_quiz_progress(lines: &[String]) -> Option<(usize, usize, usize)> {
+    lines.iter().map(|l| unbox(l).trim().to_string()).find_map(|l| {
+        let rest = l.strip_prefix("Question ")?;
+        let (pos, rest) = rest.split_once('/')?;
+        let (total, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+        let left = rest.trim().strip_prefix('(')?.split_whitespace().next()?.parse().ok()?;
+        let (pos, total): (usize, usize) = (pos.trim().parse().ok()?, total.trim().parse().ok()?);
+        (pos >= 1 && pos <= total).then_some((pos - 1, total, left))
+    })
+}
+
+/// `items` (Codex's request_user_input questions, from its rollout) as the
+/// quiz of `q`, when the screen is that question: the same count, the
+/// screen's question is the one at its position, nothing after it answered
+/// yet, and the cursor on one of its options.
+pub fn attach_codex_quiz(q: &mut Question, lines: &[String], items: Vec<QuizItem>) {
+    let Some((current, total, left)) = codex_quiz_progress(lines) else { return };
+    if total != items.len() || left != total - current {
+        return;
+    }
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    if q.title.is_empty() || squash(&items[current].question) != squash(&q.title) {
+        return;
+    }
+    let Some(cursor) = q.options.iter().position(|o| o.selected) else { return };
+    let items = items.into_iter().skip(current).collect();
+    q.quiz = Some(Quiz { cursor, items, flow: "codex".into() });
 }
 
 /// Spaces before a line's text, after any box border.
@@ -860,6 +891,51 @@ Enter to confirm · Esc to cancel",
         assert_eq!(keys(&q.options[2]), b"\x1b[B\x1b[B\r");
     }
 
+    /// Codex's request_user_input (0.177): one question per screen under a
+    /// `Question 1/2` line. With the rollout's questions it is a quiz the
+    /// phone answers at once; once one after it is answered, it is not.
+    #[test]
+    fn codex_questions_are_a_quiz() {
+        use crate::wire::QuizChoice;
+        let screen = |n: usize, left: usize, q: &str, opts: [&str; 2]| lines(&format!("\
+  Question {n}/2 ({left} unanswered)
+  {q}
+
+  › 1. {}  First.
+    2. {}  Second.
+    3. None of the above  Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt", opts[0], opts[1]));
+        let item = |q: &str, a: &str, b: &str| QuizItem {
+            header: String::new(), question: q.into(), multi: false,
+            options: vec![QuizChoice { label: a.into(), ..Default::default() }, QuizChoice { label: b.into(), ..Default::default() }],
+        };
+        let items = vec![item("Which language?", "Python", "Ruby"), item("What output?", "Hello", "Salut")];
+        assert_eq!(codex_quiz_progress(&screen(1, 2, "Which language?", ["Python", "Ruby"])), Some((0, 2, 2)));
+
+        let s1 = screen(1, 2, "Which language?", ["Python", "Ruby"]);
+        let mut q = question(&s1).expect("a question");
+        assert_eq!(q.title, "Which language?");
+        attach_codex_quiz(&mut q, &s1, items.clone());
+        let quiz = q.quiz.expect("both questions");
+        assert_eq!((quiz.cursor, quiz.items.len(), quiz.flow.as_str()), (0, 2, "codex"));
+
+        // On the second, only the second is left to answer.
+        let s2 = screen(2, 1, "What output?", ["Hello", "Salut"]);
+        let mut q = question(&s2).unwrap();
+        attach_codex_quiz(&mut q, &s2, items.clone());
+        assert_eq!(q.quiz.unwrap().items[0].question, "What output?");
+
+        // Back on the first with the second answered: one screen at a time.
+        let mut q = question(&screen(1, 1, "Which language?", ["Python", "Ruby"])).unwrap();
+        attach_codex_quiz(&mut q, &screen(1, 1, "Which language?", ["Python", "Ruby"]), items.clone());
+        assert!(q.quiz.is_none());
+        // Other questions than the rollout's: no quiz.
+        let mut q = question(&s1).unwrap();
+        attach_codex_quiz(&mut q, &s1, vec![item("Something else?", "A", "B"), items[1].clone()]);
+        assert!(q.quiz.is_none());
+    }
+
     /// Codex's folder trust: no line ENDS in '?' (the explanation runs on
     /// after it), and the line above starts with '>' and holds a path.
     #[test]
@@ -1028,3 +1104,4 @@ to settings.json)
         assert_eq!(q.options[1].label, "Skip");
     }
 }
+

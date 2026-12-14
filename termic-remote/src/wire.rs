@@ -560,6 +560,12 @@ pub struct Question {
 pub struct Quiz {
     pub cursor: usize,
     pub items: Vec<QuizItem>,
+    /// How its answers are typed. Empty: Claude's (Enter picks, a typed
+    /// answer goes on the row after the options, a Submit step ends it).
+    /// "codex": Enter answers and moves on (the last submits all), a typed
+    /// answer is a note on "None of the above" (Tab), no Submit step.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub flow: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

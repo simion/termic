@@ -1024,6 +1024,19 @@ fn state_loop(s: &Session) {
                         if let Some(items) = quizzes.get(&q.id) {
                             termic_remote::screen::attach_quiz(q, lines, items.clone());
                         }
+                    } else if t.cli == "codex" && termic_remote::screen::codex_quiz_progress(lines).is_some() {
+                        // Codex's request_user_input: the same, from its rollout.
+                        if !quizzes.contains_key(&q.id) {
+                            if quizzes.len() > 64 {
+                                quizzes.clear();
+                            }
+                            if let Some(items) = crate::cli_server::codex_quiz(s.host.as_ref(), t) {
+                                quizzes.insert(q.id.clone(), items);
+                            }
+                        }
+                        if let Some(items) = quizzes.get(&q.id) {
+                            termic_remote::screen::attach_codex_quiz(q, lines, items.clone());
+                        }
                     }
                 }
                 // A server task this desktop has open is this desktop's to

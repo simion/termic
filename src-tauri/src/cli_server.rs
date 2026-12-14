@@ -3887,6 +3887,22 @@ pub(crate) fn claude_quiz(host: &dyn CliHost, t: &Task) -> Option<Vec<termic_rem
     termic_remote::transcript::last_quiz(&fs.read_to_string(&file).ok()?)
 }
 
+/// The questions of the request_user_input Codex is asking in `t`, from its
+/// rollout (screen::attach_codex_quiz checks them against the screen).
+pub(crate) fn codex_quiz(host: &dyn CliHost, t: &Task) -> Option<Vec<termic_remote::wire::QuizItem>> {
+    let sid = t.persisted_tabs.iter().chain(&t.right_split_tabs).filter(|p| p.cli == t.cli && p.session_id.is_some()).max_by_key(|p| p.is_default).and_then(|p| p.session_id.clone());
+    if sid.is_none() && t.is_main_checkout {
+        return None;
+    }
+    let fs = files_of(host, t);
+    if fs.is_server() {
+        return termic_remote::transcript::last_codex_quiz(&codex_rollout_on_box(&fs, &t.path, sid.as_deref()).ok()?);
+    }
+    let made = chrono::DateTime::parse_from_rfc3339(&t.created).ok().map(std::time::SystemTime::from);
+    let file = termic_remote::transcript::codex_rollout(&host.home_dir()?.join(".codex").join("sessions"), sid.as_deref(), &t.path, made)?;
+    termic_remote::transcript::last_codex_quiz_file(&file).ok()?
+}
+
 pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String, Vec<termic_remote::wire::Turn>), String> {
     let (projects, tasks) = host.projects_tasks();
     let t = resolve_by_name(&projects, &tasks, task, None).map_err(|e| e.message)?.clone();

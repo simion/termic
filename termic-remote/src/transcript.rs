@@ -906,6 +906,18 @@ fn settles_last_turn(jsonl: &str) -> bool {
 /// question is asked at the end of a session; reading the file whole cost
 /// hundreds of ms on a long one.
 pub fn last_quiz_file(path: &std::path::Path) -> std::io::Result<Option<Vec<crate::wire::QuizItem>>> {
+    last_from_end(path, last_quiz)
+}
+
+/// The questions of the last `request_user_input` in a Codex rollout, read
+/// from its end like `last_quiz_file`.
+pub fn last_codex_quiz_file(path: &std::path::Path) -> std::io::Result<Option<Vec<crate::wire::QuizItem>>> {
+    last_from_end(path, last_codex_quiz)
+}
+
+/// `find` over the end of `path`, widening the window until it finds
+/// something or has read the whole file.
+fn last_from_end<T>(path: &std::path::Path, find: fn(&str) -> Option<T>) -> std::io::Result<Option<T>> {
     use std::io::{Read, Seek, SeekFrom};
     let len = std::fs::metadata(path)?.len();
     let mut window: u64 = 1 << 20;
@@ -917,7 +929,7 @@ pub fn last_quiz_file(path: &std::path::Path) -> std::io::Result<Option<Vec<crat
         f.read_to_end(&mut b)?;
         let text = String::from_utf8_lossy(&b);
         let text = if start > 0 { text.split_once('\n').map_or("", |(_, rest)| rest) } else { &text };
-        let found = last_quiz(text);
+        let found = find(text);
         if found.is_some() || start == 0 {
             return Ok(found);
         }
@@ -952,9 +964,147 @@ pub fn last_quiz(jsonl: &str) -> Option<Vec<crate::wire::QuizItem>> {
     None
 }
 
+/// The questions of the last `request_user_input` in a Codex rollout, as
+/// asked (screen::attach_codex_quiz checks they are the ones on screen).
+/// Codex logs the call two ways: a plain function call with JSON arguments,
+/// or JavaScript run by its `exec` tool, whose argument is an object
+/// literal (unquoted keys) and is read leniently.
+pub fn last_codex_quiz(jsonl: &str) -> Option<Vec<crate::wire::QuizItem>> {
+    use crate::wire::{QuizChoice, QuizItem};
+    for line in jsonl.lines().rev() {
+        if !line.contains("request_user_input") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(p) = v.get("payload") else { continue };
+        let str_at = |k: &str| p.get(k).and_then(|x| x.as_str());
+        let args: Option<serde_json::Value> = match str_at("type") {
+            Some("function_call") if str_at("name").is_some_and(|n| n.ends_with("request_user_input")) => {
+                str_at("arguments").and_then(|a| serde_json::from_str(a).ok())
+            }
+            Some("custom_tool_call") => str_at("input").and_then(js_call_arg),
+            _ => None,
+        };
+        let Some(args) = args else { continue };
+        let str_of = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+        let Some(qs) = args.get("questions").and_then(|q| q.as_array()) else { continue };
+        let items: Vec<QuizItem> = qs.iter().map(|q| QuizItem {
+            header: str_of(q, "header"),
+            question: str_of(q, "question"),
+            multi: false,
+            options: q.get("options").and_then(|o| o.as_array()).into_iter().flatten()
+                .map(|o| QuizChoice { label: str_of(o, "label"), description: str_of(o, "description"), checked: false })
+                .collect(),
+        }).collect();
+        let ok = !items.is_empty() && items.iter().all(|i| !i.question.is_empty() && !i.options.is_empty());
+        return ok.then_some(items);
+    }
+    None
+}
+
+/// The object passed to `request_user_input(...)` in a piece of JavaScript,
+/// as JSON.
+fn js_call_arg(src: &str) -> Option<serde_json::Value> {
+    let rest = &src[src.find("request_user_input(")?..];
+    let rest = &rest[rest.find('{')?..];
+    // The object's extent: braces outside strings.
+    let (mut depth, mut quote, mut esc, mut end) = (0i32, None::<char>, false, None);
+    for (i, c) in rest.char_indices() {
+        if let Some(q) = quote {
+            if esc { esc = false } else if c == '\\' { esc = true } else if c == q { quote = None }
+            continue;
+        }
+        match c {
+            '"' | '\'' | '`' => quote = Some(c),
+            '{' | '[' => depth += 1,
+            '}' | ']' => {
+                depth -= 1;
+                if depth == 0 { end = Some(i + 1); break; }
+            }
+            _ => {}
+        }
+    }
+    serde_json::from_str(&js_to_json(&rest[..end?])).ok()
+}
+
+/// A JavaScript object literal as JSON: keys quoted, strings in double
+/// quotes, trailing commas dropped. Enough for the literals a model writes.
+fn js_to_json(js: &str) -> String {
+    let mut out = String::with_capacity(js.len() + 64);
+    let cs: Vec<char> = js.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if c == '"' || c == '\'' || c == '`' {
+            out.push('"');
+            i += 1;
+            while i < cs.len() && cs[i] != c {
+                match cs[i] {
+                    '\\' if i + 1 < cs.len() => {
+                        // \' needs no escape in JSON; the rest stay as written.
+                        if cs[i + 1] == '\'' { out.push('\''); } else { out.push('\\'); out.push(cs[i + 1]); }
+                        i += 2;
+                        continue;
+                    }
+                    '"' => out.push_str("\\\""),
+                    '\n' => out.push_str("\\n"),
+                    ch => out.push(ch),
+                }
+                i += 1;
+            }
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' || c == '$' {
+            let start = i;
+            while i < cs.len() && (cs[i].is_alphanumeric() || cs[i] == '_' || cs[i] == '$') { i += 1; }
+            let word: String = cs[start..i].iter().collect();
+            let mut j = i;
+            while j < cs.len() && cs[j].is_whitespace() { j += 1; }
+            if j < cs.len() && cs[j] == ':' { out.push('"'); out.push_str(&word); out.push('"'); } else { out.push_str(&word); }
+            continue;
+        }
+        if c == '}' || c == ']' {
+            let trimmed = out.trim_end().len();
+            if out[..trimmed].ends_with(',') { out.truncate(trimmed - 1); }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codex_quiz_is_read_from_either_way_codex_logs_it() {
+        let js = r#"const result = await tools.message_user__request_user_input({questions:[
+  {header:"Language",id:"language",question:"Which language?",options:[
+    {label:"Python (Recommended)",description:"Simple, \"concise\"."},
+    {label:'Ruby',description:'It\'s readable.'},
+  ]},
+  {header:"Output",id:"out",question:"What output?",options:[{label:"Hello",description:`Classic`}]}
+]});
+text(result);"#;
+        let line = serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":js}}).to_string();
+        let q = last_codex_quiz(&line).expect("the exec shape");
+        assert_eq!(q.len(), 2);
+        assert_eq!(q[0].header, "Language");
+        assert_eq!(q[0].options[0].description, "Simple, \"concise\".");
+        assert_eq!(q[0].options[1].label, "Ruby");
+        assert_eq!(q[0].options[1].description, "It's readable.");
+        assert_eq!(q[1].options[0].description, "Classic");
+        let args = serde_json::json!({"questions":[{"header":"H","id":"h","question":"Q?","options":[{"label":"A","description":"a"}]}]}).to_string();
+        let line2 = serde_json::json!({"type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":args}}).to_string();
+        // The later call wins.
+        let both = format!("{line}\n{line2}");
+        let q = last_codex_quiz(&both).expect("the function-call shape");
+        assert_eq!((q.len(), q[0].question.as_str()), (1, "Q?"));
+        assert!(last_codex_quiz("{\"payload\":{\"type\":\"message\",\"text\":\"request_user_input\"}}").is_none());
+    }
 
     #[test]
     fn a_long_session_read_from_its_end_matches_reading_it_whole() {
