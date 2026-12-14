@@ -4,6 +4,16 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.33-beta] - 2026-12-14
+
+Agents keep running through an update restart; the phone chat drops paste tags.
+
+### Features
+- Restart to update no longer stops your agents: each keeps running, mid-turn work and unsent drafts included, and its tab picks it back up on the new version. Sandboxed, Docker and Secrets-shell agents still stop and resume their conversation. macOS and Linux.
+
+### Fixes
+- On the phone, a message sent while the agent was busy no longer shows its `<pasted_content>` tags.
+
 ## [2.5.32-beta] - 2026-12-14
 
 Tasks with running agents come back after an update restart; the plan opens on click.
