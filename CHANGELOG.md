@@ -4,11 +4,12 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.31-beta] - 2026-12-14
+## [2.5.32-beta] - 2026-12-14
 
-Tasks with running agents come back after an update restart.
+Tasks with running agents come back after an update restart; the plan opens on click.
 
 ### Improvements
+- The Plan button in a task's footer opens its list on click, no longer on hover, so it stops popping up as the pointer passes over it.
 - After Restart to update, every task whose agents were running opens again on the new version, and so does the task that was on screen. Each agent resumes its conversation; stopped tasks stay stopped. The restart dialog says so when agents are busy. (#510)
 
 ## [2.5.30] - 2026-12-14
