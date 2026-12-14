@@ -32327,13 +32327,15 @@ pub fn run() {
 /// Returns true when the quit was deferred behind a prompt, so the caller
 /// knows not to exit itself.
 fn confirm_quit_or_exit(app: &tauri::AppHandle) -> bool {
-    confirm_stop(app, "Quit Termic?", "Quit", |app| app.exit(0))
+    confirm_stop(app, "Quit Termic?", "Quit", None, |app| app.exit(0))
 }
 
 /// The same question before restarting into an update. True: it was asked,
 /// and a yes restarts from its own thread (an install may need the main one).
 pub(crate) fn confirm_restart(app: &tauri::AppHandle) -> bool {
-    confirm_stop(app, "Restart Termic?", "Restart", |app| {
+    // The frontend reopens their tasks on the new version (GH #510).
+    let note = "Their tasks open again after the restart, and each agent resumes its conversation.";
+    confirm_stop(app, "Restart Termic?", "Restart", Some(note), |app| {
         let app = app.clone();
         std::thread::spawn(move || {
             if let Err(e) = updates::restart_now(&app) {
@@ -32344,14 +32346,17 @@ pub(crate) fn confirm_restart(app: &tauri::AppHandle) -> bool {
     })
 }
 
-fn confirm_stop(app: &tauri::AppHandle, title: &str, yes: &str, go: fn(&tauri::AppHandle)) -> bool {
+fn confirm_stop(app: &tauri::AppHandle, title: &str, yes: &str, note: Option<&str>, go: fn(&tauri::AppHandle)) -> bool {
     if QUIT_CONFIRMED.load(Ordering::SeqCst) { return false; }
     let snap = cli_server::global_agent_cache().snapshot();
     let fresh = snap.age.map(|a| a <= QUIT_STATE_FRESH).unwrap_or(false);
     let Some(w) = quit_warning(&live_agent_tasks(app), &snap.states, fresh) else {
         return false;
     };
-    let msg = quit_warning_message(&w);
+    let msg = match note {
+        Some(n) => format!("{}\n\n{n}", quit_warning_message(&w)),
+        None => quit_warning_message(&w),
+    };
     let handle = app.clone();
     // Non-blocking: the callback runs on the main thread, and blocking the
     // event loop here would freeze the alert it is trying to show.

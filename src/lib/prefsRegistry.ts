@@ -187,6 +187,7 @@ export const PREF_KEYS: readonly PrefKey[] = [
   { key: "statusTaskExpanded", scoped: true, class: "local", reason: "collapse state" },
   { key: "statusGroupCollapsed", scoped: true, class: "local", reason: "collapse state" },
   { key: "recentTasks", scoped: true, class: "local", reason: "recent tasks, and tasks are per machine" },
+  { key: "resumeAfterUpdate", scoped: true, class: "local", reason: "the tasks running before an update restart (GH #510), and tasks are per machine" },
   { key: "commandPaletteRecent", scoped: false, class: "local", reason: "recent palette commands" },
   { key: "launcherLastUsed", scoped: true, class: "local", reason: "when each new-task menu entry was last picked here, beside this machine's tasks" },
   { key: "commandPaletteThemeRecent", scoped: false, class: "local", reason: "recent palette theme picks" },

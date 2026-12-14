@@ -5,6 +5,7 @@
 //   │ sidebr │ main (tabs + content)    │ right panel        │
 //   └────────┴──────────────────────────┴────────────────────┘
 
+import { initResumeAfterUpdate } from "@/lib/resumeAfterUpdate";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
@@ -114,6 +115,8 @@ export function App() {
     // the listener, so later links keep working.
     const loaded = Promise.resolve(loadAll()).catch(() => {});
     void loaded.then(() => refreshMainCheckoutBranches());
+    // GH #510: after an update, the tasks whose agents were running open again.
+    void loaded.then(() => initResumeAfterUpdate());
     const deepLinks = loaded.then(() => initDeepLinks());
     // PR/MR status for every task that has one, not just the task whose Git
     // tab happens to be open (issue #281) - that is what colours the sidebar
