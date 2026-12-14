@@ -92,6 +92,18 @@ code.
 - **The BETA pill** in the top bar shows on a version with `-beta` and opens
   the switch. The local `make local-beta` bundle (`isBetaBuild()`, its own bundle
   id, never self-updates) is a different thing and keeps its own pill.
+- **Agents keep running through an update restart** (`pty_handoff.rs`, macOS
+  and Linux, not AppImage). `relaunch` sets `ON_EXIT`; `cleanup_children` then
+  sends every local terminal in a tab, without a sandbox, Secrets role or
+  container, to a holder: the newly installed binary run as
+  `--termic-pty-holder <data dir>/pty-handoff.sock`. It gets the PTY masters
+  over SCM_RIGHTS, keeps reading them, and gives them to the new app, which
+  takes them at startup (`collect`). A spawn for the same tab
+  (`pty_claim`, the server claim) attaches to the running process
+  (`adopt_pty`) and replays the output so far. Unclaimed after 3 minutes, a
+  terminal ends; with no new app after 10, the holder does. The rest stop and
+  resume as on a quit (GH #510). A plain quit hands nothing off. The restart
+  asks first only when some agent cannot be kept.
 - **Remote servers follow the desktop.** A beta desktop carries beta
   termic-server builds and installs them on its boxes as usual. The switch's
   hint says so. `termic-remote/src/compat.rs` compares by `major.minor.patch`

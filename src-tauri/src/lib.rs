@@ -42,6 +42,8 @@ mod secrets;
 mod env_guard;
 mod broker;
 mod proc_ctl;
+#[cfg(unix)]
+mod pty_handoff;
 mod fs_link;
 #[cfg(windows)]
 mod hook_pipe;
@@ -5593,20 +5595,26 @@ fn agent_tab_id(args: &SpawnArgs) -> Option<&str> {
 /// the box, and two desktops opening one task share one agent. Anything
 /// without a tab (an aux shell spawned bare) gets a fresh id.
 fn server_pty_id(args: &SpawnArgs) -> String {
-    if let Some(r) = &args.role {
+    pty_claim(args.role.as_ref(), args.owner.as_ref()).unwrap_or_else(|| Uuid::new_v4().to_string())
+}
+
+/// The stable id of the tab a PTY runs in, if it has one: a server's claim,
+/// and what an update restart hands a local terminal over under.
+fn pty_claim(role: Option<&PtyRole>, owner: Option<&PtyOwner>) -> Option<String> {
+    if let Some(r) = role {
         if r.kind == "agent" && r.is_default {
-            return format!("{}:agent", r.task_id);
+            return Some(format!("{}:agent", r.task_id));
         }
         if let Some(tab) = &r.tab_id {
-            return format!("{}:{tab}", r.task_id);
+            return Some(format!("{}:{tab}", r.task_id));
         }
     }
     // A shell tab carries no CLI role (it stays out of the CLI's reach) but
     // its owner names the tab, which is all the id needs.
-    if let Some(PtyOwner { task_id: Some(task), tab_id: Some(tab), .. }) = &args.owner {
-        return format!("{task}:{tab}");
+    if let Some(PtyOwner { task_id: Some(task), tab_id: Some(tab), .. }) = owner {
+        return Some(format!("{task}:{tab}"));
     }
-    Uuid::new_v4().to_string()
+    None
 }
 
 /// The argv a spawn built for this computer runs as on a box. The program
@@ -5741,6 +5749,155 @@ impl portable_pty::MasterPty for RemotePtyMaster {
     }
 }
 
+/// The flusher of `pty_spawn`: block until the reader signals fresh
+/// output, then sleep ONE 8 ms coalescing window (so bulk output still
+/// batches into few events), drain, emit. While the PTY is quiet this thread
+/// is parked on the condvar — no timer, no wakeups.
+fn spawn_flusher(
+    app: AppHandle,
+    window: Option<String>,
+    id: String,
+    buf: Arc<(Mutex<Vec<u8>>, Condvar)>,
+    done: Arc<AtomicBool>,
+    attached: Arc<AtomicBool>,
+) {
+    thread::spawn(move || {
+        let interval = Duration::from_millis(8);
+        // Nothing goes on the wire until someone is listening. The reader
+        // keeps filling the buffer meanwhile, so this delays the first paint
+        // by however long the ack takes and loses nothing.
+        wait_for_attach(&buf, &attached, &done, PTY_ATTACH_GRACE);
+        loop {
+            {
+                let mut b = buf.0.lock();
+                while b.is_empty() && !done.load(Ordering::Acquire) {
+                    buf.1.wait(&mut b);
+                }
+                if b.is_empty() {
+                    break; // reader done and its final flush already emitted
+                }
+            }
+            thread::sleep(interval);
+            let data = std::mem::take(&mut *buf.0.lock());
+            if !data.is_empty() {
+                emit_to_window(&app, window.as_deref(), &format!("pty://{}", id), PtyChunk { data });
+            }
+            if done.load(Ordering::Acquire) {
+                break;
+            }
+        }
+    });
+}
+
+/// A terminal still running from before an update restart (pty_handoff),
+/// put in a slot like a spawned one. Its output so far replays first, and the
+/// resize to the pane's size makes a TUI draw itself again. Only what a
+/// spawn sets up for an unsandboxed host terminal applies: the old app never
+/// hands over a sandboxed, Secrets or Docker one.
+#[cfg(unix)]
+fn adopt_pty(app: AppHandle, state: &PtyManager, args: &SpawnArgs, a: pty_handoff::Adopted) -> Result<SpawnResult, String> {
+    use portable_pty::MasterPty as _;
+    let id = Uuid::new_v4().to_string();
+    dlog(&format!("[handoff] {id} attaches to pid {}", a.pid));
+    let master = pty_handoff::Master(a.fd);
+    let _ = master.resize(PtySize { rows: args.rows, cols: args.cols, pixel_width: 0, pixel_height: 0 });
+    let mut reader = master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = master.take_writer().map_err(|e| e.to_string())?;
+    let pty_window: Option<String> = args.task_id.as_deref()
+        .and_then(|tid| load_tasks_all().into_iter().find(|t| t.id == tid))
+        .map(|t| t.profile.window_label());
+    let pty_buf: Arc<(Mutex<Vec<u8>>, Condvar)> = Arc::new((Mutex::new(a.backlog.clone()), Condvar::new()));
+    let reader_done = Arc::new(AtomicBool::new(false));
+    let attached = Arc::new(AtomicBool::new(false));
+    let feed = args.role.as_ref().map(|_| Arc::new(PtyFeed::new()));
+    if let Some(f) = &feed {
+        f.push(&a.backlog);
+    }
+    let out_bytes = Arc::new(AtomicU64::new(0));
+    let is_agent = args.role.as_ref().is_some_and(|r| r.kind == "agent") && args.agent_id.as_deref().is_some_and(|a| a != "shell");
+    let power = is_agent.then(|| (Arc::new(Mutex::new(caffeinate::Decoder::default())), caffeinate::register(&id)));
+    if let (true, Some(task), Some(agent)) = (is_agent, args.task_id.as_deref(), args.agent_id.as_deref()) {
+        let base = docker::hook_agent(agent);
+        token_usage::run_started(&id, task, if base.is_empty() { agent } else { base }, &args.cwd);
+    }
+
+    let (buf_r, done_r, attached_r, feed_r, out_r, app_r, window_r, id_r) =
+        (pty_buf.clone(), reader_done.clone(), attached.clone(), feed.clone(), out_bytes.clone(), app.clone(), pty_window.clone(), id.clone());
+    thread::spawn(move || {
+        let mut buf = [0u8; 65536];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if let Some((decoder, activity)) = &power {
+                        caffeinate::activity(activity);
+                        caffeinate::output(&id_r, decoder.lock().feed(&buf[..n]));
+                    }
+                    out_r.fetch_add(n as u64, Ordering::Relaxed);
+                    buf_r.0.lock().extend_from_slice(&buf[..n]);
+                    buf_r.1.notify_all();
+                    if let Some(feed) = &feed_r {
+                        feed.push(&buf[..n]);
+                    }
+                }
+            }
+        }
+        if let Some(feed) = &feed_r {
+            feed.send_detach_final("exited");
+        }
+        let remaining = std::mem::take(&mut *buf_r.0.lock());
+        if !remaining.is_empty() {
+            wait_for_attach(&buf_r, &attached_r, &done_r, PTY_ATTACH_GRACE);
+            emit_to_window(&app_r, window_r.as_deref(), &format!("pty://{}", id_r), PtyChunk { data: remaining });
+        }
+        // Under the lock, as pty_spawn's reader does (lost wakeup).
+        let _b = buf_r.0.lock();
+        done_r.store(true, Ordering::Release);
+        buf_r.1.notify_all();
+    });
+    spawn_flusher(app.clone(), pty_window.clone(), id.clone(), pty_buf.clone(), reader_done.clone(), attached.clone());
+
+    // Not our child, so no wait(): the PTY's end is the agent's end, and its
+    // exit code is unknown.
+    let (app_w, id_w, state_w, done_w, buf_w) = (app.clone(), id.clone(), state.inner.clone(), reader_done.clone(), pty_buf.clone());
+    thread::spawn(move || {
+        {
+            let mut b = buf_w.0.lock();
+            while !done_w.load(Ordering::Acquire) {
+                buf_w.1.wait(&mut b);
+            }
+        }
+        if is_agent {
+            token_usage::run_ended(&id_w);
+        }
+        caffeinate::exited(&id_w);
+        emit_to_window(&app_w, pty_window.as_deref(), &format!("pty-exit://{}", id_w), PtyExit { code: None, restarted: false });
+        state_w.lock().remove(&id_w);
+    });
+
+    state.inner.lock().insert(
+        id.clone(),
+        PtySlot {
+            writer: Arc::new(Mutex::new(writer)),
+            master: Box::new(master),
+            child_pid: Some(a.pid),
+            sandbox: None,
+            shell: None,
+            keychain: args.task_id.as_deref().map(|tid| sandbox::KeychainHold::new(tid, false)),
+            task_id: args.task_id.clone(),
+            role: args.role.clone(),
+            feed,
+            owner: args.owner.clone(),
+            docker_container: None,
+            out_bytes,
+            seq: next_pty_seq(),
+            attached,
+            out_buf: pty_buf,
+        },
+    );
+    Ok(SpawnResult { id, sandbox: SandboxStatus { active: false, proxy_active: false, warning: String::new() }, account: None })
+}
+
 #[tauri::command]
 fn pty_spawn(
     app: AppHandle,
@@ -5749,6 +5906,11 @@ fn pty_spawn(
 ) -> Result<SpawnResult, String> {
     if let Some(server) = server_projects::server_for_path(Path::new(&args.cwd)) {
         return server_pty_spawn(&server, &args);
+    }
+    // Still running from before an update restart: attach to it.
+    #[cfg(unix)]
+    if let Some(a) = pty_claim(args.role.as_ref(), args.owner.as_ref()).and_then(|c| pty_handoff::take(&c)) {
+        return adopt_pty(app, &state, &args, a);
     }
     // a shell running a Secrets role (docs/sandbox.md "Shells"). None for
     // every other spawn, and nothing below changes for those.
@@ -6506,37 +6668,7 @@ fn pty_spawn(
     // sleep ONE 8 ms coalescing window (so bulk output still batches into
     // few events), drain, emit. While the PTY is quiet this thread is
     // parked on the condvar — no timer, no wakeups.
-    let buf_f = pty_buf.clone();
-    let done_f = reader_done.clone();
-    let app_f = app.clone();
-    let attached_f = attached.clone();
-    let window_f = pty_window.clone();
-    thread::spawn(move || {
-        let interval = Duration::from_millis(8);
-        // Nothing goes on the wire until someone is listening. The reader
-        // keeps filling the buffer meanwhile, so this delays the first paint
-        // by however long the ack takes and loses nothing.
-        wait_for_attach(&buf_f, &attached_f, &done_f, PTY_ATTACH_GRACE);
-        loop {
-            {
-                let mut b = buf_f.0.lock();
-                while b.is_empty() && !done_f.load(Ordering::Acquire) {
-                    buf_f.1.wait(&mut b);
-                }
-                if b.is_empty() {
-                    break; // reader done and its final flush already emitted
-                }
-            }
-            thread::sleep(interval);
-            let data = std::mem::take(&mut *buf_f.0.lock());
-            if !data.is_empty() {
-                emit_to_window(&app_f, window_f.as_deref(), &format!("pty://{}", id_r), PtyChunk { data });
-            }
-            if done_f.load(Ordering::Acquire) {
-                break;
-            }
-        }
-    });
+    spawn_flusher(app.clone(), pty_window.clone(), id_r, pty_buf.clone(), reader_done.clone(), attached.clone());
 
     // Waiter thread owns the Child outright. wait() blocks until the process
     // exits; if pty_kill SIGKILLs it, wait() returns naturally — no mutex
@@ -31156,6 +31288,10 @@ fn relaunch(app: &AppHandle) -> Result<(), String> {
     #[cfg(unix)]
     {
         helper.spawn().map_err(|e| format!("could not start the relaunch helper: {e}"))?;
+        // The terminals outlive this process (pty_handoff); asked or not
+        // needed already (confirm_restart), so the exit asks nothing.
+        pty_handoff::ON_EXIT.store(true, Ordering::SeqCst);
+        QUIT_CONFIRMED.store(true, Ordering::SeqCst);
         // A teardown that outlasts the helper's wait must not be found either.
         #[cfg(target_os = "linux")]
         cli_server::release_socket_for_restart();
@@ -31628,6 +31764,8 @@ fn focused_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 
 pub fn run() {
     if caffeinate::run_guard_if_requested() { return; }
+    #[cfg(unix)]
+    if pty_handoff::hold_if_requested() { return; }
     let _ = BOOT.set(Instant::now());
     // Before anything that can panic: a GUI app has no stderr, so without
     // this a panic that aborts the process leaves a crash report with no message.
@@ -31866,6 +32004,9 @@ pub fn run() {
             // Before anything that could crash: a release whose window never
             // comes up still gets replaced by the one that fixes it.
             updates::rescue_watch(app.handle());
+            // Terminals the previous version kept running through its update.
+            #[cfg(unix)]
+            pty_handoff::collect();
 
             // Reap any Docker-sandbox containers left behind by a crash or
             // force-quit of a PREVIOUS launch. `docker run` is attached
@@ -32333,8 +32474,17 @@ fn confirm_quit_or_exit(app: &tauri::AppHandle) -> bool {
 /// The same question before restarting into an update. True: it was asked,
 /// and a yes restarts from its own thread (an install may need the main one).
 pub(crate) fn confirm_restart(app: &tauri::AppHandle) -> bool {
+    // Nothing to ask when every agent keeps running through it (pty_handoff).
+    #[cfg(unix)]
+    {
+        use tauri::Manager;
+        let all = app.try_state::<PtyManager>().is_none_or(|m| {
+            m.inner.lock().values().filter(|s| s.role.as_ref().is_some_and(|r| r.kind == "agent") && s.child_pid.is_some()).all(hands_off)
+        });
+        if all { return false; }
+    }
     // The frontend reopens their tasks on the new version (GH #510).
-    let note = "Their tasks open again after the restart, and each agent resumes its conversation.";
+    let note = "Their tasks open again after the restart. Sandboxed agents resume their conversation; the rest keep running.";
     confirm_stop(app, "Restart Termic?", "Restart", Some(note), |app| {
         let app = app.clone();
         std::thread::spawn(move || {
@@ -32492,6 +32642,46 @@ pub(crate) fn quit_warning_message(w: &QuitWarning) -> String {
     format!("{} in {tasks}. Quitting stops them.", parts.join(", "))
 }
 
+/// Whether an update restart can keep this terminal running (pty_handoff):
+/// a local one in a tab. A sandbox, a Secrets role or a container lives in
+/// this process (or its proxy does), so those stop and resume instead.
+#[cfg(unix)]
+fn hands_off(s: &PtySlot) -> bool {
+    std::env::var_os("APPIMAGE").is_none()
+        && s.child_pid.is_some()
+        && s.sandbox.is_none()
+        && s.shell.is_none()
+        && s.docker_container.is_none()
+        && s.master.as_raw_fd().is_some()
+        && pty_claim(s.role.as_ref(), s.owner.as_ref()).is_some()
+}
+
+/// Give every terminal that can outlive this update restart to a holder, and
+/// take it out of the map so the teardown below leaves it running.
+#[cfg(unix)]
+fn hand_off_ptys(mgr: &PtyManager) {
+    let mut map = mgr.inner.lock();
+    let mut ids = Vec::new();
+    let mut outs = Vec::new();
+    for (id, s) in map.iter().filter(|(_, s)| hands_off(s)) {
+        let (Some(claim), Some(pid), Some(fd)) = (pty_claim(s.role.as_ref(), s.owner.as_ref()), s.child_pid, s.master.as_raw_fd()) else { continue };
+        ids.push(id.clone());
+        outs.push(pty_handoff::Out { claim, pid, fd, backlog: s.feed.as_ref().map(|f| f.tail(PtyRing::CAP).0).unwrap_or_default() });
+    }
+    if outs.is_empty() {
+        return;
+    }
+    match pty_handoff::hand_off(&outs) {
+        Ok(()) => {
+            dlog(&format!("[handoff] {} terminal(s) kept running through the restart", ids.len()));
+            for id in &ids {
+                map.remove(id);
+            }
+        }
+        Err(e) => dlog(&format!("[handoff] not handed off, stopping them: {e}")),
+    }
+}
+
 fn cleanup_children(app: &tauri::AppHandle) {
     use tauri::Manager;
     // 0a. Docker containers — `docker rm -f` every termic-labeled container
@@ -32557,6 +32747,10 @@ fn cleanup_children(app: &tauri::AppHandle) {
     //    that much. The map lock is not held through the wait: each waiter
     //    thread takes it to remove its own exited slot.
     if let Some(mgr) = app.try_state::<PtyManager>() {
+        #[cfg(unix)]
+        if pty_handoff::ON_EXIT.load(Ordering::SeqCst) {
+            hand_off_ptys(&mgr);
+        }
         let victims: Vec<(Option<u32>, PtyWriter, bool)> = mgr
             .inner
             .lock()
