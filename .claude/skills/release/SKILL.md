@@ -413,35 +413,47 @@ Both `changelog.md` and `changelog.json` are also seeded directly in the
 `termic.dev` repo so the feature works before the first release that runs the
 updated CI.
 
-## Post-release notifications (minor releases only)
+## Post-release notifications (every release, Beta included)
 
-After a **minor release** (x.Y.0) — not patches — post release notification comments on the GitHub issues and PRs addressed in this release.
+After EVERY release that is live (Beta, Stable, promote, patch), tell the
+people who reported or contributed what shipped. Wait until it is live: for
+a beta, `termic.dev/updates/beta.json` shows the version; for Stable,
+`latest.json`. A promote re-announces only issues whose reporters were told
+about the beta and are on Stable; say "now on Stable" for those.
 
-**Skip for patch releases (x.y.Z > 0).**
+Claude never posts on its own. It drafts the comments and **asks the human
+to approve posting them** (or to post them themselves), every time, in the
+same reply that reports the release is live. Never skip the ask because the
+release is small.
 
 ### Workflow
 
-1. **Find closed issues** since the previous minor release:
+1. **Find what this release closed**: the issues the release's commits fix
+   (`Fixes #N` / `Closes #N` / `(#N)` in `git log vPREV..vNEW`), plus issues
+   closed since the previous release of ANY channel:
    ```sh
+   git log --format='%s%n%b' vPREV..vNEW | grep -oE '#[0-9]+' | sort -u
    gh issue list -R simion/termic --state closed --limit 50 --json number,title,closedAt
    ```
-   Filter to those closed in the ~2 weeks before the release date.
-
-2. **Find merged PRs** and check which ones have no linked issue (parse body for `closes #N` / `fixes #N`):
+2. **Merged PRs with no linked issue** (user-facing only; skip internal
+   tooling and docs):
    ```sh
    gh pr list -R simion/termic --state merged --limit 30 --json number,title,mergedAt,body
    ```
-
-3. **Propose the list** before posting anything:
-   - Issues closed as part of this release
-   - PRs merged with no linked issue (user-facing ones only — skip internal tooling / docs-only PRs)
-
-4. **Draft messages** for approval:
-   - **Standard issue**: `This shipped in [vX.Y.0](<release-url>), released today. Thanks for reporting!`
-   - **Standard PR (no issue)**: `This is live in [vX.Y.0](<release-url>), released today. Thanks for the contribution!`
-   - **Custom**: For issues with significant back-and-forth, check existing comments first — if already explained, keep it short: just the "shipped in vX.Y.0" line.
-
-5. **Post only after approval.** Batch all comments in one step.
+3. **Read each issue's comments first.** Skip one already told about this
+   version; keep it to the shipped line where the fix was explained already.
+4. **Draft, then ask.** One list, one approval for the batch:
+   - **Beta**:
+     ```
+     Fixed in [vX.Y.Z-beta](<release-url>), out on the Beta channel today.
+     To get it now: Settings › General › Beta updates, then restart when the update is offered. It reaches Stable with the next Stable release.
+     Thanks for reporting!
+     ```
+   - **Stable**: `This shipped in [vX.Y.Z](<release-url>), released today. Thanks for reporting!`
+   - **PR with no issue**: `This is live in [vX.Y.Z](<release-url>), released today. Thanks for the contribution!` (beta: add the Beta updates line)
+   - **Custom**: an issue with real back-and-forth gets one sentence on what
+     changed, in the reporter's terms, before the shipped line.
+5. **Post only after approval**, all in one step (`gh issue comment N -b ...`).
 
 ---
 
