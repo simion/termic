@@ -4773,17 +4773,26 @@ function PendingRepoRootRow({ mode, cli, value, branch, onChange, onBranchChange
         <span className={cn("shrink-0", CLI_BRAND_COLOR[iconId] || "text-[var(--color-fg-dim)]")}>
           <CliIcon cli={iconId} className="h-3.5 w-3.5" />
         </span>
-        <input
-          ref={ref}
-          data-guide="task-name"
-          data-testid="inline-task-name"
-          value={value}
-          onChange={e => onChange(e.target.value)}
-          onKeyDown={keyHandler}
-          placeholder={t("taskNamePlaceholder")}
-          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-          className={inputCls}
-        />
+        {/* #512: the placeholder is what an empty Enter creates, and the
+            sparkle is the mark the task's automatic name will carry. */}
+        <div className="relative flex min-w-0 flex-1">
+          <input
+            ref={ref}
+            data-guide="task-name"
+            data-testid="inline-task-name"
+            value={value}
+            onChange={e => onChange(e.target.value)}
+            onKeyDown={keyHandler}
+            placeholder={t("taskUnnamed")}
+            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+            className={cn(inputCls, !value && "pr-5")}
+          />
+          {!value && (
+            <span title={t("taskNameAutoHint")} className="absolute inset-y-0 right-1.5 flex items-center">
+              <Sparkles aria-hidden className="h-3 w-3 text-[var(--color-fg-faint)]" />
+            </span>
+          )}
+        </div>
       </div>
       {isWorktree && (
         // Auto-derived branch, editable. Indented by one icon column (pl-5 =
