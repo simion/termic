@@ -2897,7 +2897,9 @@ const captureArmedRef = useRef(false);
         // What this session is now called, so the next resume names it only
         // after a task rename (nameBlock). Unknown sessions are recorded
         // without being renamed: they keep the name they already have.
-        if (isAgent && isPrimaryTab && sessionUuid && !openPicker && !resumeOverride) {
+        // A task waiting for its agent's title is not named at all (#512):
+        // lib/autoName.ts records the name once it lands.
+        if (isAgent && isPrimaryTab && sessionUuid && !openPicker && !resumeOverride && !task.auto_name) {
           rememberSessionName(sessionUuid, sessionNameFor(tab.cli, task));
         }
         const spawn = await ipc.ptySpawn({

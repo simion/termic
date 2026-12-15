@@ -4,6 +4,7 @@
 // while a long first turn is still running, since an agent titles the session
 // soon after the first prompt.
 import { taskAutoName } from "@/lib/ipc";
+import { rememberSessionName, sessionNameFor } from "@/lib/agents";
 import { useApp } from "@/store/app";
 import type { Task } from "@/lib/types";
 
@@ -17,7 +18,15 @@ async function ask(id: string): Promise<void> {
   let t: Task | null;
   try { t = await taskAutoName(id); } catch { return; }
   if (!t) return;
-  if (!t.auto_name) landed.set(id, Date.now());
+  if (!t.auto_name) {
+    landed.set(id, Date.now());
+    // The session already carries this title (the agent's own): record it as
+    // the session's name, so only a LATER rename reaches the agent, on its
+    // next start (nameBlock), and the agent's title is not overwritten.
+    for (const tab of useApp.getState().tabs[id] ?? []) {
+      if (tab.type === "terminal" && tab.sessionId) rememberSessionName(tab.sessionId, sessionNameFor(tab.cli, t));
+    }
+  }
   useApp.setState(s => ({ tasks: s.tasks.map(x => (x.id === id ? { ...x, name: t!.name, auto_name: t!.auto_name } : x)) }));
 }
 
