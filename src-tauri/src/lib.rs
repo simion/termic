@@ -18232,7 +18232,7 @@ fn persist_pr_identity(w: &Task, lookup: &PrLookup) {
 /// Forget a task's cached PR (a main checkout whose branch has none now).
 /// `unlink` also remembers its number, so no lookup attaches it again.
 fn clear_pr_identity(id: &str, unlink: bool) {
-    let _guard = pr_persist_lock().lock();
+    let guard = task_rmw_lock().lock();
     let mut list = load_tasks_all();
     if let Some(wm) = list.iter_mut().find(|x| x.id == id) {
         if unlink {
@@ -18245,7 +18245,7 @@ fn clear_pr_identity(id: &str, unlink: bool) {
         wm.pr_state = None;
         wm.pr_state_at = None;
         wm.pr_head = None;
-        let _ = save_task(wm);
+        let _ = save_task_held(wm, &guard);
     }
 }
 
