@@ -80,7 +80,7 @@ fn agent_title(host: &dyn CliHost, t: &Task, base: &str) -> Option<String> {
         TitleSource::ClaudeTranscript => {
             let (file, fs) = crate::cli_server::claude_transcript_file(host, t).ok()?;
             let text = if fs.is_server() { fs.read_to_string(&file).ok()? } else { head_and_tail(&file)? };
-            session_title::claude_title(&text).filter(|title| title != &t.name)
+            session_title::claude_title(&text).filter(|title| usable_title(title, t))
         }
         _ if fs.is_server() => {
             // On a box only what a file read reaches: codex's index and agy's metadata, by the tab's id.
@@ -97,6 +97,14 @@ fn agent_title(host: &dyn CliHost, t: &Task, base: &str) -> Option<String> {
             session_title::local_title(base, &host.home_dir()?, &t.path, sid.as_deref(), made)
         }
     }
+}
+
+/// A title the task may take. Not its placeholder (a session started with
+/// `--name claude-1` reports that back as its title), but a title equal to
+/// the CURRENT name is: dropping it fell back to the prompt's words, and in
+/// "Always" the name then flipped between the two on every turn.
+fn usable_title(title: &str, t: &Task) -> bool {
+    !is_placeholder(title, &t.cli)
 }
 
 /// Claude writes its ai-title near the start and a /rename anywhere: the
@@ -177,6 +185,14 @@ pub(crate) fn run(host: &dyn CliHost, id: &str, follow: bool) -> Result<Option<T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_equal_to_the_name_is_kept_and_a_placeholder_is_not() {
+        let t = Task { name: "Bad dad joke request".into(), cli: "claude".into(), ..Default::default() };
+        assert!(usable_title("Bad dad joke request", &t));
+        assert!(usable_title("Fix login", &t));
+        assert!(!usable_title("claude-1", &t));
+    }
 
     #[test]
     fn once_settles_on_the_agents_title_and_always_keeps_following() {
