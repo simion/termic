@@ -9,6 +9,50 @@
 
 use crate::secrets::{base_url_host, Recipe, SecretDef};
 
+/// What a spawn bakes in for one of its role's secrets: everything its env,
+/// CA, proxy and profile may depend on. A spawn keeps one placeholder per
+/// slot, and per request the broker puts whichever live secret `fits` the
+/// slot behind it. So env-shaping state goes here and nowhere else: a field
+/// added here is part of the fit by construction, and a `SecretDef` field
+/// read at spawn without being added here would let a live secret run
+/// against env built for another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SlotShape {
+    pub recipe: Recipe,
+    /// Lowercase. A secret serves only the hosts it shares with the slot.
+    pub hosts: Vec<String>,
+    /// An API key's env var, base-URL env var and base URL (trimmed, no
+    /// trailing `/`); empty for any other recipe.
+    pub env: String,
+    pub base_url_env: String,
+    pub base_url: String,
+}
+
+impl SlotShape {
+    pub(crate) fn of(s: &SecretDef) -> Self {
+        let api = s.recipe == Recipe::ApiKey;
+        let pick = |v: &str| if api { v.trim().to_string() } else { String::new() };
+        SlotShape {
+            recipe: s.recipe,
+            hosts: s.hosts.iter().map(|h| h.to_ascii_lowercase()).collect(),
+            env: pick(&s.api.env),
+            base_url_env: pick(&s.api.base_url_env),
+            base_url: pick(&s.api.base_url).trim_end_matches('/').to_string(),
+        }
+    }
+
+    pub(crate) fn covers(&self, host: &str) -> bool {
+        self.hosts.iter().any(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    /// Whether `s` can stand behind this slot: the same shape in every field
+    /// but hosts, which are checked per request (the secret and the slot
+    /// must both cover the host).
+    pub(crate) fn fits(&self, s: &SecretDef) -> bool {
+        SlotShape { hosts: Vec::new(), ..SlotShape::of(s) } == SlotShape { hosts: Vec::new(), ..self.clone() }
+    }
+}
+
 /// How a tool's traffic reaches the broker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Delivery {
@@ -66,12 +110,11 @@ pub(crate) struct Route {
 }
 
 impl Route {
-    pub(crate) fn active(&self, s: &SecretDef) -> bool {
-        let bound = |h: &str| s.hosts.iter().any(|x| x.eq_ignore_ascii_case(h));
+    pub(crate) fn active(&self, s: &SlotShape) -> bool {
         match self.when {
-            When::Host(h) => bound(h),
+            When::Host(h) => s.covers(h),
             When::AnyHost => !s.hosts.is_empty(),
-            When::BaseUrl => !s.api.base_url_env.is_empty() && base_url_host(s.api.base_url.trim()).is_some_and(|h| bound(&h)),
+            When::BaseUrl => !s.base_url_env.is_empty() && base_url_host(&s.base_url).is_some_and(|h| s.covers(&h)),
         }
     }
 
@@ -135,12 +178,9 @@ impl Spec {
     }
 }
 
-/// Every env var a secret must strip: the recipe's, plus an API key's own
+/// Every env var a slot must strip: the recipe's, plus an API key's own
 /// (Termic's env may hold the real `OPENAI_API_KEY`).
-pub(crate) fn strip_env(s: &SecretDef) -> impl Iterator<Item = String> + '_ {
-    let own = match s.recipe {
-        Recipe::ApiKey => vec![s.api.env.clone(), s.api.base_url_env.clone()],
-        Recipe::Github | Recipe::Unknown => Vec::new(),
-    };
-    spec(s.recipe).strip_env.iter().map(|k| k.to_string()).chain(own.into_iter().filter(|k| !k.is_empty()))
+pub(crate) fn strip_env(s: &SlotShape) -> impl Iterator<Item = String> + '_ {
+    spec(s.recipe).strip_env.iter().map(|k| k.to_string())
+        .chain([s.env.clone(), s.base_url_env.clone()].into_iter().filter(|k| !k.is_empty()))
 }

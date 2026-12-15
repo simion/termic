@@ -113,7 +113,6 @@ fn deps(up: &Upstream, peer_ok: bool) -> Deps {
         tcp_peer: None,
         read_secret: Arc::new(|_| Ok(Arc::new(Secret::new(REAL.into())))),
         live: Arc::new(|_, _| None),
-        profile: None,
     }
 }
 
@@ -289,7 +288,7 @@ fn odd_paths_are_refused_before_rules() {
     let resp = over_socket(&h, &format!("PUT /repos/acme/widget/pulls/1/merge/%2e%2e HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {ph}\r\n\r\n"));
     assert!(resp.starts_with("HTTP/1.1 400"), "{resp}");
     assert_eq!(up.dials.load(Ordering::SeqCst), 0);
-    assert_eq!(counts("t-paths"), BrokerCounts { live: 1, roles: vec!["rev".into()], ..Default::default() }, "nothing recorded");
+    assert_eq!(counts("t-paths"), BrokerCounts { live: 1, serving: vec!["gh".into()], role: "rev".into(), ..Default::default() }, "nothing recorded");
 }
 
 #[test]
@@ -769,19 +768,238 @@ fn forget_unsaved_spares_a_saved_secret() {
     assert!(!forget_unsaved(&[secret()], "gh"));
 }
 
-#[test]
-fn a_secret_taken_off_the_live_role_is_revoked() {
-    let up = upstream("200 OK");
-    // the live role no longer lists the secret, and its rule sets went with it.
-    let mut d = deps(&up, true);
-    d.live = Arc::new(|_, _| Some((Role { id: "rev".into(), name: "Reviewer".into(), ..Default::default() }, vec![])));
-    let h = start_with(StartArgs {
-        task_id: "t-revoked", role: &reviewer(), secrets: &[secret()], task_allows: &[],
+/// A spawn whose live seam answers `live` for every request.
+fn start_live(task: &str, started: &Role, up: &Upstream, live: impl Fn() -> Live + Send + Sync + 'static) -> BrokerHandle {
+    let mut d = deps(up, true);
+    d.live = Arc::new(move |_, _| Some(live()));
+    start_with(StartArgs {
+        task_id: task, role: started, secrets: &[secret()], task_allows: &[],
         host_patterns: vec![], allow_all_hosts: false, proxy_port: None, dir: new_spawn_dir().unwrap(),
-    }, d).unwrap();
+    }, d).unwrap()
+}
+
+fn live_of(role: Role) -> Live { Live { role, allows: vec![], secrets: vec![secret()] } }
+
+#[test]
+fn a_switch_to_a_role_without_the_secret_is_refused() {
+    let up = upstream("200 OK");
+    // the task now runs a role that does not list the secret; its rule sets
+    // went with it, so judging the request would allow.
+    let h = start_live("t-switched-away", &reviewer(), &up,
+        || live_of(Role { id: "docs".into(), name: "Docs".into(), ..Default::default() }));
     let resp = over_socket(&h, &format!("GET /user HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {}\r\n\r\n", gh_token(&h)));
-    assert!(resp.contains("X-Termic-Secrets: secret-revoked"), "{resp}");
+    assert!(resp.contains("X-Termic-Secrets: not-in-role") && resp.contains("role \"Docs\" has no secret for api.github.com"), "{resp}");
     assert_eq!(up.dials.load(Ordering::SeqCst), 0);
+    assert_eq!(counts("t-switched-away").suspicious, 0, "the placeholder went where its slot reaches");
+}
+
+// ─── slots: the live secret behind a spawn's placeholder ─────────────
+
+fn by_account() -> SecretReader {
+    Arc::new(|s: &SecretDef| Ok(Arc::new(Secret::new(format!("REAL-{}", s.account)))))
+}
+
+/// A spawn started under `started` (over `secrets`) whose live seam answers
+/// `live`, the Keychain answering `REAL-<account>`.
+fn start_slots(task: &str, started: &Role, secrets: &[SecretDef], proxy_port: Option<u16>, up: &Upstream,
+               live: impl Fn() -> Live + Send + Sync + 'static) -> BrokerHandle {
+    let mut d = deps(up, true);
+    d.read_secret = by_account();
+    d.live = Arc::new(move |_, _| Some(live()));
+    start_with(StartArgs {
+        task_id: task, role: started, secrets, task_allows: &[],
+        host_patterns: vec![], allow_all_hosts: true, proxy_port, dir: new_spawn_dir().unwrap(),
+    }, d).unwrap()
+}
+
+fn bob() -> SecretDef { SecretDef { id: "gh2".into(), name: "github-bob".into(), account: "bob".into(), ..secret() } }
+
+#[test]
+fn a_switch_to_another_secret_of_the_same_shape_applies_now() {
+    let up = upstream("200 OK");
+    // Reviewer on alice's login, switched to Maintainer on bob's.
+    let maint = || {
+        let mut r = Role { id: "maint".into(), name: "Maintainer".into(), secrets: vec!["gh2".into()], ..Default::default() };
+        r.rule_sets = vec![RuleSet { secret: "gh2".into(), host: "api.github.com".into(), fallback: Effect::Deny, rules: vec![
+            Rule { effect: Effect::Allow, methods: vec!["PUT".into()], pattern: "/repos/*/*/pulls/*/merge".into(), note: String::new(), disabled: false },
+        ] }];
+        Live { role: r, allows: vec![], secrets: vec![secret(), bob()] }
+    };
+    let h = start_slots("t-slot-swap", &reviewer(), &[secret(), bob()], None, &up, maint);
+    let ph = gh_token(&h);
+    let resp = over_socket(&h, &format!("PUT /repos/acme/widget/pulls/9/merge HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {ph}\r\nContent-Length: 0\r\n\r\n"));
+    assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+    assert!(up.rx.recv().unwrap().contains("Authorization: token REAL-bob\r\n"));
+    let resp = over_socket(&h, &format!("GET /user HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {ph}\r\n\r\n"));
+    assert!(resp.contains("blocked by Termic role \"Maintainer\""), "Maintainer's rules, not Reviewer's: {resp}");
+    let ev = events("t-slot-swap");
+    assert_eq!((ev.used[0].role.as_str(), ev.used[0].secret.as_str()), ("maint", "gh2"));
+    assert_eq!((ev.blocked[0].role.as_str(), ev.blocked[0].secret.as_str()), ("maint", "gh2"));
+}
+
+#[test]
+fn a_keychain_item_edit_is_read_live() {
+    let up = upstream("200 OK");
+    let edited = || Live { role: role(vec![]), allows: vec![], secrets: vec![SecretDef { account: "carol".into(), ..secret() }] };
+    let h = start_slots("t-slot-item", &role(vec![]), &[secret()], None, &up, edited);
+    over_socket(&h, &format!("GET /user HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {}\r\n\r\n", gh_token(&h)));
+    assert!(up.rx.recv().unwrap().contains("Authorization: token REAL-carol\r\n"));
+}
+
+#[test]
+fn no_secrets_refuses_the_placeholder_and_forwards_anonymous_requests() {
+    use base64::Engine;
+    let up = upstream("200 OK");
+    let none = || Live { role: no_secrets(), allows: vec![], secrets: vec![secret()] };
+    let proxy = crate::proxy::start(vec![], "t-slot-none".into(), false).unwrap();
+    let h = start_slots("t-slot-none", &reviewer(), &[secret()], Some(proxy.port), &up, none);
+    proxy.attach_broker(h.mitm_ctx());
+    let ph = gh_token(&h);
+    // gh's socket
+    let resp = over_socket(&h, &format!("GET /user HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {ph}\r\n\r\n"));
+    assert!(resp.contains("X-Termic-Secrets: not-in-role") && resp.contains("No secrets now"), "{resp}");
+    assert_eq!(up.dials.load(Ordering::SeqCst), 0);
+    let resp = over_socket(&h, "GET /zen HTTP/1.1\r\nHost: api.github.com\r\n\r\n");
+    assert!(resp.starts_with("HTTP/1.1 200"), "an anonymous request is forwarded: {resp}");
+    assert!(up.rx.recv().unwrap().starts_with("GET /zen "));
+
+    // git through the MITM: a public clone still works, a credentialed one is refused.
+    let url = h.env.iter().find(|(_, v)| v.starts_with("http://termic:")).unwrap().1.clone();
+    let proxy_auth = base64::engine::general_purpose::STANDARD.encode(url.trim_start_matches("http://").split('@').next().unwrap());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(h.mitm_ctx().ca.as_ref().unwrap().der.clone()).unwrap();
+    let cfg = Arc::new(rustls::ClientConfig::builder_with_provider(mitm::provider())
+        .with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth());
+    let git = |auth: &str| -> String {
+        let mut tcp = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        tcp.write_all(format!("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\nProxy-Authorization: Basic {proxy_auth}\r\n\r\n").as_bytes()).unwrap();
+        let mut head = [0u8; 39];
+        tcp.read_exact(&mut head).unwrap();
+        let conn = rustls::ClientConnection::new(cfg.clone(), "github.com".try_into().unwrap()).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        tls.write_all(format!("GET /cli/cli.git/info/refs?service=git-upload-pack HTTP/1.1\r\nHost: github.com\r\n{auth}\r\n").as_bytes()).unwrap();
+        let mut out = Vec::new();
+        let _ = tls.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    let resp = git("");
+    assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+    assert!(!up.rx.recv().unwrap().contains("Authorization"));
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{ph}"));
+    let resp = git(&format!("Authorization: Basic {basic}\r\n"));
+    assert!(resp.contains("not-in-role"), "{resp}");
+    assert_eq!(up.dials.load(Ordering::SeqCst), 2, "only the anonymous requests went upstream");
+    let c = counts("t-slot-none");
+    assert_eq!((c.used, c.suspicious, c.blocked), (0, 0, 0));
+}
+
+#[test]
+fn a_placeholder_off_its_slot_is_suspicious_and_hosts_outside_the_slot_get_no_secret() {
+    let up = upstream("401 Unauthorized");
+    // the live secret now also covers ghcr.io, which the spawn's slot does not.
+    let wider = || Live { role: role(vec![]), allows: vec![], secrets: vec![SecretDef { hosts: vec!["api.github.com".into(), "github.com".into(), "ghcr.io".into()], ..secret() }] };
+    let h = start_slots("t-slot-hosts", &role(vec![]), &[secret()], None, &up, wider);
+    let ph = gh_token(&h);
+    let resp = over_socket(&h, &format!("GET /v2/ HTTP/1.1\r\nHost: ghcr.io\r\nAuthorization: Bearer {ph}\r\n\r\n"));
+    assert!(resp.contains("placeholder-unbound-host"), "{resp}");
+    assert_eq!(events("t-slot-hosts").suspicious[0].kind, "placeholder_unbound_host");
+    over_socket(&h, "GET /v2/ HTTP/1.1\r\nHost: ghcr.io\r\n\r\n");
+    assert!(!up.rx.recv().unwrap().contains("REAL"), "nothing substituted off the slot");
+    assert_eq!(events("t-slot-hosts").no_secret[0].host, "ghcr.io");
+}
+
+#[test]
+fn an_api_key_fits_only_its_own_env_shape() {
+    let base = api_secret("authorization", "Bearer");
+    let slot = SlotShape::of(&base);
+    // broker-side only: header, scheme, Keychain item, hosts, name.
+    assert!(slot.fits(&api_secret("x-api-key", "")));
+    assert!(slot.fits(&SecretDef { id: "oa2".into(), service: "termic:oa2".into(), name: "other".into(), ..base.clone() }));
+    assert!(slot.fits(&SecretDef { hosts: vec!["api.openai.com".into(), "eu.api.openai.com".into()], ..base.clone() }));
+    let mut b = base.clone();
+    b.api.base_url = "https://api.openai.com/v1/".into();
+    assert!(slot.fits(&b), "a trailing slash renders the same env");
+    // anything the env carries does not fit.
+    let with = |f: fn(&mut ApiKeyCfg)| { let mut s = base.clone(); f(&mut s.api); s };
+    assert!(!slot.fits(&with(|a| a.env = "ANTHROPIC_API_KEY".into())));
+    assert!(!slot.fits(&with(|a| a.base_url_env = "OPENAI_API_BASE".into())));
+    assert!(!slot.fits(&with(|a| a.base_url = "https://api.openai.com/v2".into())));
+    assert!(!slot.fits(&secret()), "another recipe");
+    // a GitHub slot ignores the (unused) api fields.
+    assert!(SlotShape::of(&secret()).fits(&SecretDef { api: base.api.clone(), ..bob() }));
+}
+
+#[test]
+fn base_url_refuses_when_the_live_role_has_no_fitting_key() {
+    let up = upstream("200 OK");
+    let started = [api_secret("authorization", "Bearer")];
+    let dev = Role { id: "dev".into(), name: "Dev".into(), secrets: vec!["oa".into()], ..Default::default() };
+    // the live role's key is on another env var: it needs a restart.
+    let other = || {
+        let mut s = api_secret("authorization", "Bearer");
+        s.id = "oa2".into();
+        s.api.env = "OTHER_API_KEY".into();
+        Live { role: Role { id: "dev2".into(), name: "Dev2".into(), secrets: vec!["oa2".into()], ..Default::default() }, allows: vec![], secrets: vec![s] }
+    };
+    let h = start_slots("t-slot-base", &dev, &started, None, &up, other);
+    let ph = env_of(&h, "OPENAI_API_KEY").unwrap();
+    let base = env_of(&h, "OPENAI_BASE_URL").unwrap();
+    let target = format!("/{}/api.openai.com/v1/m", base.split('/').nth(3).unwrap());
+    let resp = over_base_url(&h, &target, &format!("Authorization: Bearer {ph}\r\n"));
+    assert!(resp.contains("not-in-role") && resp.contains("applies when the agent restarts"), "{resp}");
+    // without the placeholder too: the endpoint only forwards for a secret.
+    let resp = over_base_url(&h, &target, "");
+    assert!(resp.contains("not-in-role"), "{resp}");
+    assert_eq!(up.dials.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn rows_name_the_live_role_not_the_spawns() {
+    let up = upstream("200 OK");
+    // started as Reviewer, the task switched to Maintainer: same secret,
+    // Maintainer's rules (merges allowed, pushes to acme denied).
+    let maint = || {
+        let mut r = reviewer();
+        r.id = "maint".into();
+        r.name = "Maintainer".into();
+        r.rule_sets[0].rules.retain(|x| x.effect == Effect::Allow);
+        r.rule_sets[0].rules.push(Rule { effect: Effect::Allow, methods: vec!["PUT".into()], pattern: "/repos/*/*/pulls/*/merge".into(), note: String::new(), disabled: false });
+        live_of(r)
+    };
+    let h = start_live("t-live-rows", &reviewer(), &up, maint);
+    let ph = gh_token(&h);
+    let resp = over_socket(&h, &format!("PUT /repos/acme/widget/pulls/9/merge HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {ph}\r\nContent-Length: 0\r\n\r\n"));
+    assert!(resp.starts_with("HTTP/1.1 200"), "Maintainer's rules judged it: {resp}");
+    let resp = over_socket(&h, &format!("DELETE /repos/acme/widget HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {ph}\r\n\r\n"));
+    assert!(resp.contains("blocked by Termic role \"Maintainer\""), "{resp}");
+    let ev = events("t-live-rows");
+    assert_eq!(ev.used[0].role, "maint");
+    assert_eq!(ev.blocked[0].role, "maint");
+}
+
+#[test]
+fn the_live_view_follows_the_task_for_agents_and_the_spawn_for_shells() {
+    let roles = [reviewer(), Role { id: "maint".into(), name: "Maintainer".into(), secrets: vec!["gh".into()], ..Default::default() }];
+    let task = crate::Task {
+        role: Some("maint".into()), sandbox_mode: Some(crate::SandboxMode::Enforce), sandbox_block_keychain: true,
+        ..Default::default()
+    };
+    let view = |key: &str, task: Option<&crate::Task>| live_view(key, "rev", task, &roles, vec![secret()]);
+    // the block (and so a role) only applies where Seatbelt exists.
+    if crate::sandbox::available() {
+        assert_eq!(view("t1", Some(&task)).role.id, "maint", "an agent follows the task's role, not its spawn's");
+    }
+    let shell = shell_key("t1", "tab1");
+    assert_eq!(view(&shell, Some(&task)).role.id, "rev", "a shell keeps the role it started with");
+    assert!(view(&shell, None).allows.is_empty());
+    // fail closed: no task, a role that is gone, or one the block no longer
+    // lets apply all read as No secrets.
+    for t in [None, Some(crate::Task { role: Some("gone".into()), ..task.clone() }), Some(crate::Task { sandbox_block_keychain: false, ..task.clone() })] {
+        let l = view("t1", t.as_ref());
+        assert!(l.role.id.is_empty() && l.role.secrets.is_empty(), "{:?}", l.role);
+        assert_eq!(l.secrets.len(), 1, "secrets still come from settings");
+    }
+    assert!(live_view(&shell, "gone", None, &roles, vec![]).role.id.is_empty(), "a shell's deleted role is No secrets");
 }
 
 #[test]
@@ -804,7 +1022,6 @@ fn blocked_rows_name_the_role_and_an_allow_clears_them() {
     assert!(resp.contains("blocked-by-role"), "{resp}");
     let ev = events("t-allowed");
     assert_eq!(ev.blocked[0].role, "rev");
-    assert_eq!(counts("t-allowed").roles, vec!["rev".to_string()]);
     clear_blocked("t-allowed", "gh", "api.github.com", "put", "/repos/acme/widget/pulls/9/merge");
     assert!(events("t-allowed").blocked.is_empty());
     // a new spawn of the same task keeps the running one's events.
@@ -834,24 +1051,138 @@ fn drop_does_not_hang_when_the_socket_was_unlinked() {
 }
 
 #[test]
-fn bindings_changed_flags_only_what_a_spawn_baked_in() {
+fn pending_names_only_what_needs_a_restart() {
     let up = upstream("200 OK");
-    let started = reviewer();
-    let h = start_for("t-stale", &started, &up, true, None, false);
-    let sp = &h.spawn;
-    let ch = |roles: &[Role], secrets: &[SecretDef]| bindings_changed(sp, roles, secrets);
+    let maint = |secrets: Vec<&str>, defs: Vec<SecretDef>| Live {
+        role: Role { id: "maint".into(), name: "Maintainer".into(), secrets: secrets.into_iter().map(String::from).collect(), ..Default::default() },
+        allows: vec![], secrets: defs,
+    };
+    // a switch to another login of the same shape is served now.
+    let h = start_slots("t-pend-fits", &reviewer(), &[secret(), bob()], None, &up, move || maint(vec!["gh2"], vec![secret(), bob()]));
+    assert!(counts("t-pend-fits").pending.is_empty());
+    assert_eq!(counts("t-pend-fits").serving, vec!["gh2".to_string()]);
+    // the reply names the role it describes: the live one, not the spawn's.
+    assert_eq!(counts("t-pend-fits").role, "maint");
+    // an API key has no slot on a GitHub-only spawn, and a GitHub secret
+    // reaching a new host is outside the slot.
+    let wider = SecretDef { id: "gh3".into(), hosts: vec!["api.github.com".into(), "github.com".into(), "ghcr.io".into()], ..secret() };
+    let defs = vec![secret(), wider, api_secret("authorization", "Bearer")];
+    let h2 = start_slots("t-pend-new", &reviewer(), &[secret()], None, &up, move || maint(vec!["gh3", "oa"], defs.clone()));
+    assert_eq!(counts("t-pend-new").pending, vec!["gh3".to_string(), "oa".to_string()]);
+    // gh3 is still served on the two hosts the slot covers.
+    assert_eq!(counts("t-pend-new").serving, vec!["gh3".to_string()]);
+    // No secrets has nothing waiting.
+    let h3 = start_slots("t-pend-none", &reviewer(), &[secret()], None, &up, || Live { role: no_secrets(), allows: vec![], secrets: vec![secret()] });
+    assert!(counts("t-pend-none").pending.is_empty());
+    assert_eq!(counts("t-pend-none").live, 1);
+    assert_eq!(counts("t-pend-none").role, "");
+    drop((h, h2, h3));
+    assert!(counts("t-pend-new").pending.is_empty(), "no live spawn, nothing pending");
+}
 
-    assert!(!ch(std::slice::from_ref(&started), &[secret()]), "unchanged");
-    assert!(!ch(&[role(vec![])], &[secret()]), "rules are read live");
-    assert!(!ch(std::slice::from_ref(&started), &[SecretDef { name: "renamed".into(), ..secret() }]), "a rename bakes nothing in");
-    assert!(!ch(&[], &[secret()]), "a deleted role already revokes live");
+#[test]
+fn a_shells_pending_follows_its_own_role() {
+    let up = upstream("200 OK");
+    // the task moved to a role with an API key; the shell started on
+    // Reviewer and stays there, so nothing is pending for it.
+    let roles = vec![reviewer(), Role { id: "big".into(), name: "Big".into(), secrets: vec!["gh".into(), "oa".into()], ..Default::default() }];
+    let task = crate::Task { role: Some("big".into()), sandbox_mode: Some(crate::SandboxMode::Enforce), sandbox_block_keychain: true, ..Default::default() };
+    let defs = vec![secret(), api_secret("authorization", "Bearer")];
+    let seam = move |key: &str, spawn_role: &str| Some(live_view(key, spawn_role, Some(&task), &roles, defs.clone()));
+    let start = |key: &str| {
+        let mut d = deps(&up, true);
+        d.live = Arc::new(seam.clone());
+        start_with(StartArgs {
+            task_id: key, role: &reviewer(), secrets: &[secret()], task_allows: &[],
+            host_patterns: vec![], allow_all_hosts: true, proxy_port: None, dir: new_spawn_dir().unwrap(),
+        }, d).unwrap()
+    };
+    let shell = shell_key("t-pend-shell", "tab1");
+    let _s = start(&shell);
+    assert!(counts(&shell).pending.is_empty());
+    if crate::sandbox::available() {
+        let _a = start("t-pend-shell");
+        assert_eq!(counts("t-pend-shell").pending, vec!["oa".to_string()], "the agent follows the task");
+    }
+}
 
-    let other = SecretDef { id: "gh2".into(), account: "bob".into(), ..secret() };
-    let swapped = Role { secrets: vec!["gh2".into()], ..started.clone() };
-    assert!(ch(&[swapped], &[secret(), other.clone()]), "secret swapped");
-    let added = Role { secrets: vec!["gh".into(), "gh2".into()], ..started.clone() };
-    assert!(ch(&[added], &[secret(), other]), "secret added");
-    assert!(ch(std::slice::from_ref(&started), &[SecretDef { hosts: vec!["api.github.com".into()], ..secret() }]), "hosts edited");
+fn seam_of(role: Role) -> LiveRules { Arc::new(move |_, _| Some(live_of(role.clone()))) }
+
+#[test]
+fn a_hold_is_live_and_waits_on_the_whole_role() {
+    let h = LiveHold::with("t-hold", seam_of(reviewer()));
+    let c = counts("t-hold");
+    assert_eq!((c.live, c.pending), (1, vec!["gh".to_string()]));
+    assert_eq!(c.role, "rev", "a hold names the role it waits on");
+    assert!(c.serving.is_empty(), "a hold serves nothing");
+    assert!(!is_brokered("t-hold"), "a hold has no placeholder to protect");
+    record_no_secret("t-hold", "example.com");
+    clear_events("t-hold");
+    assert_eq!(counts("t-hold").no_secret, 0, "a hold does not keep events alive");
+    drop(h);
+    assert_eq!(counts("t-hold"), BrokerCounts::default());
+    // on No secrets a hold is live with nothing waiting.
+    let _n = LiveHold::with("t-hold-none", seam_of(no_secrets()));
+    let c = counts("t-hold-none");
+    assert_eq!((c.live, c.pending.len()), (1, 0));
+}
+
+#[test]
+fn a_hold_next_to_a_brokered_spawn_makes_its_secrets_pending() {
+    let up = upstream("200 OK");
+    let h = start_slots("t-hold-mix", &reviewer(), &[secret()], None, &up, || live_of(reviewer()));
+    assert!(counts("t-hold-mix").pending.is_empty(), "the brokered spawn serves the role");
+    let hold = LiveHold::with("t-hold-mix", seam_of(reviewer()));
+    let c = counts("t-hold-mix");
+    assert_eq!((c.live, c.pending), (2, vec!["gh".to_string()]));
+    assert_eq!(c.serving, vec!["gh".to_string()], "the brokered spawn still uses it");
+    drop(hold);
+    let c = counts("t-hold-mix");
+    assert_eq!((c.live, c.pending.len()), (1, 0));
+    drop(h);
+}
+
+#[test]
+fn role_preview_splits_now_from_restart() {
+    let up = upstream("200 OK");
+    let defs = vec![secret(), bob(), api_secret("authorization", "Bearer")];
+    let big = Role { id: "big".into(), name: "Big".into(), secrets: vec!["gh2".into(), "oa".into()], ..Default::default() };
+    assert_eq!(role_preview("t-prev", Some(&big), &defs), RolePreview::default(), "no agent runs");
+    let h = start_slots("t-prev", &reviewer(), &[secret()], None, &up, || live_of(reviewer()));
+    assert_eq!(role_preview("t-prev", Some(&big), &defs),
+        RolePreview { live: 1, now: vec!["gh2".into()], some: vec![], restart: vec!["oa".into()] }, "another login fits, an API key has no slot");
+    assert_eq!(role_preview("t-prev", None, &defs), RolePreview { live: 1, ..Default::default() });
+    // an agent with no broker serves none of it, the brokered one still
+    // uses gh2 from its next request.
+    let hold = LiveHold::with("t-prev", seam_of(no_secrets()));
+    assert_eq!(role_preview("t-prev", Some(&big), &defs),
+        RolePreview { live: 2, now: vec![], some: vec!["gh2".into()], restart: vec!["gh2".into(), "oa".into()] });
+    drop((h, hold));
+    assert_eq!(role_preview("t-prev", Some(&big), &defs), RolePreview::default());
+}
+
+#[test]
+fn role_preview_says_what_only_some_agents_or_hosts_use_now() {
+    let up = upstream("200 OK");
+    let oa = api_secret("authorization", "Bearer");
+    // two agents with different slots, a role holding both secrets: each
+    // is used now by one agent and waits for the other.
+    let both = Role { id: "both".into(), name: "Both".into(), secrets: vec!["gh".into(), "oa".into()], ..Default::default() };
+    let defs = vec![secret(), oa.clone()];
+    let a = start_slots("t-prev-some", &reviewer(), &[secret()], None, &up, || live_of(reviewer()));
+    let dev = Role { id: "dev".into(), name: "Dev".into(), secrets: vec!["oa".into()], ..Default::default() };
+    let b = start_slots("t-prev-some", &dev, &[oa], None, &up, || live_of(reviewer()));
+    assert_eq!(role_preview("t-prev-some", Some(&both), &defs),
+        RolePreview { live: 2, now: vec![], some: vec!["gh".into(), "oa".into()], restart: vec!["gh".into(), "oa".into()] });
+    drop((a, b));
+    // one agent, a same-shape secret with a host past the slot: used now on
+    // the slot's hosts, ghcr.io after a restart.
+    let wider = SecretDef { id: "gh3".into(), hosts: vec!["api.github.com".into(), "github.com".into(), "ghcr.io".into()], ..secret() };
+    let r = Role { id: "w".into(), name: "W".into(), secrets: vec!["gh3".into()], ..Default::default() };
+    let h = start_slots("t-prev-some", &reviewer(), &[secret()], None, &up, || live_of(reviewer()));
+    assert_eq!(role_preview("t-prev-some", Some(&r), &[secret(), wider]),
+        RolePreview { live: 1, now: vec![], some: vec!["gh3".into()], restart: vec!["gh3".into()] });
+    drop(h);
 }
 
 #[test]

@@ -45,7 +45,7 @@ use keychain::Secret;
 use mitm::Connector;
 pub(crate) use recipe::Delivery;
 pub(crate) use rules::{test_request, TestResult};
-use recipe::{Inject, Route};
+use recipe::{Inject, Route, SlotShape};
 use rules::{Op, Verdict};
 
 const PROXY_USER: &str = "termic";
@@ -126,15 +126,16 @@ pub fn start(args: StartArgs<'_>, profile: crate::profiles::ProfileId) -> Result
 
 /// Whether a role needs a MITM delivery (and so, in EnforceFs, a proxy).
 pub(crate) fn role_wants_mitm(role: &Role, secrets: &[SecretDef]) -> bool {
-    role_bindings(role, secrets).any(|s| active_routes(s).any(|r| r.delivery.is_mitm()))
+    role_secrets(role, secrets).any(|s| active_routes(&SlotShape::of(s)).any(|r| r.delivery.is_mitm()))
 }
 
-/// The recipe routes a secret turns on.
-fn active_routes(s: &SecretDef) -> impl Iterator<Item = &'static Route> + '_ {
+/// The recipe routes a slot turns on.
+fn active_routes(s: &SlotShape) -> impl Iterator<Item = &'static Route> + '_ {
     recipe::spec(s.recipe).routes.iter().filter(move |r| r.active(s))
 }
 
-fn role_bindings<'a>(role: &'a Role, secrets: &'a [SecretDef]) -> impl Iterator<Item = &'a SecretDef> {
+/// The role's secrets that can be delivered at all.
+fn role_secrets<'a>(role: &'a Role, secrets: &'a [SecretDef]) -> impl Iterator<Item = &'a SecretDef> {
     role.secrets.iter().filter_map(|id| secrets.iter().find(|s| &s.id == id))
         .filter(|s| !s.hosts.is_empty() && s.recipe != Recipe::Unknown)
 }
@@ -209,9 +210,11 @@ fn placeholder() -> String { format!("termic_ph_{}", random_hex()) }
 
 // ─── spawn state ─────────────────────────────────────────────────────
 
-/// One secret this spawn may use, and the placeholder that stands for it.
-struct Binding {
-    secret: SecretDef,
+/// One delivery shape this spawn was started with, and the placeholder that
+/// stands for it. Which secret is behind it is decided per request
+/// (`Live::secret_for`).
+struct Slot {
+    shape: SlotShape,
     placeholder: String,
 }
 
@@ -227,15 +230,36 @@ pub(crate) struct Deps {
     pub(crate) tcp_peer: Option<TcpPeer>,
     pub(crate) read_secret: SecretReader,
     pub(crate) live: LiveRules,
-    /// Where `stale` reads the role and secrets as they are now. None in
-    /// tests, which never report stale.
-    pub(crate) profile: Option<crate::profiles::ProfileId>,
 }
 
 type PeerCheck = Arc<dyn Fn(&str, u32) -> bool + Send + Sync>;
 type TcpPeer = Arc<dyn Fn(&str, std::net::SocketAddr, std::net::SocketAddr) -> Option<u32> + Send + Sync>;
 type SecretReader = Arc<dyn Fn(&SecretDef) -> Result<Arc<Secret>, SecretStatus> + Send + Sync>;
-type LiveRules = Arc<dyn Fn(&str, &str) -> Option<(Role, Vec<TaskAllow>)> + Send + Sync>;
+/// (broker key, spawn-time role id) -> what judges the next request.
+type LiveRules = Arc<dyn Fn(&str, &str) -> Option<Live> + Send + Sync>;
+
+/// What a request is judged under, read when it arrives: the role the task
+/// has now, its allows, and every secret in settings.
+#[derive(Clone, Debug)]
+pub(crate) struct Live {
+    pub(crate) role: Role,
+    pub(crate) allows: Vec<TaskAllow>,
+    pub(crate) secrets: Vec<SecretDef>,
+}
+
+/// The role a spawn follows when its task has none that applies.
+fn no_secrets() -> Role {
+    Role { name: "No secrets".into(), ..Default::default() }
+}
+
+impl Live {
+    /// The live role's secret behind `slot` for `host`: one that fits the
+    /// slot and covers the host (per-role validation allows at most one per
+    /// host). The slot itself covers `host`, or the caller would not ask.
+    fn secret_for(&self, slot: &SlotShape, host: &str) -> Option<&SecretDef> {
+        role_secrets(&self.role, &self.secrets).find(|s| slot.fits(s) && covers(s, host))
+    }
+}
 
 impl Deps {
     fn system(profile: crate::profiles::ProfileId) -> Self {
@@ -247,39 +271,53 @@ impl Deps {
             #[cfg(not(target_os = "macos"))]
             tcp_peer: None,
             read_secret: Arc::new(keychain::read),
-            profile: Some(profile.clone()),
             live: Arc::new(move |task, role| live_rules(&profile, task, role)),
         }
     }
 }
 
-/// The role and task allows as they are NOW, so edits apply to the next
-/// request without a restart.
-// ponytail: the task's own file plus a settings parse per brokered request.
-// gh and git make a handful per command; cache with a short TTL if that
-// ever shows up in a profile.
-/// Never None: a role that is gone (deleted, or settings unreadable, which
-/// load as defaults) comes back empty, so every secret reads as revoked
-/// rather than falling back to what the spawn started with. A task that is
-/// gone has no allows. `None` from the seam only means "no live source",
-/// which tests use.
-fn live_rules(profile: &crate::profiles::ProfileId, task_id: &str, role_id: &str) -> Option<(Role, Vec<TaskAllow>)> {
-    let allows = crate::load_task_in(profile, task_id).map(|t| t.secret_allows).unwrap_or_default();
-    let role = crate::load_settings_in(profile).roles.into_iter().find(|r| r.id == role_id)
-        .unwrap_or_else(|| Role { id: role_id.to_string(), name: "(deleted)".into(), ..Default::default() });
-    Some((role, allows))
+/// The role, allows and secrets as they are NOW, so a role switch or an
+/// edit applies to the next request without a restart.
+// ponytail: the task's own file plus a settings parse per brokered request,
+// the same two reads the rules always took; the role now comes from that
+// task read. gh and git make a handful per command; cache with a short TTL
+// if that ever shows up in a profile.
+/// Never None: `None` from the seam only means "no live source", which
+/// tests use.
+fn live_rules(profile: &crate::profiles::ProfileId, key: &str, spawn_role: &str) -> Option<Live> {
+    let task = if parse_shell_key(key).is_some() { None } else { crate::load_task_in(profile, key) };
+    let s = crate::load_settings_in(profile);
+    Some(live_view(key, spawn_role, task.as_ref(), &s.roles, s.secrets))
+}
+
+/// An agent follows its task's role as saved now (D2 in the plan: every
+/// agent of the task, from its next request). A shell keeps the role it was
+/// started with, since it has no task role to follow. A task that is gone,
+/// a role that is gone or no longer applies (the Keychain block was taken
+/// away), and settings that fail to parse (they load as defaults) all read
+/// as No secrets: fail closed, never back to what the spawn started with.
+fn live_view(key: &str, spawn_role: &str, task: Option<&crate::Task>, roles: &[Role], secrets: Vec<SecretDef>) -> Live {
+    let (role, allows) = if parse_shell_key(key).is_some() {
+        (roles.iter().find(|r| r.id == spawn_role), Vec::new())
+    } else {
+        match task {
+            Some(t) => (crate::secrets::resolve_role(t.role.as_deref(), t.keychain_blocked(), roles), t.secret_allows.clone()),
+            None => (None, Vec::new()),
+        }
+    };
+    Live { role: role.cloned().unwrap_or_else(no_secrets), allows, secrets }
 }
 
 /// One agent spawn's broker state, shared by the socket listener and the
 /// task's proxy.
 pub(crate) struct Spawn {
     pub(crate) task_id: String,
-    /// Spawn-time role and allows, used only when the live seam has no
-    /// source (tests). The system lookup never returns empty: a deleted role
-    /// reads as one with no secrets, so it revokes.
-    role: Role,
-    allows: Vec<TaskAllow>,
-    bindings: Vec<Binding>,
+    /// The spawn-time role, allows and role secrets. The role id is what a
+    /// shell's live lookup follows; the whole stands in for the live view
+    /// only when the seam has no source (tests). Nothing the agent's
+    /// process holds is built from these secrets, only from `slots`.
+    started: Live,
+    slots: Vec<Slot>,
     hosts: Vec<Regex>,
     allow_all: bool,
     /// `Proxy-Authorization` git sends on CONNECT; only a CONNECT carrying
@@ -298,35 +336,50 @@ pub(crate) struct Spawn {
 }
 
 impl Spawn {
-    fn binding_for(&self, host: &str) -> Option<&Binding> {
-        self.bindings.iter().find(|b| covers(&b.secret, host))
+    fn slot_for(&self, host: &str) -> Option<&Slot> {
+        self.slots.iter().find(|s| s.shape.covers(host))
     }
 
-    /// The binding that turns a delivery on, and its route.
-    fn route(&self, d: Delivery) -> Option<(&Binding, &'static Route)> {
-        self.bindings.iter().find_map(|b| active_routes(&b.secret).find(|r| r.delivery == d).map(|r| (b, r)))
+    /// The slot that turns a delivery on, and its route.
+    fn route(&self, d: Delivery) -> Option<(&Slot, &'static Route)> {
+        self.slots.iter().find_map(|s| active_routes(&s.shape).find(|r| r.delivery == d).map(|r| (s, r)))
     }
 
-    /// The binding for `host` when it reaches the broker over `d`.
-    fn binding_via(&self, host: &str, d: Delivery) -> Option<&Binding> {
-        self.binding_for(host).filter(|b| active_routes(&b.secret).any(|r| r.delivery == d))
+    /// The slot for `host` when it reaches the broker over `d`.
+    fn slot_via(&self, host: &str, d: Delivery) -> Option<&Slot> {
+        self.slot_for(host).filter(|s| active_routes(&s.shape).any(|r| r.delivery == d))
+    }
+
+    /// What judges a request arriving now.
+    fn live(&self) -> Live {
+        (self.deps.live)(&self.task_id, &self.started.role.id).unwrap_or_else(|| self.started.clone())
+    }
+
+    /// Whether every host of `s` has a slot here that `s` fits, i.e. the
+    /// secret would be used from the next request with no restart.
+    fn serves(&self, s: &SecretDef) -> bool {
+        s.hosts.iter().all(|h| self.serves_on(s, h))
+    }
+
+    /// Whether some host of `s` has such a slot: the secret is used there
+    /// from the next request, the rest of its hosts wait for a restart.
+    fn serves_some(&self, s: &SecretDef) -> bool {
+        s.hosts.iter().any(|h| self.serves_on(s, h))
+    }
+
+    fn serves_on(&self, s: &SecretDef, host: &str) -> bool {
+        self.slots.iter().any(|sl| sl.shape.covers(host) && sl.shape.fits(s))
     }
 
     fn host_allowed(&self, host: &str) -> bool {
         self.allow_all || self.hosts.iter().any(|r| r.is_match(host))
     }
 
-    /// The first spot an own placeholder appears where its secret is not
-    /// bound to `host`. Basic credentials are decoded first, so base64
-    /// cannot hide one.
+    /// The first spot an own placeholder appears where its slot does not
+    /// cover `host`.
     fn stray<'a>(&self, host: &str, target: &str, headers: impl Iterator<Item = (&'a str, &'a [u8])> + Clone) -> Option<String> {
-        for b in self.bindings.iter().filter(|b| !covers(&b.secret, host)) {
-            if target.contains(&b.placeholder) { return Some("request target".into()); }
-            for (k, v) in headers.clone() {
-                if header_texts(k, v).iter().any(|t| t.contains(&b.placeholder)) { return Some(format!("{k} header")); }
-            }
-        }
-        None
+        self.slots.iter().filter(|s| !s.shape.covers(host))
+            .find_map(|s| carries(&s.placeholder, target, headers.clone()))
     }
 
     /// Which MITM delivery a CONNECT is, if any: this spawn's git or
@@ -336,7 +389,7 @@ impl Spawn {
         let a = proxy_auth?.trim();
         [(Delivery::GitProxy, &self.proxy_auth), (Delivery::EnvProxy, &self.env_proxy_auth)]
             .into_iter()
-            .find(|(d, want)| ct_eq(a, want) && self.binding_via(host, *d).is_some())
+            .find(|(d, want)| ct_eq(a, want) && self.slot_via(host, *d).is_some())
             .map(|(d, _)| d)
     }
 
@@ -385,10 +438,7 @@ impl Spawn {
             .map(|(k, v)| (k.trim(), v.trim().as_bytes()))
             .collect();
         // nothing is bound over plain HTTP, so check against no host.
-        let hit = self.bindings.iter().any(|b| {
-            target.contains(&b.placeholder)
-                || lines.iter().any(|(k, v)| header_texts(k, v).iter().any(|t| t.contains(&b.placeholder)))
-        });
+        let hit = self.slots.iter().any(|s| carries(&s.placeholder, target, lines.iter().copied()).is_some());
         if !hit { return false; }
         record_suspicious(&self.task_id, "placeholder_unbound_host", host, "plain http request");
         let _ = http::respond(w, 403, "Forbidden", &[("X-Termic-Secrets", "placeholder-unbound-host")],
@@ -429,6 +479,16 @@ fn drain_refused(
             Ok(n) => left = left.saturating_sub(n),
         }
     }
+}
+
+/// Where `placeholder` appears in a request, if anywhere: the target, or any
+/// header. Basic credentials are decoded first, so base64 cannot hide one.
+fn carries<'a>(placeholder: &str, target: &str, headers: impl Iterator<Item = (&'a str, &'a [u8])>) -> Option<String> {
+    if target.contains(placeholder) { return Some("request target".into()); }
+    for (k, v) in headers {
+        if header_texts(k, v).iter().any(|t| t.contains(placeholder)) { return Some(format!("{k} header")); }
+    }
+    None
 }
 
 /// Equal without an early exit, for credentials compared on every request.
@@ -525,7 +585,7 @@ impl Spawn {
         let cut = rest.find(['/', '?']).unwrap_or(rest.len());
         let host = rest[..cut].to_ascii_lowercase();
         let ok = !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-        if !ok || self.binding_via(&host, Delivery::BaseUrl).is_none() { return Err(BaseUrlRefusal::NotBound(host)); }
+        if !ok || self.slot_via(&host, Delivery::BaseUrl).is_none() { return Err(BaseUrlRefusal::NotBound(host)); }
         let path = &rest[cut..];
         head.target = match path.chars().next() { None => "/".into(), Some('?') => format!("/{path}"), _ => path.to_string() };
         for (k, v) in head.headers.iter_mut() {
@@ -592,37 +652,39 @@ pub(crate) fn serve<S: Read + Write>(sp: &Spawn, r: &mut BufReader<S>, via: Via)
             format!("Refused by Termic: a Termic secret placeholder was sent to {host}, which that secret is not bound to.\n"));
     }
 
-    let Some(b) = sp.binding_for(&host) else {
-        // not a bound host: a plain forward, under the task's allow-list.
-        if !sp.host_allowed(&host) {
-            crate::proxy::incr_network_deny(&sp.task_id, &host);
-            let _ = http::respond(r.get_mut(), 403, "Blocked by Termic sandbox", &[("X-Termic-Sandbox", "blocked-by-allowlist")],
-                &format!("Blocked by Termic sandbox.\n\nHost: {host}\nThis task's allowed-hosts list does NOT permit traffic to this host.\n"));
-            return;
-        }
-        if forward(sp, r, &head, &host, port, None, None) == Some(401) {
-            record_no_secret(&sp.task_id, &host);
-        }
-        return;
-    };
+    let Some(slot) = sp.slot_for(&host) else { return forward_plain(sp, r, &head, &host, port) };
 
     // gh sent its own token instead of this spawn's placeholder: something
     // (often an rc file) set GH_TOKEN after Termic did. Recorded before the
     // rules, whatever they decide; the request itself goes on as it always
     // has (a token that is not ours is never swapped). Never the value.
-    if matches!(via, Via::Socket) && head.one("authorization").is_some_and(|v| !v.contains(&b.placeholder)) {
+    if matches!(via, Via::Socket) && head.one("authorization").is_some_and(|v| !v.contains(&slot.placeholder)) {
         record_suspicious(&sp.task_id, "foreign_token", &host, "gh sent a token that is not this spawn's placeholder");
     }
-    let (role, allows) = (sp.deps.live)(&sp.task_id, &sp.role.id).unwrap_or_else(|| (sp.role.clone(), sp.allows.clone()));
-    let sid = b.secret.id.as_str();
-    // the binding was fixed at spawn, the role is read live: a secret taken
-    // off the role (or deleted, which takes it off) is revoked now, not at
-    // the next restart. Its rule sets went with it, so judging it would allow.
-    if !role.secrets.iter().any(|s| s == sid) {
-        return refuse(r, 403, "Forbidden", "secret-revoked",
-            format!("Refused by Termic: secret \"{}\" is no longer in role \"{}\".\n", b.secret.name, role.name));
-    }
-    let spec = recipe::spec(b.secret.recipe);
+    let live = sp.live();
+    let Some(secret) = live.secret_for(&slot.shape, &host) else {
+        // the task's role as it is now has nothing for this slot here. A
+        // request that carries the placeholder asked for a secret and is
+        // refused; one that does not is an anonymous request (a public
+        // clone) and goes on as it would to any other host. The base-URL
+        // endpoint only exists to forward for a secret, so it always refuses.
+        let headers = head.headers.iter().map(|(k, v)| (k.as_str(), v.as_slice()));
+        if matches!(via, Via::BaseUrl) || carries(&slot.placeholder, &head.target, headers).is_some() {
+            let name = &live.role.name;
+            let why = if live.role.id.is_empty() {
+                "the task has No secrets now".to_string()
+            } else if role_secrets(&live.role, &live.secrets).any(|s| covers(s, &host)) {
+                format!("role \"{name}\" has a secret for {host} that applies when the agent restarts")
+            } else {
+                format!("role \"{name}\" has no secret for {host}")
+            };
+            return refuse(r, 403, "Forbidden", "not-in-role", format!("Refused by Termic: {why}.\n"));
+        }
+        return forward_plain(sp, r, &head, &host, port);
+    };
+    let (role, allows) = (&live.role, &live.allows);
+    let sid = secret.id.as_str();
+    let spec = recipe::spec(slot.shape.recipe);
     let mut buffered = None;
     // TRACE / TRACK echo the request, swapped header included; CONNECT has no
     // business on an origin. A method spelled like a pseudo-verb (`QUERY`,
@@ -647,7 +709,7 @@ pub(crate) fn serve<S: Read + Write>(sp: &Spawn, r: &mut BufReader<S>, via: Via)
     } else if graphql && !head.method.eq_ignore_ascii_case("POST") {
         // only POST bodies are classified; anything else is an unknown op.
         rules::Op::Graphql { mutations: vec!["<non-post graphql>".into()] }
-    } else if graphql && has_rules(&role, &allows, sid, &host) {
+    } else if graphql && has_rules(role, allows, sid, &host) {
         match buffer_body(r, &head.body) {
             Ok((raw, data)) => { buffered = Some(raw); rules::classify_graphql(&data) }
             Err(HttpError::Reject(c, why)) => return refuse(r, c, why, "bad-request",
@@ -657,19 +719,19 @@ pub(crate) fn serve<S: Read + Write>(sp: &Spawn, r: &mut BufReader<S>, via: Via)
     } else {
         Op::Http
     };
-    if let Verdict::Deny { rule, verb, target } = rules::evaluate(sid, &host, &head.method, path, &op, &role, &allows) {
-        record_blocked(&sp.task_id, &sp.role.id, sid, &host, &verb, &target, &rule);
+    if let Verdict::Deny { rule, verb, target } = rules::evaluate(sid, &host, &head.method, path, &op, role, allows) {
+        record_blocked(&sp.task_id, &role.id, sid, &host, &verb, &target, &rule);
         return refuse(r, 403, "Forbidden", "blocked-by-role",
             format!("blocked by Termic role \"{}\" ({verb} {target})\n", role.name));
     }
 
     let inject = spec.route(via.delivery()).map(|r| r.inject);
-    let spot = inject.map(|i| spot_header(i, &b.secret.api));
+    let spot = inject.map(|i| spot_header(i, &secret.api));
     // the spot header exactly once, or nothing is swapped.
     let value = spot.filter(|h| head.headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(h)).count() == 1)
         .and_then(|h| head.one(h));
-    let auth = match inject.and_then(|i| auth_form(value, &b.placeholder, i, &b.secret.api)) {
-        Some(form) => match (sp.deps.read_secret)(&b.secret) {
+    let auth = match inject.and_then(|i| auth_form(value, &slot.placeholder, i, &secret.api)) {
+        Some(form) => match (sp.deps.read_secret)(secret) {
             Ok(real) => Some((spot.unwrap_or("authorization"), render_auth(&form, &real))),
             Err(st) => {
                 let what = match &st {
@@ -679,9 +741,9 @@ pub(crate) fn serve<S: Read + Write>(sp: &Spawn, r: &mut BufReader<S>, via: Via)
                     SecretStatus::Error(e) => e.clone(),
                     SecretStatus::Readable => "unknown".to_string(),
                 };
-                crate::dlog(&format!("[broker/{}] secret {} unreadable: {what}", sp.task_id, b.secret.name));
+                crate::dlog(&format!("[broker/{}] secret {} unreadable: {what}", sp.task_id, secret.name));
                 return refuse(r, 503, "Service Unavailable", "keychain-unreadable",
-                    format!("Termic could not read secret \"{}\": {what}.\n", b.secret.name));
+                    format!("Termic could not read secret \"{}\": {what}.\n", secret.name));
             }
         },
         None => None,
@@ -689,7 +751,21 @@ pub(crate) fn serve<S: Read + Write>(sp: &Spawn, r: &mut BufReader<S>, via: Via)
     let verb = match &op { Op::Git { push: true, .. } => "push".to_string(), Op::Git { .. } => "fetch".to_string(), _ => head.method.clone() };
     let used = auth.is_some();
     forward(sp, r, &head, &host, port, auth.as_ref().map(|(h, v)| (*h, v.as_str())), buffered);
-    if used { record_used(&sp.task_id, &sp.role.id, sid, &host, &verb); }
+    if used { record_used(&sp.task_id, &role.id, sid, &host, &verb); }
+}
+
+/// A request no secret stands behind: a plain forward under the task's
+/// allow-list, a 401 recorded as "no secret".
+fn forward_plain<S: Read + Write>(sp: &Spawn, r: &mut BufReader<S>, head: &http::Head, host: &str, port: u16) {
+    if !sp.host_allowed(host) {
+        crate::proxy::incr_network_deny(&sp.task_id, host);
+        let _ = http::respond(r.get_mut(), 403, "Blocked by Termic sandbox", &[("X-Termic-Sandbox", "blocked-by-allowlist")],
+            &format!("Blocked by Termic sandbox.\n\nHost: {host}\nThis task's allowed-hosts list does NOT permit traffic to this host.\n"));
+        return;
+    }
+    if forward(sp, r, head, host, port, None, None) == Some(401) {
+        record_no_secret(&sp.task_id, host);
+    }
 }
 
 fn has_rules(role: &Role, allows: &[TaskAllow], secret: &str, host: &str) -> bool {
@@ -787,15 +863,13 @@ fn render_env(gh: Option<(&str, &Path)>, git: Option<GitEnv>, git_base: usize) -
 
 /// An API key's env: the placeholder, and its base-URL var aimed at this
 /// spawn's endpoint (`base` is (port, marker)) when that route is on.
-fn api_key_env(b: &Binding, base: Option<(u16, &str)>) -> Vec<(String, String)> {
-    let a = &b.secret.api;
-    let mut env = vec![(a.env.clone(), b.placeholder.clone())];
-    let on = recipe::spec(b.secret.recipe).route(Delivery::BaseUrl).is_some_and(|r| r.active(&b.secret));
+fn api_key_env(shape: &SlotShape, placeholder: &str, base: Option<(u16, &str)>) -> Vec<(String, String)> {
+    let mut env = vec![(shape.env.clone(), placeholder.to_string())];
+    let on = recipe::spec(shape.recipe).route(Delivery::BaseUrl).is_some_and(|r| r.active(shape));
     if let (true, Some((port, marker))) = (on, base) {
         // https://api.openai.com/v1 -> http://127.0.0.1:<port>/<marker>/api.openai.com/v1
-        let real = a.base_url.trim().trim_end_matches('/');
-        let rest = real.strip_prefix("https://").unwrap_or(real);
-        env.push((a.base_url_env.clone(), format!("http://127.0.0.1:{port}/{marker}/{rest}")));
+        let rest = shape.base_url.strip_prefix("https://").unwrap_or(&shape.base_url);
+        env.push((shape.base_url_env.clone(), format!("http://127.0.0.1:{port}/{marker}/{rest}")));
     }
     env
 }
@@ -849,10 +923,10 @@ pub(crate) fn start_with(args: StartArgs<'_>, deps: Deps) -> Result<BrokerHandle
 }
 
 fn start_inner(args: StartArgs<'_>, deps: Deps) -> Result<BrokerHandle> {
-    let bindings: Vec<Binding> = role_bindings(args.role, args.secrets)
-        .map(|s| Binding { secret: s.clone(), placeholder: placeholder() })
+    let slots: Vec<Slot> = role_secrets(args.role, args.secrets)
+        .map(|s| Slot { shape: SlotShape::of(s), placeholder: placeholder() })
         .collect();
-    if bindings.is_empty() { bail!("role {} has no usable secrets", args.role.name); }
+    if slots.is_empty() { bail!("role {} has no usable secrets", args.role.name); }
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -862,16 +936,16 @@ fn start_inner(args: StartArgs<'_>, deps: Deps) -> Result<BrokerHandle> {
     #[cfg(not(unix))]
     bail!("the credential broker needs macOS");
 
-    let mut bound: Vec<String> = bindings.iter().flat_map(|b| b.secret.hosts.iter().map(|h| h.to_ascii_lowercase())).collect();
+    let mut bound: Vec<String> = slots.iter().flat_map(|s| s.shape.hosts.iter().cloned()).collect();
     bound.sort();
     bound.dedup();
-    let wants = |d: Delivery| bindings.iter().any(|b| active_routes(&b.secret).any(|r| r.delivery == d));
+    let wants = |d: Delivery| slots.iter().any(|s| active_routes(&s.shape).any(|r| r.delivery == d));
     let (wants_git, wants_env_proxy, wants_base) = (wants(Delivery::GitProxy), wants(Delivery::EnvProxy), wants(Delivery::BaseUrl));
     // one CA per spawn, shared by both MITM deliveries; each has its own
     // proxy credentials so a CONNECT is only MITM'd for the one that asked.
     let mitm_port = args.proxy_port.filter(|_| wants_git || wants_env_proxy);
     let mut strip_env: Vec<String> = Vec::new();
-    for k in bindings.iter().flat_map(|b| recipe::strip_env(&b.secret)) {
+    for k in slots.iter().flat_map(|s| recipe::strip_env(&s.shape)) {
         if !strip_env.contains(&k) { strip_env.push(k); }
     }
     let ca = match mitm_port { Some(_) => Some(mitm::Ca::mint(&bound)?), None => None };
@@ -891,8 +965,11 @@ fn start_inner(args: StartArgs<'_>, deps: Deps) -> Result<BrokerHandle> {
     }
     let spawn = Arc::new(Spawn {
         task_id: args.task_id.to_string(),
-        role: args.role.clone(),
-        allows: args.task_allows.to_vec(),
+        started: Live {
+            role: args.role.clone(),
+            allows: args.task_allows.to_vec(),
+            secrets: role_secrets(args.role, args.secrets).cloned().collect(),
+        },
         hosts: args.host_patterns.iter().filter_map(|p| Regex::new(p).ok()).collect(),
         allow_all: args.allow_all_hosts,
         proxy_auth: proxy_basic(&git_marker),
@@ -900,10 +977,10 @@ fn start_inner(args: StartArgs<'_>, deps: Deps) -> Result<BrokerHandle> {
         base_marker: base_marker.clone(),
         ca,
         deps,
-        bindings,
+        slots,
     });
 
-    let gh = spawn.route(Delivery::GhSocket).map(|(b, _)| b);
+    let gh = spawn.route(Delivery::GhSocket).map(|(s, _)| s);
     let gh_dir = args.dir.join("gh");
     let socket_path = gh.map(|_| args.dir.join("gh.sock"));
     #[cfg(unix)]
@@ -925,11 +1002,11 @@ fn start_inner(args: StartArgs<'_>, deps: Deps) -> Result<BrokerHandle> {
     let proxy_url = |marker: &str| mitm_port.map(|p| format!("http://{PROXY_USER}:{marker}@127.0.0.1:{p}"));
     let git_url = proxy_url(&git_marker).filter(|_| wants_git);
     let git = spawn.route(Delivery::GitProxy).zip(git_url.as_deref())
-        .and_then(|((b, r), url)| Some(GitEnv { host: r.host()?, placeholder: &b.placeholder, ca_pem: &ca_pem, proxy_url: url }));
+        .and_then(|((s, r), url)| Some(GitEnv { host: r.host()?, placeholder: &s.placeholder, ca_pem: &ca_pem, proxy_url: url }));
     let git_base = std::env::var("GIT_CONFIG_COUNT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-    let mut env = render_env(gh.map(|b| (b.placeholder.as_str(), gh_dir.as_path())), git, git_base);
-    for b in spawn.bindings.iter().filter(|b| b.secret.recipe == Recipe::ApiKey) {
-        env.extend(api_key_env(b, base_url_port.map(|p| (p, base_marker.as_str()))));
+    let mut env = render_env(gh.map(|s| (s.placeholder.as_str(), gh_dir.as_path())), git, git_base);
+    for s in spawn.slots.iter().filter(|s| s.shape.recipe == Recipe::ApiKey) {
+        env.extend(api_key_env(&s.shape, &s.placeholder, base_url_port.map(|p| (p, base_marker.as_str()))));
     }
     if let Some(url) = proxy_url(&env_marker).filter(|_| wants_env_proxy) {
         env.extend(env_proxy_env(&url, &bundle, &node_ca));
@@ -1002,7 +1079,7 @@ pub fn protected_available() -> bool { keychain::protected_available() }
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct UsedEntry {
-    /// The role the spawn that used it was running (its spawn-time id).
+    /// The role that judged the request: the task's role when it arrived.
     pub role: String,
     pub secret: String,
     pub host: String,
@@ -1013,8 +1090,8 @@ pub struct UsedEntry {
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct BlockedEntry {
-    /// The role that denied it: the spawn's, which a role-scoped Allow must
-    /// land on, whatever the task's saved role is now.
+    /// The role that denied it, as it was when the request arrived. A
+    /// role-scoped Allow lands on this one, even after a switch.
     pub role: String,
     pub secret: String,
     pub host: String,
@@ -1062,14 +1139,23 @@ pub struct BrokerCounts {
     pub no_secret: u64,
     pub used: u64,
     pub paused: bool,
-    /// Live agent spawns of this task holding a broker.
+    /// Live agent spawns of this task that block the Keychain, with a
+    /// broker or without one (`LiveHold`).
     pub live: u64,
-    /// The roles those spawns run, distinct and sorted: what is enforced
-    /// now, which can differ from the task's saved role until a restart.
-    pub roles: Vec<String>,
-    /// A live spawn's role now binds different secrets than it started
-    /// with. Bindings are set up at spawn, so that edit needs a restart.
-    pub stale: bool,
+    /// Secret ids of the role those spawns follow now that some live spawn
+    /// has no slot for (a new kind of secret, a new env var, new hosts, or
+    /// no broker at all), sorted. They apply when that agent restarts; the
+    /// rest of the role applies now.
+    pub pending: Vec<String>,
+    /// Secret ids of that role some live spawn uses from its next request
+    /// on at least one host (`RolePreview::now` and `some`), sorted. Empty
+    /// while `pending` is not means the running agents have no secrets.
+    pub serving: Vec<String>,
+    /// The role id `pending` and `serving` describe: the role the live
+    /// spawns follow at this poll, `""` for No secrets or no live spawn.
+    /// Right after a save a reply can still describe the old role, and an
+    /// id both roles hold would otherwise read as the new role's.
+    pub role: String,
 }
 
 /// Per-task events, same shape as proxy.rs's DENY_TRACKER. Keyed so a
@@ -1109,6 +1195,38 @@ static EVENTS: OnceLock<Mutex<HashMap<String, TaskEvents>>> = OnceLock::new();
 static PAUSED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 /// task -> each live brokered spawn.
 static LIVE: OnceLock<Mutex<HashMap<String, Vec<Arc<Spawn>>>>> = OnceLock::new();
+/// task -> the live seam of each `LiveHold`.
+static HOLDS: OnceLock<Mutex<HashMap<String, Vec<LiveRules>>>> = OnceLock::new();
+
+/// A Keychain-blocked agent spawn with no broker (it started on No secrets,
+/// or its broker failed to start). It counts in `BrokerCounts::live` and
+/// makes its task's whole role pending, since it has no slot to serve any
+/// of it. Never `is_brokered`: it holds no placeholder. Released on drop.
+pub struct LiveHold {
+    task_id: String,
+    live: LiveRules,
+}
+
+impl LiveHold {
+    pub fn new(task_id: &str, profile: crate::profiles::ProfileId) -> Self {
+        Self::with(task_id, Arc::new(move |task, role| live_rules(&profile, task, role)))
+    }
+
+    fn with(task_id: &str, live: LiveRules) -> Self {
+        HOLDS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+            .entry(task_id.to_string()).or_default().push(live.clone());
+        Self { task_id: task_id.to_string(), live }
+    }
+}
+
+impl Drop for LiveHold {
+    fn drop(&mut self) {
+        let mut g = HOLDS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        let Some(holds) = g.get_mut(&self.task_id) else { return };
+        if let Some(i) = holds.iter().position(|l| Arc::ptr_eq(l, &self.live)) { holds.swap_remove(i); }
+        if holds.is_empty() { g.remove(&self.task_id); }
+    }
+}
 
 const MAX_ROWS: usize = 200;
 /// Longest path / host / detail kept in an event row.
@@ -1199,28 +1317,77 @@ fn live_add(task_id: &str, spawn: &Arc<Spawn>, up: bool) {
     if spawns.is_empty() { g.remove(task_id); }
 }
 
-/// Whether `role` as saved now would bind other secrets than `sp` started
-/// with: one added, swapped, or edited in a way the spawn baked in (hosts,
-/// Keychain item, delivery). Rules are read live, so they never count. A
-/// role that is gone is not stale: it already revokes everything live.
-fn bindings_changed(sp: &Spawn, roles: &[Role], secrets: &[SecretDef]) -> bool {
-    let Some(role) = roles.iter().find(|r| r.id == sp.role.id) else { return false };
-    // the display name is not baked into anything.
-    let key = |defs: Vec<&SecretDef>| {
-        let mut v: Vec<SecretDef> = defs.into_iter().map(|s| SecretDef { name: String::new(), ..s.clone() }).collect();
-        v.sort_by(|a, b| a.id.cmp(&b.id));
-        v
+/// `preview` of the role the key's live spawns follow now: `restart` is
+/// what some live spawn cannot serve (`Spawn::serves`; with a hold, all of
+/// it), `now` and `some` what is used from the next request somewhere.
+fn live_preview(key: &str, spawns: &[Arc<Spawn>], holds: &[LiveRules]) -> (String, RolePreview) {
+    // ponytail: one task-file read and settings parse per poll while an
+    // agent is live (the chip polls the active task every 2s; the broker
+    // already reads both per request). Every spawn under one key follows
+    // the same live role: an agent key follows its task, and a shell key
+    // has one spawn.
+    let live = match (spawns.first(), holds.first()) {
+        (Some(sp), _) => sp.live(),
+        (None, Some(h)) => match h(key, "") { Some(l) => l, None => return Default::default() },
+        (None, None) => return Default::default(),
     };
-    key(role_bindings(role, secrets).collect()) != key(sp.bindings.iter().map(|b| &b.secret).collect())
+    (live.role.id.clone(), preview(Some(&live.role), &live.secrets, spawns, holds.len()))
 }
 
-fn stale(spawns: &[Arc<Spawn>]) -> bool {
-    // ponytail: one settings parse per poll while a brokered agent is live
-    // (the chip polls every 2s, live_rules already parses per request).
-    // every spawn of a task shares its profile.
-    let Some(p) = spawns.iter().find_map(|sp| sp.deps.profile.as_ref()) else { return false };
-    let s = crate::load_settings_in(p);
-    spawns.iter().any(|sp| bindings_changed(sp, &s.roles, &s.secrets))
+/// What a switch to a role would do to the agents running now.
+#[derive(Clone, Debug, Serialize, Default, PartialEq, Eq)]
+pub struct RolePreview {
+    /// Running agent spawns that block the Keychain, brokered or not.
+    pub live: u64,
+    /// The role's secret ids every one of them serves on every host from
+    /// its next request, sorted.
+    pub now: Vec<String>,
+    /// The role's secret ids not in `now` that at least one of them serves
+    /// on at least one host from its next request, sorted. Each is also in
+    /// `restart`: it is live in part and complete after a restart.
+    pub some: Vec<String>,
+    /// The rest of the role's secrets (every id not in `now`, so `some`
+    /// too), which some agent or host gets only after a restart, sorted.
+    pub restart: Vec<String>,
+}
+
+/// Split `role`'s secrets by whether every live spawn can serve them (the
+/// broker's own `fits`), and, for the rest, whether any spawn can on any
+/// host. The broker decides per spawn and per host, so a secret only some
+/// of it can carry still reaches a running agent now (`some`). A hold
+/// serves none. No live agent, or No secrets (`None`), leaves every list
+/// empty.
+fn preview(role: Option<&Role>, secrets: &[SecretDef], spawns: &[Arc<Spawn>], holds: usize) -> RolePreview {
+    let mut p = RolePreview { live: (spawns.len() + holds) as u64, ..Default::default() };
+    let Some(role) = role.filter(|_| p.live > 0) else { return p };
+    for s in role_secrets(role, secrets) {
+        if holds == 0 && spawns.iter().all(|sp| sp.serves(s)) {
+            p.now.push(s.id.clone());
+            continue;
+        }
+        p.restart.push(s.id.clone());
+        if spawns.iter().any(|sp| sp.serves_some(s)) { p.some.push(s.id.clone()); }
+    }
+    for l in [&mut p.now, &mut p.some, &mut p.restart] {
+        l.sort();
+        l.dedup();
+    }
+    p
+}
+
+/// The task's live brokered spawns and holds, snapshotted.
+fn live_spawns(task_id: &str) -> (Vec<Arc<Spawn>>, Vec<LiveRules>) {
+    let spawns = LIVE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+        .get(task_id).cloned().unwrap_or_default();
+    let holds = HOLDS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+        .get(task_id).cloned().unwrap_or_default();
+    (spawns, holds)
+}
+
+/// `preview` against the task's agents running now (`broker_role_preview`).
+pub fn role_preview(task_id: &str, role: Option<&Role>, secrets: &[SecretDef]) -> RolePreview {
+    let (spawns, holds) = live_spawns(task_id);
+    preview(role, secrets, &spawns, holds.len())
 }
 
 /// A shell's key is also paused while its task is: "pause this task" means
@@ -1253,14 +1420,14 @@ pub fn counts(task_id: &str) -> BrokerCounts {
         })
         .unwrap_or_default();
     c.paused = is_paused(task_id);
-    let spawns = LIVE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
-        .get(task_id).cloned().unwrap_or_default();
-    c.live = spawns.len() as u64;
-    c.roles = spawns.iter().map(|s| s.role.id.clone()).collect();
-    c.roles.sort();
-    c.roles.dedup();
-    // outside the lock: it reads settings from disk.
-    c.stale = stale(&spawns);
+    let (spawns, holds) = live_spawns(task_id);
+    c.live = (spawns.len() + holds.len()) as u64;
+    // outside the locks: it reads the task and settings from disk.
+    let (role, p) = live_preview(task_id, &spawns, &holds);
+    c.role = role;
+    c.serving = p.now.into_iter().chain(p.some).collect();
+    c.serving.sort();
+    c.pending = p.restart;
     c
 }
 
@@ -1329,7 +1496,6 @@ pub(crate) fn test_handle(task_id: &str, proxy_port: Option<u16>) -> BrokerHandl
         tcp_peer: None,
         read_secret: Arc::new(|_| Err(SecretStatus::Missing)),
         live: Arc::new(|_, _| None),
-        profile: None,
     };
     let s = SecretDef { id: "gh".into(), name: "gh".into(), service: "gh:github.com".into(), account: "alice".into(),
         hosts: crate::secrets::Recipe::Github.default_hosts(), ..Default::default() };

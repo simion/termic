@@ -342,7 +342,10 @@ export default {
     restartTitle: "Restart running agents?",
     restartConfirm: "Save & restart",
     sandboxSavedToast: "Sandbox saved: running agents keep the old profile until restarted",
+    sandboxSavedDropsRoleToast: "Sandbox saved: running agents keep the old profile until restarted, and lose their secrets from their next request",
     restartAgents: "Restart agents",
+    roleSavedToast_one: "Role saved: {{secrets}} waits for an agent restart",
+    roleSavedToast_other: "Role saved: {{secrets}} wait for an agent restart",
     setupFailedToast: "A member's setup script failed, run it manually inside the member dir",
   },
   fileFinder: {
@@ -909,7 +912,8 @@ export default {
     noMatching: "No matching syntax",
   },
   taskSandbox: {
-    dropsRole: "Saving this removes the {{role}} Secrets role from this task. A role needs Enforce and the Keychain block.",
+    dropsRole: "Saving this removes the {{role}} Secrets role from this task (a role needs Enforce and the Keychain block). A running agent loses its secrets from its next request.",
+    dropsRoleDocker: "Saving this removes the {{role}} Secrets role from this task. A role needs Enforce and the Keychain block.",
     titleNamed: "Sandbox · {{name}}",
     titleFallback: "Sandbox",
     description: "Restrict what the agent in this task can read, write, and reach.",

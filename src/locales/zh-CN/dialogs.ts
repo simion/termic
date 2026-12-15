@@ -341,7 +341,10 @@ export default {
     restartTitle: "重启正在运行的智能体？",
     restartConfirm: "保存并重启",
     sandboxSavedToast: "沙箱已保存：正在运行的智能体在重启前仍使用旧配置",
+    sandboxSavedDropsRoleToast: "沙箱已保存：正在运行的智能体在重启前仍使用旧配置，并从下一个请求起失去其机密",
     restartAgents: "重启智能体",
+    roleSavedToast_one: "角色已保存：{{secrets}} 需要重启智能体后生效",
+    roleSavedToast_other: "角色已保存：{{secrets}} 需要重启智能体后生效",
     setupFailedToast: "某个成员的 setup 脚本失败，请在该成员目录中手动运行",
   },
   fileFinder: {
@@ -902,7 +905,8 @@ export default {
     noMatching: "没有匹配的语法",
   },
   taskSandbox: {
-    dropsRole: "保存后将从此任务移除 {{role}} 密钥角色。角色需要强制模式和钥匙串阻止。",
+    dropsRole: "保存后将从此任务移除 {{role}} 密钥角色（角色需要强制模式和钥匙串阻止）。正在运行的智能体从下一个请求起失去其机密。",
+    dropsRoleDocker: "保存后将从此任务移除 {{role}} 密钥角色。角色需要强制模式和钥匙串阻止。",
     titleNamed: "沙箱 · {{name}}",
     titleFallback: "沙箱",
     description: "限制此任务中智能体可读取、写入和访问的内容。",

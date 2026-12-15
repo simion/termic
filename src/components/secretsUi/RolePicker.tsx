@@ -5,8 +5,10 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound, ShieldCheck, Check, CircleDashed } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { keychainBlocked, type Role, type SecretDef, type Task } from "@/lib/types";
-import { roleColour, ruleSummary, brokerEnvPreview, configuredRole } from "@/lib/secretsUi";
+import { keychainBlocked, type Role, type RolePreview, type SecretDef, type Task } from "@/lib/types";
+import { roleColour, ruleSummary, brokerEnvPreview, configuredRole, switchPlan, type SwitchNote } from "@/lib/secretsUi";
+import * as ipc from "@/lib/ipc";
+import { useUI } from "@/store/ui";
 import { useSecrets, useTaskRole, ensureSecretsSync } from "@/store/secrets";
 import { InfoTip } from "@/components/ui/InfoTip";
 
@@ -96,7 +98,7 @@ export function RoleOptions({ options, value, onChange, disabled = false, label,
  *  enforcing mode and the Keychain block (`withRoleCage`), and clearing the
  *  block must clear the role. */
 export function RolePicker({
-  roles, secrets, value, onChange, seededFrom = null, disabledReason, note = null, compact = false, tip = false,
+  roles, secrets, value, onChange, seededFrom = null, disabledReason, note = null, switchNote = null, dropNote = null, compact = false, tip = false,
 }: {
   roles: Role[];
   secrets: SecretDef[];
@@ -108,6 +110,11 @@ export function RolePicker({
   seededFrom?: { source: "project" } | { source: "agent"; agent: string } | null;
   disabledReason: string | null;
   note?: string | null;
+  /** What the picked switch does to the running agents (`switchNoteText`). */
+  switchNote?: { kind: SwitchNote["kind"]; text: string } | null;
+  /** The draft drops the role the task stores; shown even while greyed out,
+   *  since leaving the cage is what greys it. */
+  dropNote?: string | null;
   compact?: boolean;
   /** The hint behind an (i) beside the label instead of under it. */
   tip?: boolean;
@@ -145,6 +152,16 @@ export function RolePicker({
       {!disabledReason && note && (
         <span data-testid="role-cage-note" className={cn("text-[var(--color-fg-faint)]", compact ? "text-[11px]" : "text-[11.5px] leading-snug")}>
           {note}
+        </span>
+      )}
+      {!disabledReason && switchNote && (
+        <span data-testid="role-switch-note" data-kind={switchNote.kind} className={cn("text-[var(--color-fg-dim)]", compact ? "text-[11px]" : "text-[11.5px] leading-snug")}>
+          {switchNote.text}
+        </span>
+      )}
+      {dropNote && (
+        <span data-testid="role-dropped-note" className={cn("text-[var(--color-warn)]", compact ? "text-[11px]" : "text-[11.5px] leading-snug")}>
+          {dropNote}
         </span>
       )}
       {disabledReason && (
@@ -311,5 +328,77 @@ export function useRoleDraft(
     onBlock: (v: boolean) => { setBlock(v); if (!v) setPick(""); },
     /** Call when the sandbox draft leaves Enforce / Enforce FS. */
     clear: () => setPick(""),
+    /** Back to the task's own role. */
+    reset: () => setPick(seeded),
   };
+}
+
+/** `broker_role_preview` for a draft role, asked only when `role` changes
+ *  (null asks nothing). A reply for an older draft is dropped, so the line
+ *  never shows another role's answer. */
+export function useRolePreview(taskId: string | null, role: string | null): RolePreview | null {
+  const key = taskId !== null && role !== null ? `${taskId}\n${role}` : null;
+  const [got, setGot] = useState<{ key: string; p: RolePreview } | null>(null);
+  useEffect(() => {
+    if (key === null) return;
+    let current = true;
+    ipc.brokerRolePreview(taskId!, role!).then(p => { if (current) setGot({ key, p }); }).catch(() => {});
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return got?.key === key ? got.p : null;
+}
+
+/** Secret ids as a comma list of their names (the id when gone). */
+export const secretNames = (ids: string[], secrets: SecretDef[]) =>
+  ids.map(id => secrets.find(s => s.id === id)?.name ?? id).join(", ");
+
+/** The line under a picker for a draft switch (`switchPlan().note`). */
+export function switchNoteText(note: SwitchNote, secrets: SecretDef[], t: (k: string, o?: Record<string, unknown>) => string): string {
+  if (note.kind === "now") return t(note.live === 1 ? "secrets:task.switchNow_one" : "secrets:task.switchNow_other", { count: note.live });
+  const list = (key: string, ids: string[]) =>
+    t(`secrets:task.${key}_${ids.length === 1 ? "one" : "other"}`, { secrets: secretNames(ids, secrets) });
+  const parts: string[] = [];
+  if (note.some.length) parts.push(list("switchSome", note.some));
+  if (note.secrets.length) parts.push(list("switchRestart", note.secrets));
+  if (note.partial) parts.push(t("secrets:task.switchRestPartial"));
+  // nothing of the role reaches them now, and the old role is gone.
+  else if (!note.some.length) parts.push(t(note.live === 1 ? "secrets:task.switchNoneNow_one" : "secrets:task.switchNoneNow_other"));
+  return parts.join(" ");
+}
+
+/** The escalation confirm (plan D5): a plain Save would hand running agents
+ *  `added`, secrets the saved role did not hold. `live` null: the preview
+ *  failed, so how many agents run is unknown. `partly`: some of `added`
+ *  reaches only some agents or hosts now, so the copy names no count and
+ *  promises no "no restart". Resolves true to go on. */
+export async function confirmRoleSwitch(
+  added: string[], role: string, live: number | null, secrets: SecretDef[], t: (k: string, o?: Record<string, unknown>) => string,
+  partly = false,
+): Promise<boolean> {
+  const form = live === null ? "unknown" : partly ? "some" : live === 1 ? "one" : "other";
+  return (await useUI.getState().askConfirm({
+    key: "role-switch-escalation",
+    title: t(`secrets:task.switchConfirmTitle_${form}`, { count: live, secrets: secretNames(added, secrets) }),
+    message: t(`secrets:task.switchConfirmBody_${form}`, { role }),
+    confirmLabel: t("secrets:task.switchConfirmOk"),
+  })) === true;
+}
+
+/** The escalation check at the click: `broker_role_preview` is asked again,
+ *  since an agent may have started or stopped since the draft's line was
+ *  fetched. A failed preview fails closed: it asks about every secret the
+ *  role adds over the saved one. `plan` is null when the preview failed. */
+export async function checkRoleSwitch(
+  taskId: string, roleId: string, roleName: string, saved: string[], roles: Role[], secrets: SecretDef[],
+  t: (k: string, o?: Record<string, unknown>) => string,
+): Promise<{ ok: boolean; plan: ReturnType<typeof switchPlan> | null }> {
+  const p = await ipc.brokerRolePreview(taskId, roleId).catch(() => null);
+  if (p) {
+    const plan = switchPlan(saved, p);
+    const partly = !!plan.confirm?.some(id => p.some.includes(id));
+    return { ok: !plan.confirm || await confirmRoleSwitch(plan.confirm, roleName, p.live, secrets, t, partly), plan };
+  }
+  const added = (roles.find(r => r.id === roleId)?.secrets ?? []).filter(id => !saved.includes(id));
+  return { ok: !added.length || await confirmRoleSwitch(added, roleName, null, secrets, t), plan: null };
 }

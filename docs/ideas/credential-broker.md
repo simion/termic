@@ -300,10 +300,13 @@ are the user's, not the agent's.
   instead of merging).
 - Allow applies to the next request with no restart, because the
   broker is in-process. (Sandbox allows still need a restart.)
-- Grant usually needs a restart. Granting a secret is only live if its
-  delivery was set up at spawn: a running agent cannot gain a new env
-  var (`GH_TOKEN`), a `GH_CONFIG_DIR/config.yml`, or the `oras` wrapper
-  on its PATH. See "Open questions".
+- Grant is live only where the agent already has the delivery: a role
+  switch or a secret swap that fits a slot the spawn started with
+  applies from the next request (shipped, [sandbox.md](../sandbox.md)
+  "Rules"). A running agent still cannot gain a new env var
+  (`GH_TOKEN`), a `GH_CONFIG_DIR/config.yml`, or the `oras` wrapper on
+  its PATH, so a secret with no slot waits for a restart. See "Open
+  questions".
 - Settings → Secrets has health cards: how many secrets are readable
   (e.g. a locked keychain), and any agent with a real token in its env.
 
@@ -715,11 +718,19 @@ Older and adjacent:
   credential for a placeholder (the oras approach; works, but needs a
   recipe per API). Likely both: rewrite where it is cheap (registry
   tokens, STS), deny the rest.
-- **Grant without a restart.** Either always set up every delivery the
-  role COULD use at spawn (placeholder env, gh config, wrappers), so a
-  later Grant only flips broker state, or make Grant say "restart the
-  agent to apply" like a sandbox allow. The first exposes which tools a
-  role might reach in the agent's env, which is harmless.
+- **Grant without a restart, for a secret with no slot.** Partly
+  resolved: a spawn keeps one placeholder per delivery shape and the
+  secret behind it is resolved live, so anything that fits a slot is
+  live ([sandbox.md](../sandbox.md) "Rules"). Left: an agent started
+  with no secrets, or without the shape a new secret needs. Pre-wiring
+  every delivery the profile COULD use on every Keychain-blocked spawn
+  was looked at and not taken for now: two secrets on one host or env
+  var cannot each have a placeholder, an API key turns on `HTTPS_PROXY`
+  and replaces the trust store for the whole agent, and the Anthropic
+  preset would take over claude's own login. Pre-wiring GitHub alone
+  (`GH_TOKEN`, git's github.com proxy) is the narrow version, worth
+  doing if "No secrets to a GitHub role" turns out to be the switch
+  people make.
 - **Two secrets for one host in a role.** Resolved: one secret per host
   per role, enforced when the role is saved.
 - **Where secrets not in the Keychain come from.** gh and git already

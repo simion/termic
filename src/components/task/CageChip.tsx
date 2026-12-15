@@ -5,7 +5,7 @@
 // owns the 2s poll and hands its counts down, so the chip adds none.
 
 import { useEffect, useRef, useState } from "react";
-import { enforcing } from "@/components/secretsUi/RolePicker";
+import { checkRoleSwitch, enforcing, switchNoteText, useRolePreview } from "@/components/secretsUi/RolePicker";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronDown, KeyRound, Lock, Zap } from "lucide-react";
 import { PopoverRoot, PopoverTrigger, PopoverContent } from "@/components/ui/Popover";
@@ -15,7 +15,8 @@ import { cn } from "@/lib/utils";
 import * as ipc from "@/lib/ipc";
 import { cageChipState, type CageChipState, type CageMode } from "@/lib/cageChip";
 import { effectiveSandboxMode, keychainBlocked, type BrokerCounts, type Role, type SandboxMode, type Task } from "@/lib/types";
-import { roleColour } from "@/lib/secretsUi";
+import { roleColour, saveWaitsForRestart, switchPlan } from "@/lib/secretsUi";
+import { focusMainTab } from "@/lib/tabFocus";
 import { roleSecrets, useShellRoles } from "@/lib/shellSecrets";
 import { dockerToggleMessage, leaveDockerMessage } from "@/lib/sandboxSwitchCopy";
 import { restartTaskAgents } from "@/lib/accountRestart";
@@ -45,9 +46,12 @@ export function CageChip({ task, sandboxWarning, total, kcOpen, counts, shellCou
   const { t: tS } = useTranslation("secrets");
   const { t: tChrome } = useTranslation("chrome");
   const [open, setOpen] = useState(false);
+  // set by a save: focus goes back to the task's tab, not to the chip.
+  const toTerminal = useRef(false);
+  const backToTerminal = () => focusMainTab(useApp.getState().activeTab[task.id]);
   // roles only on macOS (the broker's platform); empty hides "No secrets".
   const roles = useShellRoles();
-  const st = cageChipState(task, counts, total, role, configured, { roles: useSecrets.getState().roles, kcOpen, shells: shellCounts });
+  const st = cageChipState(task, counts, total, role, configured, { kcOpen, shells: shellCounts });
   const r = st.role;
   const tail = st.tail;
   const suspicious = tail?.kind === "suspicious";
@@ -64,14 +68,13 @@ export function CageChip({ task, sandboxWarning, total, kcOpen, counts, shellCou
       "flex min-w-0 shrink items-stretch rounded",
       suspicious && "bg-[var(--color-err)]/10",
     )}>
-      <PopoverRoot open={open} onOpenChange={setOpen}>
+      <PopoverRoot open={open} onOpenChange={v => { if (v) toTerminal.current = false; setOpen(v); }}>
         <PopoverTrigger asChild>
           <button
             type="button"
             data-testid="cage-chip"
             data-mode={st.mode}
             data-role={r?.applied ? r.role.id : undefined}
-            data-saved-role={r?.applied ? (st.savedRole ?? r.role).id : undefined}
             data-unapplied-role={r && !r.applied ? r.role.id : undefined}
             data-tail={tail?.kind}
             data-keychain={kcState}
@@ -104,8 +107,16 @@ export function CageChip({ task, sandboxWarning, total, kcOpen, counts, shellCou
             )}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-[440px] max-w-[calc(100vw-2rem)] p-0 text-[12.5px]">
-          {open && <CageSettings task={task} st={st} close={() => setOpen(false)} />}
+        <PopoverContent align="end" className="w-[440px] max-w-[calc(100vw-2rem)] p-0 text-[12.5px]"
+          onCloseAutoFocus={e => { if (toTerminal.current) { e.preventDefault(); backToTerminal(); } }}
+          // a confirm the settings ask (role escalation, Docker) takes focus
+          // outside the panel, which would dismiss it and drop the draft under
+          // the question; the panel stays until the save closes it.
+          onInteractOutside={e => { if (useUI.getState().confirm) e.preventDefault(); }}>
+          {open && <CageSettings task={task} st={st} close={(term?: boolean) => {
+            if (term) toTerminal.current = true;
+            setOpen(false);
+          }} />}
         </PopoverContent>
       </PopoverRoot>
       {tail && (
@@ -159,7 +170,7 @@ const MODES: SandboxMode[] = ["off", "monitor", "enforce-fs", "enforce"];
  *  thing, each led by the glyph the chip and the sidebar already use. Edits
  *  are a draft until Save or Save & restart, like the Sandbox dialog;
  *  Docker switches at once with its own confirm, as it does there. */
-function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; close: () => void }) {
+function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; close: (toTerminal?: boolean) => void }) {
   const { t } = useTranslation("task");
   const { t: tS } = useTranslation("secrets");
   const { t: tD } = useTranslation("dialogs");
@@ -179,6 +190,9 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
   };
   const [draft, setDraft] = useState<Draft>(saved);
   const [busy, setBusy] = useState(false);
+  // busy only lands on the next render; a second click inside the confirm
+  // gap would ask twice and orphan the first prompt.
+  const saving = useRef(false);
 
   // Docker is offered once Settings has it on AND an image is built.
   const [dockerOffered, setDockerOffered] = useState(false);
@@ -190,7 +204,15 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
   const caged = docker || enforcing(draft.mode);
   const blockApplies = !docker && enforcing(draft.mode);
   const sandboxDirty = !docker && (draft.mode !== saved.mode || (blockApplies && draft.block !== saved.block));
-  const dirty = sandboxDirty || draft.role !== saved.role || (!caged && draft.yolo !== saved.yolo);
+  const roleSwitch = draft.role !== saved.role;
+  const yoloDirty = !caged && draft.yolo !== saved.yolo;
+  const dirty = sandboxDirty || roleSwitch || yoloDirty;
+  // what the switch does to the running agents, cage change or not (the
+  // preview counts only agents that already block the Keychain).
+  const preview = useRolePreview(task.id, roleSwitch ? draft.role : null);
+  const savedSecrets = roles.find(r => r.id === saved.role)?.secrets ?? [];
+  const plan = roleSwitch ? switchPlan(savedSecrets, preview) : null;
+  const restartFirst = saveWaitsForRestart(sandboxDirty || yoloDirty, plan?.note ?? null);
 
   // the mode and block a role pick switched the cage on from, so taking the
   // role back off ("No secrets") puts the cage back as it was.
@@ -223,10 +245,43 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
       ? { ...d, role: id, mode: d.mode === "enforce" ? "enforce" : "enforce-fs", block: true }
       : { ...d, role: id });
   }
+  // escalation Cancel: back to the saved role, and to the cage the role
+  // pick moved, keeping every other edit in the draft (as Edit task does).
+  const roleBtn = useRef<HTMLButtonElement>(null);
+  function resetRole() {
+    const before = cageBeforeRole.current;
+    cageBeforeRole.current = null;
+    setDraft(d => {
+      const next = { ...d, ...before, role: saved.role };
+      // a cage the user turned off by hand before the pick still drops the
+      // role, as pickMode and setBlock do.
+      return !(enforcing(next.mode) && next.block) && enforcing(saved.mode) && saved.block ? { ...next, role: "" } : next;
+    });
+    // the confirm keeps focus on close and Save may unmount with the edit;
+    // after the dialog is gone, focus goes to the picker that changed.
+    setTimeout(() => roleBtn.current?.focus(), 0);
+  }
+  // a Docker confirm Cancel keeps the popover open, but the confirm has no
+  // trigger to hand focus back to: put it on the glyph the user pressed.
+  const settingsRef = useRef<HTMLDivElement>(null);
+  const focusMode = (m: CageMode) =>
+    setTimeout(() => settingsRef.current?.querySelector<HTMLElement>(`[data-testid="cage-mode-${m}"]`)?.focus(), 0);
 
   async function save(restart: boolean) {
-    if (busy || !dirty) return;
+    if (busy || saving.current || !dirty) return;
+    saving.current = true;
     setBusy(true);
+    // Save & restart already says restart; a plain Save that hands a running
+    // agent a new secret asks first (plan D5).
+    if (!restart && roleSwitch) {
+      const { ok } = await checkRoleSwitch(task.id, draft.role, pickedRole?.name ?? draft.role, savedSecrets, roles, secrets, tS);
+      if (!ok) {
+        saving.current = false;
+        setBusy(false);
+        resetRole();
+        return;
+      }
+    }
     try {
       const block = blockApplies ? draft.block : undefined;
       let lists: { rw: string[]; hosts: string[] } | null = null;
@@ -250,9 +305,10 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
         }
       }
       await useApp.getState().loadAll();
-      close();
+      close(true);
     } catch (e) {
       useUI.getState().pushToast(String(e), "error");
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -261,10 +317,11 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
     const ok = await useUI.getState().askConfirm({
       title: tD("taskSandbox.dockerToggleTitleRun", { name }),
       // Docker cannot carry a role, so the switch drops it (task_set_docker).
-      message: dockerToggleMessage(true) + (savedRoleName ? " " + tD("taskSandbox.dropsRole", { role: savedRoleName }) : ""),
+      // The agents respawn, so no "from its next request" here.
+      message: dockerToggleMessage(true) + (savedRoleName ? " " + tD("taskSandbox.dropsRoleDocker", { role: savedRoleName }) : ""),
       confirmLabel: tD("taskSandbox.confirmRunDocker"),
     });
-    if (!ok) return;
+    if (!ok) { focusMode("docker"); return; }
     try {
       useUI.getState().markPendingPtyRestart(task.id);
       // the mounts go back explicitly: task_set_docker assigns them.
@@ -280,7 +337,7 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
         + (task.sandbox_block_keychain && enforcing(next) ? " " + tD("taskSandbox.leaveDockerKeychainNote") : ""),
       confirmLabel: next === "off" ? tD("taskSandbox.confirmStopDocker") : tD("taskSandbox.confirmSwitchSeatbelt"),
     });
-    if (!ok) return;
+    if (!ok) { focusMode(next); return; }
     try {
       useUI.getState().markPendingPtyRestart(task.id);
       // the cage is recorded first, so there is no window with neither.
@@ -301,7 +358,9 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
   const pickedRole = roles.find(r => r.id === draft.role) ?? null;
   const savedRoleName = saved.role ? roles.find(r => r.id === saved.role)?.name ?? saved.role : null;
   const roleTurnedCageOn = !!draft.role && draft.role !== saved.role && (saved.mode !== draft.mode || saved.block !== draft.block);
-  const roleDropped = !!savedRoleName && !draft.role && draft.role !== saved.role;
+  // only when the cage change takes the role: a plain No secrets pick gets
+  // the switch line instead.
+  const roleDropped = !!savedRoleName && !draft.role && roleSwitch && !(enforcing(draft.mode) && draft.block);
   // a role saved on a task that cannot carry it (no cage, no block): one
   // click puts both back, the same fix the old notice chip had.
   const unapplied = !docker && !!draft.role && !(enforcing(draft.mode) && draft.block);
@@ -335,7 +394,7 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
   );
 
   return (
-    <div data-testid="cage-settings" className="flex flex-col px-4 pb-3 pt-3">
+    <div ref={settingsRef} data-testid="cage-settings" className="flex flex-col px-4 pb-3 pt-3">
       <div className="flex items-center gap-2 pb-2">
         <span className="min-w-0 truncate text-[13px] font-semibold text-[var(--color-fg)]">{t("cage.settingsTitle", { agent, task: name })}</span>
         <button type="button" data-testid="cage-open-activity" onClick={() => { close(); useUI.getState().openCageActivity(task.id); }}
@@ -370,7 +429,7 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
           : t("cage.roleNoneDetail"),
         <DropdownRoot>
           <DropdownTrigger asChild>
-            <button type="button" data-testid="cage-role" disabled={docker}
+            <button ref={roleBtn} type="button" data-testid="cage-role" disabled={docker}
               className="flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2 py-1 text-[12.5px] text-[var(--color-fg)] hover:bg-[var(--color-hover)] disabled:opacity-45">
               <span aria-hidden className="h-2 w-2 rounded-full" style={pickedRole ? { background: roleColour(pickedRole.colour) } : { border: "1px dashed var(--color-fg-faint)" }} />
               {pickedRole?.name ?? tS("task.noSecrets")}
@@ -400,6 +459,9 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
         </DropdownRoot>,
         "cage-row-role",
       )}
+      {plan?.note && (
+        <Note testId="cage-role-switch-note" kind={plan.note.kind}>{switchNoteText(plan.note, secrets, tS)}</Note>
+      )}
       {unapplied && (
         <Note testId="cage-role-unapplied" warn>
           {t("cage.roleUnapplied", { role: pickedRole?.name ?? draft.role })}{" "}
@@ -427,14 +489,19 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
         </button>
         <span className="flex-1" />
         {dirty ? (<>
-          <button type="button" data-testid="cage-save" disabled={busy} onClick={() => void save(false)}
-            className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[12px] text-[var(--color-fg)] hover:bg-[var(--color-hover)] disabled:opacity-50">
+          {/* Save & restart only exists when a plain Save would leave something
+              waiting for one. Otherwise Save is the only (and rightmost)
+              button, so habit never restarts an agent for a live switch. */}
+          <button type="button" data-testid="cage-save" data-primary={!restartFirst || undefined} disabled={busy} onClick={() => void save(false)}
+            className={cn(saveBtn, !restartFirst && primaryBtn)}>
             {t("cage.save")}
           </button>
-          <button type="button" data-testid="cage-save-restart" disabled={busy} onClick={() => void save(true)}
-            className="rounded bg-[var(--color-accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-accent-fg)] hover:opacity-90 disabled:opacity-50">
-            {t("cage.saveRestart")}
-          </button>
+          {restartFirst && (
+            <button type="button" data-testid="cage-save-restart" data-primary disabled={busy} onClick={() => void save(true)}
+              className={cn(saveBtn, primaryBtn)}>
+              {t("cage.saveRestart")}
+            </button>
+          )}
         </>) : st.pending ? (
           <button type="button" data-testid="cage-restart" onClick={() => { close(); restartTaskAgents(task.id); }}
             className="rounded border border-[var(--color-border)] px-2.5 py-1 text-[12px] text-[var(--color-fg)] hover:bg-[var(--color-hover)]">
@@ -444,9 +511,10 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
       </div>
       {st.pending && !dirty && (
         <div data-testid="secrets-pending-banner" className="pt-1.5 text-[11.5px] leading-snug text-[var(--color-fg-faint)]">
-          {st.pendingWhy === "switched" && st.savedRole && st.role
-            ? tS("task.pendingBanner", { saved: st.savedRole.name, running: st.role.role.name })
-            : st.pendingWhy === "stale" && st.role ? tS("task.staleBanner", { role: st.role.role.name })
+          {st.pendingWhy === "role" && st.role
+            ? tS("task.roleRestartBanner", { role: st.role.role.name })
+            : st.pendingNote
+            ? switchNoteText(st.pendingNote, secrets, tS)
             : t("cage.kcPendingBanner")}
         </div>
       )}
@@ -454,9 +522,12 @@ function CageSettings({ task, st, close }: { task: CageTask; st: CageChipState; 
   );
 }
 
-function Note({ children, warn, testId }: { children: React.ReactNode; warn?: boolean; testId?: string }) {
+const saveBtn = "rounded border border-[var(--color-border)] px-2.5 py-1 text-[12px] text-[var(--color-fg)] hover:bg-[var(--color-hover)] disabled:opacity-50";
+const primaryBtn = "border-transparent bg-[var(--color-accent)] font-medium text-[var(--color-accent-fg)] hover:bg-[var(--color-accent)] hover:opacity-90";
+
+function Note({ children, warn, testId, kind }: { children: React.ReactNode; warn?: boolean; testId?: string; kind?: string }) {
   return (
-    <div data-testid={testId} className={cn("-mt-1 pb-2 pl-[30px] text-[11.5px] leading-snug", warn ? "text-[var(--color-warn)]" : "text-[var(--color-fg-faint)]")}>
+    <div data-testid={testId} data-kind={kind} className={cn("-mt-1 pb-2 pl-[30px] text-[11.5px] leading-snug", warn ? "text-[var(--color-warn)]" : "text-[var(--color-fg-faint)]")}>
       {children}
     </div>
   );

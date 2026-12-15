@@ -58,9 +58,10 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
       + "must NOT be dismissed. Nothing fires for a toast that stays",
   },
   "secrets-task.e2e.ts": {
-    count: 2,
-    why: "two negatives: after Allow the blocked row must NOT come back, and a "
-      + "project default set after a task must NOT raise its uncaged notice. Both "
+    count: 3,
+    why: "three negatives: after Allow the blocked row must NOT come back, a "
+      + "project default set after a task must NOT raise its uncaged notice, and "
+      + "a live secret swap on the running role must NOT read as pending. All "
       + "need the footer's 2s poll (and the popover's 1.5s) to run at least once",
   },
   "settings.e2e.ts": {

@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import { cageChipState } from "./cageChip";
 import type { BrokerCounts, Role } from "./types";
 
-const reviewer: Role = { id: "reviewer", name: "Reviewer", colour: "purple", description: "", secrets: [], rule_sets: [] };
-const maintainer: Role = { ...reviewer, id: "maintainer", name: "Maintainer" };
-const roles = [reviewer, maintainer];
+const reviewer: Role = { id: "reviewer", name: "Reviewer", colour: "purple", description: "", secrets: ["gh-review", "openai"], rule_sets: [] };
+const maintainer: Role = { ...reviewer, id: "maintainer", name: "Maintainer", secrets: ["gh-maintain"] };
 const counts = (c: Partial<BrokerCounts> = {}): BrokerCounts =>
-  ({ blocked: 0, suspicious: 0, foreign_token: 0, no_secret: 0, used: 0, paused: false, live: 1, roles: ["reviewer"], stale: false, ...c });
+  ({ blocked: 0, suspicious: 0, foreign_token: 0, no_secret: 0, used: 0, paused: false, live: 1, pending: [], serving: [], role: "reviewer", ...c });
 
 const enforce = { sandbox_mode: "enforce" as const, sandbox_block_keychain: true };
 const enforceFs = { sandbox_mode: "enforce-fs" as const, sandbox_block_keychain: true };
@@ -40,45 +39,86 @@ describe("cageChipState", () => {
     ["off with no role and no counts", off, null, 0, null, null, null,
       { mode: "off", role: null, applied: null, tail: null, pending: false }],
   ])("%s", (_name, task, c, deny, role, configured, kcOpen, want) => {
-    const s = cageChipState(task, c, deny, role, configured, { roles, kcOpen });
+    const s = cageChipState(task, c, deny, role, configured, { kcOpen });
     expect({
       mode: s.mode, role: s.role?.role.name ?? null, applied: s.role ? s.role.applied : null, tail: s.tail, pending: s.pending,
     }).toEqual(want);
   });
 
-  it("shows the role the live spawn runs after a switch, and says it is pending", () => {
-    const s = cageChipState(enforce, counts({ roles: ["reviewer"] }), 0, maintainer, maintainer, { roles, kcOpen: 0 });
-    expect(s.role?.role.id).toBe("reviewer");
-    expect(s.savedRole?.id).toBe("maintainer");
-    expect(s.pendingWhy).toBe("switched");
-  });
-
-  it("a role edited since the agent started reads as pending", () => {
-    const s = cageChipState(enforce, counts({ stale: true }), 0, reviewer, reviewer, { roles, kcOpen: 0 });
-    expect(s.pendingWhy).toBe("stale");
-  });
-
-  it("a saved role with nothing live is not pending", () => {
-    const s = cageChipState(enforce, counts({ live: 0, roles: [] }), 0, maintainer, maintainer, { roles, kcOpen: 0 });
-    expect(s.role?.role.id).toBe("maintainer");
-    expect(s.pending).toBe(false);
+  // one case per row of the plan's D7 table (spec/secret-hot-switch-role).
+  describe("a role switch while an agent runs", () => {
+    const chip = (c: BrokerCounts | null, role: Role | null, kcOpen = 0) =>
+      cageChipState(enforce, c, 0, role, role, { kcOpen });
+    it("no agent running: the saved role, nothing pending", () => {
+      const s = chip(counts({ live: 0 }), maintainer);
+      expect([s.role?.role.id, s.pending]).toEqual(["maintainer", false]);
+    });
+    it("role fully served, as right after a live switch: the saved role, nothing pending", () => {
+      const s = chip(counts({ live: 2 }), maintainer);
+      expect([s.role?.role.id, s.role?.applied, s.pending, s.pendingWhy]).toEqual(["maintainer", true, false, null]);
+    });
+    it("secrets some agent has no slot for: restart to apply, naming them", () => {
+      const s = chip(counts({ pending: ["openai"], serving: ["gh-review"] }), reviewer);
+      expect([s.role?.role.id, s.pending, s.pendingWhy, s.pendingSecrets]).toEqual(["reviewer", true, "secrets", ["openai"]]);
+      expect(s.pendingNote).toEqual({ kind: "restart", live: 1, secrets: ["openai"], some: [], partial: true });
+    });
+    it("a secret one agent uses and another waits for: live in part, never read as no secrets", () => {
+      const s = chip(counts({ live: 2, pending: ["gh-review", "openai"], serving: ["gh-review", "openai"] }), reviewer);
+      expect(s.pendingWhy).toBe("secrets");
+      expect(s.pendingNote).toEqual({ kind: "restart", live: 2, secrets: [], some: ["gh-review", "openai"], partial: false });
+    });
+    it("just saved, counts still from the old role: its ids never read as pending", () => {
+      const s = chip(counts({ pending: ["openai"], serving: ["gh-review"] }), maintainer);
+      expect([s.pending, s.pendingWhy, s.pendingSecrets]).toEqual([false, null, []]);
+    });
+    it("just saved onto a role sharing an id with the old one: no no-secrets banner for a poll", () => {
+      // old role {gh-review, openai}, new {gh-review}: the old reply's
+      // gh-review is pending and openai serving, which would read as the new
+      // role having nothing live.
+      const narrow: Role = { ...reviewer, id: "narrow", secrets: ["gh-review"] };
+      const s = chip(counts({ pending: ["gh-review"], serving: ["openai"] }), narrow);
+      expect([s.pending, s.pendingWhy]).toEqual([false, null]);
+      // the re-poll for the new role draws it.
+      expect(chip(counts({ role: "narrow", pending: ["gh-review"] }), narrow).pendingWhy).toBe("role");
+    });
+    it("a role secret the broker cannot deliver does not stop the role banner", () => {
+      const s = chip(counts({ pending: ["gh-review"] }), reviewer);
+      expect(s.pendingWhy).toBe("role");
+    });
+    it("an agent with no broker, role now has secrets: the whole role waits", () => {
+      const s = chip(counts({ pending: ["gh-review", "openai"] }), reviewer);
+      expect([s.role?.role.id, s.pending, s.pendingWhy, s.pendingNote]).toEqual(["reviewer", true, "role", null]);
+    });
+    it("switched to No secrets with a brokered agent running: no role part, its counts stay in the tail", () => {
+      const s = chip(counts({ blocked: 2, suspicious: 1 }), null);
+      expect([s.role, s.pending, s.tail]).toEqual([null, false, { kind: "suspicious", count: 1 }]);
+      expect(chip(counts({ blocked: 2 }), null).tail).toEqual({ kind: "blocked", count: 2 });
+    });
+    it("a Keychain block the agent predates: unchanged, still pending", () => {
+      const s = chip(counts(), reviewer, 1);
+      expect([s.role?.role.id, s.pendingWhy]).toEqual(["reviewer", "keychain"]);
+    });
+    it("role set but cannot apply: struck through, never pending", () => {
+      const s = cageChipState(off, counts({ pending: ["gh-review"], blocked: 3 }), 0, null, reviewer, { kcOpen: null });
+      expect([s.role?.role.id, s.role?.applied, s.pending, s.tail]).toEqual(["reviewer", false, false, null]);
+    });
   });
 
   it("an unknown Keychain answer is never pending", () => {
-    expect(cageChipState(enforce, null, 0, null, null, { roles, kcOpen: null }).pending).toBe(false);
+    expect(cageChipState(enforce, null, 0, null, null, { kcOpen: null }).pending).toBe(false);
   });
 
-  it("broker counts do not count without an applied role", () => {
-    const s = cageChipState(enforce, counts({ blocked: 3, suspicious: 2 }), 0, null, null, { roles, kcOpen: 0 });
+  it("broker counts left over from before the poll stopped do not count", () => {
+    const s = cageChipState(off, counts({ blocked: 3, suspicious: 2 }), 0, null, null, { kcOpen: 0 });
     expect(s.tail).toBeNull();
   });
 
   it("an off cage ignores a stale deny total", () => {
-    expect(cageChipState(off, null, 7, null, null, { roles, kcOpen: null }).tail).toBeNull();
+    expect(cageChipState(off, null, 7, null, null, { kcOpen: null }).tail).toBeNull();
   });
 
   describe("role shells", () => {
-    const opts = (shells: (BrokerCounts | null)[]) => ({ roles, kcOpen: null, shells });
+    const opts = (shells: (BrokerCounts | null)[]) => ({ kcOpen: null, shells });
     it("a background shell's suspicious row reaches an uncaged task's tail", () => {
       expect(cageChipState(off, null, 0, null, null, opts([null, counts({ suspicious: 2 })])).tail)
         .toEqual({ kind: "suspicious", count: 2 });

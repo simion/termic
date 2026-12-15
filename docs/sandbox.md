@@ -710,6 +710,18 @@ A task with a Secrets role lets its caged agent USE a GitHub login or
 an API key without ever holding it. Code: `src-tauri/src/broker/`, wired in
 `sandbox::provision` / `wrap_command`, MITM hook in `proxy.rs`.
 
+**Only the user changes a running agent's role.** A role switch reaches
+running agents from their next request with no restart in between (see
+"Rules" below), so nothing may let an agent make one for itself. Two
+things guarantee that today, and both must hold: `Task.role` lives in the
+task file under the data dir, which every enforcing profile denies for
+read and write as its final rule, and a caged agent has no control
+plane (see "Settled: a caged agent gets NO channel to another agent"), so no
+CLI or MCP verb reaches `task_set_role`. `termic prop` / MCP `task_prop`
+with a `role` key is a sidebar label on the agent's tab, not the Secrets
+role. Anything that gives a caged agent a write path to the task file, or
+a verb that sets the role, turns a role edit into a self-grant.
+
 **When it applies.** Seatbelt Enforce or EnforceFs, the Keychain block
 on (`sandbox::blocks_keychain`), and the task's own role (`lib.rs`
 `spawn_broker_setup`, every agent of the task runs it). Defaults are
@@ -724,15 +736,29 @@ the bottom split) gets one only when the user starts that shell with a
 role (see "Shells" below), and no default ever applies to one. Scripts
 never do.
 Docker never gets a role (no proxy there yet). So picking a role in a
-task dialog (New Task, Edit, Sandbox, Schedule) moves an uncaged or
-Monitor draft to Enforcing (FS) and ticks the block, and the picker says
-so before the click; the Sandbox and Edit dialogs save the sandbox
-before the role, because `task_set_role` refuses a role until the task
-blocks the Keychain.
+task dialog (New Task, Edit, Schedule) or the cage chip's popover moves
+an uncaged or Monitor draft to Enforcing (FS) and ticks the block, and
+the picker says so before the click; the Edit dialog and the chip save
+the sandbox before the role, because `task_set_role` refuses a role until
+the task blocks the Keychain. On a live task they also say, before the
+click, whether a switch reaches the running agent now or waits for a
+restart (`broker_role_preview`), and a plain Save that would hand it a
+secret the saved role did not hold asks first (ui.md "One Secrets role
+picker"). A save that takes the cage or the block away drops the role,
+and the running agent loses its secrets from its next request while the
+cage change itself waits for a restart; the Sandbox dialog, the Edit
+dialog and the chip say so before the save (a move to Docker respawns the
+agents instead, and its note says only that the role goes).
 
 **Per agent spawn**, owned by the `SandboxBundle` and dropped with it:
 
-- a placeholder per secret, `termic_ph_` + 32 hex chars;
+- a placeholder per slot, `termic_ph_` + 32 hex chars. A slot is one
+  of the spawn-time role's secrets reduced to its delivery shape
+  (`broker::recipe::SlotShape`: recipe, hosts, and for an API key its
+  env var, base-URL env var and base URL). Env, CA, proxy and profile
+  are built from slots only, never from a `SecretDef`, so they never
+  change for the life of the spawn. Which secret stands behind a slot
+  is decided per request (see "Rules" below);
 - a dir `/private/tmp/termic-<uid>/<12 hex>/` (0700; the base dir is
   refused if it is a symlink or not ours) holding `gh/config.yml`,
   `gh.sock` (0600) and, for git, `ca.pem`. Short because macOS caps a
@@ -859,7 +885,9 @@ sent its request, because the refusal does not read it; the Suspicious
 row is the record either way.
 
 **Substitution** happens in one spot per delivery and only when the
-broker dials a bound host itself: `Authorization: token|Bearer <ph>` on
+broker dials a bound host itself, with the value of the live secret
+behind the slot (its Keychain item and, for an API key, its header and
+scheme, read per request): `Authorization: token|Bearer <ph>` on
 gh's socket, the Basic password (re-encoded) on git's MITM, never the
 other way round, and an API key's named header on its two deliveries
 (present exactly once, or nothing is swapped). Any other header keeps
@@ -871,6 +899,14 @@ request, is refused 403 and recorded Suspicious
 `placeholder_unbound_host`. A CONNECT tunnel to an unbound host is
 opaque TLS, so attempts there are not seen (the placeholder is worthless
 there anyway).
+
+Refusals carry `X-Termic-Secrets: <kind>`: `bad-request` (400, 405,
+413), `paused`, `wrong-peer`, `placeholder-unbound-host`, `not-bound`
+(a base-URL host no slot reaches over that route), `not-in-role` (the
+live role has no secret for this slot and host), `blocked-by-role`,
+`keychain-unreadable` (503) and `upstream-failed` (502). An allow-list
+refusal on a host no secret stands behind is the cage's own
+`X-Termic-Sandbox: blocked-by-allowlist`.
 
 **Requests are parsed strictly**: HTTP/1.1, one per connection,
 `Connection: close` forced, origin-form only, exactly one Host, at most
@@ -887,16 +923,48 @@ decode would build a new escape (`%%36D`) is refused.
 Redirects are never followed: a 3xx goes back to the client.
 
 **Rules** are read per request (the task's own file + settings re-read
-from disk, so edits apply to the next request; the spawn-time role is the
-fallback if the role was deleted). The binding (which secrets the agent
-holds placeholders for) is fixed at spawn, so a secret taken off the live
-role, or deleted, is refused 403 `secret-revoked` from the next request:
-its rule sets went with it, and judging it would allow. The other way
-round (a secret added or swapped onto the role, or a bound secret's hosts
-or Keychain item edited) only lands on restart, so `broker_counts`
-reports `stale` and the cage chip reads "restart to apply". A deleted role (or
-settings that fail to parse) reads as a role with no secrets, so it
-revokes everything instead of falling back to the spawn-time rules. Task allows
+from disk, so edits apply to the next request). So is the role: an
+agent's request is judged under the task's role as saved when it
+arrives (`broker::live_view`, resolved like a spawn's, Keychain block
+included), so a role switch reaches every running agent of the task
+from its next request. A shell keeps the role it was started with (see
+"Shells" below). A task file that is gone, a role that was deleted or
+no longer applies, and settings that fail to parse all read as No
+secrets, never as the spawn-time role.
+
+Per request the broker takes the slot covering the host, then the live
+role's one secret that fits it (`SlotShape::fits`: the same shape in
+everything but hosts) and also covers the host, and judges the request
+with that secret's rule sets and that role's rules. So these apply from
+the next request: a switch between roles that differ only in rules, a
+swap to another secret of the same shape (a second GitHub login, a
+second key on `OPENAI_API_KEY`), any narrowing (fewer secrets, fewer
+hosts, No secrets), and an edit to a secret's Keychain item or header.
+A secret with no fitting slot (a GitHub secret on an agent started with
+only an API key, a new env var or base URL) and hosts outside the slot
+wait for a restart, since the env the agent holds was built for the
+slot.
+
+When the live role has no fitting secret for the host, a request that
+carries the slot's placeholder is refused 403 `not-in-role`, the body
+naming the role (or No secrets) and the host. It is not Suspicious: the
+placeholder went where its slot reaches. A request without it is
+forwarded as any host no secret stands behind would be (the allow-list
+in Enforce, any host in EnforceFs, a 401 recorded as "no secret"), so a
+public `git clone` through the MITM keeps working under No secrets. The
+base-URL endpoint refuses `not-in-role` either way, since it only
+exists to forward for a secret. What a running agent cannot serve is
+`broker_counts.pending`: the ids of the live role's secrets some live
+spawn has no fitting slot for, or whose hosts reach past it (the same
+`fits` the broker uses). A pending secret can still be in use: the
+broker picks per spawn and per host, so one agent or one host may carry
+it now (`broker_counts.serving`). An agent that blocks the Keychain but has no
+broker (it started on No secrets, or its broker failed to start) holds a
+`broker::LiveHold` from `provision`, so it counts in `broker_counts.live`
+and the whole live role is pending for it; it never counts as brokered,
+so it neither keeps events alive nor turns Keychain denies Suspicious.
+The cage chip reads "restart to apply" while `pending` is not empty.
+Task allows
 first, then the role's rule set for (secret, host), first match, then its
 fallback. A (secret, host) with no rule set takes the role's default: deny
 when any of the role's sets falls back to deny (the role was written
@@ -986,9 +1054,9 @@ changes. Signing for it needs a Developer ID provisioning profile.
 and host, by method or fetch/push), Blocked, No secret, Suspicious
 (`placeholder_unbound_host`, `wrong_peer`, and `keychain_denied`: a
 brokered task's path deny under `~/Library/Keychains`). Used and Blocked
-rows name the role the spawn runs, which is the role a role-scoped Allow
-lands on (not the task's saved role, which a switch makes differ until
-the agent restarts), and `broker_counts.roles` lists the roles live spawns run.
+rows name the role that judged the request, the live one when it
+arrived. After a switch older rows keep the old role, and a role-scoped
+Allow from one lands on that role, which is what its button says.
 Each map keeps at most 200 rows (oldest evicted) and clips fields to 512
 bytes, since paths and hosts are agent-chosen. Cleared at `provision` only
 when none of the task's agents still holds a broker, so a second tab or a
@@ -1001,9 +1069,22 @@ table per state) is the status bar's one control for what an agent can
 reach, as one pill with two targets. The left part reads `[shield] <mode> ·
 [key] <role>` ("Sandbox off · No secrets" when nothing is set; "No
 secrets" only shows when a role exists to pick), then "restart to apply"
-when something saved waits for a restart (a role switch, a stale role, a
-store block the live agent predates). A role set but unable to apply (no
-store block, Monitor, Docker) is struck through in amber. The right part,
+when something saved waits for a restart (secrets of the role a running
+agent has no slot for, `broker_counts.pending`, or a store block the
+live agent predates). The role part always names the task's saved role:
+a role switch the running agent's slots can carry applies from its next
+request and leaves nothing to restart. When only some secrets wait, the
+popover's banner names them and says the rest of the role applies now;
+when all of them do, it says the role applies on restart and the running
+agent has no secrets. That second case covers an agent that blocks the
+Keychain but has no broker (started under No secrets, or its broker
+failed to start): it holds a `LiveHold`, so it counts in `live` and a
+role picked while it runs reads "restart to apply" instead of looking
+applied. The footer polls `broker_counts` while the task has a role or
+blocks the Keychain, so a task switched to No secrets keeps showing its
+running agent's suspicious and blocked counts in the tail. A role set
+but unable to apply (no store block, Monitor, Docker) is struck through
+in amber. The right part,
 the tail, is the one thing that needs you, highest first: `N suspicious`
 (red, pill tinted), `paused`, then one `N blocked` that adds the cage's
 denies to the role's blocks (`N accesses` in Monitor); it is absent when
@@ -1094,9 +1175,10 @@ role. Agents keep their "secrets lost, spawn kept" behaviour.
   (`broker::shell_key`), used everywhere the broker takes a task id:
   root pid registration, events, counts, pause, the peer check. A shell
   never shares the agent's identity, so it never passes the agent's peer
-  check and its requests never count on the agent's chip. `live_rules`
-  finds no task under that key, so a shell gets the role's rules and no
-  task allows.
+  check and its requests never count on the agent's chip. A shell key
+  has no task to follow (`broker::live_view`), so a shell gets the live
+  rules of the role it started with and no task allows; a switch of the
+  task's role does not move it.
 - **No cage.** `sandbox::provision_shell` reuses the broker start without
   Seatbelt: no profile, path watcher or Keychain hold, and an allow-all
   proxy only when the role has a MITM delivery (git, an API key's env

@@ -19,10 +19,12 @@ interface ContentProps {
   /** Radix focus-return hook — preventDefault() to keep focus where it is. */
   onCloseAutoFocus?: (event: Event) => void;
   onOpenAutoFocus?: (event: Event) => void;
+  /** a pointer or focus outside the panel; preventDefault() keeps it open. */
+  onInteractOutside?: (event: Event) => void;
 }
 
 export function PopoverContent({
-  children, side = "top", align = "end", sideOffset = 6, className, onCloseAutoFocus, onOpenAutoFocus,
+  children, side = "top", align = "end", sideOffset = 6, className, onCloseAutoFocus, onOpenAutoFocus, onInteractOutside,
 }: ContentProps) {
   return (
     <P.Portal>
@@ -33,6 +35,7 @@ export function PopoverContent({
         collisionPadding={8}
         onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={onOpenAutoFocus}
+        onInteractOutside={onInteractOutside}
         className={cn(
           // `outline-none` on the CONTAINER, not on the controls inside it.
           // Radix gives Content `tabindex="-1"` and focuses it on open, and

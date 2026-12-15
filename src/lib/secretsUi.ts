@@ -5,7 +5,7 @@
 import { roleColourVar } from "@/components/settings/secretsSettings/model";
 import {
   resolveRole,
-  type Agent, type BrokerBlocked, type BrokerCounts, type Project, type Role, type Rule,
+  type Agent, type BrokerBlocked, type BrokerCounts, type Project, type Role, type RolePreview, type Rule,
   type RuleSet, type SecretDef,
 } from "./types";
 
@@ -90,5 +90,52 @@ export function suspiciousKey(kind: string): string {
 
 export const sameCounts = (a: BrokerCounts | null, b: BrokerCounts) =>
   !!a && a.blocked === b.blocked && a.suspicious === b.suspicious && a.foreign_token === b.foreign_token && a.no_secret === b.no_secret
-  && a.used === b.used && a.paused === b.paused && a.live === b.live && a.stale === b.stale
-  && a.roles.length === b.roles.length && a.roles.every((r, i) => r === b.roles[i]);
+  && a.used === b.used && a.paused === b.paused && a.live === b.live && a.role === b.role
+  && sameIds(a.pending, b.pending) && sameIds(a.serving, b.serving);
+const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((r, i) => r === b[i]);
+
+/** The line under a picker for a draft role switch, from `broker_role_preview`. */
+export type SwitchNote =
+  | { kind: "now"; live: number }
+  /** `secrets` wait for a restart everywhere; `some` apply now for some
+   *  agents or hosts and fully after a restart. `partial`: the rest of the
+   *  role applies now. With neither `partial` nor `some`, the running
+   *  agents have no secrets until they restart. */
+  | { kind: "restart"; secrets: string[]; some: string[]; partial: boolean; live: number };
+
+/** Whether the chip offers Save & restart (as its primary, rightmost
+ *  button) next to Save: only when a plain Save would leave something
+ *  waiting for a restart (a cage or YOLO change, or a role switch the
+ *  running agents cannot fully carry). A role switch that applies now, or
+ *  one with no agent running, gets Save alone. */
+export function saveWaitsForRestart(otherRestart: boolean, note: SwitchNote | null): boolean {
+  return otherRestart || note?.kind === "restart";
+}
+
+/** The secrets a saved switch still owes a restart, for the save toast and
+ *  its Restart agents action. A secret live for only some agents or hosts
+ *  (`some`) still waits on a restart for the rest, so it counts too. */
+export function restartWaits(note: SwitchNote | null): string[] {
+  return note?.kind === "restart" ? [...note.some, ...note.secrets] : [];
+}
+
+/** What a role switch does to the running agents, before the click (plan
+ *  D5, D6). `saved` is the saved role's secret ids, `preview` the reply for
+ *  the draft role. A cage change in the same save needs no special case:
+ *  the preview only counts agents that already block the Keychain, and the
+ *  role reaches exactly those from their next request, whatever else the
+ *  save restarts. `confirm` is the secrets a plain Save would hand a running
+ *  agent that the saved role did not hold. */
+export function switchPlan(
+  saved: string[], preview: RolePreview | null,
+): { note: SwitchNote | null; confirm: string[] | null } {
+  if (!preview || preview.live === 0) return { note: null, confirm: null };
+  const note: SwitchNote = preview.restart.length
+    ? { kind: "restart", secrets: preview.restart.filter(id => !preview.some.includes(id)), some: preview.some,
+      partial: preview.now.length > 0, live: preview.live }
+    : { kind: "now", live: preview.live };
+  // the broker decides per agent and per host, so a secret only some of
+  // them can carry still reaches a running agent now.
+  const added = [...preview.now, ...preview.some].filter(id => !saved.includes(id));
+  return { note, confirm: added.length ? added : null };
+}

@@ -358,7 +358,7 @@ describe("settings: API key secrets", () => {
       { timeout: 10_000, timeoutMsg: "the remove confirm never opened" });
     const msg = await dialogWith("Remove gh-token?");
     expect(msg).toContain("Termic deletes the stored token. There's no other copy.");
-    expect(msg).toContain("Running agents keep their stand-in until they restart.");
+    expect(msg).toContain("No role holds it, so no running agent uses it.");
     expect(msg).toContain("The token stays valid on GitHub until you revoke it there.");
     await snap("secrets-c4-remove-github-owned.png");
     await clickInDialog("Remove gh-token?", "Remove");
