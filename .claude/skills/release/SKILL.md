@@ -446,7 +446,7 @@ release is small.
    - **Beta**:
      ```
      Fixed in [vX.Y.Z-beta](<release-url>), out on the Beta channel today.
-     To get it now: Settings › General › Beta updates, then restart when the update is offered. It reaches Stable with the next Stable release.
+     To get it now: Settings › General › Beta updates, then restart when the update is offered. Otherwise it reaches Stable with the next Stable release; those usually go out at the weekend.
      Thanks for reporting!
      ```
    - **Stable**: `This shipped in [vX.Y.Z](<release-url>), released today. Thanks for reporting!`
