@@ -53,7 +53,7 @@ import { effectiveSandboxMode, isSandboxEnforced, isTaskCaged } from "@/lib/type
 import { SandboxIcon, sandboxModeText, DockerSandboxIcon } from "@/components/SandboxIcon";
 import { TaskRoleKey } from "@/components/secretsUi/RolePicker";
 import { TaskLocationIcon } from "@/components/TaskLocationIcon";
-import { taskLabel, useTaskLabel } from "@/lib/taskLabel";
+import { taskLabel, taskLabelIsBranch, useTaskLabel } from "@/lib/taskLabel";
 import { TaskLabelText } from "@/components/TaskLabelText";
 import { useProfilesSync } from "@/components/ProfileChip";
 import { useProfiles } from "@/store/profiles";
@@ -423,7 +423,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       projectId,
       cli,
       mode,
-      value: "",
+      // A terminal has no agent to name it: it keeps its old prefilled name.
+      value: cli === "shell" ? fallback : "",
       fallback,
       branch: mode === "worktree" ? derivedBranch(fallback, branchPrefix) : "",
       branchEdited: false,
@@ -2064,7 +2065,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                                     projectId: p.id,
                                     cli,
                                     mode,
-                                    value: "",
+                                    // A terminal has no agent to name it: it keeps its old prefilled name.
+                                    value: cli === "shell" ? fallback : "",
                                     fallback,
                                     branch: mode === "worktree" ? derivedBranch(fallback, branchPrefix) : "",
                                     branchEdited: false,
@@ -2451,7 +2453,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                                     projectId: p.id,
                                     cli,
                                     mode,
-                                    value: "",
+                                    // A terminal has no agent to name it: it keeps its old prefilled name.
+                                    value: cli === "shell" ? fallback : "",
                                     fallback,
                                     branch: mode === "worktree" ? derivedBranch(fallback, branchPrefix) : "",
                                     branchEdited: false,
@@ -3330,7 +3333,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   const useBranchAsTaskName = usePrefs(s => s.useBranchAsTaskName);
   const autoNameIcon = usePrefs(s => s.autoNameIcon);
   const label = taskLabel(w, useBranchAsTaskName);
-  const labelIsBranch = label !== w.name;
+  const labelIsBranch = taskLabelIsBranch(w, useBranchAsTaskName);
 
   const project = useApp(s => s.projects.find(p => p.id === w.project_id) ?? null);
   // The branch text is its own pref, apart from the location glyph. A
@@ -4773,6 +4776,7 @@ function PendingRepoRootRow({ mode, cli, value, branch, onChange, onBranchChange
         <input
           ref={ref}
           data-guide="task-name"
+          data-testid="inline-task-name"
           value={value}
           onChange={e => onChange(e.target.value)}
           onKeyDown={keyHandler}

@@ -5337,7 +5337,7 @@ describe("task and group menus: new task in place, stop all", () => {
   let member: string;
   const created: string[] = [];
   const row = (id: string) => `[data-sidebar-task-id="${id}"]`;
-  const nameInput = 'input[placeholder="Task name"]';
+  const nameInput = '[data-testid="inline-task-name"]';
   const blockRows = (gid: string) =>
     browser.execute(
       (g) => [...document.querySelectorAll<HTMLElement>(`[data-task-group-id="${g}"] [data-sidebar-task-id]`)]

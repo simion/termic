@@ -951,7 +951,7 @@ describe("branch new tasks from", () => {
   // (create-at-once, Rust auto-names it), unlike every other item in this
   // menu. It now goes through the same prompt as the agent items.
   it("prompts for a name before creating a main-checkout Terminal task", async () => {
-    const nameInput = 'input[placeholder="Task name"]';
+    const nameInput = '[data-testid="inline-task-name"]';
     // Menu closes, an inline name input takes its place instead of a task
     // appearing immediately.
     await pickFromNewTaskMenu(projectId, "main", "Terminal", nameInput);
@@ -990,7 +990,7 @@ describe("branch new tasks from", () => {
   // it the way it applies the project's cage, says so in the menu, and the
   // created task carries it from its first spawn.
   it("applies the YOLO default to a quick-created agent task", async () => {
-    const nameInput = 'input[placeholder="Task name"]';
+    const nameInput = '[data-testid="inline-task-name"]';
     const NOTE = '[data-testid="quick-create-yolo-note"]';
     const prev = await browser.execute(() => !!window.__termic!.usePrefs.getState().defaultYolo);
     await browser.execute(() => window.__termic!.usePrefs.getState().setDefaultYolo(true));
@@ -1031,7 +1031,7 @@ describe("branch new tasks from", () => {
   // closes immediately, well before the worktree is actually ready, and the
   // task still lands on its own branch.
   it("creates a worktree task from the inline quick-create row without blocking", async () => {
-    const nameInput = 'input[placeholder="Task name"]';
+    const nameInput = '[data-testid="inline-task-name"]';
     await pickFromNewTaskMenu(projectId, "worktree", "Terminal", nameInput);
     await waitVisible(nameInput);
     await browser.execute((sel) => {

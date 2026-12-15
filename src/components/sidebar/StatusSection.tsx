@@ -40,7 +40,7 @@ import { TaskLabelText } from "@/components/TaskLabelText";
 import { Spinner } from "@/components/ui/Spinner";
 import { RollupMarks, WorkMarkList } from "./RollupMarks";
 import { cn } from "@/lib/utils";
-import { taskLabel, taskLabelParts } from "@/lib/taskLabel";
+import { taskLabel, taskLabelIsBranch, taskLabelParts } from "@/lib/taskLabel";
 import { isStatusBucketCollapsed, STATUS_MARK_COLOR, statusBuckets, type StatusBucket } from "@/lib/sidebarStatus";
 import { groupColorCss, groupLabel } from "@/lib/taskGroups";
 import { formatTerminalTitle } from "@/lib/terminalTitle";
@@ -391,7 +391,7 @@ const StatusTaskRow = memo(function StatusTaskRow({ task: w, projectName, agents
   const setExpanded = usePrefs(s => s.setStatusTaskExpanded);
   const open = expanded && tabCount > 0;
   const label = taskLabel(w, useBranchAsTaskName);
-  const labelIsBranch = label !== w.name;
+  const labelIsBranch = taskLabelIsBranch(w, useBranchAsTaskName);
   const droppedPrefix = taskLabelParts(w, useBranchAsTaskName).prefix !== "";
   const toggle = () => setExpanded(w.id, !expanded,
     useApp.getState().tasks.filter(x => !x.archived).map(x => x.id));
