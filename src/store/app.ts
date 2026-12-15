@@ -3337,6 +3337,15 @@ export const selectTaskTabs = (taskId: string | null | undefined) =>
 export const selectActiveTabId = (taskId: string | null | undefined) =>
   (s: AppState) => (taskId ? s.activeTab[taskId] : undefined);
 
+/** Whether a task lives on a remote server (its project's `server`): its files
+ *  are on that box, out of reach of the right panel, the file finder and
+ *  find in files. */
+export const isTaskOnServer = (s: Pick<AppState, "tasks" | "projects">, taskId: string | null | undefined): boolean => {
+  if (!taskId) return false;
+  const pid = s.tasks.find(t => t.id === taskId)?.project_id;
+  return !!pid && !!s.projects.find(p => p.id === pid)?.server;
+};
+
 export const useActiveTask = () => useApp(selectActiveTask);
 export const useTaskTabs = (taskId: string | null | undefined) =>
   useApp(selectTaskTabs(taskId));

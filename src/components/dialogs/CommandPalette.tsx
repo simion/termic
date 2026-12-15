@@ -309,7 +309,9 @@ export function CommandPalette() {
       icon: FolderPlus, keywords: "repository repo clone discover add new",
       run: act(() => useUI.getState().openNewProject()),
     });
-    if (task) {
+    // A remote task's files are on its server: no finder, search or panel.
+    const local = !proj?.server;
+    if (task && local) {
       cmds.push({
         id: "file-picker", section: "Task", label: t("commandPalette.cmd.filePicker"),
         icon: FileText, shortcutId: "file-finder", keywords: "open goto fuzzy",
@@ -328,6 +330,8 @@ export function CommandPalette() {
         icon: Search, shortcutId: "find-in-files", keywords: "grep search ripgrep",
         run: act(() => useUI.getState().openFindInFiles(task.id)),
       });
+    }
+    if (task) {
       cmds.push({
         id: "new-scratchpad", section: "Task", label: t("commandPalette.cmd.newScratchpad"),
         icon: NotepadText, shortcutId: "new-scratchpad",
@@ -518,7 +522,7 @@ export function CommandPalette() {
         run: act(() => useUI.getState().setSidebarQuery("")),
       });
     }
-    cmds.push({
+    if (local) cmds.push({
       id: "toggle-right-sidebar", section: "View", label: t("commandPalette.cmd.toggleRightSidebar"),
       icon: PanelRight, shortcutId: "toggle-right-sidebar", keywords: "panel diff changes hide",
       run: act(() => useApp.getState().toggleRightPanel()),

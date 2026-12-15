@@ -384,12 +384,15 @@ export function UnifiedBar() {
               ><Archive className="h-4 w-4" /></Button>
             </Tip>
             {proj.server ? <ServerOpenWith serverId={proj.server} path={task.path} /> : <OpenWithButton task={task} />}
-            <div className="mx-1 h-4 w-px bg-[var(--color-border-soft)]" />
-            <Tip content={tipWithKey(t("unifiedBar.toggleRightPanel"), "toggle-right-sidebar")} side="bottom">
-              <Button size="icon" variant="icon" onClick={toggleRP} data-testid="toggle-right-panel">
-                <PanelRight className="h-4 w-4" />
-              </Button>
-            </Tip>
+            {/* No right panel on a remote task: its files are on the server. */}
+            {!proj.server && <>
+              <div className="mx-1 h-4 w-px bg-[var(--color-border-soft)]" />
+              <Tip content={tipWithKey(t("unifiedBar.toggleRightPanel"), "toggle-right-sidebar")} side="bottom">
+                <Button size="icon" variant="icon" onClick={toggleRP} data-testid="toggle-right-panel">
+                  <PanelRight className="h-4 w-4" />
+                </Button>
+              </Tip>
+            </>}
           </>
         )}
       </div>

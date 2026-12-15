@@ -27,7 +27,7 @@
 //              macOS; elsewhere only if it carries Shift or Alt)
 //   Shortcuts cheat-sheet: icon-only, no keyboard binding
 import { useEffect, useRef } from "react";
-import { useApp } from "@/store/app";
+import { isTaskOnServer, useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { usePrefs, APPEARANCE_DEFAULTS } from "@/store/prefs";
 import { useNavHistory } from "@/store/navHistory";
@@ -145,7 +145,7 @@ export function useShortcuts() {
         doubleShift.current = tap.state;
         if (tap.fired) {
           const id = useApp.getState().activeTaskId;
-          if (id) {
+          if (id && !isTaskOnServer(useApp.getState(), id)) {
             e.preventDefault();
             useUI.getState().openSearchEverywhere(id);
             return;
@@ -284,7 +284,9 @@ export function useShortcuts() {
           return;
         case "toggle-right-sidebar":
           e.preventDefault();
-          state.toggleRightPanel();
+          // No panel on a remote task: flipping the stored choice there would
+          // only surprise on the next local one.
+          if (!isTaskOnServer(state, taskId)) state.toggleRightPanel();
           return;
 
         // ⌘, → open settings (macOS convention).
@@ -298,7 +300,7 @@ export function useShortcuts() {
         // from a focused terminal through TerminalPane's PASS_TO_APP: on macOS
         // with Cmd, elsewhere only if the chord carries Shift or Alt.
         case "search-everywhere":
-          if (!taskId) return;
+          if (!taskId || isTaskOnServer(state, taskId)) return;
           e.preventDefault();
           useUI.getState().openSearchEverywhere(taskId);
           return;
@@ -307,14 +309,15 @@ export function useShortcuts() {
         // always reports as typing, and we want it to fire from the terminal
         // too. Scoped to having an active task.
         case "file-finder":
-          if (!taskId) return;
+          // A remote task's files are on its server, out of reach.
+          if (!taskId || isTaskOnServer(state, taskId)) return;
           e.preventDefault();
           useUI.getState().openFileFinder(taskId);
           return;
 
         // ⇧⌘F → find-in-files. Same no-`isTyping` rationale as the finder.
         case "find-in-files":
-          if (!taskId) return;
+          if (!taskId || isTaskOnServer(state, taskId)) return;
           e.preventDefault();
           useUI.getState().openFindInFiles(taskId);
           return;
