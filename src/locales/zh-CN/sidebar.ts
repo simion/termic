@@ -193,7 +193,7 @@ export default {
   tabMenuUnlockTitle: "解锁标题",
   tabMenuClose: "关闭",
   terminalTabTitle: "终端",
-  taskNamePlaceholder: "输入名称，或按回车自动命名",
+  taskNamePlaceholder: "按回车自动命名",
   branchPlaceholder: "分支",
   compactNeedsYou: "需要你",
   compactDone: "已完成",

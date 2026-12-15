@@ -193,7 +193,7 @@ export default {
   tabMenuUnlockTitle: "Unlock title",
   tabMenuClose: "Close",
   terminalTabTitle: "Terminal",
-  taskNamePlaceholder: "Type a name, or press Enter to auto-name",
+  taskNamePlaceholder: "Press Enter to auto-name",
   branchPlaceholder: "branch",
   compactNeedsYou: "needs you",
   compactDone: "done",
