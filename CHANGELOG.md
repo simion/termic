@@ -4,6 +4,23 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.37-beta] - 2026-12-15
+
+Unnamed tasks name themselves from your first message; the menu bar works over full-screen apps.
+
+### Features
+- The sidebar's quick new-task box starts empty ("New task (name optional)"). Press Enter and the task shows as "New task" until your first message names it, then takes its agent's own title. A name you type yourself is never replaced. (#512)
+- Settings › Tasks: "Follow the agent's session title" chooses whether a task you never named keeps following its agent (Always, so a `/rename` in Claude renames the task) or keeps the first title (Once), and "Mark automatically named tasks" turns the sparkle beside those names on or off. (#512)
+- Secrets: switching a running task's role takes effect at once, without restarting the agent, when the new role's secrets fit the ones it started with. Leaving a role revokes its secrets right away, and the Edit task dialog says before you save whether a switch needs a restart. Thanks to [wagoodman](https://github.com/wagoodman) ([#501](https://github.com/simion/termic/pull/501)).
+
+### Improvements
+- An automatic task name now arrives when the first turn ends, even while you watch it; it used to wait for a later, longer turn. Automatic names are plain text with a sparkle instead of italics, which cut off their last letter. (#512)
+
+### Fixes
+- macOS: clicking Termic's menu-bar icon while another app is full screen now opens the menu; before, the icon highlighted and nothing appeared. Thanks to [nvkvin](https://github.com/nvkvin) ([#502](https://github.com/simion/termic/pull/502)).
+- The window no longer opens under the Dock when the Dock sits on the left or at the bottom: it keeps the place you moved it to when it fits beside the Dock, and otherwise fits itself into the free space.
+- An automatically named task no longer switches between two names on every message. (#512)
+
 ## [2.5.36-beta] - 2026-12-15
 
 New tasks take their agent's own title; Settings gains an Updates page.
