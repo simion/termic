@@ -894,12 +894,12 @@ describe("a remote task's files", () => {
     s.setState({ projects: s.getState().projects.map((p: any) => p.id === id ? { ...p, server: on ? "e2e-box" : undefined } : p) });
   }, projectId, on);
   // The shortcut the way a keyboard sends it: ⌘ on macOS, Ctrl elsewhere.
-  const press = (key: string, shift = false) => browser.execute((key, shift, mac) => {
+  const press = (key: string, shift = false, alt = false) => browser.execute((key, shift, alt, mac) => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", {
       key: shift ? key.toUpperCase() : key, code: `Key${key.toUpperCase()}`,
-      metaKey: mac, ctrlKey: !mac, shiftKey: shift, bubbles: true, cancelable: true,
+      metaKey: mac, ctrlKey: !mac, shiftKey: shift, altKey: alt, bubbles: true, cancelable: true,
     }));
-  }, key, shift, process.platform === "darwin");
+  }, key, shift, alt, process.platform === "darwin");
   const opened = () => browser.execute(() => {
     const u = window.__termic!.useUI.getState() as any;
     return !!(u.fileFinderTaskId || u.findInFilesTaskId);
@@ -931,8 +931,13 @@ describe("a remote task's files", () => {
     await browser.waitUntil(async () => !(await panel()), { timeout: 4_000, timeoutMsg: "the right panel stayed on a remote task" });
     expect(await browser.execute(() => !!document.querySelector('[data-testid="toggle-right-panel"]'))).toBe(false);
     // The stored choice is untouched, and the toggle's shortcut cannot flip it.
-    await press("b");
+    // ⌥⌘B is the panel's; plain ⌘B is the LEFT sidebar's, and a compact
+    // sidebar left behind would fail every later spec that looks for a row.
+    const compact = () => browser.execute(() => window.__termic!.useApp.getState().compactSidebar);
+    const wasCompact = await compact();
+    await press("b", false, true);
     expect(await browser.execute(() => window.__termic!.useApp.getState().rightPanelHidden)).toBe(false);
+    expect(await compact()).toBe(wasCompact);
     await asRemote(false);
     await browser.waitUntil(panel, { timeout: 4_000, timeoutMsg: "the right panel did not come back on the local task" });
   });
