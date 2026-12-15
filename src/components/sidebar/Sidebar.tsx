@@ -4783,7 +4783,7 @@ function PendingRepoRootRow({ mode, cli, value, branch, onChange, onBranchChange
             value={value}
             onChange={e => onChange(e.target.value)}
             onKeyDown={keyHandler}
-            placeholder={t("taskUnnamed")}
+            placeholder={t("taskNamePlaceholder")}
             autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
             className={cn(inputCls, !value && "pr-5")}
           />

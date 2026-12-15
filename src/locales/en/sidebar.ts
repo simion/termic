@@ -193,6 +193,7 @@ export default {
   tabMenuUnlockTitle: "Unlock title",
   tabMenuClose: "Close",
   terminalTabTitle: "Terminal",
+  taskNamePlaceholder: "New task (name optional)",
   taskNameAutoHint: "Leave it empty and the agent names the task",
   branchPlaceholder: "branch",
   compactNeedsYou: "needs you",

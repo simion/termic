@@ -193,6 +193,7 @@ export default {
   tabMenuUnlockTitle: "解锁标题",
   tabMenuClose: "关闭",
   terminalTabTitle: "终端",
+  taskNamePlaceholder: "新任务（名称可选）",
   taskNameAutoHint: "留空，由智能体为任务命名",
   branchPlaceholder: "分支",
   compactNeedsYou: "需要你",
