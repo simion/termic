@@ -442,22 +442,44 @@ release is small.
    ```
 3. **Read each issue's comments first.** Skip one already told about this
    version; keep it to the shipped line where the fix was explained already.
-4. **Draft, then ask.** One list, one approval for the batch:
+4. **Draft, then ask.** One list, one approval for the batch (a human's
+   "reply and close them" in chat is that approval). Every comment uses the
+   house template below, so they read the same on every issue: a heading
+   with the version, one sentence on what changed in the reporter's terms,
+   then a GitHub callout with how to get it. GitHub joins single line breaks
+   into one paragraph, so keep the blank lines.
    - **Beta**:
      ```
-     Fixed in [vX.Y.Z-beta](<release-url>), out on the Beta channel today.
+     ### Shipped in [vX.Y.Z-beta](<release-url>)
 
-     To get it now: open Settings, click the version at the bottom left and choose Beta, then restart when the update is offered. Otherwise it reaches Stable with the next Stable release; those usually go out at the weekend.
+     <One sentence: what changed, in the reporter's words.>
+
+     > [!TIP]
+     > **Try it today on the Beta channel:** open **Settings**, click the version at the bottom left, choose **Beta**, then restart when Termic offers the update.
+     >
+     > Happy on Stable? It arrives with the next Stable release; those usually go out at the weekend.
 
      Thanks for reporting!
      ```
-   - **Stable**: `This shipped in [vX.Y.Z](<release-url>), released today. Thanks for reporting!`
-   - **PR with no issue**: `This is live in [vX.Y.Z](<release-url>), released today. Thanks for the contribution!` (beta: add the Beta updates line)
-   Blank lines between the parts: GitHub joins single line breaks into one
-   paragraph.
-   - **Custom**: an issue with real back-and-forth gets one sentence on what
-     changed, in the reporter's terms, before the shipped line.
-5. **Post only after approval**, all in one step (`gh issue comment N -b ...`).
+   - **Stable** (and a promote, for issues told about the beta):
+     ```
+     ### Shipped in [vX.Y.Z](<release-url>)
+
+     <One sentence: what changed. A promote says "now on Stable".>
+
+     > [!NOTE]
+     > Termic updates itself: restart when it offers the update, or check now from **Settings**, under the version at the bottom left.
+
+     Thanks for reporting!
+     ```
+   - **PR with no issue**: the same, with "Thanks for the contribution!".
+   - An issue with real back-and-forth may get a second sentence, never more:
+     the release notes carry the detail.
+5. **Post only after approval**, all in one step: `gh issue comment N -F file`
+   (a file keeps the callout's `>` lines intact), then close what the
+   release solved, Beta included, so the open list is what is still to do:
+   `gh issue close N --reason completed`. An issue the release only partly
+   solves stays open and its comment says what is left.
 
 ---
 
