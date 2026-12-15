@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.34-beta] - 2026-12-15
+
+The + menu's quick create starts tasks in the same sandbox as the New Task dialog.
+
+### Fixes
+- A task made from a project's + menu now gets the sandbox the New Task dialog would pick: the one you last chose there, else the project's default, else Settings › Sandbox. Before, the menu said and used the project's default alone, so it could show Monitoring while the dialog and the global setting said Off. (#511)
+
 ## [2.5.33-beta] - 2026-12-14
 
 Agents keep running through an update restart; the phone chat drops paste tags.
