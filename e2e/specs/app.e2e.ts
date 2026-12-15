@@ -887,6 +887,7 @@ describe("report a bug", () => {
 // one by carrying a `server` in the store, so no box and no SSH are needed.
 describe("a remote task's files", () => {
   let projectId = "";
+  let taskId = "";
   const panel = () => browser.execute(() => !!document.querySelector('[data-testid="right-tab"]'));
   const asRemote = (on: boolean) => browser.execute((id, on) => {
     const s = window.__termic!.useApp;
@@ -907,7 +908,9 @@ describe("a remote task's files", () => {
   before(async () => {
     await waitForAppShell();
     await requireTermicApi();
-    const taskId = await openTask("fixture-repo");
+    // Its own task, archived after: the workers share one fixture profile,
+    // and a task left behind shows up in other specs' sidebars and boards.
+    taskId = await openTask("remote-files");
     projectId = await browser.execute((t) =>
       window.__termic!.useApp.getState().tasks.find((x: any) => x.id === t)!.project_id as string, taskId);
     await browser.execute(() => { if (window.__termic!.useApp.getState().rightPanelHidden) window.__termic!.useApp.getState().toggleRightPanel(); });
@@ -916,6 +919,7 @@ describe("a remote task's files", () => {
 
   after(async () => {
     await asRemote(false);
+    if (taskId) await archiveTask(taskId);
     await browser.execute(() => {
       const u = window.__termic!.useUI.getState() as any;
       u.closeFileFinder?.(); u.closeFindInFiles?.();
