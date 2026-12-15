@@ -10,7 +10,8 @@
 
 import { taskCreate, taskOpenRepo, taskImportWorktree, settingsLoad, taskReorder, taskGroupJoin } from "@/lib/ipc";
 import { placementPlan, type TaskPlacement } from "@/lib/taskPlacement";
-import { projectSandboxDefault, projectYoloDefault, yoloForCreate, mergeLists } from "@/lib/projectSandboxDefault";
+import { newTaskSandbox, projectYoloDefault, yoloForCreate, mergeLists } from "@/lib/projectSandboxDefault";
+import { readLastSandbox } from "@/lib/lastSandbox";
 import { selectionToFields } from "@/lib/types";
 import { isTerminalCli } from "@/lib/agents";
 import { useApp } from "@/store/app";
@@ -18,7 +19,7 @@ import { launchSetupTab } from "@/lib/runTabs";
 import { withCreateLock } from "@/lib/createLock";
 import { slugify, branchify } from "@/lib/utils";
 import { scoped } from "@/lib/profileScope";
-import type { SandboxMode, Task } from "@/lib/types";
+import type { SandboxMode, SandboxSelection, Task } from "@/lib/types";
 
 export type NewTaskMode = "worktree" | "repo_root";
 
@@ -88,9 +89,16 @@ export function uniqueBranch(base: string, existing: string[]): string {
  *  what it is given. That is the same merge the New Task dialog performs when
  *  it seeds its own fields, so a quick main-checkout task and a dialog one
  *  end up with the same cage. */
+async function quickSandbox(projectId: string): Promise<SandboxSelection> {
+  // Dynamic, like quickYolo's: prefs.ts touches the DOM at import time.
+  const { usePrefs } = await import("@/store/prefs");
+  const project = useApp.getState().projects.find(p => p.id === projectId);
+  return newTaskSandbox(project, readLastSandbox(), usePrefs.getState().globalDefaultSandboxKind);
+}
+
 async function quickSandboxArgs(projectId: string) {
   const project = useApp.getState().projects.find(p => p.id === projectId);
-  const selection = projectSandboxDefault(project);
+  const selection = await quickSandbox(projectId);
   if (selection === "off") return undefined;
   const { mode, docker } = selectionToFields(selection);
   const globals = await settingsLoad().catch(() => null);
@@ -126,7 +134,7 @@ async function quickYolo(projectId: string, cli: string): Promise<boolean | unde
   const project = useApp.getState().projects.find(p => p.id === projectId);
   const on = yoloForCreate(
     projectYoloDefault(project, usePrefs.getState().defaultYolo),
-    projectSandboxDefault(project),
+    await quickSandbox(projectId),
     !isTerminalCli(cli),
   );
   return on || undefined;
@@ -203,6 +211,9 @@ export async function createQuickTask(opts: {
     );
   } else {
     const yolo = await quickYolo(projectId, cli);
+    // Always sent, Off included: left unset, Rust would fall back to the
+    // project's default alone and skip the last-used and app-wide ones.
+    const { mode, docker } = selectionToFields(await quickSandbox(projectId));
     task = await withCreateLock(() =>
       taskCreate({
         id: opts.id ?? crypto.randomUUID(),
@@ -212,9 +223,11 @@ export async function createQuickTask(opts: {
         base_branch: null,
         branch: opts.branch?.trim() || undefined,
         checkout_existing: opts.checkoutExisting || undefined,
-        // Sandbox pins are left unset so Rust falls back to the project's
-        // defaults (quick create doesn't expose the sandbox panel — that's
-        // what "Advanced…" is for).
+        // The lists and Docker mounts are left to Rust, which merges the
+        // project's and the app-wide ones as it does for the dialog.
+        sandbox_enabled: mode !== "off",
+        sandbox_mode: mode,
+        docker_sandbox_enabled: docker,
         custom_command: cli === "custom" ? (command ?? null) : undefined,
         yolo,
       }),

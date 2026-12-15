@@ -24,6 +24,21 @@ export function projectSandboxDefault(p: Project | null | undefined): SandboxSel
     ?? (p.default_sandbox ? "enforce" : "off");
 }
 
+/** The cage a new task starts in, the same for the New Task dialog's picker,
+ *  the sidebar + menu's note and its quick create (#511): the one last picked
+ *  in the dialog, else the project's own default, else the app-wide one
+ *  (Settings → Sandbox). A project's explicit Off is its own answer. */
+export function newTaskSandbox(
+  p: Pick<Project, "default_docker" | "default_sandbox_mode" | "default_sandbox"> | null | undefined,
+  lastUsed: SandboxSelection | null,
+  appDefault: SandboxSelection,
+): SandboxSelection {
+  const own = p && (p.default_docker || p.default_sandbox_mode || p.default_sandbox);
+  const sel = lastUsed ?? (own ? projectSandboxDefault(p as Project) : appDefault);
+  // Seatbelt modes are not a choice on this OS.
+  return sel === "docker" || sel === "off" || SEATBELT_AVAILABLE ? sel : "off";
+}
+
 /** Whether a new task of this project starts with YOLO on, before anyone
  *  ticks or unticks it: the project's own answer, else the app-wide one
  *  (Settings → Sandbox). `null` and `undefined` both mean "this project has

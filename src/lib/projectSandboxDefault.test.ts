@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect } from "vitest";
 import { setSeatbeltAvailableForTests } from "@/lib/platform";
-import { projectSandboxDefault, projectYoloDefault, yoloForCreate, mergeLists, memberSandboxUnion } from "./projectSandboxDefault";
+import { newTaskSandbox, projectSandboxDefault, projectYoloDefault, yoloForCreate, mergeLists, memberSandboxUnion } from "./projectSandboxDefault";
 import type { Project, ProjectMember } from "@/lib/types";
 
 const proj = (over: Partial<Project> = {}) => ({ id: "p", name: "p", ...over }) as Project;
@@ -116,5 +116,23 @@ describe("projectSandboxDefault off macOS", () => {
     expect(projectSandboxDefault({ default_sandbox_mode: "enforce" } as Project)).toBe("off");
     expect(projectSandboxDefault({ default_sandbox: true } as Project)).toBe("off");
     expect(projectSandboxDefault({ default_docker: true } as Project)).toBe("docker");
+  });
+});
+
+describe("newTaskSandbox (#511: the + menu and the dialog agree)", () => {
+  afterEach(() => setSeatbeltAvailableForTests(true));
+  it("takes the last pick, then the project's own default, then the app-wide one", () => {
+    setSeatbeltAvailableForTests(true);
+    const mon = proj({ default_sandbox_mode: "monitor" });
+    expect(newTaskSandbox(mon, "off", "off")).toBe("off");
+    expect(newTaskSandbox(mon, null, "off")).toBe("monitor");
+    expect(newTaskSandbox(proj(), null, "enforce")).toBe("enforce");
+    expect(newTaskSandbox(proj({ default_sandbox_mode: "off" }), null, "enforce")).toBe("off");
+    expect(newTaskSandbox(proj({ default_docker: true }), null, "off")).toBe("docker");
+  });
+  it("never offers a Seatbelt mode where there is none", () => {
+    setSeatbeltAvailableForTests(false);
+    expect(newTaskSandbox(proj(), "monitor", "off")).toBe("off");
+    expect(newTaskSandbox(proj(), null, "docker")).toBe("docker");
   });
 });

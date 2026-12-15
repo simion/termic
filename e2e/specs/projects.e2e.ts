@@ -3096,6 +3096,7 @@ describe("quick-create sandbox note", () => {
   const NOTE = '[data-testid="quick-create-sandbox-note"]';
   let projectId = "";
   let saved: Record<string, unknown> | null = null;
+  let lastPick = "[]";
 
   /** Set the project's default engine through the same IPC Settings uses. */
   const setDefault = (fields: Record<string, unknown>) => browser.execute(async (id, f) => {
@@ -3131,11 +3132,34 @@ describe("quick-create sandbox note", () => {
     });
     projectId = info.id;
     saved = info.saved;
+    // The dialog's last pick outranks the project's default (#511): start
+    // without one, and put back whatever earlier specs left.
+    lastPick = await browser.execute(() => {
+      const kept = JSON.stringify(Object.entries(localStorage).filter(([k]) => k.endsWith("newTaskLastSandboxMode")));
+      for (const k of Object.keys(localStorage)) if (k.endsWith("newTaskLastSandboxMode")) localStorage.removeItem(k);
+      return kept;
+    });
   });
 
   after(async () => {
     await browser.keys("Escape");
     if (saved) await setDefault(saved);
+    await browser.execute((picks) => {
+      for (const k of Object.keys(localStorage)) if (k.endsWith("newTaskLastSandboxMode")) localStorage.removeItem(k);
+      for (const [k, v] of JSON.parse(picks) as [string, string][]) localStorage.setItem(k, v);
+    }, lastPick);
+  });
+
+  it("follows the dialog's last pick over the project's default, as the dialog does (#511)", async () => {
+    await setDefault({ default_sandbox: false, default_sandbox_mode: null, default_docker: true });
+    // The root profile's key carries no profile prefix.
+    const key = "newTaskLastSandboxMode";
+    await browser.execute((k) => localStorage.setItem(k, "off"), key);
+    await openMenu();
+    const present = await browser.execute((sel) => !!document.querySelector(sel), NOTE);
+    await browser.keys("Escape");
+    await browser.execute((k) => localStorage.removeItem(k), key);
+    expect(present).toBe(false);
   });
 
   it("names Docker, with its icon, when the project defaults to it", async () => {
@@ -3207,6 +3231,7 @@ describe("quick-create YOLO note", () => {
   const NOTE = '[data-testid="quick-create-yolo-note"]';
   let projectId = "";
   let saved: { pref: boolean; project: Record<string, unknown> } | null = null;
+  let lastPick = "[]";
 
   const setProject = (fields: Record<string, unknown>) => browser.execute(async (id, f) => {
     const t = window.__termic!;
@@ -3249,6 +3274,12 @@ describe("quick-create YOLO note", () => {
     projectId = info.id;
     saved = { pref: info.pref, project: info.project };
     await setProject({ default_yolo: null, default_sandbox: false, default_sandbox_mode: null, default_docker: false });
+    // The cage these read is the project's only without a last pick (#511).
+    lastPick = await browser.execute(() => {
+      const kept = JSON.stringify(Object.entries(localStorage).filter(([k]) => k.endsWith("newTaskLastSandboxMode")));
+      for (const k of Object.keys(localStorage)) if (k.endsWith("newTaskLastSandboxMode")) localStorage.removeItem(k);
+      return kept;
+    });
   });
 
   after(async () => {
@@ -3257,6 +3288,9 @@ describe("quick-create YOLO note", () => {
       await setAppDefault(saved.pref);
       await setProject(saved.project);
     }
+    await browser.execute((picks) => {
+      for (const [k, v] of JSON.parse(picks) as [string, string][]) localStorage.setItem(k, v);
+    }, lastPick);
   });
 
   it("says nothing when no default is on", async () => {

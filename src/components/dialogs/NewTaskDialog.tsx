@@ -38,7 +38,8 @@ import { RolePicker, SecretsForTask, roleCageNote, roleDisabledReason, withRoleC
 import { useSecrets, ensureSecretsSync } from "@/store/secrets";
 import { roleColour, roleDefault } from "@/lib/secretsUi";
 import { ListField } from "@/components/settings/Controls";
-import { memberSandboxUnion, projectYoloDefault, yoloForCreate } from "@/lib/projectSandboxDefault";
+import { memberSandboxUnion, newTaskSandbox, projectYoloDefault, yoloForCreate } from "@/lib/projectSandboxDefault";
+import { LS_LAST_SANDBOX, readLastSandbox } from "@/lib/lastSandbox";
 import { reachOf, withDefaults } from "@/lib/cagedSpawn";
 import { selectionToFields, isTaskCaged, type MemberMode, type ImportableWorktree, type SandboxSelection, type ForgeIssue, type IssueLookup, type IssueScope, type BranchContext, type Settings, type PrPickList, type ForgePr } from "@/lib/types";
 import { BRANCH_CHOICES_MAX, branchChoices, checkoutTaskName, isKnownBranch, remoteNames } from "@/lib/existingBranch";
@@ -65,15 +66,8 @@ const IMPORT_ROW = '[data-testid="import-list"] button';
 // repo. Hard constraints still override at open time (non-git forces repo_root;
 // an unsupported OS forces sandbox off).
 const LS_LAST_MODE    = scoped("newTaskLastMode");
-const LS_LAST_SANDBOX = scoped("newTaskLastSandboxMode");
 function readLastMode(): "worktree" | "repo_root" | null {
   try { const v = localStorage.getItem(LS_LAST_MODE); return v === "worktree" || v === "repo_root" ? v : null; } catch { return null; }
-}
-function readLastSandbox(): SandboxSelection | null {
-  try {
-    const v = localStorage.getItem(LS_LAST_SANDBOX);
-    return v === "off" || v === "monitor" || v === "enforce" || v === "enforce-fs" || v === "docker" ? v : null;
-  } catch { return null; }
 }
 function persistLast(key: string, val: string) { try { localStorage.setItem(key, val); } catch {} }
 // Branch names auto-fill as `<prefix>/<name>` where the prefix comes from
@@ -749,10 +743,7 @@ export function NewTaskDialog() {
     // Last-used SELECTION wins (the user's habit, now including Docker);
     // fall back to the project's Seatbelt-only default, then the app-wide
     // default (Settings → Sandbox), only before they've ever picked one.
-    const projectDefaultSandbox: SandboxSelection | null =
-      p?.default_sandbox_mode ?? (p?.default_sandbox ? "enforce" : null);
-    const globalDefault = usePrefs.getState().globalDefaultSandboxKind;
-    const sel0 = readLastSandbox() ?? projectDefaultSandbox ?? globalDefault;
+    const sel0 = newTaskSandbox(p, readLastSandbox(), usePrefs.getState().globalDefaultSandboxKind);
     setSelection(sel0);
     // A default role (project's, then the agent's) starts picked, and with
     // it the Keychain block it needs, but only when the seeded sandbox can

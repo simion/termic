@@ -13,7 +13,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";
-import { projectSandboxDefault, projectYoloDefault, yoloForCreate } from "@/lib/projectSandboxDefault";
+import { newTaskSandbox, projectYoloDefault, yoloForCreate } from "@/lib/projectSandboxDefault";
+import { readLastSandbox } from "@/lib/lastSandbox";
 import { usePrefs } from "@/store/prefs";
 import { SandboxIcon, DockerSandboxIcon, sandboxPickerLabelT } from "@/components/SandboxIcon";
 import { selectionToFields } from "@/lib/types";
@@ -128,7 +129,8 @@ export function ProjectActionsMenuItems({ projectId, onPick, place }: {
   const project = useApp(s => s.projects.find(p => p.id === projectId));
   // One resolver shared with the settings picker and the create path, so the
   // row cannot claim a cage the created task does not get.
-  const sandboxDefault = projectSandboxDefault(project);
+  const appDefaultSandbox = usePrefs(s => s.globalDefaultSandboxKind);
+  const sandboxDefault = newTaskSandbox(project, readLastSandbox(), appDefaultSandbox);
   // Whether an AGENT created from this menu starts in YOLO (quickYolo in
   // quickTask.ts applies it). A shell / terminal pick never gets it, which the
   // note's wording ("agents") already covers.
