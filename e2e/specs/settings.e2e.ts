@@ -768,6 +768,7 @@ describe("settings rail", () => {
     await clickWhenVisible('[data-testid="settings-version"]');
     await waitVisible('[data-testid="updates-changelog"]');
     await browser.waitUntil(async () => (await lit()) === "page", { timeout: 4_000, timeoutMsg: "the version line is not lit on Updates" });
+    await snap("updates.png");
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
     await browser.waitUntil(async () => (await lit()) === null, { timeout: 4_000, timeoutMsg: "the version line stayed lit off Updates" });
   });
