@@ -112,7 +112,7 @@ export function UpdaterBanner() {
         type="button"
         data-testid="beta-channel-pill"
         title={t("updaterBanner.betaChannel", { version: currentVersion })}
-        onClick={() => useApp.getState().openSettings("general", undefined, "beta-updates")}
+        onClick={() => useApp.getState().openSettings("updates", undefined, "beta-updates")}
         className="flex select-none items-center rounded-full border border-[var(--color-info)]/40 bg-[var(--color-info)]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-info)] hover:bg-[var(--color-info)]/25"
       >
         BETA

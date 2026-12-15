@@ -8,8 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { betaBadgeSet, channelGet, channelSet, isBetaVersion } from "@/lib/updater";
-import { updateAutoGet, updateAutoSet, settingsSave, desktopIntegrationStatus, desktopIntegrationAdd, desktopIntegrationRemove } from "@/lib/ipc";
+import { settingsSave, desktopIntegrationStatus, desktopIntegrationAdd, desktopIntegrationRemove } from "@/lib/ipc";
 import type { Settings, DesktopIntegration } from "@/lib/types";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/Button";
@@ -17,8 +16,6 @@ import { Input } from "@/components/ui/Input";
 import { usePrefs } from "@/store/prefs";
 import { useUI } from "@/store/ui";
 import { useApp } from "@/store/app";
-import { useUpdate } from "@/store/update";
-import { isBetaBuild } from "@/lib/build";
 import { useGuide } from "@/store/guide";
 import { ExcludeEditor } from "./ExcludeEditor";
 import { BrowserCommandField } from "./BrowserCommandField";
@@ -47,45 +44,6 @@ export function GeneralSection() {
   // Whether the menu-bar item (Show/Quit Termic, the attention dropdown) is
   // shown at all. Also a backend field Rust re-reads live, on every save.
   const [trayEnabled, setTrayEnabled] = useState(true);
-  // One switch for every profile, kept by Rust (updates.rs).
-  const [autoUpdate, setAutoUpdate] = useState(true);
-  useEffect(() => { updateAutoGet().then(setAutoUpdate).catch(() => {}); }, []);
-  async function saveAutoUpdate(on: boolean) {
-    setAutoUpdate(on);
-    try {
-      await updateAutoSet(on);
-      // Off drops what was downloaded; on fetches what is pending.
-      if (on) void useUpdate.getState().prepare(); else useUpdate.setState({ ready: null });
-    } catch (e) {
-      setAutoUpdate(!on);
-      console.error("[updater] could not save the setting:", e);
-    }
-  }
-  // Beta updates: one switch for every profile, kept by Rust (updates.rs).
-  const [beta, setBeta] = useState(false);
-  useEffect(() => { channelGet().then(c => setBeta(c === "beta")).catch(() => {}); }, []);
-  const runningBeta = isBetaVersion(useUpdate(s => s.currentVersion));
-  async function saveBeta(on: boolean) {
-    setBeta(on);
-    try {
-      await channelSet(on);
-      useUpdate.setState({ channel: on ? "beta" : "stable" });
-      // What was found or downloaded for the other channel is gone; look again.
-      useUpdate.setState({ update: null, ready: null });
-      void useUpdate.getState().checkNow();
-    } catch (e) {
-      setBeta(!on);
-      console.error("[updater] could not save the channel:", e);
-    }
-  }
-  const betaBadge = useUpdate(s => s.betaBadge);
-  async function saveBetaBadge(on: boolean) {
-    useUpdate.setState({ betaBadge: on });
-    try { await betaBadgeSet(on); } catch (e) {
-      useUpdate.setState({ betaBadge: !on });
-      console.error("[updater] could not save the badge:", e);
-    }
-  }
   const [reposDir, setReposDir] = useState("");
   const [originalDir, setOriginalDir] = useState("");
   const [busy, setBusy] = useState(false);
@@ -365,33 +323,6 @@ export function GeneralSection() {
           onChange={saveTrayEnabled}
         />
       </Block>
-
-      {!isBetaBuild() && <Block id="setting-auto-update">
-        <Toggle
-          label={t("general.autoUpdate.label")}
-          hint={t("general.autoUpdate.hint")}
-          value={autoUpdate}
-          onChange={saveAutoUpdate}
-        />
-      </Block>}
-
-      {!isBetaBuild() && <Block id="setting-beta-updates">
-        <Toggle
-          label={t("general.betaUpdates.label")}
-          hint={t("general.betaUpdates.hint") + (!beta && runningBeta ? " " + t("general.betaUpdates.leaving") : "")}
-          value={beta}
-          onChange={saveBeta}
-        />
-      </Block>}
-
-      {!isBetaBuild() && beta && <Block id="setting-beta-badge">
-        <Toggle
-          label={t("general.betaBadge.label")}
-          hint={t("general.betaBadge.hint")}
-          value={betaBadge}
-          onChange={saveBetaBadge}
-        />
-      </Block>}
 
       {/* "Don't ask again" on the terminal's offer writes this, so it needs
           a visible way back. */}

@@ -761,8 +761,19 @@ describe("settings rail", () => {
     }
   });
 
-  it("keeps the automatic download switch, on unless turned off", async () => {
+  it("opens Updates from the version line, which is lit while it is open", async () => {
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
+    const lit = () => browser.execute(() => document.querySelector('[data-testid="settings-version"]')?.getAttribute("aria-current"));
+    expect(await lit()).toBe(null);
+    await clickWhenVisible('[data-testid="settings-version"]');
+    await waitVisible('[data-testid="updates-changelog"]');
+    await browser.waitUntil(async () => (await lit()) === "page", { timeout: 4_000, timeoutMsg: "the version line is not lit on Updates" });
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
+    await browser.waitUntil(async () => (await lit()) === null, { timeout: 4_000, timeoutMsg: "the version line stayed lit off Updates" });
+  });
+
+  it("keeps the automatic download switch, on unless turned off", async () => {
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("updates"));
     const sel = '#setting-auto-update [role="switch"]';
     const on = () => browser.execute((s) => document.querySelector(s)?.getAttribute("aria-checked"), sel);
     await browser.waitUntil(async () => (await on()) === "true", { timeout: 8_000, timeoutMsg: "automatic downloads are not on by default" });
@@ -778,9 +789,11 @@ describe("settings rail", () => {
   });
 
   it("joins and leaves the Beta channel, and a beta's pill leads back to the switch", async () => {
-    await browser.execute(() => window.__termic!.useApp.getState().openSettings("general"));
-    const sel = '#setting-beta-updates [role="switch"]';
-    const on = () => browser.execute((s) => document.querySelector(s)?.getAttribute("aria-checked"), sel);
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("updates"));
+    const sel = "#setting-beta-updates";
+    const join = '[data-testid="channel-option-beta"]';
+    const leave = '[data-testid="channel-option-stable"]';
+    const on = () => browser.execute((s) => String((document.querySelector(`${s} input`) as HTMLInputElement | null)?.checked), join);
     const stored = () => browser.executeAsync((done: (v: unknown) => void) => {
       (window as any).__TAURI_INTERNALS__.invoke("update_channel_get").then(done, (e: unknown) => done(String(e)));
     });
@@ -792,7 +805,7 @@ describe("settings rail", () => {
       // The channel beside the version line: says which, and leads to the switch.
       const label = () => browser.execute(() => document.querySelector('[data-testid="channel-label"]')?.textContent ?? "");
       expect(await label()).toBe("Stable");
-      await clickWhenVisible(sel);
+      await clickWhenVisible(join);
       await browser.waitUntil(async () => (await stored()) === "beta", { timeout: 4_000, timeoutMsg: "joining Beta was not stored" });
       await browser.waitUntil(async () => (await label()) === "Beta", { timeout: 4_000, timeoutMsg: "the channel label did not follow the switch" });
       await clickWhenVisible('[data-testid="channel-label"]');
@@ -809,7 +822,7 @@ describe("settings rail", () => {
       await browser.waitUntil(async () => !(await pill()), { timeout: 4_000, timeoutMsg: "the badge switch did not hide the pill" });
       await clickWhenVisible(badge);
       await browser.waitUntil(pill, { timeout: 4_000, timeoutMsg: "the pill did not come back" });
-      await clickWhenVisible(sel);
+      await clickWhenVisible(leave);
       await browser.waitUntil(async () => (await stored()) === "stable", { timeout: 4_000, timeoutMsg: "leaving Beta was not stored" });
       await browser.waitUntil(async () => (await hint()).includes("next Stable release"), { timeout: 4_000, timeoutMsg: "no word on when Stable comes" });
       await browser.execute((s) => document.querySelector(s)!.scrollIntoView({ block: "center" }), sel);

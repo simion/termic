@@ -447,7 +447,7 @@ release is small.
      ```
      Fixed in [vX.Y.Z-beta](<release-url>), out on the Beta channel today.
 
-     To get it now: Settings › General › Beta updates, then restart when the update is offered. Otherwise it reaches Stable with the next Stable release; those usually go out at the weekend.
+     To get it now: open Settings, click the version at the bottom left and choose Beta, then restart when the update is offered. Otherwise it reaches Stable with the next Stable release; those usually go out at the weekend.
 
      Thanks for reporting!
      ```

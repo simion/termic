@@ -68,7 +68,11 @@ code.
 
 ## In the app
 
-- **Settings > General > Beta updates**, off by default. The channel is a file
+- **Settings > Updates** (`UpdatesSection.tsx`) holds the version, the
+  changelog, the channel (Stable or Beta, Stable by default), automatic
+  downloads and the BETA badge. It has no rail row: the version line at the
+  foot of the Settings rail opens it and is lit while it is open, and the
+  BETA pill and the channel label lead there too. The channel is a file
   in the global data dir (`updates-channel`, containing `beta`), like
   `updates-manual`, so one switch covers every profile. `updates.rs`:
   `update_channel_get` / `update_channel_set`.

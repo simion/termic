@@ -14,6 +14,7 @@ export default {
     close: "Close settings",
     closeArmed: "Esc again to close",
     general: "General",
+    updates: "Updates",
     appearance: "Appearance",
     agents: "Agents & Terminals",
     tasks: "Tasks",
@@ -30,7 +31,6 @@ export default {
     projects: "Projects",
     noProjects: "No projects yet.",
     pickProject: "Pick a project on the left to edit its settings.",
-    viewChangelog: "View the changelog",
     checkUpdates: "Check for updates",
     updateAvailable: "Update available",
     updateCheckFailed: "Update check failed",
@@ -122,19 +122,6 @@ export default {
       hint: "A small icon that's always there while Termic is running: a badge and dropdown for tasks that need your input or just finished, and Show/Quit.",
       hintMac: " Turning it off also means closing to the menu bar (above) falls back to the dock icon as your way back in.",
     },
-    autoUpdate: {
-      label: "Download updates automatically",
-      hint: "New versions are downloaded from GitHub in the background and checked against Termic's signature. They install when you quit or restart, never while agents work. On Windows, and where an install needs your password, only the Restart button installs them. Off: nothing is downloaded until you click Update.",
-    },
-    betaBadge: {
-      label: "Show the BETA badge",
-      hint: "A BETA Dock icon and a BETA pill in the top bar while you are on Beta, so a beta is never mistaken for Stable.",
-    },
-    betaUpdates: {
-      label: "Beta updates",
-      hint: "Get new versions before everyone else. They have had less testing. Your remote servers move to Beta with this computer.",
-      leaving: "You will move to Stable with the next Stable release. Nothing is downloaded until then.",
-    },
     touchId: {
       label: "Offer Touch ID for sudo",
       hint: "When a terminal asks for your sudo password, offer to turn on Touch ID for sudo. Accepting runs a short script, in a tab where you can read it, that adds pam_tid.so to /etc/pam.d/sudo_local.",
@@ -145,6 +132,27 @@ export default {
     },
   },
 
+  updates: {
+    title: "Updates",
+    changelog: "View the changelog",
+    channel: {
+      label: "Update channel",
+      hint: "Your remote servers follow this computer's channel.",
+      stable: "Stable",
+      stableHint: "Tested releases, usually out at the weekend.",
+      beta: "Beta",
+      betaHint: "New versions as soon as they are ready, with less testing.",
+      leaving: "You will move to Stable with the next Stable release. Nothing is downloaded until then.",
+    },
+    autoUpdate: {
+      label: "Download updates automatically",
+      hint: "New versions are downloaded from GitHub in the background and checked against Termic's signature. They install when you quit or restart, never while agents work. On Windows, and where an install needs your password, only the Restart button installs them. Off: nothing is downloaded until you click Update.",
+    },
+    betaBadge: {
+      label: "Show the BETA badge",
+      hint: "A BETA Dock icon and a BETA pill in the top bar while you are on Beta, so a beta is never mistaken for Stable.",
+    },
+  },
   tasks: {
     path: {
       title: "Default tasks path",

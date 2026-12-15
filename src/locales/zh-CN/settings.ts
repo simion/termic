@@ -13,6 +13,7 @@ export default {
     close: "关闭设置",
     closeArmed: "再按一次 Esc 关闭",
     general: "通用",
+    updates: "更新",
     appearance: "外观",
     agents: "智能体与终端",
     tasks: "任务",
@@ -29,7 +30,6 @@ export default {
     projects: "项目",
     noProjects: "还没有项目。",
     pickProject: "在左侧选择一个项目以编辑其设置。",
-    viewChangelog: "查看更新日志",
     checkUpdates: "检查更新",
     updateAvailable: "有可用更新",
     updateCheckFailed: "检查更新失败",
@@ -121,19 +121,6 @@ export default {
       hint: "Termic 运行时一直存在的小图标：为需要你处理或刚刚完成的任务提供角标和下拉菜单，以及显示/退出。",
       hintMac: "关闭它也意味着「关闭到菜单栏」（上方选项）会退回到用程序坞图标找回窗口。",
     },
-    autoUpdate: {
-      label: "自动下载更新",
-      hint: "新版本会在后台从 GitHub 下载，并校验 Termic 的签名。它们在你退出或重启时安装，绝不会在智能体工作期间安装。在 Windows 上，或安装需要密码时，只有点击「重启」按钮才会安装。关闭后，在你点击「更新」之前不会下载任何内容。",
-    },
-    betaBadge: {
-      label: "显示 BETA 标记",
-      hint: "使用测试版期间，程序坞图标和顶栏会显示 BETA，以免把测试版误认作稳定版。",
-    },
-    betaUpdates: {
-      label: "Beta 更新",
-      hint: "比其他人更早获得新版本。它们的测试较少。你的远程服务器也会随这台电脑进入 Beta。",
-      leaving: "下一个稳定版发布时，你会回到稳定版。在那之前不会下载任何内容。",
-    },
     touchId: {
       label: "为 sudo 提供 Touch ID",
       hint: "当终端要求输入 sudo 密码时，提供为 sudo 开启 Touch ID 的选项。接受后会在一个可查看内容的标签页中运行一段短脚本，将 pam_tid.so 添加到 /etc/pam.d/sudo_local。",
@@ -144,6 +131,27 @@ export default {
     },
   },
 
+  updates: {
+    title: "更新",
+    changelog: "查看更新日志",
+    channel: {
+      label: "更新渠道",
+      hint: "你的远程服务器会跟随这台电脑的渠道。",
+      stable: "稳定版",
+      stableHint: "经过测试的版本，通常在周末发布。",
+      beta: "Beta",
+      betaHint: "新版本一就绪就推送，测试较少。",
+      leaving: "下一个稳定版发布时，你会回到稳定版。在那之前不会下载任何内容。",
+    },
+    autoUpdate: {
+      label: "自动下载更新",
+      hint: "新版本会在后台从 GitHub 下载，并校验 Termic 的签名。它们在你退出或重启时安装，绝不会在智能体工作期间安装。在 Windows 上，或安装需要密码时，只有点击「重启」按钮才会安装。关闭后，在你点击「更新」之前不会下载任何内容。",
+    },
+    betaBadge: {
+      label: "显示 BETA 标记",
+      hint: "使用测试版期间，程序坞图标和顶栏会显示 BETA，以免把测试版误认作稳定版。",
+    },
+  },
   tasks: {
     path: {
       title: "默认任务路径",

@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { AppearanceSection } from "./AppearanceSection";
 import { RepositorySection } from "./RepositorySection";
 import { GeneralSection } from "./GeneralSection";
+import { UpdatesSection } from "./UpdatesSection";
 import { TasksSection } from "./TasksSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { SandboxSection } from "./SandboxSection";
@@ -71,6 +72,7 @@ export function Settings() {
       remote: tr("rail.label"), servers: tr("rail.servers"), tasks: t("rail.tasks"), notifications: t("rail.notifications"),
       prompts: t("rail.prompts"), shortcuts: t("rail.shortcuts"), profiles: t("rail.profiles"), sync: t("rail.sync"),
       sandbox: t("rail.sandbox"), secrets: t("rail.secrets"), docker: t("rail.docker"),
+      updates: t("rail.updates"),
     };
     if (firstProject) l.repositories = firstProject.name;
     return l;
@@ -241,13 +243,14 @@ export function Settings() {
         </>)}
         </div>
 
-        <RailFooterVersion />
+        <RailFooterVersion active={tab === "updates"} />
       </aside>
 
       {/* Right pane */}
       <section ref={paneRef} data-testid="settings-pane" className="min-h-0 overflow-auto">
         <div className="max-w-6xl p-8">
           {tab === "general"     && <GeneralSection />}
+          {tab === "updates"     && <UpdatesSection />}
           {tab === "tasks"       && <TasksSection />}
           {tab === "notifications" && <NotificationsSection />}
           {tab === "sandbox"     && <SandboxSection />}
@@ -283,7 +286,7 @@ export function Settings() {
  *  reading "Termic". Clicking opens the changelog: the number and the notes
  *  for it are the same question, and the dialog renders at z-50 over this
  *  overlay's z-40. */
-function RailFooterVersion() {
+function RailFooterVersion({ active }: { active: boolean }) {
   const { t } = useTranslation("settings");
   const { t: ts } = useTranslation("sidebar");
   const version = useUpdate(s => s.currentVersion);
@@ -314,9 +317,15 @@ function RailFooterVersion() {
     <div className="mt-2 flex shrink-0 items-center gap-1 border-t border-[var(--color-border-soft)] pt-2">
       <button
         data-testid="settings-version"
-        onClick={() => useUI.getState().openChangelog()}
-        title={t("rail.viewChangelog")}
-        className="min-w-0 flex-1 rounded-md px-2.5 py-1.5 text-left text-[11.5px] tabular-nums text-[var(--color-fg-faint)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg-dim)]"
+        // The way into the Updates page, which has no rail row of its own:
+        // lit like one while it is open.
+        onClick={() => useApp.getState().openSettings("updates")}
+        title={t("rail.updates")}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "min-w-0 flex-1 rounded-md px-2.5 py-1.5 text-left text-[11.5px] tabular-nums",
+          active ? "bg-[var(--color-sel)] text-[var(--color-fg)]" : "text-[var(--color-fg-faint)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg-dim)]",
+        )}
       >
         Termic {version}
       </button>

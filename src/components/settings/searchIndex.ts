@@ -16,7 +16,7 @@ export type SearchEntry = { tab: SettingsTab; text: string; key: string };
  *  settings-page text (toasts, sidebar, dialogs) and stay out of the index. */
 const BLOCKS: Record<string, Record<string, SettingsTab>> = {
   settings: {
-    general: "general", codeIntel: "general", browserCommand: "general", exclude: "general",
+    general: "general", updates: "updates", codeIntel: "general", browserCommand: "general", exclude: "general",
     tasks: "tasks", notifications: "notifications", sandbox: "sandbox",
     access: "mcp", cli: "cli", mcp: "mcp", peers: "remote",
     appearance: "appearance", shortcuts: "shortcuts", profiles: "profiles",

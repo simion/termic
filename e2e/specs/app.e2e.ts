@@ -433,7 +433,7 @@ describe("command palette", () => {
     const present = await browser.execute(() => !!document.querySelector('[data-testid="topbar-settings"]'));
     if (process.platform === "darwin") { expect(present).toBe(false); return; }
     await clickWhenVisible('[data-testid="topbar-settings"]');
-    await waitVisible("#setting-beta-updates");
+    await waitVisible("#setting-tray-enabled");
     await browser.keys("Escape");
   });
 

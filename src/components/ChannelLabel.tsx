@@ -1,6 +1,6 @@
 // The update channel, Stable or Beta, where people look for the version: the
 // Settings rail's version line and the Changelog. A click leads to the switch
-// (Settings > General > Beta updates, highlighted), the BETA pill's way in.
+// (Settings > Updates, the channel highlighted), the BETA pill's way in.
 // Not in the `make local-beta` build: it never updates itself.
 
 import { useTranslation } from "react-i18next";
@@ -21,7 +21,7 @@ export function ChannelLabel() {
       title={t("channel.tip")}
       onClick={() => {
         useUI.getState().closeChangelog();
-        useApp.getState().openSettings("general", undefined, "beta-updates");
+        useApp.getState().openSettings("updates", undefined, "beta-updates");
       }}
       className={beta
         ? "shrink-0 rounded-full border border-[var(--color-info)]/40 bg-[var(--color-info)]/15 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--color-info)] hover:bg-[var(--color-info)]/25"
