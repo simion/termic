@@ -681,7 +681,7 @@ export const taskRecentDenials = (id: string, minutes?: number) =>
 // miss the only emission.
 export const taskRename   = (id: string, name: string) => invoke<void>("task_rename", { id, name });
 /** Name a task still under its placeholder from what its agent wrote (#512); the task when renamed. */
-export const taskAutoName = (id: string) => invoke<Task | null>("task_auto_name", { id });
+export const taskAutoName = (id: string, follow: boolean) => invoke<Task | null>("task_auto_name", { id, follow });
 export const taskRecordSpawn = (id: string) => invoke<number>("task_record_spawn", { id });
 export const taskSetHasHistory = (id: string, value: boolean) =>
   invoke<void>("task_set_has_history", { id, value });

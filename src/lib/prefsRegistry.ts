@@ -114,6 +114,8 @@ export const PREF_KEYS: readonly PrefKey[] = [
   // ── Tasks, the board, the queue ──
   { key: "branchPrefix", scoped: false, class: "sync" },
   { key: "useBranchAsTaskName", scoped: false, class: "sync" },
+  { key: "autoNameFollow", scoped: false, class: "sync" },
+  { key: "autoNameIcon", scoped: false, class: "sync" },
   { key: "archiveDeleteBranch", scoped: false, class: "sync" },
   { key: "freeIdleBuildDirs", scoped: false, class: "sync" },
   { key: "freeIdleBuildDirsDays", scoped: false, class: "sync" },

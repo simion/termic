@@ -952,8 +952,8 @@ describe("a remote task's find in files", () => {
 });
 
 // #512: a task created under its placeholder name waits for its agent's
-// session title. The row says so (italic, a sparkle); the user's own rename
-// clears that for good. The agent-side read (auto_name.rs) is unit-tested;
+// session title. The row says so with a sparkle (Settings > Tasks can hide
+// it); the user's own rename clears that for good. The agent-side read (auto_name.rs) is unit-tested;
 // here the fixture agent has no transcript, so task_auto_name finds nothing.
 describe("a task's placeholder name", () => {
   let taskId = "";
@@ -971,10 +971,23 @@ describe("a task's placeholder name", () => {
 
   it("marks the row while the agent has yet to name it", async () => {
     expect((await task()).auto_name).toBe(true);
-    await waitVisible(`[data-sidebar-task-id="${taskId}"] [data-testid="task-name-pending"]`, 8_000);
+    await waitVisible(`[data-sidebar-task-id="${taskId}"] [data-testid="task-name-auto"]`, 8_000);
     // Nothing to read yet: no rename, still waiting.
-    expect(await browser.execute((id) => window.__termic!.invoke("task_auto_name", { id }), taskId)).toBe(null);
+    expect(await browser.execute((id) => window.__termic!.invoke("task_auto_name", { id, follow: true }), taskId)).toBe(null);
     expect((await task()).name).toBe("fakeagent-7");
+  });
+
+  it("hides the mark when Settings turns it off, and shows it again when back on", async () => {
+    const mark = `[data-sidebar-task-id="${taskId}"] [data-testid="task-name-auto"]`;
+    await browser.execute(() => window.__termic!.usePrefs.getState().setAutoNameIcon(false));
+    try {
+      await browser.waitUntil(() => browser.execute((sel) => !document.querySelector(sel), mark),
+        { timeout: 8_000, timeoutMsg: "the mark stayed with the setting off" });
+      expect((await task()).auto_name).toBe(true);
+    } finally {
+      await browser.execute(() => window.__termic!.usePrefs.getState().setAutoNameIcon(true));
+    }
+    await waitVisible(mark, 8_000);
   });
 
   it("drops the mark once the user names the task, and never renames it after", async () => {
@@ -983,8 +996,8 @@ describe("a task's placeholder name", () => {
       await window.__termic!.useApp.getState().loadAll();
     }, taskId);
     expect((await task()).auto_name).toBeFalsy();
-    await browser.waitUntil(() => browser.execute((id) => !document.querySelector(`[data-sidebar-task-id="${id}"] [data-testid="task-name-pending"]`), taskId),
+    await browser.waitUntil(() => browser.execute((id) => !document.querySelector(`[data-sidebar-task-id="${id}"] [data-testid="task-name-auto"]`), taskId),
       { timeout: 8_000, timeoutMsg: "the placeholder mark stayed after a rename" });
-    expect(await browser.execute((id) => window.__termic!.invoke("task_auto_name", { id }), taskId)).toBe(null);
+    expect(await browser.execute((id) => window.__termic!.invoke("task_auto_name", { id, follow: true }), taskId)).toBe(null);
   });
 });

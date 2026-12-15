@@ -171,6 +171,16 @@ export default {
       label: "Use the branch name as the task name",
       hint: "Label each worktree task by its branch instead of the title typed when it was created, in the sidebar, the breadcrumb and everywhere else a task is named. Tasks running in a project's main checkout, and tasks in a plain folder, keep their title. The typed name stays in the row tooltip, and renaming a task still edits it.",
     },
+    autoName: {
+      title: "Follow the agent's session title",
+      hint: "A task you start under its suggested name (claude-1) takes the title its agent gives the conversation. Always: it keeps following, so renaming the session in the agent (Claude's /rename) renames the task. Once: the first title sticks. Either way, a name you give the task yourself is never replaced.",
+      always: "Always",
+      once: "Once",
+    },
+    autoNameIcon: {
+      label: "Mark automatically named tasks",
+      hint: "Show a small sparkle next to a task whose name still comes from its agent.",
+    },
     fetch: {
       label: "Fetch base before creating a task",
       hint: "Refresh the base branch from its remote (a quick, single-ref git fetch) right before a new task's branch is cut, so it starts from the latest commit instead of a stale local copy. Best-effort: if the remote is offline or unreachable, the task still creates from your local ref. Turn off on flaky networks.",

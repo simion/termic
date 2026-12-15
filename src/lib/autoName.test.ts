@@ -16,6 +16,7 @@ const base = { id: "t1", project_id: "p", name: "claude-1", branch: "claude-1", 
 describe("auto naming", () => {
   beforeEach(() => {
     localStorage.clear();
+    taskAutoName.mockReset();
     useApp.setState({
       tasks: [base],
       tabs: { t1: [{ id: "tab", type: "terminal", cli: "claude", sessionId: "sid-1", title: "", workState: "idle" } as any] },
@@ -34,6 +35,17 @@ describe("auto naming", () => {
     expect(spawnArgsForCli("claude", { ...resume, task: named, lastName: lastSessionName("sid-1") })).not.toContain("--name");
     // The user's later rename does reach the agent.
     expect(spawnArgsForCli("claude", { ...resume, task: { ...named, name: "login" }, lastName: lastSessionName("sid-1") })).toContain("--name");
+  });
+
+  it("asks when a turn ends on screen, which goes to idle and not done", async () => {
+    taskAutoName.mockResolvedValue(null);
+    const stop = startAutoName();
+    await vi.waitFor(() => expect(taskAutoName).toHaveBeenCalledTimes(1)); // the start-up catch-up
+    const setState = (workState: string) => useApp.setState(s => ({ tabs: { t1: s.tabs.t1.map(x => ({ ...x, workState }) as any) } }));
+    setState("working");
+    setState("idle");
+    await vi.waitFor(() => expect(taskAutoName).toHaveBeenCalledTimes(2));
+    stop();
   });
 
   it("keeps waiting while the agent has not titled the session", async () => {

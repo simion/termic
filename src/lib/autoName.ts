@@ -1,11 +1,12 @@
 // #512: a task still under its placeholder name (`claude-1`) is named from
 // its agent's own session title, else its first prompt (src-tauri auto_name.rs).
-// The backend reads the agent's files; this asks it when a turn ends, and once
+// The backend reads the agent's files; this asks it when any turn ends, and once
 // while a long first turn is still running, since an agent titles the session
 // soon after the first prompt.
 import { taskAutoName } from "@/lib/ipc";
 import { rememberSessionName, sessionNameFor } from "@/lib/agents";
 import { useApp } from "@/store/app";
+import { usePrefs } from "@/store/prefs";
 import type { Task } from "@/lib/types";
 
 const WHILE_WORKING_MS = 20_000;
@@ -16,10 +17,10 @@ export const justNamed = (id: string) => (landed.get(id) ?? 0) > Date.now() - 2_
 
 async function ask(id: string): Promise<void> {
   let t: Task | null;
-  try { t = await taskAutoName(id); } catch { return; }
+  try { t = await taskAutoName(id, usePrefs.getState().autoNameFollow === "always"); } catch { return; }
   if (!t) return;
+  if (t.name !== useApp.getState().tasks.find(x => x.id === id)?.name) landed.set(id, Date.now());
   if (!t.auto_name) {
-    landed.set(id, Date.now());
     // The session already carries this title (the agent's own): record it as
     // the session's name, so only a LATER rename reaches the agent, on its
     // next start (nameBlock), and the agent's title is not overwritten.
@@ -51,7 +52,8 @@ export function startAutoName(): () => void {
         const old = prev.tabs[t.id]?.find(x => x.id === tab.id);
         const was = old?.type === "terminal" ? old.workState : undefined;
         if (tab.workState === was) continue;
-        if (tab.workState === "done") void ask(t.id);
+        // A turn you watched ends in `idle`, not `done` ("done-while-watching").
+        if (tab.workState === "done" || (was === "working" && tab.workState === "idle")) void ask(t.id);
         else if (tab.workState === "working" && !timers.has(t.id)) {
           timers.set(t.id, window.setTimeout(() => { timers.delete(t.id); void ask(t.id); }, WHILE_WORKING_MS));
         }

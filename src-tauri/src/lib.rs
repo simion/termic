@@ -11608,8 +11608,8 @@ fn task_rename(id: String, name: String) -> Result<Task, String> {
 /// (auto_name.rs, #512). The frontend asks when a turn ends; the task as
 /// saved when its name changed.
 #[tauri::command]
-async fn task_auto_name(app: AppHandle, id: String) -> Result<Option<Task>, String> {
-    tauri::async_runtime::spawn_blocking(move || auto_name::run(&cli_server::tauri_host(app, String::new()), &id))
+async fn task_auto_name(app: AppHandle, id: String, follow: bool) -> Result<Option<Task>, String> {
+    tauri::async_runtime::spawn_blocking(move || auto_name::run(&cli_server::tauri_host(app, String::new()), &id, follow))
         .await
         .map_err(|e| e.to_string())?
 }

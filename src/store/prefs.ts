@@ -134,7 +134,10 @@ const LS_TASK_BRANCH_NAME = scoped("taskBranchName");
 const LS_STATUS_BUCKET_COLLAPSED = scoped("statusBucketCollapsed");
 const LS_STATUS_TASK_EXPANDED = scoped("statusTaskExpanded");
 const LS_STATUS_GROUP_COLLAPSED = scoped("statusGroupCollapsed");
+export type AutoNameFollow = "always" | "once";
 const LS_BRANCH_AS_TASK_NAME = "useBranchAsTaskName";
+const LS_AUTO_NAME_FOLLOW = "autoNameFollow";
+const LS_AUTO_NAME_ICON = "autoNameIcon";
 const LS_DOUBLE_SHIFT_MODE = "doubleShiftMode";
 const LS_CTRL_TAB_MODE = "ctrlTabMode";
 // JSON `{hold, code, key?}` (lib/shortcuts.ts HoldGesture; `key` is a
@@ -974,6 +977,11 @@ interface PrefsState {
    *  branch inside the worktree does NOT rewrite it: reading live HEAD
    *  would mean a git call per sidebar row on every render. */
   useBranchAsTaskName: boolean;
+  /** #512: a task you never named follows its agent's session title
+   *  "always" (its later renames too) or takes it "once". */
+  autoNameFollow: AutoNameFollow;
+  /** The sparkle on a task whose name is still automatic. */
+  autoNameIcon: boolean;
   /** When double-Shift opens Search Everywhere. The one shortcut with no
    *  chord, so "give it a different key" is not on offer and the choice is
    *  about the gesture itself. The reason it needs one is real: it is two taps
@@ -1188,6 +1196,8 @@ interface PrefsState {
   /** `liveGroupIds`: the groups that still exist, pruned on write the same way. */
   setStatusGroupCollapsed: (groupId: string, collapsed: boolean, liveGroupIds: readonly string[]) => void;
   setUseBranchAsTaskName: (v: boolean) => void;
+  setAutoNameFollow: (v: AutoNameFollow) => void;
+  setAutoNameIcon: (v: boolean) => void;
   setDoubleShiftMode: (v: DoubleShiftMode) => void;
   setCtrlTabMode: (v: CtrlTabMode) => void;
   setRecentTabsGesture: (g: HoldGesture) => void;
@@ -1655,6 +1665,8 @@ function readStoredPrefs() {
     statusTaskExpanded: initialStatusTaskExpanded,
     statusGroupCollapsed: initialStatusGroupCollapsed,
     useBranchAsTaskName: initialUseBranchAsTaskName,
+    autoNameFollow: (lsGet(LS_AUTO_NAME_FOLLOW, "") === "once" ? "once" : "always") as AutoNameFollow,
+    autoNameIcon: lsGet(LS_AUTO_NAME_ICON, "") !== "0",
     doubleShiftMode: initialDoubleShiftMode,
     ctrlTabMode: initialCtrlTabMode,
     recentTabsGesture: storedRecentTabs.gesture,
@@ -2203,6 +2215,14 @@ export const usePrefs = create<PrefsState>(set => ({
   setUseBranchAsTaskName: (v) => {
     try { localStorage.setItem(LS_BRANCH_AS_TASK_NAME, v ? "1" : "0"); } catch {}
     set({ useBranchAsTaskName: v });
+  },
+  setAutoNameFollow: (v) => {
+    try { localStorage.setItem(LS_AUTO_NAME_FOLLOW, v); } catch {}
+    set({ autoNameFollow: v });
+  },
+  setAutoNameIcon: (v) => {
+    try { localStorage.setItem(LS_AUTO_NAME_ICON, v ? "1" : "0"); } catch {}
+    set({ autoNameIcon: v });
   },
   setDoubleShiftMode: (v) => {
     try { localStorage.setItem(LS_DOUBLE_SHIFT_MODE, v); } catch {}

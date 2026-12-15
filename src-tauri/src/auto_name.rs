@@ -119,16 +119,27 @@ fn head_and_tail(f: &std::path::Path) -> Option<String> {
 }
 
 /// What `t` should be called now, and whether that is final. None: nothing to go on yet.
-fn decide(host: &dyn CliHost, t: &Task) -> Option<(String, bool)> {
+fn decide(host: &dyn CliHost, t: &Task, follow: bool) -> Option<(String, bool)> {
     let (base, _) = host.agent_base_and_dir(t);
+    let titles_itself = session_title::title_source(&base).is_some_and(|s| s != TitleSource::None);
     if let Some(title) = agent_title(host, t, &base).and_then(|s| tidy(&s)) {
-        return Some((title, true));
+        return Some((title, settles(true, titles_itself, 0, follow)));
     }
     let (_, turns) = crate::cli_server::transcript_turns(host, &t.id).ok()?;
     let prompts: Vec<&str> = turns.iter().filter(|x| x.role == "user").map(|x| x.text.as_str()).collect();
     let name = prompts.iter().find_map(|p| from_prompt(p))?;
-    let titles_itself = session_title::title_source(&base).is_some_and(|s| s != TitleSource::None);
-    Some((name, !titles_itself || prompts.len() >= SETTLE_AFTER_PROMPTS))
+    Some((name, settles(false, titles_itself, prompts.len(), follow)))
+}
+
+/// Whether a name is final, so the task stops listening to its agent.
+/// `follow` (Settings > Tasks, "Always") keeps listening for as long as the
+/// agent can title its session, so its later renames reach the task; an
+/// agent that cannot settles on its first prompt's words either way.
+fn settles(from_agent: bool, titles_itself: bool, prompts: usize, follow: bool) -> bool {
+    if !titles_itself {
+        return true;
+    }
+    !follow && (from_agent || prompts >= SETTLE_AFTER_PROMPTS)
 }
 
 /// `name`, or `name 2`, `name 3`… the first no live task of the project holds.
@@ -140,12 +151,12 @@ fn free_name(list: &[Task], t: &Task, name: &str) -> String {
 
 /// Names a task still waiting for one, from what its agent has written so
 /// far. The task as saved when it changed.
-pub(crate) fn run(host: &dyn CliHost, id: &str) -> Result<Option<Task>, String> {
+pub(crate) fn run(host: &dyn CliHost, id: &str, follow: bool) -> Result<Option<Task>, String> {
     let t = crate::load_tasks_all().into_iter().find(|t| t.id == id).ok_or("no such task")?;
     if !t.auto_name || t.archived {
         return Ok(None);
     }
-    let Some((name, done)) = decide(host, &t) else { return Ok(None) };
+    let Some((name, done)) = decide(host, &t, follow) else { return Ok(None) };
     // Re-read: the user may have renamed it while the agent's files were read.
     let mut list = crate::load_tasks_all();
     let idx = list.iter().position(|w| w.id == id).ok_or("no such task")?;
@@ -166,6 +177,20 @@ pub(crate) fn run(host: &dyn CliHost, id: &str) -> Result<Option<Task>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn once_settles_on_the_agents_title_and_always_keeps_following() {
+        // Once: the agent's title is final; a prompt's words wait for it, up to 3 prompts.
+        assert!(settles(true, true, 0, false));
+        assert!(!settles(false, true, 1, false));
+        assert!(settles(false, true, SETTLE_AFTER_PROMPTS, false));
+        // Always: nothing is final while the agent can still title the session.
+        assert!(!settles(true, true, 0, true));
+        assert!(!settles(false, true, 10, true));
+        // An agent with no title of its own settles on its prompt either way.
+        assert!(settles(false, false, 1, false));
+        assert!(settles(false, false, 1, true));
+    }
 
     #[test]
     fn the_sidebars_placeholders_and_nothing_else() {

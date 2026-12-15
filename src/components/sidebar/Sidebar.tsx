@@ -3324,6 +3324,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // The typed name is still what rename edits and what the row tooltip shows,
   // so switching the pref on never hides which task this is.
   const useBranchAsTaskName = usePrefs(s => s.useBranchAsTaskName);
+  const autoNameIcon = usePrefs(s => s.autoNameIcon);
   const label = taskLabel(w, useBranchAsTaskName);
   const labelIsBranch = label !== w.name;
 
@@ -3823,14 +3824,15 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
               <TaskLabelText
                 task={w}
                 useBranch={useBranchAsTaskName}
-                title={labelIsBranch ? t("taskNameTitle", { name: w.name }) : w.auto_name ? t("taskNamePending") : undefined}
+                title={labelIsBranch ? t("taskNameTitle", { name: w.name }) : undefined}
                 className={cn("font-medium", labelIsBranch && "font-mono text-[12px]",
-                  !labelIsBranch && w.auto_name && "termic-name-pending",
                   !labelIsBranch && justNamed(w.id) && "termic-name-landed")}
               />
-              {/* #512: the agent names this task once it titles its session. */}
-              {!labelIsBranch && w.auto_name && (
-                <Sparkles data-testid="task-name-pending" aria-hidden className="h-3 w-3 shrink-0 text-[var(--color-fg-faint)]" />
+              {/* #512: the name is still automatic, taken from the agent's session. */}
+              {!labelIsBranch && w.auto_name && autoNameIcon && (
+                <span data-testid="task-name-auto" title={t("taskNameAuto")} className="flex shrink-0">
+                  <Sparkles aria-hidden className="h-3 w-3 text-[var(--color-fg-faint)]" />
+                </span>
               )}
               {/* Which locations get a glyph is the taskLocationIcon pref
                   (docs/ui.md "One glyph per meaning"). */}

@@ -13,7 +13,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { Settings } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { usePrefs } from "@/store/prefs";
+import { usePrefs, type AutoNameFollow } from "@/store/prefs";
 import { Block, ListField, SectionTitle, Toggle, useBackendSettings, useTasksPathConflicts } from "./Controls";
 import { cleanLines } from "@/lib/utils";
 import {
@@ -57,6 +57,10 @@ export function TasksSection() {
   const setBranchPrefix = usePrefs(s => s.setBranchPrefix);
   const useBranchAsTaskName = usePrefs(s => s.useBranchAsTaskName);
   const setUseBranchAsTaskName = usePrefs(s => s.setUseBranchAsTaskName);
+  const autoNameFollow = usePrefs(s => s.autoNameFollow);
+  const setAutoNameFollow = usePrefs(s => s.setAutoNameFollow);
+  const autoNameIcon = usePrefs(s => s.autoNameIcon);
+  const setAutoNameIcon = usePrefs(s => s.setAutoNameIcon);
   const queueMinIntervalMs = usePrefs(s => s.queueMinIntervalMs);
   const setQueueMinIntervalMs = usePrefs(s => s.setQueueMinIntervalMs);
   const confirmBeforeCloseAgentTab = usePrefs(s => s.confirmBeforeCloseAgentTab);
@@ -265,6 +269,30 @@ export function TasksSection() {
           hint={t("tasks.branchName.hint")}
           value={useBranchAsTaskName}
           onChange={setUseBranchAsTaskName}
+        />
+      </Block>
+
+      {/* #512: how a task you never named takes its agent's session title. */}
+      <Block>
+        <div className="text-[14px] font-medium">{t("tasks.autoName.title")}</div>
+        <div className="mt-0.5 text-[12.5px] text-[var(--color-fg-dim)]">{t("tasks.autoName.hint")}</div>
+        <select
+          value={autoNameFollow}
+          onChange={(e) => setAutoNameFollow(e.target.value as AutoNameFollow)}
+          className="mt-2 h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] pl-3 pr-8 text-[13px] text-[var(--color-fg)] outline-none transition-colors focus:border-[var(--color-accent)] focus:ring-[3px] focus:ring-[var(--color-accent-soft)]"
+          data-testid="auto-name-follow-select"
+        >
+          <option value="always">{t("tasks.autoName.always")}</option>
+          <option value="once">{t("tasks.autoName.once")}</option>
+        </select>
+      </Block>
+
+      <Block>
+        <Toggle
+          label={t("tasks.autoNameIcon.label")}
+          hint={t("tasks.autoNameIcon.hint")}
+          value={autoNameIcon}
+          onChange={setAutoNameIcon}
         />
       </Block>
 
