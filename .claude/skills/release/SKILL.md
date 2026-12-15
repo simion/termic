@@ -446,11 +446,15 @@ release is small.
    - **Beta**:
      ```
      Fixed in [vX.Y.Z-beta](<release-url>), out on the Beta channel today.
+
      To get it now: Settings › General › Beta updates, then restart when the update is offered. Otherwise it reaches Stable with the next Stable release; those usually go out at the weekend.
+
      Thanks for reporting!
      ```
    - **Stable**: `This shipped in [vX.Y.Z](<release-url>), released today. Thanks for reporting!`
    - **PR with no issue**: `This is live in [vX.Y.Z](<release-url>), released today. Thanks for the contribution!` (beta: add the Beta updates line)
+   Blank lines between the parts: GitHub joins single line breaks into one
+   paragraph.
    - **Custom**: an issue with real back-and-forth gets one sentence on what
      changed, in the reporter's terms, before the shipped line.
 5. **Post only after approval**, all in one step (`gh issue comment N -b ...`).
