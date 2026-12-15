@@ -950,3 +950,41 @@ describe("a remote task's find in files", () => {
     expect(rows.some((l) => /right sidebar|right panel/i.test(l))).toBe(true);
   });
 });
+
+// #512: a task created under its placeholder name waits for its agent's
+// session title. The row says so (italic, a sparkle); the user's own rename
+// clears that for good. The agent-side read (auto_name.rs) is unit-tested;
+// here the fixture agent has no transcript, so task_auto_name finds nothing.
+describe("a task's placeholder name", () => {
+  let taskId = "";
+  const task = () => browser.execute((id) => window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id) as any, taskId);
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    taskId = await openTask("fakeagent-7");
+  });
+
+  after(async () => {
+    if (taskId) await archiveTask(taskId);
+  });
+
+  it("marks the row while the agent has yet to name it", async () => {
+    expect((await task()).auto_name).toBe(true);
+    await waitVisible(`[data-sidebar-task-id="${taskId}"] [data-testid="task-name-pending"]`, 8_000);
+    // Nothing to read yet: no rename, still waiting.
+    expect(await browser.execute((id) => window.__termic!.invoke("task_auto_name", { id }), taskId)).toBe(null);
+    expect((await task()).name).toBe("fakeagent-7");
+  });
+
+  it("drops the mark once the user names the task, and never renames it after", async () => {
+    await browser.execute(async (id) => {
+      await window.__termic!.ipc.taskRename(id, "my own name");
+      await window.__termic!.useApp.getState().loadAll();
+    }, taskId);
+    expect((await task()).auto_name).toBeFalsy();
+    await browser.waitUntil(() => browser.execute((id) => !document.querySelector(`[data-sidebar-task-id="${id}"] [data-testid="task-name-pending"]`), taskId),
+      { timeout: 8_000, timeoutMsg: "the placeholder mark stayed after a rename" });
+    expect(await browser.execute((id) => window.__termic!.invoke("task_auto_name", { id }), taskId)).toBe(null);
+  });
+});

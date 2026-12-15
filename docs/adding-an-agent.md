@@ -168,6 +168,7 @@ map, for whoever is debugging one:
 | `BUILTIN_FALLBACK` | `lib/agents.ts` | the agent cannot spawn before the registry loads. `agents.test.ts` pins it against the Rust table |
 | `hooks_for` / `state_dir` | `agent_hooks.rs` | no work-state signals; the agent looks permanently idle |
 | `CliIcon` / `CLI_BRAND_COLOR` / `CLI_LABEL` | `icons/cli.tsx` | a blank icon and an unstyled name, visible immediately |
+| `title_source` | `termic-remote/src/session_title.rs` | **guarded** (`every_built_in_agent_says_where_its_title_lives`, `auto_name.rs`). A new task keeps its placeholder name (`<agent>-1`) for good |
 | `scripts/login-probe.mjs` | | **guarded.** The login table can rot with no way to notice |
 | `reports_usage` | `agent_dirs.rs` | no automatic account switch. Default `false`, and leaving it there is the CORRECT answer for a new agent: turn it on only once a transport actually produces numbers AND the agent has a login store |
 | `SOURCES` | `lib/agentContext.ts` | no "Usage unknown" state and no "Install hooks" offer in the footer, so an agent that CAN report shows an empty footer with nothing saying why. See section 5b |
@@ -508,6 +509,34 @@ to `agent_samples`, with its expected numbers in
 `each_agent_reader_counts_its_own_format`. `a_changed_log_format_never_panics_a_reader`
 then feeds the same sample with numbers as strings, huge and negative numbers,
 objects as arrays and nulls, and fails if your reader panics on any of them.
+
+## 5d. Session title: what names a new task (required, #512)
+
+A task created under its placeholder name (`claude-1`, `codex-2`) waits,
+marked `auto_name`, for its real one: the title the agent gives its own
+session, else the first words of the first prompt. `src-tauri/src/auto_name.rs`
+asks when the agent's turn ends (and 20 s into a long first turn), and stops
+once the agent's title lands or the user renames the task. Termic does not
+pass `name_args` to such a task's spawn (`nameBlock`): an agent told a name
+(claude `--name`) never generates one.
+
+Every built-in must answer `title_source` in
+`termic-remote/src/session_title.rs`, and a test fails until it does:
+
+- **It titles its sessions:** add a `TitleSource` variant, a reader in
+  `local_title` (by the tab's recorded session id first, else the newest
+  session of the task's folder written since the task was made), and a unit
+  test with a measured line shape. Filter out the agent's own "untitled"
+  placeholder (opencode's `New session - <time>`, cursor's `New Agent`).
+  If the title can be reached on a server with one file read, add that arm to
+  `agent_title` in `auto_name.rs`.
+- **It does not:** `TitleSource::None`. The first prompt names the task,
+  provided `transcript_turns` (`cli_server.rs`) reads the agent's
+  conversation; say what you measured in the comment beside it.
+
+How to look: run the agent, send one prompt, then search its data dir for
+the words of a title it shows (`/resume` lists, a picker, the terminal title)
+and note when that line appears and whether a `--name` stops it.
 
 ## 6. Tests and docs
 

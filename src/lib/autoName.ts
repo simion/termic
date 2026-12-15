@@ -1,0 +1,53 @@
+// #512: a task still under its placeholder name (`claude-1`) is named from
+// its agent's own session title, else its first prompt (src-tauri auto_name.rs).
+// The backend reads the agent's files; this asks it when a turn ends, and once
+// while a long first turn is still running, since an agent titles the session
+// soon after the first prompt.
+import { taskAutoName } from "@/lib/ipc";
+import { useApp } from "@/store/app";
+import type { Task } from "@/lib/types";
+
+const WHILE_WORKING_MS = 20_000;
+
+/** Tasks that took a name in the last few seconds: their row shows it arriving. */
+const landed = new Map<string, number>();
+export const justNamed = (id: string) => (landed.get(id) ?? 0) > Date.now() - 2_000;
+
+async function ask(id: string): Promise<void> {
+  let t: Task | null;
+  try { t = await taskAutoName(id); } catch { return; }
+  if (!t) return;
+  if (!t.auto_name) landed.set(id, Date.now());
+  useApp.setState(s => ({ tasks: s.tasks.map(x => (x.id === id ? { ...x, name: t!.name, auto_name: t!.auto_name } : x)) }));
+}
+
+/** Starts watching; returns the stop. */
+export function startAutoName(): () => void {
+  const timers = new Map<string, number>();
+  // Turns that ended while Termic was closed, once the tasks have loaded.
+  let caughtUp = false;
+  const catchUp = (tasks: Task[]) => {
+    if (caughtUp || !tasks.length) return;
+    caughtUp = true;
+    for (const t of tasks) if (t.auto_name && !t.archived) void ask(t.id);
+  };
+  catchUp(useApp.getState().tasks);
+  const unsub = useApp.subscribe((s, prev) => {
+    catchUp(s.tasks);
+    if (s.tabs === prev.tabs) return;
+    for (const t of s.tasks) {
+      if (!t.auto_name || s.tabs[t.id] === prev.tabs[t.id]) continue;
+      for (const tab of s.tabs[t.id] ?? []) {
+        if (tab.type !== "terminal") continue;
+        const old = prev.tabs[t.id]?.find(x => x.id === tab.id);
+        const was = old?.type === "terminal" ? old.workState : undefined;
+        if (tab.workState === was) continue;
+        if (tab.workState === "done") void ask(t.id);
+        else if (tab.workState === "working" && !timers.has(t.id)) {
+          timers.set(t.id, window.setTimeout(() => { timers.delete(t.id); void ask(t.id); }, WHILE_WORKING_MS));
+        }
+      }
+    }
+  });
+  return () => { unsub(); timers.forEach(clearTimeout); };
+}

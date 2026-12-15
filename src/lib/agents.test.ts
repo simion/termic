@@ -68,6 +68,13 @@ describe("spawnArgsForCli", () => {
     expect(args).toContain("abc-123");
   });
 
+  it("leaves a placeholder-named task's session unnamed, so the agent titles it (#512)", () => {
+    const task = { id: "ws1", name: "claude-1", branch: "claude-1", port: 1420, auto_name: true } as any;
+    expect(spawnArgsForCli("claude", {
+      yolo: false, resume: false, isPrimary: true, sessionUuid: "abc-123", resumeKnown: false, task,
+    })).toEqual(["--session-id", "abc-123"]);
+  });
+
   it("names the session only on the spawn that creates it, so an agent-side rename survives", () => {
     const fakeTask = { id: "ws1", name: "Improve Tests", branch: "main", port: 1420 } as any;
     // Mint (first id-based spawn): name is present.

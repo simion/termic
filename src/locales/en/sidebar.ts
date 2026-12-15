@@ -145,6 +145,7 @@ export default {
   archivingAria: "Archiving",
   creationFailed: "Creation failed",
   creatingWorktree: "Creating worktree…",
+  taskNamePending: "Your agent names this task once it titles the session",
   taskNameTitle: "Task name: {{name}}",
   restoreFailed: "Restore failed",
   taskMenu: "Task menu",

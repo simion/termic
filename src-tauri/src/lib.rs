@@ -32,6 +32,7 @@ use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 pub mod agent_hooks;
+mod auto_name;
 pub mod agent_usage;
 mod claude_owner;
 pub mod codex_trust;
@@ -516,6 +517,11 @@ pub struct Task {
     pub id: String,
     pub project_id: String,
     pub name: String,        // user-facing label, e.g. "Montreal"
+    /// Created under its placeholder name (`claude-1`): the task takes the
+    /// title its agent gives the session, else its first prompt's words
+    /// (auto_name.rs, #512). Cleared once that lands, or the user renames.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_name: bool,
     pub branch: String,      // e.g. "montreal"
     pub base_branch: String, // e.g. "master"
     pub path: String,        // worktree absolute path
@@ -8883,6 +8889,7 @@ async fn task_open_repo(
     // session; the seeded resume rides agent_session_ids alone.
     let agent_session_ids = seeded_session_ids(&cli, resume_session_id.as_deref());
     let mut task = Task {
+        auto_name: false,
         role,
         secret_allows: Vec::new(),
         id: Uuid::new_v4().to_string(),
@@ -8957,6 +8964,7 @@ async fn task_open_repo(
         last_active_at: None,
         artifacts_freed_at: None,
     };
+    task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
     // takes the defaults.
     task.drop_role_unless_keychain_blocked();
@@ -9375,6 +9383,7 @@ fn task_import_worktree(
     // task-wide flag).
     let agent_session_ids = seeded_session_ids(&cli, resume_session_id.as_deref());
     let mut task = Task {
+        auto_name: false,
         role,
         secret_allows: Vec::new(),
         id: Uuid::new_v4().to_string(),
@@ -9444,6 +9453,7 @@ fn task_import_worktree(
         last_active_at: None,
         artifacts_freed_at: None,
     };
+    task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
     // takes the defaults.
     task.drop_role_unless_keychain_blocked();
@@ -9940,6 +9950,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
     // task-wide flag).
     let agent_session_ids = seeded_session_ids(&cli, args.resume_session_id.as_deref());
     let mut task = Task {
+        auto_name: false,
         role: args.role.clone(),
         secret_allows: Vec::new(),
         id: task_id.clone(),
@@ -10014,6 +10025,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         last_active_at: None,
         artifacts_freed_at: None,
     };
+    task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
     // takes the defaults.
     task.drop_role_unless_keychain_blocked();
@@ -10472,6 +10484,7 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
     let port = ws_port;
     emit_create_progress(&app, &task_id, "Worktrees ready, finishing setup…");
     let mut task = Task {
+        auto_name: false,
         role: args.role.clone(),
         secret_allows: Vec::new(),
         id: task_id.clone(),
@@ -10538,6 +10551,7 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
         last_active_at: None,
         artifacts_freed_at: None,
     };
+    task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
     // takes the defaults.
     task.drop_role_unless_keychain_blocked();
@@ -11543,8 +11557,20 @@ fn task_rename(id: String, name: String) -> Result<Task, String> {
     }
     let w = &mut list[idx];
     w.name = new_name.to_string();
+    // The user's name wins over the agent's from here on.
+    w.auto_name = false;
     save_task(w).map_err(|e| e.to_string())?;
     Ok(w.clone())
+}
+
+/// Names a task still under its placeholder from what its agent wrote
+/// (auto_name.rs, #512). The frontend asks when a turn ends; the task as
+/// saved when its name changed.
+#[tauri::command]
+async fn task_auto_name(app: AppHandle, id: String) -> Result<Option<Task>, String> {
+    tauri::async_runtime::spawn_blocking(move || auto_name::run(&cli_server::tauri_host(app, String::new()), &id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -32292,7 +32318,7 @@ pub fn run() {
             scratch_promote, scratch_promote_target_exists,
             scratch_tree_list, scratch_file_read, scratch_file_write, scratch_file_create,
             scratch_path_rename, scratch_path_delete, scratch_path_reveal, scratch_copy_to_workspace, scratch_copy_from_workspace,
-            task_rename, project_rename,
+            task_rename, task_auto_name, project_rename,
             pty_spawn, pty_write, pty_resize, pty_kill,
             procmon_start, procmon_sample, procmon_stop, procmon_signal, procmon_open_window,
             lsp_offer, lsp_catalog, lsp_install, lsp_install_zuban, lsp_check_update, lsp_update, lsp_start, lsp_send, lsp_stop, lsp_reap_foreign, lsp_list,

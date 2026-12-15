@@ -145,6 +145,7 @@ export default {
   archivingAria: "归档中",
   creationFailed: "创建失败",
   creatingWorktree: "正在创建工作树…",
+  taskNamePending: "智能体为会话命名后，此任务将使用该名称",
   taskNameTitle: "任务名称：{{name}}",
   restoreFailed: "恢复失败",
   taskMenu: "任务菜单",

@@ -235,12 +235,12 @@ export function UnifiedBar() {
                 clause would then repeat the crumb it follows. */}
             {taskCrumb === task.branch ? (
               <>
-                <span className="truncate font-mono text-[13px] leading-tight text-[var(--color-fg)]">{task.branch}</span>
+                <span className={cn("truncate font-mono text-[13px] leading-tight text-[var(--color-fg)]", task.auto_name && "termic-name-pending")}>{task.branch}</span>
                 <TaskLocationIcon isMainCheckout={task.is_main_checkout} branch={task.branch} className="self-center" />
               </>
             ) : (
               <>
-                <span className="min-w-0 truncate pr-0.5 font-medium leading-tight text-[var(--color-fg)]" title={taskCrumb === task.name ? undefined : t("taskNameTitle", { name: task.name })}>{taskCrumb}</span>
+                <span className={cn("min-w-0 truncate pr-0.5 font-medium leading-tight text-[var(--color-fg)]", task.auto_name && "termic-name-pending")} title={taskCrumb === task.name ? undefined : t("taskNameTitle", { name: task.name })}>{taskCrumb}</span>
                 <span className="shrink-0 leading-tight text-[var(--color-fg-faint)]">{t("unifiedBar.onBranch")}</span>
                 {/* The branch gives way first: it is the least read part. */}
                 <span className="min-w-0 shrink-[3] truncate font-mono text-[12px] leading-tight text-[var(--color-fg-dim)]">{task.branch}</span>

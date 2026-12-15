@@ -330,6 +330,9 @@ export interface Task {
   id: string;
   project_id: string;
   name: string;
+  /** Still under its placeholder name (`claude-1`): the agent's own session
+   *  title names it once there is one (lib/autoName.ts, #512). */
+  auto_name?: boolean;
   branch: string;
   base_branch: string;
   path: string;

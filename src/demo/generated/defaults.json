@@ -804,6 +804,7 @@
  },
  "task_account": null,
  "task_archive": null,
+ "task_auto_name": null,
  "task_changes": {
   "files": [],
   "count": 0

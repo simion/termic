@@ -17,7 +17,7 @@ import { Tip } from "@/components/ui/Tooltip";
 import { Spinner } from "@/components/ui/Spinner";
 import { RemoteSidebarSection, RemoteFooterButton } from "@/components/remote/RemoteMachines";
 import { stopRemoteAgent } from "@/components/remote/RemoteTaskView";
-import { LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot, Lock, LockOpen, Gauge } from "lucide-react";
+import { Sparkles, LayoutGrid, History, Columns3, CalendarClock, ListTodo, FolderPlus, Settings, Plus, MoreHorizontal, Pin, PinOff, Archive, Layers, Moon, Cog, MoreVertical, GitBranch, GitBranchPlus, FolderGit2, ChevronRight, ChevronDown, Bug, Mail, Zap, X, Pencil, Copy, ChevronsDownUp, ChevronsUpDown, Check, AudioWaveform, Radio, SquareChevronRight, CircleStop, Trash2, Folder, FolderMinus, FolderOpen, Megaphone, Keyboard, Activity, Waypoints, Square, Play, GitPullRequest, SlidersHorizontal, CircleDot, Lock, LockOpen, Gauge } from "lucide-react";
 import { DropdownRoot, DropdownTrigger, DropdownMenu, DropdownItem, DropdownSeparator, DropdownLabel, DropdownSub, DropdownSubTrigger, DropdownSubContent } from "@/components/ui/Dropdown";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuLabel, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from "@/components/ui/ContextMenu";
 import { ProjectActionsMenuItems, ProjectNewTaskRoot } from "./ProjectActionsMenuItems";
@@ -29,6 +29,7 @@ import { useUI } from "@/store/ui";
 import { usePendingTasks } from "@/store/pendingTasks";
 import { useIsArchiving } from "@/store/archivingTasks";
 import { cn } from "@/lib/utils";
+import { justNamed } from "@/lib/autoName";
 import { Expand } from "@/components/ui/Expand";
 import { useRemote, openNewTaskOnServer } from "@/lib/remote";
 import { formatTerminalTitle, lockableTitle } from "@/lib/terminalTitle";
@@ -3822,9 +3823,15 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
               <TaskLabelText
                 task={w}
                 useBranch={useBranchAsTaskName}
-                title={labelIsBranch ? t("taskNameTitle", { name: w.name }) : undefined}
-                className={cn("font-medium", labelIsBranch && "font-mono text-[12px]")}
+                title={labelIsBranch ? t("taskNameTitle", { name: w.name }) : w.auto_name ? t("taskNamePending") : undefined}
+                className={cn("font-medium", labelIsBranch && "font-mono text-[12px]",
+                  !labelIsBranch && w.auto_name && "termic-name-pending",
+                  !labelIsBranch && justNamed(w.id) && "termic-name-landed")}
               />
+              {/* #512: the agent names this task once it titles its session. */}
+              {!labelIsBranch && w.auto_name && (
+                <Sparkles data-testid="task-name-pending" aria-hidden className="h-3 w-3 shrink-0 text-[var(--color-fg-faint)]" />
+              )}
               {/* Which locations get a glyph is the taskLocationIcon pref
                   (docs/ui.md "One glyph per meaning"). */}
               {showLocation && <TaskLocationIcon isMainCheckout={w.is_main_checkout} branch={w.branch} size="h-3.5 w-3.5" />}

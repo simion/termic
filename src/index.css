@@ -839,6 +839,14 @@ html.termic-mod-held .xterm .xterm-cursor-pointer { cursor: pointer; }
    from the right when a source opens it, so it reads as arriving from the
    choice rather than popping into an empty half of the dialog. Transform and
    opacity only: compositor work, no layout per frame. */
+/* #512: a task name its agent has yet to give (the placeholder, or a
+   provisional one from the first prompt) reads as not yet chosen; the
+   name that replaces it arrives in the accent colour and settles. */
+.termic-name-pending { font-style: italic; color: var(--color-fg-dim); }
+@keyframes termic-name-land { from { color: var(--color-accent); } }
+.termic-name-landed { animation: termic-name-land 1.6s ease-out; }
+@media (prefers-reduced-motion: reduce) { .termic-name-landed { animation: none; } }
+
 @keyframes termic-slide-in-right {
   from { opacity: 0; transform: translateX(24px); }
   to   { opacity: 1; transform: translateX(0); }

@@ -1501,6 +1501,9 @@ function nameBlock(
   spawn: { override: boolean; nameOnlyOnNew: boolean; isFirstIdSpawn: boolean; resuming: boolean; lastName?: string },
 ): string[] {
   if (!opts.isPrimary || !opts.task || spawn.override || opts.picker?.length) return [];
+  // A task waiting for a name leaves the session unnamed, so the agent titles
+  // it, and that title names the task (#512).
+  if (opts.task.auto_name) return [];
   const named = nameArgs.map(a => expandArg(a, vars));
   if (spawn.isFirstIdSpawn || !spawn.resuming) return named;
   if (spawn.nameOnlyOnNew || spawn.lastName === undefined) return [];

@@ -32,6 +32,7 @@ pub mod outbox;
 mod pb;
 pub mod screen;
 pub mod seal;
+pub mod session_title;
 pub mod transcript;
 pub mod transcript_copilot;
 pub mod transcript_cursor;

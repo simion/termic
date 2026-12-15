@@ -62,6 +62,7 @@ import { usePrefs } from "@/store/prefs";
 import { focusMainTab } from "@/lib/tabFocus";
 import { recordFirstPaint } from "@/lib/perfMarks";
 import { refreshMainCheckoutBranches } from "@/lib/mainCheckoutBranches";
+import { startAutoName } from "@/lib/autoName";
 
 export function App() {
   const { t } = useTranslation("chrome");
@@ -75,6 +76,8 @@ export function App() {
   // and evaluated after first paint instead of inside it.
   const [painted, setPainted] = useState(false);
   useEffect(() => { const id = requestAnimationFrame(() => setPainted(true)); return () => cancelAnimationFrame(id); }, []);
+  // #512: placeholder-named tasks take their agent's session title.
+  useEffect(() => startAutoName(), []);
 
   // Track the last terminal or editor element that had keyboard focus so we
   // can restore to the exact pane (main, split, bottom, editor) when the

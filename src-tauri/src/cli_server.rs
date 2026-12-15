@@ -3757,7 +3757,7 @@ use termic_remote::transcript::{claude_project_dir_name, last_turn_text, LastTur
 /// Where a task's files are: this computer, or its server's box
 /// (task_host.rs), so a server task's transcript is read where its agent
 /// wrote it.
-fn files_of(host: &dyn CliHost, t: &Task) -> crate::task_host::Host {
+pub(crate) fn files_of(host: &dyn CliHost, t: &Task) -> crate::task_host::Host {
     let (projects, _) = host.projects_tasks();
     projects.iter().find(|p| p.id == t.project_id).map(crate::task_host::Host::for_project).unwrap_or(crate::task_host::Host::Local)
 }
