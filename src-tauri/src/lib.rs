@@ -33224,13 +33224,16 @@ fn position_on_cursor_monitor(win: &tauri::WebviewWindow) -> Result<(), Box<dyn 
     // etc.). Without this clamp the previous "just center it"
     // code would happily place an oversized window so half of it
     // hangs off the edge - which the user reported as "huge size
-    // doesn't even fit." Leave 10% margin (roughly the dock + menu
-    // bar + a little breathing room).
+    // doesn't even fit."
+    // The monitor's WORK AREA, not its full frame: the full frame includes
+    // the menu bar and the Dock, so a wide window fitted and centred against
+    // it opened under a Dock on the left (or bottom) every launch.
     let mut win_size = win.outer_size()?;
-    let p = target.position();
-    let s = target.size();
-    let max_w = ((s.width as f32) * 0.95) as u32;
-    let max_h = ((s.height as f32) * 0.90) as u32;
+    let area = target.work_area();
+    let p = &area.position;
+    let s = &area.size;
+    let max_w = s.width;
+    let max_h = s.height;
     if win_size.width > max_w || win_size.height > max_h {
         let new_w = win_size.width.min(max_w);
         let new_h = win_size.height.min(max_h);
