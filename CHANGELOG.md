@@ -4,6 +4,17 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.35-beta] - 2026-12-15
+
+New tasks name themselves from what their agent calls the session; Settings gains an Updates page.
+
+### Features
+- A task you start under its suggested name (claude-1, codex-2) now takes the title its agent gives the conversation, such as "Fix login redirect", after your first message. Until then the name shows in italics with a small sparkle. Claude, Codex, Antigravity, OpenCode, Cursor and oh-my-pi supply their own titles; pi, Copilot, Grok, Devin and Muse use the first words of your first message. A name you type yourself is never replaced. (#512)
+- Settings has an Updates page: the release channel (Stable or Beta), automatic updates and the changelog. Open it from the version at the bottom of Settings' sidebar.
+
+### Improvements
+- On a task that runs on a remote server, Find in files is turned off, since its search would look on this computer. The right panel, the editor and ⌘P keep working on the server's files.
+
 ## [2.5.34-beta] - 2026-12-15
 
 The + menu's quick create starts tasks in the same sandbox as the New Task dialog.
