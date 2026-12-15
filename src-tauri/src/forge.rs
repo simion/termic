@@ -1449,8 +1449,17 @@ pub const PR_BATCH_MAX: usize = 50;
 const PR_STATUS_SELECTION: &str = "number url title state isDraft reviewDecision baseRefName headRefName \
 isCrossRepository headRepositoryOwner { login } \
 latestReviews(first: 20) { nodes { state } } \
-commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { \
-__typename ... on CheckRun { status conclusion } ... on StatusContext { state } } } } } } }";
+commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { \
+pageInfo { hasNextPage endCursor } nodes { CONTEXT_NODE } } } } } }";
+
+/// One rollup item, as `rollup_to_checks` reads it: a CheckRun with what
+/// tells its runs apart (name, workflow, start), or a StatusContext.
+const CONTEXT_NODE: &str = "__typename ... on CheckRun { name status conclusion startedAt completedAt \
+checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state }";
+
+/// Pages of contexts read past the batch's first 100, per PR. A PR past
+/// this many checks keeps a verdict of no better than pending.
+const MAX_CONTEXT_PAGES: usize = 10;
 
 /// `(host, owner, repo, number)` from a GitHub PR web URL,
 /// `https://host/owner/repo/pull/N`. None for anything else.
@@ -1482,10 +1491,29 @@ fn github_slug_ok(owner: &str, repo: &str) -> bool {
 }
 
 fn pr_batch_selection(refs: &[PrRef]) -> String {
+    let fields = PR_STATUS_SELECTION.replace("CONTEXT_NODE", CONTEXT_NODE);
     refs.iter().enumerate().map(|(i, r)| format!(
-        "p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ {PR_STATUS_SELECTION} }} }}",
+        "p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ {fields} }} }}",
         gql_str(&r.owner), gql_str(&r.repo), r.number,
     )).collect::<Vec<_>>().join(" ")
+}
+
+/// The next page of one PR's head-commit contexts, after `cursor`.
+fn pr_contexts_page_selection(r: &PrRef, cursor: &str) -> String {
+    format!(
+        "repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ \
+contexts(first: 100, after: {}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {CONTEXT_NODE} }} }} }} }} }} }} }} }}",
+        gql_str(&r.owner), gql_str(&r.repo), r.number, gql_str(cursor),
+    )
+}
+
+/// Where a PR's contexts continue past the page it came with, if they do.
+fn contexts_next_cursor(contexts: &serde_json::Value) -> Option<String> {
+    let info = &contexts["pageInfo"];
+    if info["hasNextPage"].as_bool() != Some(true) {
+        return None;
+    }
+    Some(info["endCursor"].as_str().unwrap_or_default().to_string())
 }
 
 /// GraphQL's PR shape to gh's: connections flattened to the arrays
@@ -1548,15 +1576,67 @@ fn parse_pr_batch(data: &serde_json::Value, n: usize) -> Vec<Option<PrStatus>> {
         .collect()
 }
 
+#[cfg(test)]
 fn parse_pr_batch_items(data: &serde_json::Value, n: usize) -> Vec<Option<PrBatchItem>> {
+    parse_pr_batch_items_with(data, n, |_, _| None)
+}
+
+/// `more(i, cursor)`: the rest of alias `i`'s contexts from `cursor` on, or
+/// None when they cannot be read. A rollup cut short is never `passing`: a
+/// failure past the first page would read as green (a PR can carry hundreds
+/// of checks, one per re-triggered run).
+fn parse_pr_batch_items_with(
+    data: &serde_json::Value,
+    n: usize,
+    mut more: impl FnMut(usize, &str) -> Option<Vec<serde_json::Value>>,
+) -> Vec<Option<PrBatchItem>> {
     (0..n).map(|i| {
         let pr = &data[format!("p{i}")]["pullRequest"];
-        pr.is_object().then(|| PrBatchItem {
-            status: github_pr_status_from(&normalize_graphql_pr(pr)),
+        if !pr.is_object() {
+            return None;
+        }
+        let mut v = normalize_graphql_pr(pr);
+        let contexts = &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
+        let cut_short = match contexts_next_cursor(contexts) {
+            None => false,
+            Some(cursor) => match more(i, &cursor) {
+                Some(rest) => {
+                    if let Some(a) = v["statusCheckRollup"].as_array_mut() {
+                        a.extend(rest);
+                    }
+                    false
+                }
+                None => true,
+            },
+        };
+        let mut status = github_pr_status_from(&v);
+        if cut_short && status.checks == "passing" {
+            status.checks = "pending".into();
+        }
+        Some(PrBatchItem {
+            status,
             cross_repository: pr["isCrossRepository"].as_bool().unwrap_or(false),
             head_owner: pr["headRepositoryOwner"]["login"].as_str().map(str::to_string),
         })
     }).collect()
+}
+
+/// The contexts of `r`'s head commit from `cursor` to the end, a page per
+/// query, or None if any page fails or there are more than
+/// `MAX_CONTEXT_PAGES`. Only PRs past 100 checks get here.
+fn github_pr_rest_of_contexts(host: &str, feature: &'static str, r: &PrRef, cursor: &str) -> Option<Vec<serde_json::Value>> {
+    let mut out = Vec::new();
+    let mut cursor = cursor.to_string();
+    for _ in 0..MAX_CONTEXT_PAGES {
+        let ans = gh_graphql(host, feature, true, &pr_contexts_page_selection(r, &cursor)).ok()?;
+        let contexts = &ans.data["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
+        out.extend(contexts["nodes"].as_array()?.iter().cloned());
+        match contexts_next_cursor(contexts) {
+            None => return Some(out),
+            Some(next) => cursor = next,
+        }
+    }
+    None
 }
 
 /// Status (with fork metadata) for up to `PR_BATCH_MAX` PRs on one host.
@@ -1570,7 +1650,7 @@ pub fn github_pr_status_batch_meta(
     }
     // The background poller's call, always: it waits out termic's budget too.
     let ans = gh_graphql(host, feature, true, &pr_batch_selection(refs))?;
-    Ok(parse_pr_batch_items(&ans.data, refs.len()))
+    Ok(parse_pr_batch_items_with(&ans.data, refs.len(), |i, cursor| github_pr_rest_of_contexts(host, feature, &refs[i], cursor)))
 }
 
 /// Status for up to `PR_BATCH_MAX` PRs on one host, in one query.
@@ -1993,13 +2073,26 @@ pub fn branch_matches_pr(current: &str, head: &str, number: u64) -> bool {
 ///
 /// The GitLab arm of this file already got this right: `gitlab_mr_status` maps
 /// only `failed` to failing and lets `canceled` fall through.
+///
+/// Only each check's LATEST run is judged (`latest_runs`). The rollup lists
+/// every run on the head commit, and a check re-triggered on the same commit
+/// (a PR body edited three times re-runs its `pull_request: edited`
+/// workflows, and `cancel-in-progress` cancels the older runs) leaves its
+/// superseded runs in it: measured on a PR with 218 contexts, seven CANCELLED
+/// runs whose newer runs had passed kept the badge pending with nothing
+/// running. A superseded run is history, not a check without a verdict; a
+/// check whose latest run is CANCELLED is still pending, as above.
+///
+/// GitHub's own `statusCheckRollup.state` is not a shortcut: it calls a lone
+/// cancelled run a FAILURE (measured on this repo's PRs #501 and #485, every
+/// other check green), the false red this function exists to avoid.
 fn rollup_to_checks(rollup: &serde_json::Value) -> String {
     let items = match rollup.as_array() {
         Some(a) if !a.is_empty() => a,
         _ => return "none".into(),
     };
     let mut pending = false;
-    for it in items {
+    for it in latest_runs(items) {
         let conclusion = it["conclusion"].as_str().unwrap_or("");
         let status = it["status"].as_str().unwrap_or("");
         let state = it["state"].as_str().unwrap_or("");
@@ -2016,6 +2109,48 @@ fn rollup_to_checks(rollup: &serde_json::Value) -> String {
         }
     }
     if pending { "pending".into() } else { "passing".into() }
+}
+
+/// The rollup with each CheckRun's superseded runs dropped: of the runs of
+/// one check (its name within its workflow; a matrix's jobs differ by name),
+/// the newest by start. A run the data does not place (no name, no workflow,
+/// no time) is kept as it is, as are StatusContexts, of which GitHub keeps
+/// only the latest per context already.
+fn latest_runs(items: &[serde_json::Value]) -> Vec<&serde_json::Value> {
+    let mut out: Vec<&serde_json::Value> = Vec::new();
+    let mut at: HashMap<(&str, &str), usize> = HashMap::new();
+    for it in items {
+        let name = it["name"].as_str().filter(|n| !n.is_empty());
+        let workflow = it["workflowName"].as_str()
+            .or_else(|| it["checkSuite"]["workflowRun"]["workflow"]["name"].as_str())
+            .filter(|w| !w.is_empty());
+        let (Some(name), Some(workflow), Some(_)) = (name, workflow, run_time(it)) else {
+            out.push(it);
+            continue;
+        };
+        match at.get(&(workflow, name)) {
+            Some(&i) => {
+                if run_time(it) > run_time(out[i]) {
+                    out[i] = it;
+                }
+            }
+            None => {
+                at.insert((workflow, name), out.len());
+                out.push(it);
+            }
+        }
+    }
+    out
+}
+
+/// When a run started (else finished), for ordering one check's runs. gh
+/// writes `0001-01-01T00:00:00Z` for a time a run does not have yet; a run
+/// still waiting to start is the newest.
+fn run_time(it: &serde_json::Value) -> Option<String> {
+    let real = |k: &str| it[k].as_str().filter(|t| !t.is_empty() && !t.starts_with("0001-")).map(str::to_string);
+    real("startedAt").or_else(|| real("completedAt")).or_else(|| {
+        matches!(it["status"].as_str(), Some("QUEUED" | "WAITING" | "PENDING" | "REQUESTED")).then(|| "9999".to_string())
+    })
 }
 
 fn gitlab_api_target(subpath: &str, server_repo: Option<&str>) -> Result<(Option<String>, String), ForgeError> {
@@ -4389,6 +4524,66 @@ code.internal.acme.com configured to use ssh protocol.\n";
         assert_eq!(prs[0].number, 99);
         assert_eq!(prs[0].head_ref, "paste-me");
         assert!(prs[0].draft);
+    }
+
+    /// A CheckRun of `workflow` / `name` started at minute `m`.
+    fn check_run(workflow: &str, name: &str, m: u32, conclusion: &str) -> serde_json::Value {
+        serde_json::json!({ "__typename": "CheckRun", "name": name, "workflowName": workflow,
+            "status": "COMPLETED", "conclusion": conclusion,
+            "startedAt": format!("2026-12-15T14:{m:02}:00Z"), "completedAt": format!("2026-12-15T14:{m:02}:30Z") })
+    }
+
+    #[test]
+    fn only_each_checks_latest_run_is_judged() {
+        let checks = |runs: Vec<serde_json::Value>| rollup_to_checks(&serde_json::Value::Array(runs));
+        // A body edit re-ran the check; the older run was cancelled, the newer passed.
+        assert_eq!(checks(vec![check_run("review", "subprocessor-review", 13, "CANCELLED"), check_run("review", "subprocessor-review", 14, "SUCCESS")]), "passing");
+        // Order in the rollup does not matter, the start time does.
+        assert_eq!(checks(vec![check_run("review", "r", 14, "SUCCESS"), check_run("review", "r", 13, "CANCELLED")]), "passing");
+        // The latest run has no verdict: still pending (e9c31ba6).
+        assert_eq!(checks(vec![check_run("review", "r", 13, "SUCCESS"), check_run("review", "r", 14, "CANCELLED")]), "pending");
+        assert_eq!(checks(vec![check_run("ci", "test", 13, "FAILURE"), check_run("ci", "test", 14, "SUCCESS")]), "passing");
+        assert_eq!(checks(vec![check_run("ci", "test", 13, "SUCCESS"), check_run("ci", "test", 14, "FAILURE")]), "failing");
+        // Same name in another workflow is another check.
+        assert_eq!(checks(vec![check_run("ci", "build", 13, "FAILURE"), check_run("release", "build", 14, "SUCCESS")]), "failing");
+        // A matrix: one workflow, jobs told apart by name.
+        assert_eq!(checks(vec![check_run("ci", "test (linux)", 13, "FAILURE"), check_run("ci", "test (mac)", 14, "SUCCESS")]), "failing");
+        // A newer run still queued (gh's zero time) is the latest.
+        let mut queued = check_run("ci", "test", 0, "");
+        queued["status"] = "QUEUED".into();
+        queued["startedAt"] = "0001-01-01T00:00:00Z".into();
+        queued["completedAt"] = "0001-01-01T00:00:00Z".into();
+        assert_eq!(checks(vec![check_run("ci", "test", 13, "SUCCESS"), queued]), "pending");
+        // GraphQL's shape names the workflow under checkSuite.
+        let gql = |m: u32, c: &str| serde_json::json!({ "__typename": "CheckRun", "name": "x", "status": "COMPLETED", "conclusion": c,
+            "startedAt": format!("2026-12-15T14:{m:02}:00Z"), "checkSuite": { "workflowRun": { "workflow": { "name": "wf" } } } });
+        assert_eq!(checks(vec![gql(13, "CANCELLED"), gql(14, "SUCCESS")]), "passing");
+        // Without a workflow or a time nothing is merged: each run counts, as before.
+        let bare = |c: &str| serde_json::json!({ "__typename": "CheckRun", "name": "x", "status": "COMPLETED", "conclusion": c });
+        assert_eq!(checks(vec![bare("CANCELLED"), bare("SUCCESS")]), "pending");
+    }
+
+    #[test]
+    fn a_batch_reads_every_context_past_the_first_page() {
+        let pr = |next: bool| serde_json::json!({ "p0": { "pullRequest": {
+            "number": 1, "url": "https://github.com/acme/app/pull/1", "title": "t", "state": "OPEN", "isDraft": false,
+            "reviewDecision": null, "baseRefName": "main", "headRefName": "f", "latestReviews": { "nodes": [] },
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
+                "pageInfo": { "hasNextPage": next, "endCursor": "c100" },
+                "nodes": (0..100).map(|i| check_run("ci", &format!("job {i}"), 13, "SUCCESS")).collect::<Vec<_>>()
+            } } } }] } } } });
+        // A failure on the second page.
+        let out = parse_pr_batch_items_with(&pr(true), 1, |i, cursor| {
+            assert_eq!((i, cursor), (0, "c100"));
+            Some(vec![check_run("ci", "job 150", 13, "FAILURE")])
+        });
+        assert_eq!(out[0].as_ref().unwrap().status.checks, "failing");
+        // The rest could not be read: not green.
+        let out = parse_pr_batch_items_with(&pr(true), 1, |_, _| None);
+        assert_eq!(out[0].as_ref().unwrap().status.checks, "pending");
+        // One page, nothing more asked for.
+        let out = parse_pr_batch_items_with(&pr(false), 1, |_, _| panic!("no second page"));
+        assert_eq!(out[0].as_ref().unwrap().status.checks, "passing");
     }
 
     #[test]
