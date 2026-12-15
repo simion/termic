@@ -14,6 +14,7 @@
 // row on every render.
 
 import { usePrefs } from "@/store/prefs";
+import { i18n } from "@/lib/i18n";
 
 /** The fields a label needs. Structural, so callers can pass a `Task`, an
  *  archived record, or anything else carrying a name and a branch. */
@@ -21,6 +22,24 @@ export interface TaskLike {
   name: string;
   branch?: string;
   is_main_checkout?: boolean;
+  cli?: string;
+  auto_name?: boolean;
+}
+
+/** The `<agent>-<n>` name a task gets when created with an empty name box,
+ *  mirroring `auto_name::is_placeholder`. */
+export function isPlaceholderName(name: string, cli: string): boolean {
+  const slug = cli.toLowerCase();
+  if (!slug || slug === "shell") return false;
+  if (name === slug) return true;
+  const n = name.startsWith(`${slug}-`) ? name.slice(slug.length + 1) : "";
+  return /^[1-9][0-9]*$/.test(n);
+}
+
+/** #512: a task nobody named yet reads "New task", not its placeholder
+ *  slug, until its first prompt or its agent names it. */
+function unnamed(task: TaskLike): boolean {
+  return !!task.auto_name && !!task.cli && isPlaceholderName(task.name, task.cli);
 }
 
 /** A branch value that is not a branch name. `task_open_repo` re-reads HEAD
@@ -48,14 +67,16 @@ function identifyingBranch(task: TaskLike): string {
  *  That is the issue's "before the branch exists, nothing changes". */
 export function taskLabel(task: TaskLike, useBranch: boolean): string {
   const branch = identifyingBranch(task);
-  return useBranch && branch ? branch : task.name;
+  if (useBranch && branch) return branch;
+  return unnamed(task) ? i18n.t("sidebar:taskUnnamed") : task.name;
 }
 
 /** True when `task` is currently labelled by something other than its typed
  *  name, so a caller can surface the original (a row tooltip, a rename hint)
  *  rather than lose it. */
 export function taskLabelIsBranch(task: TaskLike, useBranch: boolean): boolean {
-  return taskLabel(task, useBranch) !== task.name;
+  const branch = identifyingBranch(task);
+  return useBranch && !!branch && branch !== task.name;
 }
 
 /** The label split for drawing: the branch's leading path (`feature/`) and

@@ -48,6 +48,23 @@ describe("auto naming", () => {
     stop();
   });
 
+  it("reads a placeholder task's first prompt a few seconds into the turn", async () => {
+    taskAutoName.mockResolvedValue(null);
+    vi.useFakeTimers();
+    try {
+      const stop = startAutoName();
+      await vi.waitFor(() => expect(taskAutoName).toHaveBeenCalledTimes(1)); // catch-up
+      useApp.setState(s => ({ tabs: { t1: s.tabs.t1.map(x => ({ ...x, workState: "working" }) as any) } }));
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(taskAutoName).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(taskAutoName).toHaveBeenCalledTimes(2);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps waiting while the agent has not titled the session", async () => {
     taskAutoName.mockResolvedValue(null);
     const stop = startAutoName();

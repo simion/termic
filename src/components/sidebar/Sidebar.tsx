@@ -398,6 +398,9 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
       cli: string;
       mode: NewTaskMode;
       value: string;
+      /** #512: the name an empty box creates with (`claude-1`), which the
+       *  task then replaces with its first prompt or its agent's title. */
+      fallback: string;
       branch: string;
       branchEdited: boolean;
       /** Asked for from a task row or a group caption: the prompt draws in
@@ -415,13 +418,14 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
     // Not a stray's raw group: that caption lives in another project.
     const groupId = place ? placementGroupId(tasks, place) : undefined;
     if (groupId) setTreeFold("taskGroup", groupId, false, compact);
-    const value = defaultTaskName(cli, tasks.filter(w => w.project_id === projectId && !w.archived));
+    const fallback = defaultTaskName(cli, tasks.filter(w => w.project_id === projectId && !w.archived));
     setPendingRepoRoot({
       projectId,
       cli,
       mode,
-      value,
-      branch: mode === "worktree" ? derivedBranch(value, branchPrefix) : "",
+      value: "",
+      fallback,
+      branch: mode === "worktree" ? derivedBranch(fallback, branchPrefix) : "",
       branchEdited: false,
       place,
     });
@@ -1712,7 +1716,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                   if (!prev) return prev;
                   // Keep the branch in lock-step with the name until the
                   // user takes over the branch field.
-                  const branch = prev.branchEdited ? prev.branch : derivedBranch(v, branchPrefix);
+                  const branch = prev.branchEdited ? prev.branch : derivedBranch(v.trim() || prev.fallback, branchPrefix);
                   return { ...prev, value: v, branch };
                 })}
                 onBranchChange={(b) => setPendingRepoRoot(prev => prev && { ...prev, branch: b, branchEdited: true })}
@@ -1720,10 +1724,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                 onCommit={async () => {
                   if (inlineCreatingRef.current) return; // double-Enter guard
                   const pr = pendingRepoRoot;
-                  const name = pr.value.trim();
-                  // Empty name: keep the row open (don't silently cancel);
-                  // the user can type or press Esc.
-                  if (!name) return;
+                  // Empty: the task takes the placeholder and names itself (#512).
+                  const name = pr.value.trim() || pr.fallback;
                   const ui = useUI.getState();
                   inlineCreatingRef.current = true;
                   if (pr.mode === "worktree") {
@@ -2057,13 +2059,14 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                                   // expanded project, so expand first or the row
                                   // would be invisible on a collapsed one.
                                   setTreeFold("project", p.id, false, compact);
-                                  const value = defaultTaskName(cli, taskList);
+                                  const fallback = defaultTaskName(cli, taskList);
                                   setPendingRepoRoot({
                                     projectId: p.id,
                                     cli,
                                     mode,
-                                    value,
-                                    branch: mode === "worktree" ? derivedBranch(value, branchPrefix) : "",
+                                    value: "",
+                                    fallback,
+                                    branch: mode === "worktree" ? derivedBranch(fallback, branchPrefix) : "",
                                     branchEdited: false,
                                   });
                                 }}
@@ -2443,13 +2446,14 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                                   // expanded project, so expand first or the row
                                   // would be invisible on a collapsed one.
                                   setTreeFold("project", p.id, false, compact);
-                                  const value = defaultTaskName(cli, taskList);
+                                  const fallback = defaultTaskName(cli, taskList);
                                   setPendingRepoRoot({
                                     projectId: p.id,
                                     cli,
                                     mode,
-                                    value,
-                                    branch: mode === "worktree" ? derivedBranch(value, branchPrefix) : "",
+                                    value: "",
+                                    fallback,
+                                    branch: mode === "worktree" ? derivedBranch(fallback, branchPrefix) : "",
                                     branchEdited: false,
                                   });
                                 }}

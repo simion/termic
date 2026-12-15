@@ -7,9 +7,13 @@ import { taskAutoName } from "@/lib/ipc";
 import { rememberSessionName, sessionNameFor } from "@/lib/agents";
 import { useApp } from "@/store/app";
 import { usePrefs } from "@/store/prefs";
+import { isPlaceholderName } from "@/lib/taskLabel";
 import type { Task } from "@/lib/types";
 
 const WHILE_WORKING_MS = 20_000;
+/** A task still on its placeholder takes its first prompt's words this soon
+ *  after a turn starts: the prompt is in the transcript by then (#512). */
+const FIRST_PROMPT_MS = 3_000;
 
 /** Tasks that took a name in the last few seconds: their row shows it arriving. */
 const landed = new Map<string, number>();
@@ -56,6 +60,7 @@ export function startAutoName(): () => void {
         if (tab.workState === "done" || (was === "working" && tab.workState === "idle")) void ask(t.id);
         else if (tab.workState === "working" && !timers.has(t.id)) {
           timers.set(t.id, window.setTimeout(() => { timers.delete(t.id); void ask(t.id); }, WHILE_WORKING_MS));
+          if (isPlaceholderName(t.name, t.cli)) window.setTimeout(() => void ask(t.id), FIRST_PROMPT_MS);
         }
       }
     }

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, beforeEach } from "vitest";
-import { taskLabel, taskLabelIsBranch, taskLabelParts } from "./taskLabel";
+import { taskLabel, taskLabelIsBranch, taskLabelParts, isPlaceholderName } from "./taskLabel";
 import { usePrefs } from "@/store/prefs";
 
 const worktree  = { name: "fix the login bug", branch: "feature/login-bug" };
@@ -95,5 +95,24 @@ describe("the useBranchAsTaskName pref", () => {
     expect(localStorage.getItem("useBranchAsTaskName")).toBe("1");
     usePrefs.getState().setUseBranchAsTaskName(false);
     expect(localStorage.getItem("useBranchAsTaskName")).toBe("0");
+  });
+});
+
+describe("a task nobody named yet (#512)", () => {
+  const unnamed = { name: "claude-2", branch: "claude-2", cli: "claude", auto_name: true };
+  it("reads New task until it has a name", () => {
+    expect(taskLabel(unnamed, false)).toBe("New task");
+    expect(taskLabel({ ...unnamed, name: "Fix login redirect" }, false)).toBe("Fix login redirect");
+    // Typed by the user, even when it looks like a placeholder.
+    expect(taskLabel({ ...unnamed, auto_name: false }, false)).toBe("claude-2");
+  });
+  it("still shows the branch when the branch pref is on, and is not called relabelled for it", () => {
+    expect(taskLabel(unnamed, true)).toBe("claude-2");
+    expect(taskLabelIsBranch(unnamed, false)).toBe(false);
+  });
+  it("matches only the agent's own placeholder shapes", () => {
+    for (const n of ["claude", "claude-1", "claude-12"]) expect(isPlaceholderName(n, "claude")).toBe(true);
+    for (const n of ["claude-01", "claude-", "claude-x", "codex-1", "login"]) expect(isPlaceholderName(n, "claude")).toBe(false);
+    expect(isPlaceholderName("terminal-1", "shell")).toBe(false);
   });
 });

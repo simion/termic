@@ -975,6 +975,8 @@ describe("a task's placeholder name", () => {
     // Nothing to read yet: no rename, still waiting.
     expect(await browser.execute((id) => window.__termic!.invoke("task_auto_name", { id, follow: true }), taskId)).toBe(null);
     expect((await task()).name).toBe("fakeagent-7");
+    // The placeholder is the task's name underneath; the row says what it is.
+    expect(await browser.execute((id) => document.querySelector(`[data-sidebar-task-id="${id}"] [data-testid="task-label"]`)?.textContent, taskId)).toBe("New task");
   });
 
   it("hides the mark when Settings turns it off, and shows it again when back on", async () => {
