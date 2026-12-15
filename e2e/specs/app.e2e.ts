@@ -881,94 +881,72 @@ describe("report a bug", () => {
   });
 });
 
-// A task on a remote server: its files are on that box, so the right panel
-// steps aside (without forgetting whether it was open) and nothing offers to
-// browse or search them. The fixture's own project stands in for a remote
-// one by carrying a `server` in the store, so no box and no SSH are needed.
-describe("a remote task's files", () => {
+
+// A task on a remote server: the right panel, the editor, git and ⌘P reach
+// its files through termic-server (remote.e2e.ts drives that on a real box);
+// find in files runs rg on this computer, so it is not offered there. The
+// fixture's own project stands in for a remote one by carrying a `server` in
+// the store, so no box and no SSH are needed.
+describe("a remote task's find in files", () => {
   let projectId = "";
   let taskId = "";
-  const panel = () => browser.execute(() => !!document.querySelector('[data-testid="right-tab"]'));
   const asRemote = (on: boolean) => browser.execute((id, on) => {
     const s = window.__termic!.useApp;
     s.setState({ projects: s.getState().projects.map((p: any) => p.id === id ? { ...p, server: on ? "e2e-box" : undefined } : p) });
   }, projectId, on);
   // The shortcut the way a keyboard sends it: ⌘ on macOS, Ctrl elsewhere.
-  const press = (key: string, shift = false, alt = false) => browser.execute((key, shift, alt, mac) => {
+  const press = (key: string, shift = false) => browser.execute((key, shift, mac) => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", {
       key: shift ? key.toUpperCase() : key, code: `Key${key.toUpperCase()}`,
-      metaKey: mac, ctrlKey: !mac, shiftKey: shift, altKey: alt, bubbles: true, cancelable: true,
+      metaKey: mac, ctrlKey: !mac, shiftKey: shift, bubbles: true, cancelable: true,
     }));
-  }, key, shift, alt, process.platform === "darwin");
-  const opened = () => browser.execute(() => {
+  }, key, shift, process.platform === "darwin");
+  const ui = () => browser.execute(() => {
     const u = window.__termic!.useUI.getState() as any;
-    return !!(u.fileFinderTaskId || u.findInFilesTaskId);
+    return { finder: !!u.fileFinderTaskId, grep: !!u.findInFilesTaskId };
+  });
+  const closeAll = () => browser.execute(() => {
+    const u = window.__termic!.useUI.getState() as any;
+    u.closeFileFinder?.(); u.closeFindInFiles?.();
   });
 
   before(async () => {
     await waitForAppShell();
     await requireTermicApi();
-    // Its own task, archived after: the workers share one fixture profile,
-    // and a task left behind shows up in other specs' sidebars and boards.
+    // Its own task, archived after: the specs share one profile, and a task
+    // left behind shows up in later specs' sidebars and boards.
     taskId = await openTask("remote-files");
     projectId = await browser.execute((t) =>
       window.__termic!.useApp.getState().tasks.find((x: any) => x.id === t)!.project_id as string, taskId);
-    await browser.execute(() => { if (window.__termic!.useApp.getState().rightPanelHidden) window.__termic!.useApp.getState().toggleRightPanel(); });
-    await browser.waitUntil(panel, { timeout: 4_000, timeoutMsg: "the right panel did not show on a local task" });
   });
 
   after(async () => {
     await asRemote(false);
+    await closeAll();
     if (taskId) await archiveTask(taskId);
-    await browser.execute(() => {
-      const u = window.__termic!.useUI.getState() as any;
-      u.closeFileFinder?.(); u.closeFindInFiles?.();
-    });
   });
 
-  it("hides the right panel and its toggle, and gives it back after", async () => {
+  it("does not open find in files, while ⌘P still opens the finder", async () => {
     await asRemote(true);
-    await browser.waitUntil(async () => !(await panel()), { timeout: 4_000, timeoutMsg: "the right panel stayed on a remote task" });
-    expect(await browser.execute(() => !!document.querySelector('[data-testid="toggle-right-panel"]'))).toBe(false);
-    // The stored choice is untouched, and the toggle's shortcut cannot flip it.
-    // ⌥⌘B is the panel's; plain ⌘B is the LEFT sidebar's, and a compact
-    // sidebar left behind would fail every later spec that looks for a row.
-    const compact = () => browser.execute(() => window.__termic!.useApp.getState().compactSidebar);
-    const wasCompact = await compact();
-    await press("b", false, true);
-    expect(await browser.execute(() => window.__termic!.useApp.getState().rightPanelHidden)).toBe(false);
-    expect(await compact()).toBe(wasCompact);
-    await asRemote(false);
-    await browser.waitUntil(panel, { timeout: 4_000, timeoutMsg: "the right panel did not come back on the local task" });
-  });
-
-  it("keeps a hidden panel hidden on the way back", async () => {
-    await browser.execute(() => window.__termic!.useApp.getState().toggleRightPanel());
-    await asRemote(true);
-    await asRemote(false);
-    expect(await panel()).toBe(false);
-    await browser.execute(() => window.__termic!.useApp.getState().toggleRightPanel());
-    await browser.waitUntil(panel, { timeout: 4_000, timeoutMsg: "the panel did not reopen" });
-  });
-
-  it("offers no file finder or find in files", async () => {
-    await asRemote(true);
-    await press("p");
     await press("f", true);
-    expect(await opened()).toBe(false);
-    // Back on a local task, the finder answers again: the check above is not a dead key.
-    await asRemote(false);
+    expect((await ui()).grep).toBe(false);
     await press("p");
-    await browser.waitUntil(opened, { timeout: 4_000, timeoutMsg: "⌘P did nothing on a local task" });
-    await browser.execute(() => (window.__termic!.useUI.getState() as any).closeFileFinder?.());
+    await browser.waitUntil(async () => (await ui()).finder, { timeout: 4_000, timeoutMsg: "⌘P did nothing on a remote task" });
+    await closeAll();
+    // Back on a local task it opens: the check above is not a dead key.
+    await asRemote(false);
+    await press("f", true);
+    await browser.waitUntil(async () => (await ui()).grep, { timeout: 4_000, timeoutMsg: "⇧⌘F did nothing on a local task" });
+    await closeAll();
   });
 
-  it("leaves file search out of the command palette", async () => {
+  it("leaves find in files out of the command palette, and the panel's toggle in", async () => {
     await asRemote(true);
     await browser.execute(() => window.__termic!.useUI.getState().openCommandPalette());
     await waitVisible('input[placeholder*="Type a command"]', 8_000);
     const rows = await browser.execute(() => [...document.querySelectorAll("[data-row]")].map((r) => r.textContent ?? ""));
     await browser.keys("Escape");
     expect(rows.some((l) => /find in files/i.test(l))).toBe(false);
+    expect(rows.some((l) => /right sidebar|right panel/i.test(l))).toBe(true);
   });
 });

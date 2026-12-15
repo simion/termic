@@ -145,7 +145,7 @@ export function useShortcuts() {
         doubleShift.current = tap.state;
         if (tap.fired) {
           const id = useApp.getState().activeTaskId;
-          if (id && !isTaskOnServer(useApp.getState(), id)) {
+          if (id) {
             e.preventDefault();
             useUI.getState().openSearchEverywhere(id);
             return;
@@ -284,9 +284,7 @@ export function useShortcuts() {
           return;
         case "toggle-right-sidebar":
           e.preventDefault();
-          // No panel on a remote task: flipping the stored choice there would
-          // only surprise on the next local one.
-          if (!isTaskOnServer(state, taskId)) state.toggleRightPanel();
+          state.toggleRightPanel();
           return;
 
         // ⌘, → open settings (macOS convention).
@@ -300,7 +298,7 @@ export function useShortcuts() {
         // from a focused terminal through TerminalPane's PASS_TO_APP: on macOS
         // with Cmd, elsewhere only if the chord carries Shift or Alt.
         case "search-everywhere":
-          if (!taskId || isTaskOnServer(state, taskId)) return;
+          if (!taskId) return;
           e.preventDefault();
           useUI.getState().openSearchEverywhere(taskId);
           return;
@@ -309,14 +307,15 @@ export function useShortcuts() {
         // always reports as typing, and we want it to fire from the terminal
         // too. Scoped to having an active task.
         case "file-finder":
-          // A remote task's files are on its server, out of reach.
-          if (!taskId || isTaskOnServer(state, taskId)) return;
+          if (!taskId) return;
           e.preventDefault();
           useUI.getState().openFileFinder(taskId);
           return;
 
         // ⇧⌘F → find-in-files. Same no-`isTyping` rationale as the finder.
         case "find-in-files":
+          // Its search (rg) runs on this computer, and a server task's files
+          // are on the box. The finder and the panel reach the box; this not yet.
           if (!taskId || isTaskOnServer(state, taskId)) return;
           e.preventDefault();
           useUI.getState().openFindInFiles(taskId);

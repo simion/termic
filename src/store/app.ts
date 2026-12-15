@@ -3338,8 +3338,8 @@ export const selectActiveTabId = (taskId: string | null | undefined) =>
   (s: AppState) => (taskId ? s.activeTab[taskId] : undefined);
 
 /** Whether a task lives on a remote server (its project's `server`): its files
- *  are on that box, out of reach of the right panel, the file finder and
- *  find in files. */
+ *  are on that box. The panel, editor, git and ⌘P reach them through
+ *  termic-server; find in files (local rg) does not. */
 export const isTaskOnServer = (s: Pick<AppState, "tasks" | "projects">, taskId: string | null | undefined): boolean => {
   if (!taskId) return false;
   const pid = s.tasks.find(t => t.id === taskId)?.project_id;

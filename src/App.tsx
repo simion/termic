@@ -10,7 +10,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { listenRemoteInterrupts } from "@/lib/remoteInterrupt";
-import { isTaskOnServer, useApp } from "@/store/app";
+import { useApp } from "@/store/app";
 import { usePr, initCommentWatcher, initPrStatusPoller } from "@/store/pr";
 import { initForgeRate } from "@/store/forgeRate";
 import { initScheduledTicker } from "@/lib/scheduledTicker";
@@ -294,12 +294,7 @@ export function App() {
   // only applies in full mode.
   const sidebarWidth = useApp(s => s.sidebarWidth);
   const rightPanelWidth = useApp(s => s.rightPanelWidth);
-  // A remote task's files are on its server: the panel steps aside for it,
-  // in the same render as its terminal, so the terminal's first size is the
-  // final one. `rightPanelHidden` is untouched, so the panel is back on the
-  // next local task exactly as it was.
-  const onServer = useApp(s => isTaskOnServer(s, s.activeTaskId));
-  const showRP = !!activeTask && !hideRP && !onServer;
+  const showRP = !!activeTask && !hideRP;
   // Sidebar / right panel widths use CSS `clamp(MIN, PREFERRED, vw-CAP)`:
   //   - PREFERRED is whatever the user manually dragged to (their ceiling).
   //   - vw-CAP kicks in when the viewport shrinks below `preferred / cap%`,
