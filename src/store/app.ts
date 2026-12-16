@@ -618,6 +618,7 @@ function durablePersistedTabs(tabs: Tab[] | undefined): PersistedTab[] {
       run_member: t.runTab ? t.runTab.member : null,
       pinned: !!t.pinned,
       ...(t.markedUnread ? { marked_unread: true } : {}),
+      ...(t.byAgent ? { by_agent: true } : {}),
       // The store is the ONLY writer of tab properties (GH #358), so the
       // full list rides every sync and the disk copy simply follows it.
       ...(t.props?.length ? { props: t.props } : {}),
@@ -858,6 +859,7 @@ export function tabFromPersisted(
     ...(unattended ? { unattended: true } : {}),
     ...(pt.pinned ? { pinned: true } : {}),
     ...(pt.marked_unread ? { markedUnread: true } : {}),
+    ...(pt.by_agent ? { byAgent: true } : {}),
     ...(pt.scheduled?.length ? { queue: hydrateScheduled(pt.scheduled) } : {}),
     ...(pt.props?.length ? { props: pt.props } : {}),
     // idle: restored run tabs keep their spot but never auto-fire the

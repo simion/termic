@@ -531,6 +531,8 @@ export interface PersistedTab {
   pinned?: boolean;
   /** Marked unread from the sidebar menu, so the mark survives a relaunch. */
   marked_unread?: boolean;
+  /** Opened by an agent: every launch skips the startup update prompt. */
+  by_agent?: boolean;
   /** Scheduled queue messages (GH #300). Absent when there are none (Rust
    *  skips an empty list). Owned by `taskSetTabScheduled`; `taskSetTabs`
    *  never writes it. */
@@ -1887,6 +1889,9 @@ export interface TerminalTab extends BaseTab {
    *  so a startup update menu can't swallow the injected prompt. Attended
    *  tabs keep the CLI's normal startup behavior. */
   unattended?: boolean;
+  /** Opened by an agent (persisted as `by_agent`): unlike `unattended`,
+   *  which lasts one spawn, every launch of it is unattended. */
+  byAgent?: boolean;
   /** Optional 0..100 progress percentage from ConEmu OSC 9;4;1|2|4;<pct>.
    *  Null/undefined means "indeterminate" — render the spinner without
    *  a bar. Drives the slim progress strip on the tab pill. */

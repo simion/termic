@@ -908,6 +908,11 @@ pub struct PersistedTab {
     /// next shown. Skipped when false so existing task files do not change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub marked_unread: bool,
+    /// Opened by an agent (`termic tab`, or a send that had to add one):
+    /// every launch, restarts included, skips the agent's startup update
+    /// prompt (UNATTENDED_SPAWN_ARGS), which nobody is there to answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_agent: bool,
     /// Queue messages with a "send after" date (GH #300). Owned solely by
     /// `task_set_tab_scheduled`; `task_set_tabs` PRESERVES it by tab id, for
     /// the same reason it preserves `session_id`: a rename racing a schedule
@@ -973,6 +978,8 @@ pub struct PersistedTabInput {
     pub pinned: bool,
     #[serde(default)]
     pub marked_unread: bool,
+    #[serde(default)]
+    pub by_agent: bool,
     #[serde(default)]
     pub props: Vec<TabProp>,
 }
@@ -11711,6 +11718,7 @@ fn merge_persisted_tabs(
                 run_member: if keep_pane { t.run_member } else { None },
                 pinned: t.pinned,
                 marked_unread: t.marked_unread,
+                by_agent: t.by_agent,
                 props: t.props,
             }
         })
@@ -11745,6 +11753,7 @@ fn task_set_tabs(id: String, tabs: Vec<PersistedTabInput>) -> Result<(), String>
                 && a.run_member == b.run_member
                 && a.pinned == b.pinned
                 && a.marked_unread == b.marked_unread
+                && a.by_agent == b.by_agent
                 && a.scheduled == b.scheduled
                 && a.props == b.props
         });
@@ -37282,6 +37291,19 @@ mod tests {
         assert!(!serde_json::to_string(&plain).unwrap().contains("marked_unread"));
         let old: PersistedTab = serde_json::from_str(r#"{"id":"t1","cli":"claude"}"#).unwrap();
         assert!(!old.marked_unread);
+    }
+
+    #[test]
+    fn by_agent_survives_a_tab_rewrite_and_is_absent_when_false() {
+        // The layout writer rewrites the list from the store; the mark must
+        // come through it, or a restart launches an agent's tab as a person's.
+        let input: PersistedTabInput = serde_json::from_str(r#"{"id":"t1","cli":"codex","by_agent":true}"#).unwrap();
+        let next = merge_persisted_tabs(&[], vec![input], true);
+        assert!(next[0].by_agent);
+        let back: PersistedTab = serde_json::from_str(&serde_json::to_string(&next[0]).unwrap()).unwrap();
+        assert!(back.by_agent);
+        let plain = PersistedTab { id: "t1".into(), cli: "codex".into(), ..Default::default() };
+        assert!(!serde_json::to_string(&plain).unwrap().contains("by_agent"));
     }
 
     // Scheduled queue messages (GH #300) ride on the tab record.

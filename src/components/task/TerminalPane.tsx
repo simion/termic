@@ -2864,7 +2864,10 @@ const captureArmedRef = useRef(false);
           resumeKnown,
           resumeOverride,
           picker: openPicker ? pickerArgs : undefined,
-          unattended: !!(tab as TerminalTab).unattended,
+          // Nobody answers a startup update prompt in a tab or task an agent
+          // opened, so those skip it on every launch; a person's tabs keep it.
+          unattended: !!(tab as TerminalTab).unattended || !!(tab as TerminalTab).byAgent
+            || !!task.spawned_by || !!task.created_by,
           lastName: sessionUuid ? lastSessionName(sessionUuid) : undefined,
           task,
         });

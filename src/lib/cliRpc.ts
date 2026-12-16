@@ -817,6 +817,7 @@ export async function sendPromptHandler(raw: unknown): Promise<{ mode: string; c
         title: agentDisplayName(spawnCli),
         cli: spawnCli,
         unattended: true,
+        byAgent: true,
       },
       { focus: false },
     );
@@ -1486,7 +1487,7 @@ export async function newTabHandler(raw: unknown): Promise<{
   const named = wanted ? { customTitle: true } : {};
   s.addTab(
     p.taskId,
-    { id: tabId, type: "terminal", title, cli, agentArgs: p.agentArgs, ...named, ...seed, ...extra },
+    { id: tabId, type: "terminal", title, cli, agentArgs: p.agentArgs, byAgent: true, ...named, ...seed, ...extra },
     { focus: false },
   );
   return { taskId: p.taskId, tabId, cli, title };

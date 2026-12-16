@@ -12494,7 +12494,7 @@ mod tests {
             .lock()
             .unwrap()
             .insert("close_tab".into(), Ok(serde_json::json!({ "killedPty": true })));
-        let persisted = |id: &str, cli: &str, run: Option<&str>| crate::PersistedTab { props: Default::default(), marked_unread: false,
+        let persisted = |id: &str, cli: &str, run: Option<&str>| crate::PersistedTab { props: Default::default(), marked_unread: false, by_agent: false,
             agent_args: Vec::new(),
             id: id.into(),
             cli: cli.into(),
@@ -12529,7 +12529,7 @@ mod tests {
     #[test]
     fn a_run_tab_is_readable_but_not_drivable() {
         let mut host = StubHost::default();
-        let persisted = |id: &str, cli: &str, run: Option<&str>| crate::PersistedTab { props: Default::default(), marked_unread: false,
+        let persisted = |id: &str, cli: &str, run: Option<&str>| crate::PersistedTab { props: Default::default(), marked_unread: false, by_agent: false,
             agent_args: Vec::new(), id: id.into(), cli: cli.into(), title: None, custom_title: false,
             is_default: false, command: None, session_id: None, pane_leaf_id: None,
             run_member: run.map(str::to_string), pinned: false, scheduled: Vec::new(),
@@ -12552,7 +12552,7 @@ mod tests {
             .lock()
             .unwrap()
             .insert("close_tab".into(), Ok(serde_json::json!({})));
-        let persisted = |id: &str, is_default: bool| crate::PersistedTab { props: Default::default(), marked_unread: false,
+        let persisted = |id: &str, is_default: bool| crate::PersistedTab { props: Default::default(), marked_unread: false, by_agent: false,
             agent_args: Vec::new(),
             id: id.into(),
             cli: "claude".into(),
@@ -12633,7 +12633,7 @@ mod tests {
         // the snapshot was fresh by AGE while missing the new tab entirely.
         let host = StubHost::default();
         let mut t = w3(&host);
-        t.persisted_tabs.push(crate::PersistedTab { props: Default::default(), marked_unread: false,
+        t.persisted_tabs.push(crate::PersistedTab { props: Default::default(), marked_unread: false, by_agent: false,
             agent_args: Vec::new(),
             id: "brand-new".into(),
             cli: "shell".into(),
@@ -12696,7 +12696,7 @@ mod tests {
         let host = StubHost::default();
         let mut t = w3(&host);
         t.persisted_tabs = vec![
-            crate::PersistedTab { props: Default::default(), marked_unread: false,
+            crate::PersistedTab { props: Default::default(), marked_unread: false, by_agent: false,
                 agent_args: Vec::new(),
                 id: "tab-a".into(),
                 cli: "claude".into(),
@@ -12710,7 +12710,7 @@ mod tests {
                 pinned: false,
                 scheduled: Vec::new(),
             },
-            crate::PersistedTab { props: Default::default(), marked_unread: false,
+            crate::PersistedTab { props: Default::default(), marked_unread: false, by_agent: false,
                 agent_args: Vec::new(),
                 id: "tab-x".into(),
                 cli: "custom".into(),
@@ -12724,7 +12724,7 @@ mod tests {
                 pinned: false,
                 scheduled: Vec::new(),
             },
-            crate::PersistedTab { props: Default::default(), marked_unread: false,
+            crate::PersistedTab { props: Default::default(), marked_unread: false, by_agent: false,
                 agent_args: Vec::new(),
                 id: "tab-sh".into(),
                 cli: "shell".into(),
