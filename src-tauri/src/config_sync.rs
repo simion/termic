@@ -3743,6 +3743,7 @@ mod tests {
             lan_sharing_enabled: true,
             close_action: Some("ask".into()),
             tray_enabled: Some(true),
+            forge_budget: None,
             auto_install_hooks: true,
             worktree_symlink_paths: vec![".claude".into()],
             default_tasks_path: "~/termic/tasks".into(),

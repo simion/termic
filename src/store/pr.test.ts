@@ -45,7 +45,7 @@ import {
   pollableTasks, batchable, prStatusPassNow, initPrRefreshOnFocus, stopPrRefreshOnFocus, tasksThatStoppedWorking, parseUnseen,
   prFocusEligible,
   mergeAlreadyHandled,
-  parsePrSnapshots, snapshotsAfter, cachedPrFor, batchLanding,
+  parsePrSnapshots, snapshotsAfter, cachedPrFor, batchLanding, pollStaleness,
 } from "@/store/pr";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
@@ -1609,5 +1609,22 @@ describe("same-branch PR rollover edge cases", () => {
     expect(usePr.getState().byTask.ws1.lookup?.pr?.number).toBe(6);
     expect(useApp.getState().tasks[0].pr_number).toBe(6);
     expect(useApp.getState().tasks[0].pr_state).toBe("open");
+  });
+});
+
+describe("pollStaleness", () => {
+  it("keeps today's cadence at the defaults", () => {
+    usePrefs.setState({ prPollMinutes: 1, prSettledMinutes: 60 });
+    expect(pollStaleness()).toEqual({ batch: 45_000, perTask: 180_000, settled: 3_600_000, settledBatch: 180_000 });
+  });
+
+  it("stretches every path with the Settings intervals", () => {
+    usePrefs.setState({ prPollMinutes: 10, prSettledMinutes: 180 });
+    const s = pollStaleness();
+    expect(s.batch).toBe(10 * 60_000 - 15_000);
+    expect(s.perTask).toBe(30 * 60_000);
+    expect(s.settled).toBe(180 * 60_000);
+    // A settled batched PR still waits no longer than the settled interval.
+    expect(s.settledBatch).toBe(30 * 60_000);
   });
 });

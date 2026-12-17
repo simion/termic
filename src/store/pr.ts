@@ -554,14 +554,21 @@ export const usePr = create<PrStore>((set, get) => ({
 //     decided there, per host, not from this side's mirror of it.
 
 const STATUS_TICK_MS = 60_000;
-/** Don't re-poll a task whose snapshot is younger than this, on the
- *  per-task path. Well above the store's own 30s floor: this is the
- *  BACKGROUND cadence, and the card the user is looking at keeps its own. */
-const STATUS_STALE_MS = 3 * 60_000;
-/** The same for a task the batch covers. One GraphQL query answers every
- *  such task for about the cost of one, so they are due on every tick (a bit
- *  under the tick, so a pass that lands late does not skip one). */
-const BATCH_STALE_MS = 45_000;
+/** How old a snapshot may get before the background asks again, from the
+ *  Settings › General polling prefs (a minute by default). A task the batch
+ *  covers is due every `open` minutes: one GraphQL query answers every such
+ *  task for about the cost of one (15 s under, so a pass that lands late
+ *  does not skip one). One on the per-task path waits three times that,
+ *  well above the store's own 30s floor: this is the BACKGROUND cadence,
+ *  and the card the user is looking at keeps its own. Settled PRs wait
+ *  `settled` minutes, or 3 on the batch path, whichever is longer, which
+ *  lets Rust's 3-minute RECHECK_SECS gate catch a replacement PR. */
+export function pollStaleness(): { batch: number; perTask: number; settled: number; settledBatch: number } {
+  const p = usePrefs.getState();
+  const open = Math.max(1, p.prPollMinutes) * 60_000;
+  const settled = Math.max(1, p.prSettledMinutes) * 60_000;
+  return { batch: open - 15_000, perTask: 3 * open, settled, settledBatch: Math.max(3 * 60_000, Math.min(settled, 3 * open)) };
+}
 /** Ceiling on per-task subprocesses started by one pass. The batch is one
  *  call however many tasks it covers, so it is not counted. */
 const MAX_PER_TICK = 8;
@@ -580,8 +587,6 @@ export function batchable(w: Task): boolean {
  *  hourly (and on focus/turn-end) so finished tasks don't consume MAX_PER_TICK
  *  subprocesses. Batchable GitHub PRs share one GraphQL call and let Rust's
  *  3-minute `RECHECK_SECS` gate scan for same-branch replacement PRs. */
-const SETTLED_STALE_MS = 60 * 60_000;
-const SETTLED_BATCH_STALE_MS = 3 * 60_000;
 
 /** Whether the LIVE lookup says the PR is settled. The remembered snapshot
  *  does not count: after a launch the board reads the live lookup, and a
@@ -603,6 +608,7 @@ export function pollableTasks(): Task[] {
   const { byTask } = usePr.getState();
   const staleness = (id: string) => now - (byTask[id]?.fetchedAt ?? 0);
   let perTask = 0;
+  const due = pollStaleness();
   return useApp.getState().tasks
     .filter(w => {
       // Exactly the set the sidebar draws a badge for (TaskPrBadge keys on
@@ -615,8 +621,8 @@ export function pollableTasks(): Task[] {
       const entry = byTask[w.id];
       if (entry?.loading) return false;
       const stale = isSettled(entry)
-        ? (batchable(w) ? SETTLED_BATCH_STALE_MS : SETTLED_STALE_MS)
-        : batchable(w) ? BATCH_STALE_MS : STATUS_STALE_MS;
+        ? (batchable(w) ? due.settledBatch : due.settled)
+        : batchable(w) ? due.batch : due.perTask;
       return staleness(w.id) >= stale;
     })
     .sort((a, b) => staleness(b.id) - staleness(a.id))
@@ -879,7 +885,13 @@ function watchedTasks(): Task[] {
   });
 }
 
+let lastWatch = 0;
+/** Every minute, but it asks GitHub only every `prCommentsMinutes` (a bit
+ *  under, so a late tick does not skip a turn). */
 function watchTick() {
+  const every = Math.max(1, usePrefs.getState().prCommentsMinutes) * 60_000;
+  if (Date.now() - lastWatch < every - 15_000) return;
+  lastWatch = Date.now();
   for (const w of watchedTasks()) void checkComments(w.id);
 }
 
@@ -1065,6 +1077,7 @@ async function checkComments(taskId: string) {
 
 /** Test seam: run one watcher pass immediately. */
 export function watchTickNow() {
+  lastWatch = 0;
   watchTick();
 }
 

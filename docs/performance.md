@@ -84,7 +84,16 @@ not get the whole limit, so it budgets itself (`src-tauri/src/forge_rate.rs`):
   of 0 is ignored rather than read as a cap of 0.
 - **Background work also waits out termic's own policy** (`background_gate`,
   per host, GraphQL bucket): under 15% left on the account (`FLOOR`), or 20%
-  of the GraphQL limit spent by termic this hour (`TERMIC_SHARE`).
+  of the GraphQL limit spent by termic this hour (`TERMIC_SHARE`). Both,
+  and the REST cap (`CORE_CAP`), are Settings › General choices
+  (`Settings.forge_budget`, machine-wide, clamped in `BudgetSettings::
+  resolve` and applied by `forge_rate::configure` at launch and on save);
+  the constants are the defaults. How OFTEN the background asks is a set of
+  prefs in the same section: open PRs every `prPollMinutes` (the batch;
+  the per-task path waits 3x that), merged or closed ones every
+  `prSettledMinutes`, comments every `prCommentsMinutes`
+  (`pollStaleness` in store/pr.ts). The timers still tick every minute and
+  cost nothing; the prefs decide when a call is due.
   Background means a timer, not a user: the batched PR pass (`gh_api`'s
   `background`, checked per 50-PR chunk), the per-task poll and its
   multi-repo member lookups, the PR card's minute tick and blocked-state

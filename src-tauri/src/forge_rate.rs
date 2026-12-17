@@ -51,8 +51,8 @@ impl Bucket {
     /// the bucket every other background job spends.
     fn cap(self, limit: u64) -> u64 {
         match self {
-            Bucket::Graphql => (limit as f64 * TERMIC_SHARE) as u64,
-            Bucket::Core => CORE_CAP.min(limit),
+            Bucket::Graphql => (limit as f64 * budget().share) as u64,
+            Bucket::Core => budget().core_cap.min(limit),
         }
     }
 }
@@ -63,6 +63,53 @@ pub const TERMIC_SHARE: f64 = 0.20;
 pub const CORE_CAP: u64 = 300;
 /// Pause background work while the ACCOUNT has less than this share left.
 pub const FLOOR: f64 = 0.15;
+
+/// The three numbers above as Settings › General sets them (`Settings::
+/// forge_budget`). Each absent one is its default; out-of-range ones are
+/// clamped, so a hand edit can neither stop background work for good nor
+/// let it spend the whole account.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct BudgetSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_pct: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub core_cap: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub floor_pct: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Budget {
+    pub share: f64,
+    pub core_cap: u64,
+    pub floor: f64,
+}
+
+impl BudgetSettings {
+    pub fn resolve(self) -> Budget {
+        Budget {
+            share: self.share_pct.map_or(TERMIC_SHARE, |p| p.clamp(5, 80) as f64 / 100.0),
+            core_cap: self.core_cap.map_or(CORE_CAP, |c| c.clamp(30, 5000)),
+            floor: self.floor_pct.map_or(FLOOR, |p| p.clamp(0, 50) as f64 / 100.0),
+        }
+    }
+}
+
+static BUDGET: std::sync::RwLock<Option<Budget>> = std::sync::RwLock::new(None);
+
+/// What background work may spend now: the last `configure`, else the defaults.
+pub fn budget() -> Budget {
+    BUDGET.read().ok().and_then(|b| *b).unwrap_or(Budget { share: TERMIC_SHARE, core_cap: CORE_CAP, floor: FLOOR })
+}
+
+/// Apply Settings' budget: at launch and on every save, so a change holds
+/// without a restart.
+pub fn configure(s: Option<BudgetSettings>) {
+    if let Ok(mut b) = BUDGET.write() {
+        *b = Some(s.unwrap_or_default().resolve());
+    }
+}
 const HOUR: u64 = 3600;
 /// First wait after a secondary limit with no retry-after, doubled per
 /// repeat and capped, per GitHub's guidance.
@@ -390,7 +437,7 @@ fn gate_at(l: &mut HostLedger, bucket: Bucket, now: u64) -> Option<Pause> {
     let window = l.windows.get(&bucket).filter(|w| w.reset_at > now).copied();
     let limit = window.map(|w| w.limit).unwrap_or(bucket.default_limit());
     if let Some(w) = window {
-        if (w.remaining as f64) < FLOOR * w.limit as f64 {
+        if (w.remaining as f64) < budget().floor * w.limit as f64 {
             return Some(Pause { until: w.reset_at, kind: "floor" });
         }
     }
@@ -520,6 +567,20 @@ fn pause_key(s: &[RateStatus]) -> Vec<(String, Option<u64>)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_budget_setting_is_its_default_when_absent_and_clamped_when_wild() {
+        let d = BudgetSettings::default().resolve();
+        assert_eq!(d, Budget { share: TERMIC_SHARE, core_cap: CORE_CAP, floor: FLOOR });
+        let set = BudgetSettings { share_pct: Some(40), core_cap: Some(1000), floor_pct: Some(5) }.resolve();
+        assert_eq!(set, Budget { share: 0.40, core_cap: 1000, floor: 0.05 });
+        // Never 0 (background work would stop for good) nor the whole account.
+        let wild = BudgetSettings { share_pct: Some(0), core_cap: Some(0), floor_pct: Some(99) }.resolve();
+        assert_eq!(wild, Budget { share: 0.05, core_cap: 30, floor: 0.50 });
+        let old: BudgetSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, BudgetSettings::default());
+    }
+
     use super::*;
 
     fn headers(pairs: &[(&str, &str)]) -> HashMap<String, String> {

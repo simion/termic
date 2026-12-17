@@ -14,6 +14,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { usePrefs } from "@/store/prefs";
+import { useShallow } from "zustand/react/shallow";
 import { useUI } from "@/store/ui";
 import { useApp } from "@/store/app";
 import { useGuide } from "@/store/guide";
@@ -226,6 +227,7 @@ export function GeneralSection() {
         )}
       >
         <ForgeRateBlock />
+        <ForgePollingBlock />
       </Block>
 
       <Block>
@@ -556,6 +558,46 @@ function ForgeStatusBlock() {
  *  event already carries changes, this catches the ones its throttle drops
  *  and the spend that ages out of the hour. */
 const RATE_REFRESH_MS = 15_000;
+
+const SELECT_CLS = "h-8 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] pl-3 pr-8 text-[13px] text-[var(--color-fg)] outline-none transition-colors focus:border-[var(--color-accent)] focus:ring-[3px] focus:ring-[var(--color-accent-soft)]";
+
+/** How often background work asks GitHub (prefs) and what it may spend
+ *  (`Settings.forge_budget`, enforced in forge_rate.rs). A choice that is not
+ *  in a list (a hand edit) is shown as one more option, so it is never lost. */
+function ForgePollingBlock() {
+  const { t } = useTranslation("settings");
+  const { settings, patch } = useBackendSettings();
+  const p = usePrefs(useShallow(s => ({
+    prPollMinutes: s.prPollMinutes, prSettledMinutes: s.prSettledMinutes, prCommentsMinutes: s.prCommentsMinutes,
+    setPrPollMinutes: s.setPrPollMinutes, setPrSettledMinutes: s.setPrSettledMinutes, setPrCommentsMinutes: s.setPrCommentsMinutes,
+  })));
+  const budget = settings?.forge_budget ?? {};
+  const setBudget = (k: "share_pct" | "core_cap" | "floor_pct", v: number) => void patch({ forge_budget: { ...budget, [k]: v } });
+  const row = (id: string, label: string, value: number, choices: number[], text: (n: number) => string, onChange: (n: number) => void) => (
+    <label key={id} className="flex items-center justify-between gap-4 text-[13px]">
+      <span className="text-[var(--color-fg)]">{label}</span>
+      <select data-testid={`forge-poll-${id}`} value={value} onChange={e => onChange(Number(e.target.value))} className={SELECT_CLS}>
+        {[...new Set([...choices, value])].sort((a, b) => a - b).map(n => <option key={n} value={n}>{text(n)}</option>)}
+      </select>
+    </label>
+  );
+  const every = (n: number) => t("general.forgePolling.every", { count: n });
+  const pct = (n: number) => `${n}%`;
+  return (
+    <div data-testid="forge-polling-block" className="mt-5">
+      <div className="text-[14px] font-medium">{t("general.forgePolling.title")}</div>
+      <div className="mt-0.5 text-[12.5px] text-[var(--color-fg-dim)]">{t("general.forgePolling.hint")}</div>
+      <div className="mt-3 flex flex-col gap-2">
+        {row("open", t("general.forgePolling.open"), p.prPollMinutes, [1, 2, 5, 10, 15, 30], every, p.setPrPollMinutes)}
+        {row("settled", t("general.forgePolling.settled"), p.prSettledMinutes, [15, 30, 60, 180, 360], every, p.setPrSettledMinutes)}
+        {row("comments", t("general.forgePolling.comments"), p.prCommentsMinutes, [1, 2, 5, 10, 15], every, p.setPrCommentsMinutes)}
+        {row("share", t("general.forgePolling.share"), budget.share_pct ?? 20, [10, 20, 30, 40, 60], pct, v => setBudget("share_pct", v))}
+        {row("rest", t("general.forgePolling.rest"), budget.core_cap ?? 300, [100, 300, 600, 1000, 2000], n => t("general.forgePolling.perHour", { n }), v => setBudget("core_cap", v))}
+        {row("floor", t("general.forgePolling.floor"), budget.floor_pct ?? 15, [5, 10, 15, 25], pct, v => setBudget("floor_pct", v))}
+      </div>
+    </div>
+  );
+}
 
 function ForgeRateBlock() {
   const { t, i18n } = useTranslation("settings");

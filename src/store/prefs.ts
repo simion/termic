@@ -138,6 +138,17 @@ export type AutoNameFollow = "always" | "once";
 const LS_BRANCH_AS_TASK_NAME = "useBranchAsTaskName";
 const LS_AUTO_NAME_FOLLOW = "autoNameFollow";
 const LS_AUTO_NAME_ICON = "autoNameIcon";
+const LS_PR_POLL_MINUTES = "prPollMinutes";
+const LS_PR_SETTLED_MINUTES = "prSettledMinutes";
+const LS_PR_COMMENTS_MINUTES = "prCommentsMinutes";
+/** How often background work asks GitHub, in whole minutes. The pollers
+ *  tick every minute; these decide when a call is due. */
+export const PR_POLL_DEFAULTS = { open: 1, settled: 60, comments: 1 } as const;
+/** A stored value below a minute, or not a number, is the default. */
+const minutesPref = (k: string, fallback: number) => {
+  const v = lsGetNum(k, fallback);
+  return v >= 1 ? Math.round(v) : fallback;
+};
 const LS_DOUBLE_SHIFT_MODE = "doubleShiftMode";
 const LS_CTRL_TAB_MODE = "ctrlTabMode";
 // JSON `{hold, code, key?}` (lib/shortcuts.ts HoldGesture; `key` is a
@@ -982,6 +993,12 @@ interface PrefsState {
   autoNameFollow: AutoNameFollow;
   /** The sparkle on a task whose name is still automatic. */
   autoNameIcon: boolean;
+  /** Minutes between background checks of an open PR's status. */
+  prPollMinutes: number;
+  /** Minutes between checks of a merged or closed PR. */
+  prSettledMinutes: number;
+  /** Minutes between checks for new PR comments on watched tasks. */
+  prCommentsMinutes: number;
   /** When double-Shift opens Search Everywhere. The one shortcut with no
    *  chord, so "give it a different key" is not on offer and the choice is
    *  about the gesture itself. The reason it needs one is real: it is two taps
@@ -1198,6 +1215,9 @@ interface PrefsState {
   setUseBranchAsTaskName: (v: boolean) => void;
   setAutoNameFollow: (v: AutoNameFollow) => void;
   setAutoNameIcon: (v: boolean) => void;
+  setPrPollMinutes: (v: number) => void;
+  setPrSettledMinutes: (v: number) => void;
+  setPrCommentsMinutes: (v: number) => void;
   setDoubleShiftMode: (v: DoubleShiftMode) => void;
   setCtrlTabMode: (v: CtrlTabMode) => void;
   setRecentTabsGesture: (g: HoldGesture) => void;
@@ -1667,6 +1687,9 @@ function readStoredPrefs() {
     useBranchAsTaskName: initialUseBranchAsTaskName,
     autoNameFollow: (lsGet(LS_AUTO_NAME_FOLLOW, "") === "once" ? "once" : "always") as AutoNameFollow,
     autoNameIcon: lsGet(LS_AUTO_NAME_ICON, "") !== "0",
+    prPollMinutes: minutesPref(LS_PR_POLL_MINUTES, PR_POLL_DEFAULTS.open),
+    prSettledMinutes: minutesPref(LS_PR_SETTLED_MINUTES, PR_POLL_DEFAULTS.settled),
+    prCommentsMinutes: minutesPref(LS_PR_COMMENTS_MINUTES, PR_POLL_DEFAULTS.comments),
     doubleShiftMode: initialDoubleShiftMode,
     ctrlTabMode: initialCtrlTabMode,
     recentTabsGesture: storedRecentTabs.gesture,
@@ -2223,6 +2246,18 @@ export const usePrefs = create<PrefsState>(set => ({
   setAutoNameIcon: (v) => {
     try { localStorage.setItem(LS_AUTO_NAME_ICON, v ? "1" : "0"); } catch {}
     set({ autoNameIcon: v });
+  },
+  setPrPollMinutes: (v) => {
+    try { localStorage.setItem(LS_PR_POLL_MINUTES, String(v)); } catch {}
+    set({ prPollMinutes: v });
+  },
+  setPrSettledMinutes: (v) => {
+    try { localStorage.setItem(LS_PR_SETTLED_MINUTES, String(v)); } catch {}
+    set({ prSettledMinutes: v });
+  },
+  setPrCommentsMinutes: (v) => {
+    try { localStorage.setItem(LS_PR_COMMENTS_MINUTES, String(v)); } catch {}
+    set({ prCommentsMinutes: v });
   },
   setDoubleShiftMode: (v) => {
     try { localStorage.setItem(LS_DOUBLE_SHIFT_MODE, v); } catch {}

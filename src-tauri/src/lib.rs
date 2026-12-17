@@ -27792,6 +27792,10 @@ pub struct Settings {
     /// gets the dock icon as their way back instead of losing both.
     #[serde(default)]
     pub tray_enabled: Option<bool>,
+    /// What background GitHub work may spend (forge_rate::BudgetSettings):
+    /// machine-wide, like the gh token it is spent on. Absent: the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge_budget: Option<forge_rate::BudgetSettings>,
     /// Install termic's agent hooks for EVERY supported agent that is on
     /// PATH and has none, and keep doing it for agents added later
     /// (`agent_hooks::agent_hooks_sync`). Off by default: hooks write into
@@ -29250,6 +29254,7 @@ fn copy_machine_wide(from: &Settings, to: &mut Settings) {
     to.mcp_port = from.mcp_port;
     to.lan_sharing_enabled = from.lan_sharing_enabled;
     to.brand_v5_seen = from.brand_v5_seen;
+    to.forge_budget = from.forge_budget;
 }
 
 /// Expose the ship-time defaults for the agent registry. Used by the
@@ -29715,9 +29720,9 @@ fn settings_save(app: AppHandle, window: tauri::Window, s: Settings) -> Result<(
     save_settings_in(&profile, &s)?;
     if profile != ProfileId::Root {
         let mut root = load_settings_inner();
-        let before = (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen);
+        let before = (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen, root.forge_budget);
         copy_machine_wide(&s, &mut root);
-        if before != (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen) {
+        if before != (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen, root.forge_budget) {
             save_settings_in(&ProfileId::Root, &root)?;
         }
     }
@@ -29738,6 +29743,7 @@ fn settings_save(app: AppHandle, window: tauri::Window, s: Settings) -> Result<(
     // Idempotent, so no need to diff against the previous settings.
     mcp_server::apply_enabled(app.clone(), s.mcp_enabled);
     peers::apply_enabled(app, s.lan_sharing_enabled);
+    forge_rate::configure(s.forge_budget);
     Ok(())
 }
 
@@ -32143,6 +32149,8 @@ pub fn run() {
                 let h = app.handle().clone();
                 forge_rate::on_changed(move |s| { let _ = h.emit("termic://forge-rate-changed", s); });
             }
+            // What background GitHub work may spend, from Settings (machine-wide).
+            forge_rate::configure(load_settings_inner().forge_budget);
             // CLI detection that ran on the fallback PATH re-runs (GH #441).
             {
                 let h = app.handle().clone();
