@@ -135,8 +135,9 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
   // (and Enter still picks) a row that exists.
   const cur = Math.min(sel, Math.max(0, suggestions.length - 1));
 
-  // `/` and ⌘F focus the bar. Contextual (docs/shortcuts.md): the board is
-  // mounted only while it is the view, and no task owns find while it is up
+  // `/` and ⌘F focus the bar. Contextual (docs/shortcuts.md): the board (or
+  // Todos) is mounted only while it is the view, and no task owns find while
+  // it is up
   // (the overlay clears activeTaskId), so the only things to stand down for
   // are an editable control already holding the keyboard, a modal, and the
   // Settings overlay, which traps nothing and is only visible in the store.
@@ -144,7 +145,8 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
   // capture-phase stopPropagation below would otherwise swallow it before
   // useShortcuts' bubble listener ever ran.
   useEffect(() => {
-    // Both bars are mounted while the board is up; only the board's binds keys.
+    // The sidebar's bar is mounted beside the view's; only the view's own
+    // (board or Todos) binds keys.
     if (sidebar) return;
     const onKey = (e: KeyboardEvent) => {
       const slash = e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey;

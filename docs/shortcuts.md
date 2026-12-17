@@ -501,11 +501,13 @@ docs/ui.md, "Editing in a diff (the right side)".
 typing. The top-bar command-palette button (docs/ui.md) builds its tooltip the
 same way, so a rebind retitles it.
 
-## Kanban filter bar (`/` and ⌘F)
+## Kanban and Todos filter bar (`/` and ⌘F)
 
-Contextual, in `BoardFilterBar`'s own capture listener, not `SHORTCUT_DEFS`:
-the board is mounted only while it is the view, and the overlay clears
-`activeTaskId`, so no task's find handler competes for ⌘F while it is up.
+Contextual, in `BoardFilterBar`'s own capture listener, not `SHORTCUT_DEFS`.
+The Kanban board and the Todos view both use that bar and both bind the
+keys; the sidebar's copy of it does not. Each view is mounted only while it
+is the view, and the overlay clears `activeTaskId`, so no task's find
+handler competes for ⌘F while it is up.
 It stands down for a modal (`[role="dialog"]` around the active element),
 the Settings overlay (store flag only, it traps no focus), and, for `/`
 alone, any editable control already holding the keyboard (`select` included,
