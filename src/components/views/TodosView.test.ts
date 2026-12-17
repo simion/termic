@@ -228,6 +228,42 @@ describe("TodosView component", () => {
     await act(async () => root.unmount());
   });
 
+  it("says Loading while a search is on its way, and shows what the forge matched beyond the local text", async () => {
+    useTodos.setState({ scopeFilter: "all", kindFilter: "prs" });
+    seed({ projectId: "p1", kind: "prs", scope: "open" }, prsOk([pr(1, "Unrelated")]));
+    let answer!: (v: PrPickList[]) => void;
+    // Matched in a comment: nothing the local text match can see says "posix".
+    const old = pr(5296, "fix: preserve info paths");
+    const root = await render();
+    vi.mocked(ipc.projectForgeLists).mockImplementation(() => new Promise((r) => { answer = r; }));
+    vi.useFakeTimers();
+    try {
+      await act(async () => useTodos.getState().setSearchQuery("posix"));
+      // In the debounce: no search sent yet, and no "No items" claim either.
+      expect(container.querySelector('[data-testid="todos-loading"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="todos-empty"]')).toBeNull();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(container.querySelector('[data-testid="todos-loading"]')).not.toBeNull();
+
+      await act(async () => {
+        answer([prsOk([old]), prsOk([])]);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(container.textContent).toContain("preserve info paths");
+      expect(container.textContent).not.toContain("Unrelated");
+      // The bar's total is what the plain lists hold, not the search's rows.
+      expect(container.querySelector('[data-testid="todos-filter-count"]')?.textContent).toBe("1 of 1");
+
+      // A negated term still applies to searched rows.
+      await act(async () => useTodos.getState().setSearchQuery("posix -info"));
+      expect(container.textContent).not.toContain("preserve info paths");
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(async () => root.unmount());
+  });
+
   it("preserves the 'assigned' badge over a generic 'open' when two lists carry one issue", async () => {
     useTodos.setState({ scopeFilter: "all" });
     seed({ projectId: "p1", kind: "issues", scope: "all" }, issuesOk([issue(13, "Report daily budget", { provider: "gitlab" })]));

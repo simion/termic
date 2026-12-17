@@ -191,6 +191,21 @@ describe("todos store", () => {
       expect(pending).toBe(false);
     });
 
+    it("counts only the plain lists in the total, and marks the rows a search returned", () => {
+      const queries = todoQueries(projects, "prs", "all", "posix");
+      const searchQ = queries.find((q) => q.search)!;
+      const plainQ = queries.find((q) => q.scope === "open" && !q.search)!;
+      const entries = {
+        [forgeListKey(plainQ)]: okEntry(plainQ, { ...okPrs, prs: [pr(1), pr(2)] }),
+        [forgeListKey(searchQ)]: { ...okEntry(searchQ, { ...okPrs, prs: [pr(2), pr(5296)] }), status: "loading" as const },
+      };
+      const { items, total, searched, searchPending } = todoRows(queries, entries, projects);
+      expect(items).toHaveLength(3);
+      expect(total).toBe(2);
+      expect([...searched].sort()).toEqual(["p1:pr:2", "p1:pr:5296"]);
+      expect(searchPending).toBe(true);
+    });
+
     it("is pending while a list is loading, even with rows from before", () => {
       const [q] = todoQueries(projects, "issues", "for_me");
       const entries = { [forgeListKey(q)]: { ...okEntry(q, { ...okIssues, issues: [issue(1)] }), status: "loading" as const } };

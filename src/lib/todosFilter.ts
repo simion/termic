@@ -60,11 +60,16 @@ function textMatches(item: TodoItem, text: string): boolean {
   return [f.title, f.author, item.projectName, f.body, ...f.labels].some((s) => s.toLowerCase().includes(text));
 }
 
-export function todoMatches(item: TodoItem, q: BoardQuery<TodoQualifier>): boolean {
+/** `fromSearch`: the row came from the forge search for this query's text,
+ *  which matched it on the forge's own terms (comments, stemmed words), so
+ *  its positive text terms are not judged again here. Clauses and negated
+ *  terms still are. */
+export function todoMatches(item: TodoItem, q: BoardQuery<TodoQualifier>, fromSearch = false): boolean {
   for (const c of q.clauses) {
     if (c.values.some((v) => clauseMatches(item, c.key, v)) === c.negated) return false;
   }
   for (const t of q.terms) {
+    if (fromSearch && !t.negated) continue;
     if (textMatches(item, t.text) === t.negated) return false;
   }
   return true;

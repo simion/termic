@@ -178,11 +178,21 @@ export function TodosView() {
     void fetchVisibleTodos(false);
   }, [querySig, fetchVisibleTodos]);
 
-  const { allItems, items, totalUnfiltered, errors, pending } = useMemo(() => {
-    const { items: allItems, errors, pending } = todoRows(queries, entries, gitProjects);
+  // The search the lists on screen were fetched for is the one typed.
+  const repoWide = scopeFilter === "all" || scopeFilter === "open";
+  const searchCurrent = repoWide && !!wantSearch && wantSearch === serverSearch;
 
-    const totalUnfiltered = allItems.length;
-    const filtered = allItems.filter((item) => todoMatches(item, parsed));
+  const { allItems, items, totalUnfiltered, errors, pending, matches, searching } = useMemo(() => {
+    const { items: allItems, errors, pending, searchPending, total, searched } = todoRows(queries, entries, gitProjects);
+
+    // Rows the current search returned are matched by the forge, not by the
+    // local text match (see todoMatches).
+    const matches = (item: TodoItem, q: typeof parsed) => todoMatches(item, q, searchCurrent && searched.has(item.id));
+    const filtered = allItems.filter((item) => matches(item, parsed));
+    // A search on its way: typed but not yet sent (the debounce), or sent
+    // and not yet answered. Until then "No items" would be a claim about
+    // rows the forge has not been asked for.
+    const searching = repoWide && !!wantSearch && (!searchCurrent || searchPending);
 
     // Sort newest updated first
     filtered.sort((a, b) => {
@@ -191,8 +201,11 @@ export function TodosView() {
       return tB - tA;
     });
 
-    return { allItems, items: filtered, totalUnfiltered, errors, pending };
-  }, [queries, entries, gitProjects, parsed]);
+    return { allItems, items: filtered, totalUnfiltered: total, errors, pending, matches, searching };
+  }, [queries, entries, gitProjects, parsed, repoWide, wantSearch, searchCurrent]);
+  // "Loading" in place of "No items" only while a list this query depends on
+  // is on its way: the search, or with nothing listed yet, any list.
+  const loading = searching || (pending && totalUnfiltered === 0);
 
   // Completions for the free-valued keys, from the rows the lists hold.
   const valuesFor = useCallback((key: string): readonly string[] => {
@@ -213,7 +226,7 @@ export function TodosView() {
     if (!menuOpen) return NO_SECTIONS;
     const count = (key: TodoQualifier, value: string) => {
       const q = parseBoardQuery(setBoardClause(searchQuery, key, value, "include", TODOS_GRAMMAR), TODOS_GRAMMAR);
-      return allItems.reduce((n, i) => n + Number(todoMatches(i, q)), 0);
+      return allItems.reduce((n, i) => n + Number(matches(i, q)), 0);
     };
     const opt = (key: TodoQualifier, value: string, label: string, extra: Partial<FilterFacetOption> = {}): FilterFacetOption =>
       ({ key, value, label, count: count(key, value), ...extra });
@@ -246,7 +259,7 @@ export function TodosView() {
       { id: "author", title: t("todos.filterSecAuthor"), options: top("author", 24) },
       { id: "label", title: t("todos.filterSecLabel"), options: top("label", 24) },
     ];
-  }, [menuOpen, allItems, searchQuery, t]);
+  }, [menuOpen, allItems, matches, searchQuery, t]);
 
   const filterBy = (key: TodoQualifier, value: string) =>
     setSearchQuery(toggleBoardClause(searchQuery, key, value, TODOS_GRAMMAR));
@@ -424,16 +437,16 @@ export function TodosView() {
       {/* Content Table / List */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3" data-testid="todos-list">
         {items.length === 0 ? (
-          // "No items" only once every list has answered: before that it would
-          // be a claim about lists that are still on their way.
+          // "No items" only once the lists this query needs have answered
+          // (`loading`).
           <div
-            data-testid={pending ? "todos-loading" : "todos-empty"}
+            data-testid={loading ? "todos-loading" : "todos-empty"}
             className="flex h-full flex-col items-center justify-center p-8 text-center"
           >
             <div className="mb-3 rounded-full bg-[var(--color-bg-2)] p-3 text-[var(--color-fg-faint)]">
               <ListTodo className="h-8 w-8" />
             </div>
-            {pending ? (
+            {loading ? (
               <h3 className="text-[14px] font-medium text-[var(--color-fg)]">{t("todos.loadingTitle")}</h3>
             ) : (
               <>

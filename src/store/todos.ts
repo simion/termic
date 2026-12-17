@@ -5,7 +5,7 @@
 
 import { create } from "zustand";
 import { useApp } from "@/store/app";
-import { forgeListKey, refreshForgeLists, type ForgeListEntry, type ForgeListQuery } from "@/store/forgeLists";
+import { forgeListKey, refreshForgeLists, searchOf, type ForgeListEntry, type ForgeListQuery } from "@/store/forgeLists";
 import { scoped } from "@/lib/profileScope";
 import type { ForgeIssue, ForgePr, Project } from "@/lib/types";
 
@@ -141,6 +141,12 @@ export interface TodoRows {
   errors: Array<{ key: string; message: string }>;
   /** A list the rows depend on has not answered yet. */
   pending: boolean;
+  /** A searched list has not answered yet. */
+  searchPending: boolean;
+  /** Rows the plain (unsearched) lists hold: the count with no query. */
+  total: number;
+  /** Ids of the rows a searched list returned (see `todoMatches`). */
+  searched: Set<string>;
 }
 
 /** The rows `queries` hold right now, one per issue or PR, named after the
@@ -155,14 +161,23 @@ export function todoRows(
   const byId = new Map<string, TodoItem>();
   const errors: TodoRows["errors"] = [];
   let pending = false;
+  let searchPending = false;
+  const plain = new Set<string>();
+  const searched = new Set<string>();
+  let isSearch = false;
   const add = (item: TodoItem) => {
+    (isSearch ? searched : plain).add(item.id);
     const prev = byId.get(item.id);
     if (!prev || ACTION_WEIGHT[item.action] > ACTION_WEIGHT[prev.action]) byId.set(item.id, item);
   };
   for (const q of queries) {
     const key = forgeListKey(q);
     const e = entries[key];
-    if (!e || e.status === "loading") pending = true;
+    isSearch = !!searchOf(q);
+    if (!e || e.status === "loading") {
+      pending = true;
+      if (isSearch) searchPending = true;
+    }
     if (!e) continue;
     if ((e.status === "error" || e.status === "unsupported") && e.errorMessage) {
       errors.push({ key, message: e.errorMessage });
@@ -182,7 +197,7 @@ export function todoRows(
       }
     }
   }
-  return { items: Array.from(byId.values()), errors, pending };
+  return { items: Array.from(byId.values()), errors, pending, searchPending, total: plain.size, searched };
 }
 
 const sameIds = (a: string[], b: string[]) =>
