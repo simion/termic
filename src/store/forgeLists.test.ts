@@ -163,6 +163,26 @@ describe("forge lists", () => {
     expect(cachedForgeList(open)?.prs.map((p) => p.number)).toEqual([5296]);
   });
 
+  it("drops the searched lists a refresh no longer asks for, and only those", async () => {
+    const open = (search?: string) => ({ projectId: "p1", kind: "prs" as const, scope: "open" as const, search });
+    vi.mocked(ipc.projectForgeLists)
+      .mockResolvedValueOnce([prsOk([pr(1)]), prsOk([pr(2)]), issuesOk([issue(3)])])
+      .mockResolvedValueOnce([prsOk([pr(4)])]);
+    await refreshForgeLists([open(), open("posix"), assigned()]);
+    const before = useForgeLists.getState().entries;
+    await refreshForgeLists([open(), open("posi")]);
+    const keys = Object.keys(useForgeLists.getState().entries);
+    expect(keys).toContain(forgeListKey(open("posi")));
+    expect(keys).not.toContain(forgeListKey(open("posix")));
+    expect(keys).toContain(forgeListKey(open()));
+    expect(keys).toContain(forgeListKey(assigned()));
+    // Nothing to drop: no store write (bear trap 8).
+    const now = useForgeLists.getState().entries;
+    await refreshForgeLists([open(), open("posi")]);
+    expect(useForgeLists.getState().entries).toBe(now);
+    expect(before).not.toBe(now);
+  });
+
   it("keeps searched lists out of the launch snapshot", () => {
     const q = { projectId: "p1", kind: "prs" as const, scope: "open" as const };
     const ok: PrPickList = { provider: "github", remote_url: "", status: "ok", message: "", prs: [] };

@@ -362,12 +362,28 @@ function setEntries(keys: string[], next: (key: string, prev: ForgeListEntry | u
   });
 }
 
+/** Drop the searched lists `wanted` does not name. Each search string is
+ *  its own key, so without this every search typed would stay in memory
+ *  (and in every snapshot pass) for the life of the window. A search still
+ *  in flight lands anyway, and goes at the next refresh. */
+function dropOtherSearches(wanted: Set<string>) {
+  const { entries } = useForgeLists.getState();
+  const stale = Object.keys(entries).filter((k) => searchOf(entries[k].query) && !wanted.has(k));
+  if (!stale.length) return;
+  const next = { ...entries };
+  for (const k of stale) delete next[k];
+  useForgeLists.setState({ entries: next });
+}
+
 /** Fetch every list in `qs` that is missing or past the TTL (all of them
  *  with `force`) in ONE IPC, which Rust answers with one GraphQL query per
  *  GitHub host and the per-project CLI path for the rest. Lists already in
  *  flight are joined, not fetched twice, and each list joins the batch under
- *  its own key, so a dialog asking for one of them meanwhile waits on it. */
+ *  its own key, so a dialog asking for one of them meanwhile waits on it.
+ *  `qs` is the whole of what Todos reads: searched lists it no longer asks
+ *  for are dropped. */
 export async function refreshForgeLists(qs: ForgeListQuery[], force = false): Promise<void> {
+  dropOtherSearches(new Set(qs.map(forgeListKey)));
   const { entries } = useForgeLists.getState();
   const joined: Promise<unknown>[] = [];
   const due = new Map<string, ForgeListQuery>();
