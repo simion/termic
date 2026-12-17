@@ -556,6 +556,8 @@ export function TodosView() {
                         <button
                           type="button"
                           key={l}
+                          data-testid="todos-row-label"
+                          data-label={l}
                           onClick={() => filterBy("label", l)}
                           className="hidden md:inline-flex items-center rounded-full bg-[var(--color-bg-2)] border border-[var(--color-border-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--color-fg-muted)] hover:text-[var(--color-fg)] shrink-0"
                         >

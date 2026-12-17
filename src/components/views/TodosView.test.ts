@@ -214,17 +214,25 @@ describe("TodosView component", () => {
     const root = await render();
     expect(container.querySelector('[data-testid="todos-row"]')).toBeNull();
 
-    await act(async () => {
-      useTodos.getState().setSearchQuery("#5296");
-      await new Promise((r) => setTimeout(r, 500));
-    });
-    const sent = vi.mocked(ipc.projectForgeLists).mock.calls.flatMap(([qs]) => qs).filter((q) => q.search);
-    expect(sent.map((q) => `${q.projectId}:${q.kind}:${q.search}`).sort()).toEqual(["p1:prs:5296", "p2:prs:5296"]);
-    expect(container.textContent).toContain("preserve POSIX info paths");
+    const sent = () => vi.mocked(ipc.projectForgeLists).mock.calls.flatMap(([qs]) => qs).filter((q) => q.search);
+    vi.useFakeTimers();
+    try {
+      await act(async () => useTodos.getState().setSearchQuery("#5296"));
+      // Nothing goes to the forge while the text is still moving.
+      await act(async () => { await vi.advanceTimersByTimeAsync(399); });
+      expect(sent()).toEqual([]);
 
-    // Clearing the bar drops the searched lists at once, no debounce.
-    await act(async () => useTodos.getState().setSearchQuery(""));
-    expect(useTodos.getState().serverSearch).toBe("");
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(sent().map((q) => `${q.projectId}:${q.kind}:${q.search}`).sort()).toEqual(["p1:prs:5296", "p2:prs:5296"]);
+      expect(container.textContent).toContain("preserve POSIX info paths");
+
+      // Clearing the bar drops the searched lists at once, no debounce.
+      await act(async () => useTodos.getState().setSearchQuery(""));
+      expect(useTodos.getState().serverSearch).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
     await act(async () => root.unmount());
   });
 
