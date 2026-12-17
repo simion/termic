@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.41-beta] - 2026-12-17
+
+Change the credentials of a whole project or task group at once.
+
+### Features
+- Sidebar: right-click a project or a task group and pick Credentials to move every task in it onto one credential set, or back to the agent's default. Running agents switch when they next start, so no conversation is cut off. Shown only when an agent has more than one login to choose from.
+
 ## [2.5.40-beta] - 2026-12-17
 
 Choose how often Termic checks GitHub; the phone shows each agent tab's chat.
