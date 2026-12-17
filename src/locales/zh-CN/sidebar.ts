@@ -219,6 +219,16 @@ export default {
     renameGroup: "重命名分组",
     ungroup: "取消项目分组",
   },
+  credentials: {
+    menu: "凭据",
+    hint_one: "作用于其 {{count}} 个任务。运行中的智能体在下次启动时切换。",
+    hint_other: "作用于全部 {{count}} 个任务。运行中的智能体在下次启动时切换。",
+    reset: "使用默认",
+    resetTo: "使用默认（{{name}}）",
+    defaultShort: "默认凭据",
+    done_one: "{{count}} 个任务现在使用 {{name}}",
+    done_other: "{{count}} 个任务现在使用 {{name}}",
+  },
   taskGroup: {
     expand: "展开分组",
     collapse: "折叠分组",

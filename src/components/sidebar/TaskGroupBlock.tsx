@@ -10,6 +10,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent } from "@/components/ui/ContextMenu";
+import { CredentialsMenuItems } from "./CredentialsMenuItems";
 import { GroupActionsMenuItems } from "./GroupActionsMenuItems";
 import { ProjectActionsMenuItems } from "./ProjectActionsMenuItems";
 import type { NewTaskMode } from "@/lib/quickTask";
@@ -226,6 +227,7 @@ export function TaskGroupBlock({ group, projectId, label, compact, count, member
             }}
             ungroupLabel={t("taskGroup.ungroupTasks")}
           />
+          <CredentialsMenuItems taskIds={memberIds} />
         </ContextMenuContent>
       </ContextMenuRoot>
       {/* The rail is this wrapper's left border, at 24px: under the centre of

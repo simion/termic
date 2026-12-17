@@ -61,6 +61,7 @@ import { accentCss, profileSidebarWashCss } from "@/lib/accents";
 import { TaskWorkBadge } from "@/components/TaskWorkBadge";
 import { TaskPrBadge } from "@/components/TaskPrBadge";
 import { PlanBadge } from "@/components/task/PlanButton";
+import { CredentialsMenuItems } from "./CredentialsMenuItems";
 import { GroupActionsMenuItems } from "./GroupActionsMenuItems";
 import { ProjectFilterBar, ProjectFilterToggle } from "./ProjectTaskFilter";
 import { filterTasks, isFilterActive } from "@/lib/taskFilter";
@@ -2249,6 +2250,8 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                     <Copy />
                     {t("copyPath")}
                   </ContextMenuItem>
+                  {/* A server project's tasks run on the box, on its logins. */}
+                  {!p.server && <CredentialsMenuItems projectId={p.id} />}
                   <ContextMenuSeparator />
                   <ContextMenuItem destructive onSelect={async () => {
                     const ui = useUI.getState();

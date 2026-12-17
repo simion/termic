@@ -219,6 +219,16 @@ export default {
     renameGroup: "Rename group",
     ungroup: "Ungroup projects",
   },
+  credentials: {
+    menu: "Credentials",
+    hint_one: "For its {{count}} task. Running agents switch when they next start.",
+    hint_other: "For all {{count}} tasks. Running agents switch when they next start.",
+    reset: "Use the default",
+    resetTo: "Use the default ({{name}})",
+    defaultShort: "the default",
+    done_one: "{{count}} task now uses {{name}}",
+    done_other: "{{count}} tasks now use {{name}}",
+  },
   taskGroup: {
     expand: "Expand group",
     collapse: "Collapse group",
