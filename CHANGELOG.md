@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.38-beta] - 2026-12-17
+
+Tabs and tasks an agent opens no longer stall on Codex's update prompt.
+
+### Fixes
+- Codex's "update available" prompt no longer blocks a tab or task an agent opened, where nobody is there to answer it, on its first launch or after a restart. Tabs and tasks you open yourself still offer the update. Grok's update prompt and the folder-trust prompts of Muse, Devin and pi are skipped the same way.
+
 ## [2.5.37-beta] - 2026-12-15
 
 Unnamed tasks name themselves from your first message; the menu bar works over full-screen apps.
