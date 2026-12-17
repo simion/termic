@@ -260,8 +260,10 @@ describe("TodosView component", () => {
       });
       expect(container.textContent).toContain("preserve info paths");
       expect(container.textContent).not.toContain("Unrelated");
-      // The bar's total is what the plain lists hold, not the search's rows.
-      expect(container.querySelector('[data-testid="todos-filter-count"]')?.textContent).toBe("1 of 1");
+      // A row only the search returned is not one of the plain lists' rows,
+      // so the bar drops "of total" and the footer its "filtered from".
+      expect(container.querySelector('[data-testid="todos-filter-count"]')?.textContent).toBe("1");
+      expect(container.querySelector('[data-testid="todos-footer"]')?.textContent).not.toContain("filtered from");
 
       // A negated term still applies to searched rows.
       await act(async () => useTodos.getState().setSearchQuery("posix -info"));

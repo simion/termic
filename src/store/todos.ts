@@ -147,6 +147,9 @@ export interface TodoRows {
   total: number;
   /** Ids of the rows a searched list returned (see `todoMatches`). */
   searched: Set<string>;
+  /** Rows only a searched list returned. Above 0, the rows are no longer a
+   *  subset of `total`, so "x of total" would read more shown than held. */
+  searchedOnly: number;
 }
 
 /** The rows `queries` hold right now, one per issue or PR, named after the
@@ -197,7 +200,8 @@ export function todoRows(
       }
     }
   }
-  return { items: Array.from(byId.values()), errors, pending, searchPending, total: plain.size, searched };
+  const searchedOnly = [...searched].filter((id) => !plain.has(id)).length;
+  return { items: Array.from(byId.values()), errors, pending, searchPending, total: plain.size, searched, searchedOnly };
 }
 
 const sameIds = (a: string[], b: string[]) =>

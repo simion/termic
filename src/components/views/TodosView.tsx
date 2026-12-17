@@ -182,8 +182,8 @@ export function TodosView() {
   const repoWide = scopeFilter === "all" || scopeFilter === "open";
   const searchCurrent = repoWide && !!wantSearch && wantSearch === serverSearch;
 
-  const { allItems, items, totalUnfiltered, errors, pending, matches, searching } = useMemo(() => {
-    const { items: allItems, errors, pending, searchPending, total, searched } = todoRows(queries, entries, gitProjects);
+  const { allItems, items, totalUnfiltered, searchedOnly, errors, pending, matches, searching } = useMemo(() => {
+    const { items: allItems, errors, pending, searchPending, total, searched, searchedOnly } = todoRows(queries, entries, gitProjects);
 
     // Rows the current search returned are matched by the forge, not by the
     // local text match (see todoMatches).
@@ -201,7 +201,7 @@ export function TodosView() {
       return tB - tA;
     });
 
-    return { allItems, items: filtered, totalUnfiltered: total, errors, pending, matches, searching };
+    return { allItems, items: filtered, totalUnfiltered: total, searchedOnly, errors, pending, matches, searching };
   }, [queries, entries, gitProjects, parsed, repoWide, wantSearch, searchCurrent]);
   // "Loading" in place of "No items" only while a list this query depends on
   // is on its way: the search, or with nothing listed yet, any list.
@@ -415,7 +415,7 @@ export function TodosView() {
           text={searchQuery}
           onTextChange={setSearchQuery}
           shown={items.length}
-          total={totalUnfiltered}
+          total={searchedOnly > 0 ? undefined : totalUnfiltered}
           unknownKeys={parsed.unknownKeys}
           valuesFor={valuesFor}
           sections={sections}
@@ -651,7 +651,7 @@ export function TodosView() {
               prs: t(prCount === 1 ? "todos.footerPrs_one" : "todos.footerPrs_other", { count: prCount }),
             })}
           </span>
-          {items.length !== totalUnfiltered && (
+          {searchedOnly === 0 && items.length !== totalUnfiltered && (
             <>
               <span className="text-[var(--color-border-subtle)]">•</span>
               <span className="text-[var(--color-fg-faint)]">

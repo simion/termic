@@ -70,8 +70,9 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
   grammar?: FilterGrammar<string>;
   /** Tasks the query lets through (the board counts Archived). */
   shown: number;
-  /** Tasks listed with no query. */
-  total: number;
+  /** Tasks listed with no query. Left out when the shown rows are not a
+   *  subset of them (a Todos search), and the count reads `shown` alone. */
+  total?: number;
   unknownKeys: readonly string[];
   /** Live values for the free-valued keys (project names, agents, ...). */
   valuesFor: (key: string) => readonly string[];
@@ -370,7 +371,7 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
         <>
           {active && (
             <span data-testid={`${tid}-count`} className="shrink-0 text-[11.5px] tabular-nums text-[var(--color-fg-faint)]">
-              {t("board.filterCount", { shown, total })}
+              {total === undefined ? shown : t("board.filterCount", { shown, total })}
             </span>
           )}
           {unknownKeys.length > 0 && (

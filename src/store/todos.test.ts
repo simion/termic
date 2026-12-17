@@ -199,9 +199,10 @@ describe("todos store", () => {
         [forgeListKey(plainQ)]: okEntry(plainQ, { ...okPrs, prs: [pr(1), pr(2)] }),
         [forgeListKey(searchQ)]: { ...okEntry(searchQ, { ...okPrs, prs: [pr(2), pr(5296)] }), status: "loading" as const },
       };
-      const { items, total, searched, searchPending } = todoRows(queries, entries, projects);
+      const { items, total, searched, searchedOnly, searchPending } = todoRows(queries, entries, projects);
       expect(items).toHaveLength(3);
       expect(total).toBe(2);
+      expect(searchedOnly).toBe(1);
       expect([...searched].sort()).toEqual(["p1:pr:2", "p1:pr:5296"]);
       expect(searchPending).toBe(true);
     });

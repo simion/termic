@@ -353,8 +353,9 @@ describe("todos filter bar", () => {
     ]);
     await setInputValue(INPUT, "posix");
     await waitRows([OLD]);
-    // The total is the rows listed with no query, not the search's.
-    await waitCount("1 of 3");
+    // A row only the search returned is not one of the rows listed with no
+    // query, so the count drops "of total" rather than reading past it.
+    await waitCount("1");
     await snap("todos-filter-search.png");
     await setQuery("");
     await waitRows([BUG, DOCS, REVIEW]);
