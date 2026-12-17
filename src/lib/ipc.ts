@@ -1105,8 +1105,8 @@ export const projectForgeIssues = (projectId: string, limit?: number, scope?: Is
  *  a host is one GraphQL query, the rest take the per-project CLI path.
  *  Each answer is the IssueLookup / PrPickList its single call returns. */
 export const projectForgeLists = (queries: (
-  | { projectId: string; kind: "issues"; scope: IssueScope; limit: number }
-  | { projectId: string; kind: "prs"; scope: PrScope; limit: number }
+  | { projectId: string; kind: "issues"; scope: IssueScope; limit: number; search?: string }
+  | { projectId: string; kind: "prs"; scope: PrScope; limit: number; search?: string }
 )[]) =>
   invoke<(IssueLookup | PrPickList)[]>("project_forge_lists", { queries });
 

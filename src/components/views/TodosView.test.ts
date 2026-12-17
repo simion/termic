@@ -72,6 +72,7 @@ describe("TodosView component", () => {
       kindFilter: "all",
       scopeFilter: "for_me",
       searchQuery: "",
+      serverSearch: "",
     });
     useApp.setState({
       projects: [
@@ -202,6 +203,28 @@ describe("TodosView component", () => {
     const root = await render();
     expect(container.querySelector('[data-testid="todos-row"]')).not.toBeNull();
     expect(container.textContent).toContain("Memory leak");
+    await act(async () => root.unmount());
+  });
+
+  it("searches the forge for typed text on All open and shows a row from past the first page", async () => {
+    useTodos.setState({ scopeFilter: "all", kindFilter: "prs" });
+    const old = pr(5296, "fix: preserve POSIX info paths");
+    vi.mocked(ipc.projectForgeLists).mockImplementation(async (qs) =>
+      qs.map((q) => prsOk(q.search === "5296" && q.projectId === "p1" ? [old] : [])));
+    const root = await render();
+    expect(container.querySelector('[data-testid="todos-row"]')).toBeNull();
+
+    await act(async () => {
+      useTodos.getState().setSearchQuery("#5296");
+      await new Promise((r) => setTimeout(r, 500));
+    });
+    const sent = vi.mocked(ipc.projectForgeLists).mock.calls.flatMap(([qs]) => qs).filter((q) => q.search);
+    expect(sent.map((q) => `${q.projectId}:${q.kind}:${q.search}`).sort()).toEqual(["p1:prs:5296", "p2:prs:5296"]);
+    expect(container.textContent).toContain("preserve POSIX info paths");
+
+    // Clearing the bar drops the searched lists at once, no debounce.
+    await act(async () => useTodos.getState().setSearchQuery(""));
+    expect(useTodos.getState().serverSearch).toBe("");
     await act(async () => root.unmount());
   });
 

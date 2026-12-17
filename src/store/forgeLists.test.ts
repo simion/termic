@@ -143,6 +143,15 @@ describe("forge lists", () => {
     expect(forgeListKey(mine())).toBe(forgeListKey({ ...mine(), limit: 30 }));
     expect(forgeListKey(assigned())).toBe(forgeListKey({ ...assigned(), limit: 50 }));
     expect(forgeListKey({ ...mine(), limit: 8 })).not.toBe(forgeListKey(mine()));
+    expect(forgeListKey({ ...mine(), search: "x" })).not.toBe(forgeListKey(mine()));
+  });
+
+  it("keeps searched lists out of the launch snapshot", () => {
+    const q = { projectId: "p1", kind: "prs" as const, scope: "open" as const };
+    const ok: PrPickList = { provider: "github", remote_url: "", status: "ok", message: "", prs: [] };
+    const entry = (search?: string) => ({ query: { ...q, search }, status: "ok" as const, ok, okAt: 1, fetchedAt: 1 });
+    const rows = JSON.parse(serializeSnapshot({ a: entry(), b: entry("posix") }, null));
+    expect(rows.map((r: any) => r.q.search)).toEqual([undefined]);
   });
 
   it("joins a fetch already in flight instead of starting a second one", async () => {

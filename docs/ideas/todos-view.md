@@ -41,8 +41,16 @@ cross-project inbox with 1-click task creation and browser access.
   open PRs from teammates, and review requests across all active projects.
 - **Fast, flexible filtering**: Filter by project, item kind (all, issues,
   PRs), and scope (assigned to me, review requested, created by me, all open).
-- **Instant search**: In-memory text filtering across loaded titles, numbers,
-  authors, and labels.
+- **Search that reaches the whole repo**: the board's filter bar and query
+  language (`src/lib/todosFilter.ts`: `is:`, `role:`, `project:`,
+  `author:`, `label:`, free text) filters the loaded rows at once, and on
+  All open its free text also goes to GitHub as a search of each repo's
+  open items (debounced, `ForgeListQuery.search`), because one page of a
+  busy repo's PRs is a small slice of them: syft has ~250 open, and a
+  30-row page by creation date left out a PR pushed to an hour earlier.
+  Repo-wide pages are ordered by last update for the same reason. Search
+  is GitHub only; elsewhere the searched list answers no rows and the
+  plain page is filtered.
 - **Direct task conversion**: 1-click action to spawn a worktree or
   checkout branch pre-seeded with the agent prompt and derived branch name,
   using Termic's existing `NewTaskDialog` seed and `startPrReview()` coordinators.
@@ -160,9 +168,10 @@ interface ForgeListEntry {
 ```
 
 #### Cache invariants:
-- **Cache key identity**: `projectId + kind + scope + limit`, with a
-  missing limit normalized to the IPC's default (50 issues, 30 PRs), so a
-  bare call and an explicit default are one query.
+- **Cache key identity**: `projectId + kind + scope + limit` (+ `search`
+  when set), with a missing limit normalized to the IPC's default (50
+  issues, 30 PRs), so a bare call and an explicit default are one query.
+  Searched lists never go into the launch snapshot.
 - **TTL check on access**: Checked synchronously; no background timers. A
   failure is cached for the TTL like a success; Refresh forces a retry.
 - **Stale-while-revalidate**: When refreshing, previous results remain

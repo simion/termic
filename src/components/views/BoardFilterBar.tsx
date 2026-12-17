@@ -25,8 +25,9 @@ import {
   cycleBoardClause,
   isBoardQueryActive,
   parseBoardQuery,
+  BOARD_GRAMMAR,
   type BoardClauseState,
-  type BoardQualifier,
+  type FilterGrammar,
 } from "@/lib/boardFilter";
 import { cn } from "@/lib/utils";
 
@@ -36,7 +37,7 @@ const FIND_BINDING: Binding = { cmd: true, shift: false, alt: false, key: "f" };
 
 /** One chip in the filter menu: the clause it writes, and how it looks. */
 export interface FilterFacetOption {
-  key: BoardQualifier;
+  key: string;
   value: string;
   label: string;
   /** Cards the current query leaves with this chip included: what a click
@@ -58,19 +59,22 @@ export interface FilterFacetSection {
 /** Memoized: BoardView re-renders per pointermove during a drag, and every
  *  prop here is identity-stable across one (`sections` is a constant while
  *  the menu is closed). */
-export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange: setText, variant = "board", shown, total, unknownKeys, valuesFor, sections, menuOpen, onMenuOpenChange }: {
+export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange: setText, variant = "board", grammar = BOARD_GRAMMAR as FilterGrammar<string>, shown, total, unknownKeys, valuesFor, sections, menuOpen, onMenuOpenChange }: {
   text: string;
   onTextChange: (q: string) => void;
   /** The sidebar's bar stacks its count under the input, opens the menu to
-   *  the right, and takes no `/` or ⌘F: those stay the board's. */
-  variant?: "board" | "sidebar";
+   *  the right, and takes no `/` or ⌘F: those stay the board's. Todos is
+   *  the board's bar over issues and PRs: its own grammar, words and testids. */
+  variant?: "board" | "sidebar" | "todos";
+  /** The query language; the board's when left out. */
+  grammar?: FilterGrammar<string>;
   /** Tasks the query lets through (the board counts Archived). */
   shown: number;
   /** Tasks listed with no query. */
   total: number;
   unknownKeys: readonly string[];
   /** Live values for the free-valued keys (project names, agents, ...). */
-  valuesFor: (key: BoardQualifier) => readonly string[];
+  valuesFor: (key: string) => readonly string[];
   /** Built by BoardView only while the menu is open, which is also when it
    *  widens its pr / diffStat subscriptions so the counts stay live. */
   sections: FilterFacetSection[];
@@ -79,7 +83,8 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
 }) {
   const { t } = useTranslation("chrome");
   const sidebar = variant === "sidebar";
-  const tid = sidebar ? "sidebar-filter" : "board-filter";
+  const todos = variant === "todos";
+  const tid = sidebar ? "sidebar-filter" : todos ? "todos-filter" : "board-filter";
   // A textarea, not an input, so the SIDEBAR's field can wrap while focused
   // (see `grown` below). It never holds a newline: Enter is swallowed and a
   // pasted one becomes a space, so everywhere else it behaves as one line.
@@ -123,8 +128,8 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [sel, setSel] = useState(0);
   const suggestions = useMemo(
-    () => (suggestOpen ? boardSuggestions(text, valuesFor) : []),
-    [suggestOpen, text, valuesFor],
+    () => (suggestOpen ? boardSuggestions(text, valuesFor, 8, grammar) : []),
+    [suggestOpen, text, valuesFor, grammar],
   );
   // Clamped at read, so a list that shrank under the selection still marks
   // (and Enter still picks) a row that exists.
@@ -169,12 +174,13 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
 
   // Parsed, not raw text: `project:` mid-typing filters nothing, and the bar
   // should not claim otherwise.
-  const active = useMemo(() => isBoardQueryActive(parseBoardQuery(text)), [text]);
+  const active = useMemo(() => isBoardQueryActive(parseBoardQuery(text, grammar)), [text, grammar]);
   return (
     <div
       // Sidebar: no vertical padding. The sidebar's head spaces its rows
       // with one gap (Sidebar.tsx), so the bar does not pick its own.
-      className={sidebar ? "flex shrink-0 flex-col gap-0.5 px-2" : "flex shrink-0 items-center gap-2 px-3 pt-3"}
+      // Todos: one item in its toolbar row, which does the padding.
+      className={sidebar ? "flex shrink-0 flex-col gap-0.5 px-2" : todos ? "flex min-w-[240px] flex-1 items-center gap-2" : "flex shrink-0 items-center gap-2 px-3 pt-3"}
       data-testid={tid}
       data-no-drag
     >
@@ -189,6 +195,8 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
           text={text}
           setText={setText}
           tid={tid}
+          todos={todos}
+          grammar={grammar}
           side={sidebar ? "right" : "bottom"}
           focusHint={!sidebar}
           sections={sections}
@@ -210,7 +218,7 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
           value={text}
           style={grown ? { height: grown } : undefined}
           onFocus={() => setFocused(true)}
-          placeholder={t(sidebar ? "sidebar:filterBar.placeholder" : "board.filterPlaceholder")}
+          placeholder={t(sidebar ? "sidebar:filterBar.placeholder" : todos ? "sidebar:todos.filterPlaceholder" : "board.filterPlaceholder")}
           data-testid={`${tid}-input`}
           onChange={e => { setText(e.target.value.replace(/[\r\n]+/g, " ")); setSel(0); setSuggestOpen(true); }}
           onBlur={() => { setFocused(false); setSuggestOpen(false); }}
@@ -375,10 +383,12 @@ export const BoardFilterBar = memo(function BoardFilterBar({ text, onTextChange:
 });
 
 /** The funnel button and its menu. */
-function BoardFilterMenu({ text, setText, tid, side, focusHint, sections, open, onOpenChange, active, onClosed }: {
+function BoardFilterMenu({ text, setText, tid, todos, grammar, side, focusHint, sections, open, onOpenChange, active, onClosed }: {
   text: string;
   setText: (q: string) => void;
   tid: string;
+  todos: boolean;
+  grammar: FilterGrammar<string>;
   side: "bottom" | "right";
   /** The `/` hint: only the board's bar answers it. */
   focusHint: boolean;
@@ -389,7 +399,7 @@ function BoardFilterMenu({ text, setText, tid, side, focusHint, sections, open, 
   onClosed: () => void;
 }) {
   const { t } = useTranslation("chrome");
-  const query = useMemo(() => parseBoardQuery(text), [text]);
+  const query = useMemo(() => parseBoardQuery(text, grammar), [text, grammar]);
 
   return (
     <PopoverRoot open={open} onOpenChange={onOpenChange}>
@@ -416,7 +426,7 @@ function BoardFilterMenu({ text, setText, tid, side, focusHint, sections, open, 
         <div data-testid={`${tid}-menu`} className="flex min-h-0 flex-col">
           <header className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border-soft)] px-3 py-2">
             <ListFilter className="h-3.5 w-3.5 text-[var(--color-fg-faint)]" />
-            <span className="text-[12.5px] font-semibold">{t("board.filterMenuTitle")}</span>
+            <span className="text-[12.5px] font-semibold">{t(todos ? "sidebar:todos.filterMenuTitle" : "board.filterMenuTitle")}</span>
             {active && (
               <button
                 type="button"
@@ -441,7 +451,7 @@ function BoardFilterMenu({ text, setText, tid, side, focusHint, sections, open, 
                       key={`${o.key}:${o.value}`}
                       option={o}
                       state={boardClauseState(query, o.key, o.value)}
-                      onClick={() => setText(cycleBoardClause(text, o.key, o.value))}
+                      onClick={() => setText(cycleBoardClause(text, o.key, o.value, grammar))}
                     />
                   ))}
                 </div>
@@ -452,8 +462,8 @@ function BoardFilterMenu({ text, setText, tid, side, focusHint, sections, open, 
           <footer className="flex shrink-0 flex-col gap-1.5 border-t border-[var(--color-border-soft)] bg-[var(--color-bg)] px-3 py-2 text-[11px] text-[var(--color-fg-faint)]">
             <span>{t("board.filterMenuCycle")}</span>
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Syntax code="-agent:x" label={t("board.filterSynExclude")} />
-              <Syntax code="agent:a,b" label={t("board.filterSynAny")} />
+              <Syntax code={todos ? "-is:draft" : "-agent:x"} label={t("board.filterSynExclude")} />
+              <Syntax code={todos ? "label:a,b" : "agent:a,b"} label={t("board.filterSynAny")} />
               <Syntax code={'project:"a b"'} label={t("board.filterSynQuote")} />
               {focusHint && <Syntax code="/" label={t("board.filterSynFocus")} />}
             </span>

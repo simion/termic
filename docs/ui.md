@@ -1036,6 +1036,11 @@ trailing space settles it, and a menu or header click drops it rather than
 pushing it mid-query, where it would become a real exclusion. `project:` is
 name-based, so two projects with the same name are one chip in the menu.
 
+The Todos view draws the same bar (`variant="todos"`) with its own grammar
+(`FilterGrammar`, [src/lib/todosFilter.ts](../src/lib/todosFilter.ts)): the
+parser, clause editing, chip menu and completions are shared, the keys and
+the matcher are not.
+
 Rules that are not obvious from the code:
 
 - **The query never decides the board's structure.** Column visibility

@@ -1875,6 +1875,11 @@ pub struct RepoList {
     /// 1..=100 (a GraphQL page). The caller sends anything larger the
     /// per-repo CLI way.
     pub limit: u32,
+    /// Free text for a repo-wide list (`IssueScope::All` / `PrScope::Open`):
+    /// the list becomes a GitHub search of the repo's open items, so a typed
+    /// query reaches past the one page a plain list holds. Ignored on a
+    /// personal list, which is already a search of the whole inbox.
+    pub search: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -1895,13 +1900,14 @@ const SEARCH_QUERY_MAX: usize = 256;
 const SEARCH_PAGE: u32 = 100;
 
 /// The search qualifiers for a personal list, None for a repo-wide one.
-/// Newest first, like `gh issue list` / `gh pr list`.
+/// Most recently updated first, the order the Todos view sorts by, so the
+/// page that comes back is the active end of the list.
 fn search_base(kind: ListKind) -> Option<&'static str> {
     Some(match kind {
-        ListKind::Issues(IssueScope::Assigned) => "is:open is:issue assignee:@me sort:created-desc",
-        ListKind::Issues(IssueScope::Mentions) => "is:open is:issue mentions:@me sort:created-desc",
-        ListKind::Prs(PrScope::Mine) => "is:open is:pr author:@me sort:created-desc",
-        ListKind::Prs(PrScope::Review) => "is:open is:pr review-requested:@me sort:created-desc",
+        ListKind::Issues(IssueScope::Assigned) => "is:open is:issue assignee:@me sort:updated-desc",
+        ListKind::Issues(IssueScope::Mentions) => "is:open is:issue mentions:@me sort:updated-desc",
+        ListKind::Prs(PrScope::Mine) => "is:open is:pr author:@me sort:updated-desc",
+        ListKind::Prs(PrScope::Review) => "is:open is:pr review-requested:@me sort:updated-desc",
         ListKind::Issues(IssueScope::All) | ListKind::Prs(PrScope::Open) => return None,
     })
 }
@@ -1923,10 +1929,23 @@ fn search_chunks(base: &str, repos: &[String]) -> Vec<String> {
     out
 }
 
+/// A repo-wide list's text search: the repo's open items of that kind
+/// matching `text`, most recently updated first. The text is cut to fit
+/// GitHub's query cap rather than refused.
+fn repo_search_query(l: &RepoList, text: &str) -> String {
+    let kind = if matches!(l.kind, ListKind::Issues(_)) { "is:issue" } else { "is:pr" };
+    let base = format!("repo:{}/{} is:open {kind} sort:updated-desc ", l.owner, l.repo);
+    let room = SEARCH_QUERY_MAX.saturating_sub(base.len());
+    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(room).collect();
+    format!("{base}{text}")
+}
+
 /// Where each alias's answer goes.
 enum Alias {
     /// Repo-wide list: rows for `lists[i]`.
     Repo(usize),
+    /// Repo-wide list with a text search: search rows for `lists[i]`.
+    RepoSearch(usize),
     /// Search: rows for every list of `kind` whose repo they belong to.
     Search(ListKind),
 }
@@ -1938,12 +1957,25 @@ fn lists_selection(lists: &[RepoList]) -> (String, Vec<Alias>) {
         if search_base(l.kind).is_some() {
             continue;
         }
+        if let Some(text) = l.search.as_deref().filter(|t| !t.trim().is_empty()) {
+            sel.push(format!(
+                "a{}: search(query: {}, type: ISSUE, first: {}) {{ nodes {{ \
+                 ... on Issue {{ {ISSUE_FIELDS} repository {{ nameWithOwner }} }} \
+                 ... on PullRequest {{ {PR_FIELDS} repository {{ nameWithOwner }} }} }} }}",
+                aliases.len(), gql_str(&repo_search_query(l, text)), l.limit.clamp(1, 100),
+            ));
+            aliases.push(Alias::RepoSearch(i));
+            continue;
+        }
         let (conn, fields) = match l.kind {
             ListKind::Issues(_) => ("issues", ISSUE_FIELDS),
             ListKind::Prs(_) => ("pullRequests", PR_FIELDS),
         };
+        // UPDATED_AT, not CREATED_AT: one page of a busy repo's newest PRs
+        // left out the old PR somebody pushed to an hour ago, which is the
+        // one a triage view is for.
         sel.push(format!(
-            "a{}: repository(owner: {}, name: {}) {{ {conn}(states: OPEN, first: {}, orderBy: {{ field: CREATED_AT, direction: DESC }}) {{ nodes {{ {fields} }} }} }}",
+            "a{}: repository(owner: {}, name: {}) {{ {conn}(states: OPEN, first: {}, orderBy: {{ field: UPDATED_AT, direction: DESC }}) {{ nodes {{ {fields} }} }} }}",
             aliases.len(), gql_str(&l.owner), gql_str(&l.repo), l.limit.clamp(1, 100),
         ));
         aliases.push(Alias::Repo(i));
@@ -1997,6 +2029,19 @@ fn parse_lists(data: &serde_json::Value, lists: &[RepoList], aliases: &[Alias]) 
                 out[*i] = match lists[*i].kind {
                     ListKind::Issues(_) => ListRows::Issues(parse_github_issues(&issue_nodes_as_gh(nodes))),
                     ListKind::Prs(_) => ListRows::Prs(parse_github_prs(&serde_json::Value::Array(nodes.clone()))),
+                };
+            }
+            Alias::RepoSearch(i) => {
+                let l = &lists[*i];
+                let want = format!("{}/{}", l.owner, l.repo);
+                // Only this repo's rows: the text is the user's, and a
+                // `repo:` typed into it would otherwise widen the search.
+                let nodes: Vec<serde_json::Value> = a["nodes"].as_array().unwrap_or(&empty).iter()
+                    .filter(|n| n["repository"]["nameWithOwner"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(&want)))
+                    .cloned().collect();
+                out[*i] = match l.kind {
+                    ListKind::Issues(_) => ListRows::Issues(parse_github_issues(&issue_nodes_as_gh(&nodes))),
+                    ListKind::Prs(_) => ListRows::Prs(parse_github_prs(&serde_json::Value::Array(nodes))),
                 };
             }
             Alias::Search(kind) => {
@@ -6046,7 +6091,7 @@ sys.exit(1)
     }
 
     fn rl(owner: &str, repo: &str, kind: ListKind, limit: u32) -> RepoList {
-        RepoList { owner: owner.into(), repo: repo.into(), kind, limit }
+        RepoList { owner: owner.into(), repo: repo.into(), kind, limit, search: None }
     }
 
     #[test]
@@ -6060,8 +6105,32 @@ sys.exit(1)
         let (sel, aliases) = lists_selection(&lists);
         assert_eq!(aliases.len(), 3, "{sel}");
         assert!(sel.contains("a0: repository(owner: \"acme\", name: \"app\") { pullRequests(states: OPEN, first: 30,"));
-        assert!(sel.contains(r#"query: "is:open is:pr review-requested:@me sort:created-desc repo:acme/api repo:acme/app""#), "{sel}");
-        assert!(sel.contains(r#"query: "is:open is:issue assignee:@me sort:created-desc repo:acme/api""#), "{sel}");
+        assert!(sel.contains(r#"query: "is:open is:pr review-requested:@me sort:updated-desc repo:acme/api repo:acme/app""#), "{sel}");
+        assert!(sel.contains(r#"query: "is:open is:issue assignee:@me sort:updated-desc repo:acme/api""#), "{sel}");
+    }
+
+    #[test]
+    fn repo_wide_lists_order_by_update_and_a_text_search_reaches_the_whole_repo() {
+        let mut searched = rl("acme", "app", ListKind::Prs(PrScope::Open), 30);
+        searched.search = Some("  5296 \"posix\"  ".into());
+        let lists = [rl("acme", "app", ListKind::Issues(IssueScope::All), 50), searched];
+        let (sel, aliases) = lists_selection(&lists);
+        assert_eq!(aliases.len(), 2, "{sel}");
+        assert!(sel.contains("issues(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC })"), "{sel}");
+        assert!(sel.contains(r#"a1: search(query: "repo:acme/app is:open is:pr sort:updated-desc 5296 \"posix\"", type: ISSUE, first: 30)"#), "{sel}");
+
+        let pr = |n: u64, repo: &str| serde_json::json!({
+            "number": n, "title": format!("PR {n}"), "url": "", "body": "", "author": { "login": "alice" },
+            "headRefName": "feat", "isCrossRepository": false, "isDraft": false,
+            "updatedAt": "2026-01-01T00:00:00Z", "repository": { "nameWithOwner": repo } });
+        // A `repo:` the user typed widens GitHub's search; the rows stay this repo's.
+        let data = serde_json::json!({ "a0": { "issues": { "nodes": [] } }, "a1": { "nodes": [pr(5296, "Acme/App"), pr(7, "other/repo")] } });
+        let out = parse_lists(&data, &lists, &aliases);
+        let ListRows::Prs(prs) = &out[1] else { panic!() };
+        assert_eq!(prs.iter().map(|p| p.number).collect::<Vec<_>>(), vec![5296]);
+
+        let long = rl("acme", "app", ListKind::Issues(IssueScope::All), 50);
+        assert_eq!(repo_search_query(&long, &"x".repeat(400)).len(), SEARCH_QUERY_MAX);
     }
 
     #[test]
@@ -6159,7 +6228,7 @@ sys.exit(1)
             ListKind::Issues(IssueScope::Mentions), ListKind::Prs(PrScope::Open),
             ListKind::Prs(PrScope::Mine), ListKind::Prs(PrScope::Review),
         ];
-        let lists: Vec<RepoList> = kinds.iter().map(|k| RepoList { owner: owner.into(), repo: repo.into(), kind: *k, limit: 5 }).collect();
+        let lists: Vec<RepoList> = kinds.iter().map(|k| RepoList { owner: owner.into(), repo: repo.into(), kind: *k, limit: 5, search: None }).collect();
         let rows = github_lists(&host, "live", &lists).expect("batched lists query");
         for (k, r) in kinds.iter().zip(&rows) {
             let n = match r { ListRows::Issues(v) => v.len(), ListRows::Prs(v) => v.len() };

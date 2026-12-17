@@ -37,12 +37,17 @@ export interface TodosState {
   selectedProjectIds: string[];
   kindFilter: KindFilter;
   scopeFilter: ScopeFilter;
+  /** The filter bar's text (src/lib/todosFilter.ts). */
   searchQuery: string;
+  /** Its free text as a forge search, debounced by the view: what the
+   *  repo-wide lists are searched for (see `todoQueries`). "" = none. */
+  serverSearch: string;
 
   setSelectedProjectIds: (ids: string[]) => void;
   setKindFilter: (kind: KindFilter) => void;
   setScopeFilter: (scope: ScopeFilter) => void;
   setSearchQuery: (query: string) => void;
+  setServerSearch: (text: string) => void;
   /** Fetch the lists the current filters read that are missing or past the
    *  TTL, in one batch (one GraphQL query per GitHub host). `force`
    *  (Refresh) fetches them all. */
@@ -90,8 +95,13 @@ export function coveredProjects(projects: Project[], selected: string[]): Projec
 /** The forge lists a filter combination reads, per project. One table for
  *  the fetch and for the rows, so the two cannot ask for different things.
  *  No limit is given, so each is the IPC's default and the same query the
- *  dialogs make. */
-export function todoQueries(projects: Project[], kind: KindFilter, scope: ScopeFilter): ForgeListQuery[] {
+ *  dialogs make.
+ *
+ *  `search` adds a searched copy of each repo-wide list: one page of a busy
+ *  repo's open PRs is a small slice of them, and the item a user types the
+ *  number of is usually outside it. The personal lists are already a search
+ *  of the whole inbox, so they get none. */
+export function todoQueries(projects: Project[], kind: KindFilter, scope: ScopeFilter, search = ""): ForgeListQuery[] {
   const issues = kind !== "prs";
   const prs = kind !== "issues";
   const out: ForgeListQuery[] = [];
@@ -110,6 +120,8 @@ export function todoQueries(projects: Project[], kind: KindFilter, scope: ScopeF
           { projectId, kind: "prs", scope: "mine" },
         );
       }
+      if (search && issues) out.push({ projectId, kind: "issues", scope: "all", search });
+      if (search && prs) out.push({ projectId, kind: "prs", scope: "open", search });
     }
   }
   return out;
@@ -185,6 +197,7 @@ export const useTodos = create<TodosState>((set, get) => ({
   kindFilter: "all",
   scopeFilter: "for_me",
   searchQuery: "",
+  serverSearch: "",
 
   setSelectedProjectIds: (ids) => {
     if (sameIds(get().selectedProjectIds, ids)) return;
@@ -207,9 +220,14 @@ export const useTodos = create<TodosState>((set, get) => ({
     set({ searchQuery: query });
   },
 
+  setServerSearch: (text) => {
+    if (get().serverSearch === text) return;
+    set({ serverSearch: text });
+  },
+
   fetchVisibleTodos: async (force = false) => {
-    const { selectedProjectIds, kindFilter, scopeFilter } = get();
+    const { selectedProjectIds, kindFilter, scopeFilter, serverSearch } = get();
     const projects = coveredProjects(useApp.getState().projects, selectedProjectIds);
-    await refreshForgeLists(todoQueries(projects, kindFilter, scopeFilter), force);
+    await refreshForgeLists(todoQueries(projects, kindFilter, scopeFilter, serverSearch), force);
   },
 }));

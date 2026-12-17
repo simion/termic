@@ -130,7 +130,7 @@ export interface TaskQuery {
   matches: (w: Task) => boolean;
   /** The funnel menu's chips; a constant while the menu is closed. */
   sections: FilterFacetSection[];
-  valuesFor: (key: BoardQualifier) => readonly string[];
+  valuesFor: (key: string) => readonly string[];
   /** Every matched-over task's board column; empty unless something reads
    *  columns (`status:`, the open menu, or `alwaysColumns`). */
   columnOf: ReadonlyMap<string, BoardColumn>;
@@ -270,7 +270,7 @@ export function useTaskQuery({ text, menuOpen, live, archived, workPrefs, always
 
   // Autocomplete values for the keys with open-ended values, from what is
   // listed right now (a project with no tasks is not a useful pick).
-  const valuesFor = useCallback((key: BoardQualifier): readonly string[] => {
+  const valuesFor = useCallback((key: string): readonly string[] => {
     const known = [...live, ...(archived ?? [])];
     switch (key) {
       case "project": return [...new Set(known.flatMap(w => [

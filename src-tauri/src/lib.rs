@@ -19111,6 +19111,9 @@ struct ForgeListQuery {
     kind: String,
     scope: Option<String>,
     limit: Option<u32>,
+    /// Text search over a repo-wide list (`forge::RepoList::search`).
+    #[serde(default)]
+    search: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -19163,10 +19166,16 @@ fn forge_lists_blocking(queries: &[ForgeListQuery]) -> Vec<ForgeListAnswer> {
             } else {
                 forge::ListKind::Prs(forge::PrScope::parse(q.scope.as_deref()))
             };
-            Some((host, forge::RepoList { owner, repo, kind, limit }, remote_url))
+            Some((host, forge::RepoList { owner, repo, kind, limit, search: q.search.clone() }, remote_url))
         });
         match batched {
             Some((host, list, remote_url)) => by_host.entry(host).or_default().push((i, list, remote_url)),
+            // ponytail: text search is GitHub's batched path only. Anywhere
+            // else it answers no extra rows, and the view still filters the
+            // plain list it already holds; add a CLI search if GitLab needs it.
+            None if q.search.is_some() => {
+                out[i] = Some(list_answer_empty(q.kind == "issues", None, String::new(), "ok", String::new(), None));
+            }
             None => single.push(i),
         }
     }

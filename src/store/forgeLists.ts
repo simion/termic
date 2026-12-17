@@ -20,8 +20,12 @@ import { BODY_MAX as ISSUE_BODY_MAX, cleanIssueText } from "@/lib/issuePrompt";
 import { BODY_MAX as PR_BODY_MAX, cleanPrText } from "@/lib/prReview";
 import type { ForgeIssue, ForgePr, IssueLookup, IssueScope, PrPickList, PrScope } from "@/lib/types";
 
-export type IssueListQuery = { projectId: string; kind: "issues"; scope: IssueScope; limit?: number };
-export type PrListQuery = { projectId: string; kind: "prs"; scope: PrScope; limit?: number };
+/** `search` turns a repo-wide list (issues `all`, PRs `open`) into a
+ *  forge search of the repo's open items for that text, so the Todos search
+ *  reaches past the one page a plain list holds. GitHub only; elsewhere it
+ *  answers no rows. Never in the launch snapshot. */
+export type IssueListQuery = { projectId: string; kind: "issues"; scope: IssueScope; limit?: number; search?: string };
+export type PrListQuery = { projectId: string; kind: "prs"; scope: PrScope; limit?: number; search?: string };
 export type ForgeListQuery = IssueListQuery | PrListQuery;
 export type ForgeListAnswer = IssueLookup | PrPickList;
 
@@ -50,7 +54,8 @@ const limitOf = (q: ForgeListQuery) =>
   q.limit ?? (q.kind === "issues" ? ISSUE_LIMIT_DEFAULT : PR_LIMIT_DEFAULT);
 
 export function forgeListKey(q: ForgeListQuery): string {
-  return `${q.projectId}:${q.kind}:${q.scope}:${limitOf(q)}`;
+  const base = `${q.projectId}:${q.kind}:${q.scope}:${limitOf(q)}`;
+  return q.search ? `${base}:s=${q.search}` : base;
 }
 
 interface ForgeListsState {
@@ -104,7 +109,8 @@ function capBodies(a: ForgeListAnswer): ForgeListAnswer {
  *  null means the project list has not loaded, and then nothing is dropped. */
 export function serializeSnapshot(entries: Record<string, ForgeListEntry>, live: Set<string> | null): string {
   const rows = Object.values(entries)
-    .filter((e) => e.ok && e.okAt > 0 && (!live || live.has(e.query.projectId)))
+    // A search answer is one keystroke's worth of rows: not worth a relaunch.
+    .filter((e) => e.ok && e.okAt > 0 && !e.query.search && (!live || live.has(e.query.projectId)))
     .sort((a, b) =>
       Number(PERSONAL_SCOPES.includes(b.query.scope)) - Number(PERSONAL_SCOPES.includes(a.query.scope))
       || b.okAt - a.okAt);
