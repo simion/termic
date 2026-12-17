@@ -21,6 +21,7 @@ import type { Task, TerminalTab } from "@/lib/types";
 import { collectTaskProps, type CollectedProp } from "@/lib/tabProps";
 import { useRemote, type MachineView } from "@/lib/remote";
 import { useAgentUsage, usageKey } from "@/store/agentUsage";
+import { contextKey, useAgentContext } from "@/store/agentContext";
 import type { UsageWindow } from "@/lib/agentUsage";
 
 export interface TaskAgentState {
@@ -55,7 +56,11 @@ export interface TaskAgentState {
 }
 
 interface UsageWin { used: number; resets_at?: number }
-export interface TaskUsage { session?: UsageWin; weekly?: UsageWin; account?: string; updated_ms: number }
+export interface TaskUsage {
+  session?: UsageWin; weekly?: UsageWin; account?: string; updated_ms: number;
+  /** How full the main agent's conversation is: the phone's usage sheet shows it. */
+  context?: { used: number; tokens: number; window: number };
+}
 
 const win = (w: UsageWindow | null | undefined): UsageWin | undefined =>
   w ? { used: Math.round(w.usedPercent * 10) / 10, ...(w.resetsAt ? { resets_at: w.resetsAt } : {}) } : undefined;
@@ -73,7 +78,9 @@ export function taskUsage(task: Task, term: TerminalTab[], agents: AppState["age
     const e = by[usageKey(cli, acct)];
     if (!e || (!e.session && !e.weekly)) continue;
     const label = acct ? agent?.account_labels?.[acct] ?? acct : undefined;
+    const ctx = useAgentContext.getState().byTaskAgent[contextKey(task.id, cli)];
     return {
+      ...(ctx ? { context: { used: Math.round(ctx.usedPercent * 10) / 10, tokens: ctx.usedTokens, window: ctx.windowTokens } } : {}),
       ...(e.session ? { session: win(e.session) } : {}),
       ...(e.weekly ? { weekly: win(e.weekly) } : {}),
       ...(label && (agent?.accounts?.length ?? 0) > 1 ? { account: label } : {}),
@@ -266,6 +273,8 @@ export function initAgentStatePush(): () => void {
   const unsubRemote = useRemote.subscribe((s, prev) => { if (s.machines !== prev.machines) schedule(); });
   // Phones show each task's plan usage.
   const unsubUsage = useAgentUsage.subscribe((s, prev) => { if (s.byAgent !== prev.byAgent) schedule(); });
+  // And how full its conversation is, in the same sheet.
+  const unsubContext = useAgentContext.subscribe((s, prev) => { if (s.byTaskAgent !== prev.byTaskAgent) schedule(); });
   const interval = window.setInterval(() => push(true), REFRESH_EVERY_MS);
   // Boot snapshot, but only once the store has hydrated: a reload's
   // pre-loadAll push would wipe the cache with an empty map under an
@@ -278,6 +287,7 @@ export function initAgentStatePush(): () => void {
     unsub();
     unsubRemote();
     unsubUsage();
+    unsubContext();
     window.clearInterval(interval);
     if (timer !== undefined) window.clearTimeout(timer);
   };
