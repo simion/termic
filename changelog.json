@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.41",
+      "date": "2026-12-17",
+      "summary": "Tasks name themselves, updates keep your agents running, and GitHub polling is yours to tune."
+    },
+    {
       "version": "2.5.30",
       "date": "2026-12-14",
       "summary": "Each Claude account chooses what it shares, switching accounts keeps the conversation, a task's PR follows its branch, and the agent's to-do list is now its plan."

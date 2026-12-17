@@ -4,6 +4,32 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.41] - 2026-12-17
+
+Tasks name themselves, updates keep your agents running, and GitHub polling is yours to tune.
+
+### Features
+- A task you start without a name (or under its suggested one, such as claude-1) takes the title its agent gives the conversation, such as "Fix login redirect", when the first turn ends. Until then it shows as "New task" with a small sparkle. Claude, Codex, Antigravity, OpenCode, Cursor and oh-my-pi supply their own titles; pi, Copilot, Grok, Devin and Muse use the first words of your first message. A name you type yourself is never replaced, and a rename reaches the agent's own title the next time it starts. The sidebar's quick new-task box starts empty for this ("New task (name optional)"). (#512)
+- Settings › Tasks: "Follow the agent's session title" chooses whether a task you never named keeps following its agent (Always, so a `/rename` in Claude renames the task) or keeps the first title (Once), and "Mark automatically named tasks" turns the sparkle on or off. (#512)
+- Restart to update no longer stops your agents: each keeps running, mid-turn work and unsent drafts included, and its tab picks it back up on the new version, along with every task that was open and the one on screen. Sandboxed, Docker and Secrets-shell agents stop and resume their conversation; stopped tasks stay stopped. The restart dialog says so when agents are busy. macOS and Linux. (#510)
+- Settings › General: choose how often Termic checks GitHub in the background (open pull requests, merged or closed ones, new PR comments) and how much of your GitHub API limit it may spend, so many open tasks no longer run the account into its rate limits. A pull request you are looking at still updates right away.
+- Sidebar: right-click a project or a task group and pick Credentials to move every task in it onto one credential set, or back to the agent's default. Running agents switch when they next start, so no conversation is cut off. Shown only when an agent has more than one login to choose from.
+- Secrets: switching a running task's role takes effect at once, without restarting the agent, when the new role's secrets fit the ones it started with. Leaving a role revokes its secrets right away, and the Edit task dialog says before you save whether a switch needs a restart. Thanks to [wagoodman](https://github.com/wagoodman) ([#501](https://github.com/simion/termic/pull/501)).
+- Settings has an Updates page: the release channel (Stable or Beta), automatic updates and the changelog. Open it from the version at the bottom of Settings' sidebar.
+- Remote: on the phone app, a task with several agent tabs that have a chat (two Claude tabs, or Claude and Codex) shows each one, and what you send, stop or paste goes to the tab you picked. The usage sheet shows how full the agent's conversation is, with its token counts, next to the plan limits. Both need the phone app's latest update.
+
+### Improvements
+- The Plan button in a task's footer opens its list on click, no longer on hover, so it stops popping up as the pointer passes over it.
+- On a task that runs on a remote server, Find in files is turned off, since its search would look on this computer. The right panel, the editor and ⌘P keep working on the server's files.
+- Codex's "update available" prompt no longer blocks a tab or task an agent opened, where nobody is there to answer it. Tabs and tasks you open yourself still offer the update. Grok's update prompt and the folder-trust prompts of Muse, Devin and pi are skipped the same way.
+
+### Fixes
+- A task made from a project's + menu now gets the sandbox the New Task dialog would pick: the one you last chose there, else the project's default, else Settings › Sandbox. Before, the menu could show Monitoring while the dialog and the global setting said Off. (#511)
+- A pull request whose checks all passed no longer shows a dim "checks running" badge because older runs of a re-triggered check were cancelled. Only each check's newest run counts now, and a PR with more than 100 checks is read in full, so a failure past the hundredth no longer shows green.
+- macOS: clicking Termic's menu-bar icon while another app is full screen now opens the menu; before, the icon highlighted and nothing appeared. Thanks to [nvkvin](https://github.com/nvkvin) ([#502](https://github.com/simion/termic/pull/502)).
+- The window no longer opens under the Dock when the Dock sits on the left or at the bottom: it keeps the place you moved it to when it fits beside the Dock, and otherwise fits itself into the free space.
+- On the phone, a message sent while the agent was busy no longer shows its `<pasted_content>` tags.
+
 ## [2.5.41-beta] - 2026-12-17
 
 Change the credentials of a whole project or task group at once.
