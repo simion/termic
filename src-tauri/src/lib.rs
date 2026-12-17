@@ -19171,9 +19171,9 @@ fn batch_fell_back(chunk: &[(usize, forge::RepoList, String)], out: &mut [Option
 /// lists excepted, see `batch_fell_back`), which is also what turns the
 /// failure into the usual "cli-missing" / "cli-unauthed" statuses, except a
 /// rate limit, which answers each of its lists (and the
-/// host's later chunks) with the limit instead of asking again.
-fn forge_lists_blocking(queries: &[ForgeListQuery]) -> Vec<ForgeListAnswer> {
-    let projects = load_projects_all();
+/// host's later chunks) with the limit instead of asking again. `projects`
+/// is a parameter so a test can route lists without a data dir.
+fn forge_lists_blocking(projects: &[Project], queries: &[ForgeListQuery]) -> Vec<ForgeListAnswer> {
     let limit_of = |q: &ForgeListQuery| if q.kind == "issues" {
         q.limit.unwrap_or(50).clamp(1, 200)
     } else {
@@ -19311,7 +19311,7 @@ fn forge_lists_blocking(queries: &[ForgeListQuery]) -> Vec<ForgeListAnswer> {
 /// Many forge lists at once, for the Todos view. See `forge_lists_blocking`.
 #[tauri::command]
 async fn project_forge_lists(queries: Vec<ForgeListQuery>) -> Result<Vec<ForgeListAnswer>, String> {
-    tauri::async_runtime::spawn_blocking(move || forge_lists_blocking(&queries))
+    tauri::async_runtime::spawn_blocking(move || forge_lists_blocking(&load_projects_all(), &queries))
         .await
         .map_err(|e| e.to_string())
 }
@@ -39971,6 +39971,38 @@ mod tests {
         assert_eq!((issues["status"].as_str(), issues["issues"].as_array().map(Vec::len)), (Some("ok"), Some(0)));
         let prs = serde_json::to_value(out[2].take().unwrap()).unwrap();
         assert_eq!((prs["status"].as_str(), prs["prs"].as_array().map(Vec::len)), (Some("ok"), Some(0)));
+    }
+
+    #[test]
+    fn a_searched_list_off_the_batched_github_path_answers_no_rows_without_the_cli() {
+        let repo = |remote: &str| {
+            let tmp = tempfile::tempdir().unwrap();
+            let run = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(tmp.path()).output().unwrap().status.success(), "{args:?}");
+            run(&["init", "-q"]);
+            run(&["remote", "add", "origin", remote]);
+            tmp
+        };
+        let gitlab = repo("https://gitlab.example.io/acme/app.git");
+        let github = repo("https://github.com/acme/app.git");
+        let project = |id: &str, root: &Path| Project { id: id.into(), root_path: root.to_string_lossy().into_owned(), ..Default::default() };
+        let projects = vec![project("gl", gitlab.path()), project("gh", github.path())];
+        let q = |id: &str, kind: &str, scope: &str, limit: Option<u32>| ForgeListQuery {
+            project_id: id.into(), kind: kind.into(), scope: Some(scope.into()), limit, search: Some("posix".into()),
+        };
+        // GitLab, a GitHub list past one GraphQL page, and an unknown project:
+        // none can search, so each answers ok with no rows. A plain list here
+        // would go to the CLI path, which this test never reaches.
+        let answers = forge_lists_blocking(&projects, &[
+            q("gl", "issues", "all", None),
+            q("gl", "prs", "open", None),
+            q("gh", "issues", "all", Some(150)),
+            q("gone", "prs", "open", None),
+        ]);
+        let rows = ["issues", "prs", "issues", "prs"];
+        for (a, rows) in answers.into_iter().zip(rows) {
+            let v = serde_json::to_value(a).unwrap();
+            assert_eq!((v["status"].as_str(), v[rows].as_array().map(Vec::len)), (Some("ok"), Some(0)), "{v}");
+        }
     }
 
     #[test]
