@@ -3919,9 +3919,12 @@ pub(crate) fn agy_quiz(host: &dyn CliHost, t: &Task) -> Option<Vec<termic_remote
     termic_remote::transcript::last_agy_quiz(&termic_remote::transcript::antigravity_conversation(&dir, sid.as_deref(), &t.path, made)?)
 }
 
-pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String, Vec<termic_remote::wire::Turn>), String> {
+pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str, tab: Option<&str>) -> Result<(String, Vec<termic_remote::wire::Turn>), String> {
     let (projects, tasks) = host.projects_tasks();
-    let t = resolve_by_name(&projects, &tasks, task, None).map_err(|e| e.message)?.clone();
+    let mut t = resolve_by_name(&projects, &tasks, task, None).map_err(|e| e.message)?.clone();
+    if let Some(tab) = tab {
+        t = as_tab(t, tab)?;
+    }
     if LOCAL_CHAT_AGENTS.contains(&t.cli.as_str()) && files_of(host, &t).is_server() {
         return Err("This agent's chat shows for tasks on this computer. The Terminal tab shows it.".into());
     }
@@ -3983,6 +3986,18 @@ pub(crate) fn transcript_turns(host: &dyn CliHost, task: &str) -> Result<(String
     Ok((t.id, termic_remote::transcript::parse_claude_jsonl(&jsonl)))
 }
 
+
+/// `t` as if `tab` were its main agent: its cli, and its session the only
+/// one to find, so every reader below serves that tab's chat unchanged.
+fn as_tab(mut t: Task, tab: &str) -> Result<Task, String> {
+    let mut p = t.persisted_tabs.iter().chain(&t.right_split_tabs).find(|p| p.id == tab).cloned()
+        .ok_or("That tab is closed on the computer.")?;
+    p.is_default = true;
+    t.cli = p.cli.clone();
+    t.persisted_tabs = vec![p];
+    t.right_split_tabs.clear();
+    Ok(t)
+}
 
 fn handle_result(
     id: &str,
@@ -14542,15 +14557,36 @@ mod tests {
         let relocated = cfg.join("projects").join(claude_project_dir_name("/tasks/web/solo"));
         std::fs::create_dir_all(&relocated).unwrap();
         std::fs::write(relocated.join("s1.jsonl"), line("from the relocated dir")).unwrap();
-        let (_, turns) = transcript_turns(&host, "solo").unwrap();
+        let (_, turns) = transcript_turns(&host, "solo", None).unwrap();
         assert_eq!(turns.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["from the relocated dir"]);
         // Nothing there yet: an older session under the default dir still shows.
         std::fs::remove_file(relocated.join("s1.jsonl")).unwrap();
         let fallback = home.path().join(".claude/projects").join(claude_project_dir_name("/tasks/web/solo"));
         std::fs::create_dir_all(&fallback).unwrap();
         std::fs::write(fallback.join("s0.jsonl"), line("from the default dir")).unwrap();
-        let (_, turns) = transcript_turns(&host, "solo").unwrap();
+        let (_, turns) = transcript_turns(&host, "solo", None).unwrap();
         assert_eq!(turns.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["from the default dir"]);
+    }
+
+    /// Two claude tabs in one task: the phone's chat tab picks which
+    /// session is read, and the main one stays what no tab asks for.
+    #[test]
+    fn a_tab_reads_its_own_session_and_none_reads_the_main_one() {
+        let home = tempfile::tempdir().unwrap();
+        let mut host = StubHost { home: Some(home.path().to_path_buf()), ..Default::default() };
+        let tab = |id: &str, sid: &str, main: bool| crate::PersistedTab { id: id.into(), cli: "claude".into(), session_id: Some(sid.into()), is_default: main, ..Default::default() };
+        host.tasks[2].cli = "claude".into();
+        host.tasks[2].persisted_tabs = vec![tab("main", "s-main", true), tab("second", "s-second", false)];
+        let line = |text: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let dir = home.path().join(".claude/projects").join(claude_project_dir_name("/tasks/web/solo"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("s-main.jsonl"), line("main chat")).unwrap();
+        std::fs::write(dir.join("s-second.jsonl"), line("second chat")).unwrap();
+        let text = |tab: Option<&str>| transcript_turns(&host, "solo", tab).unwrap().1.into_iter().map(|t| t.text).collect::<Vec<_>>();
+        assert_eq!(text(None), ["main chat"]);
+        assert_eq!(text(Some("second")), ["second chat"]);
+        assert_eq!(text(Some("main")), ["main chat"]);
+        assert!(transcript_turns(&host, "solo", Some("gone")).is_err());
     }
 
     /// A clone that sets no env of its own runs with its parent's
@@ -14597,7 +14633,7 @@ mod tests {
         let dir = home.path().join(".claude/projects").join(claude_project_dir_name("/tasks/web/solo"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("sess7.jsonl"), r#"{"type":"assistant","message":{"content":[{"type":"text","text":"pinned"}]}}"#).unwrap();
-        let (_, turns) = transcript_turns(&host, "solo").unwrap();
+        let (_, turns) = transcript_turns(&host, "solo", None).unwrap();
         assert_eq!(turns.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["pinned"]);
     }
 
@@ -14627,18 +14663,18 @@ mod tests {
             ),
         )
         .unwrap();
-        let (id, turns) = transcript_turns(&host, "solo").unwrap();
+        let (id, turns) = transcript_turns(&host, "solo", None).unwrap();
         assert_eq!(id, host.tasks[2].id);
         assert_eq!(turns.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["fix it", "fixed"]);
         // The same task on the shared checkout, with no recorded id.
         host.tasks[2].persisted_tabs.clear();
         host.tasks[2].is_main_checkout = true;
-        let err = transcript_turns(&host, "solo").unwrap_err();
+        let err = transcript_turns(&host, "solo", None).unwrap_err();
         assert_eq!(err, SHARED_CHECKOUT_CHAT);
         // A claude task there gets the same words for a person, not the
         // CLI's advice to an agent (write RESULT.md).
         host.tasks[2].cli = "claude".into();
-        let err = transcript_turns(&host, "solo").unwrap_err();
+        let err = transcript_turns(&host, "solo", None).unwrap_err();
         assert_eq!(err, SHARED_CHECKOUT_CHAT);
         assert!(!err.contains("RESULT.md"));
     }

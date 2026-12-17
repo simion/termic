@@ -158,7 +158,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
     let host = node.host();
     let mut caps_list = vec![caps::CALL.to_string(), caps::NOISE.to_string()];
     if client.drives() {
-        caps_list.extend([caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::CHAT].map(String::from));
+        caps_list.extend([caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::CHAT, caps::CHAT_TAB].map(String::from));
         // The last window to be worked in owns the size: a viewer claims it
         // with `term_size` when its terminal is focused, clicked or typed in,
         // and this computer's pane scales its drawing meanwhile
@@ -295,10 +295,10 @@ fn seen_by_remote(s: &Session, task: &str) {
 
 /// A task's turns as a phone shows them: from the box for a server task,
 /// else read here. The task's id (when it resolves) and its turns.
-fn chat_turns(s: &Session, task: &str) -> (String, Result<Vec<wire::Turn>, String>) {
+fn chat_turns(s: &Session, task: &str, tab: Option<&str>) -> (String, Result<Vec<wire::Turn>, String>) {
     if let Some((server, task_id)) = server_task(s, task) {
         let rid = crate::remote_client::fresh_id();
-        let r = match crate::remote_client::ask(&server, &rid, ClientMsg::Transcript { id: rid.clone(), task: task_id.clone() }, Duration::from_secs(20)) {
+        let r = match crate::remote_client::ask(&server, &rid, ClientMsg::Transcript { id: rid.clone(), task: task_id.clone(), tab: None }, Duration::from_secs(20)) {
             Ok(ServerMsg::Transcript { turns, error: None, .. }) => Ok(turns),
             Ok(ServerMsg::Transcript { error: Some(e), .. }) => Err(e),
             Ok(_) => Err("unexpected answer from the server".into()),
@@ -306,7 +306,7 @@ fn chat_turns(s: &Session, task: &str) -> (String, Result<Vec<wire::Turn>, Strin
         };
         return (task_id, r);
     }
-    match crate::cli_server::transcript_turns(s.host.as_ref(), task) {
+    match crate::cli_server::transcript_turns(s.host.as_ref(), task, tab) {
         Ok((task_id, mut turns)) => {
             let caged = s.host.projects_tasks().1.iter().find(|t| t.id == task_id)
                 .is_none_or(|t| t.docker_sandbox_enabled || t.effective_sandbox_mode() != crate::SandboxMode::Off);
@@ -320,13 +320,13 @@ fn chat_turns(s: &Session, task: &str) -> (String, Result<Vec<wire::Turn>, Strin
 /// Push `task`'s turns while it is the open chat (`chat_open`): all of them,
 /// then what changed. Read here every second (a server task's every 3, over
 /// its connection), so the phone's link carries only changes.
-fn chat_loop(s: &Session, gen: u64, task: &str) {
+fn chat_loop(s: &Session, gen: u64, task: &str, tab: Option<&str>) {
     let mut sent: Vec<wire::Turn> = Vec::new();
     let mut first = true;
     let mut last_err: Option<String> = None;
     let every = if server_task(s, task).is_some() { Duration::from_secs(3) } else { Duration::from_secs(1) };
     while !s.done.load(Ordering::SeqCst) && s.chat.load(Ordering::SeqCst) == gen {
-        let (task_id, turns) = chat_turns(s, task);
+        let (task_id, turns) = chat_turns(s, task, tab);
         if s.chat.load(Ordering::SeqCst) != gen {
             return;
         }
@@ -486,13 +486,13 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
         // `pty` (a phone or a paired machine opens no shell here).
         ClientMsg::PtyOpen { pid, .. } => send(s, ServerMsg::PtyExit { pid, reason: "terminals open on a termic-server, not on the desktop".into() }),
         ClientMsg::PtyInput { .. } | ClientMsg::PtyResize { .. } | ClientMsg::PtyKill { .. } => {}
-        ClientMsg::Transcript { id, task } => {
+        ClientMsg::Transcript { id, task, tab } => {
             if !s.client.drives() {
                 return error(s, "this computer only lets yours reply to its tasks");
             }
             let s = s.clone();
             std::thread::spawn(move || {
-                let (task, turns) = chat_turns(&s, &task);
+                let (task, turns) = chat_turns(&s, &task, tab.as_deref());
                 if turns.is_ok() {
                     seen_by_remote(&s, &task);
                 }
@@ -500,14 +500,14 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                 send(&s, ServerMsg::Transcript { id, task, turns, error });
             });
         }
-        ClientMsg::ChatOpen { task } => {
+        ClientMsg::ChatOpen { task, tab } => {
             if !s.client.drives() {
                 return error(s, "this computer only lets yours reply to its tasks");
             }
             let gen = s.chat.fetch_add(1, Ordering::SeqCst) + 1;
             dlog(&format!("[remote] {} opened a chat (pushed)", s.client.name));
             let s = s.clone();
-            std::thread::spawn(move || chat_loop(&s, gen, &task));
+            std::thread::spawn(move || chat_loop(&s, gen, &task, tab.as_deref()));
         }
         ClientMsg::ChatClose {} => {
             s.chat.fetch_add(1, Ordering::SeqCst);

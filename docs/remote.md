@@ -106,7 +106,7 @@ One long-lived connection, client to host.
   `transcript`, `chat`, `pong`, `error`.
 - **Versions.** Additive: unknown types and fields are ignored, the hello
   and welcome carry a version and capabilities (`tasks`, `call`,
-  `terminal`, `keys`, `transcript`, `chat`, `away` (to phones) from a desktop, and `resize` from a termic-server,
+  `terminal`, `keys`, `transcript`, `chat`, `chat_tab`, `away` (to phones) from a desktop, and `resize` from a termic-server,
   whose PTYs have no screen of their own so the viewing pane sizes
   them), and fields added after v1 are
   optional. A client uses only what the welcome lists.
@@ -155,6 +155,14 @@ ends the turn as it would for a watched Escape
 (`src/lib/remoteInterrupt.ts`); without it a hooks agent stopped from a
 phone read "working" until its next prompt (docs/agent-hooks.md,
 "Interrupts").
+
+**One agent tab's chat.** A desktop listing `chat_tab` takes a `tab` (a
+tab id from the task row's `tabs`) on `transcript` and `chat_open`, and
+reads that tab's agent and session instead of the task's main one
+(`cli_server::as_tab`). The phone shows chips above the chat when a task
+has more than one agent tab with a chat, and aims what the chat sends at
+the picked tab too (`send`'s `tab`, `keys` and `interrupt`'s `tab`). A
+termic-server has one agent per task and ignores the field.
 
 **The open chat is pushed** to a client that sees `chat` in the welcome:
 `chat_open {task}` makes the desktop read the task's turns every second

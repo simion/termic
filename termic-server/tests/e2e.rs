@@ -376,7 +376,7 @@ fn a_task_runs_end_to_end_through_the_bridge() {
     let un = a.call(json!({"cmd":"apply","task":"second"}));
     assert_eq!(un["error"]["code"], "unsupported");
     let tr = {
-        a.send(&ClientMsg::Transcript { id: "t1".into(), task: "Second Task".into() });
+        a.send(&ClientMsg::Transcript { id: "t1".into(), task: "Second Task".into(), tab: None });
         a.wait_for("transcript", |m| match m {
             ServerMsg::Transcript { id, error, .. } if id == "t1" => Some(error.clone()),
             _ => None,

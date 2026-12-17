@@ -264,7 +264,8 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
         ClientMsg::Resync {} => {
             s.out.resync();
         }
-        ClientMsg::Transcript { id, task } => {
+        // One agent per task here: no tabs to choose between.
+        ClientMsg::Transcript { id, task, .. } => {
             // Reading the chat is looking at the task: "done" is seen.
             if let Ok(t) = verbs::resolve(&s.d, Some(&task), None, None) {
                 if let Some(pty) = s.d.agent_pty(&t.id) {

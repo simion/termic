@@ -133,7 +133,7 @@ fn decide(host: &dyn CliHost, t: &Task, follow: bool) -> Option<(String, bool)> 
     if let Some(title) = agent_title(host, t, &base).and_then(|s| tidy(&s)) {
         return Some((title, settles(true, titles_itself, 0, follow)));
     }
-    let (_, turns) = crate::cli_server::transcript_turns(host, &t.id).ok()?;
+    let (_, turns) = crate::cli_server::transcript_turns(host, &t.id, None).ok()?;
     let prompts: Vec<&str> = turns.iter().filter(|x| x.role == "user").map(|x| x.text.as_str()).collect();
     let name = prompts.iter().find_map(|p| from_prompt(p))?;
     Some((name, settles(false, titles_itself, prompts.len(), follow)))

@@ -41,6 +41,9 @@ pub mod caps {
     /// `chat_open`: the host pushes a task's turns as they change (`chat`),
     /// so a client asks no `transcript` while one is open.
     pub const CHAT: &str = "chat";
+    /// `transcript` and `chat_open` take a `tab`: that agent tab's chat,
+    /// not the task's main one.
+    pub const CHAT_TAB: &str = "chat_tab";
     /// `away` / `back`: a phone keeps its connection while the app is in the
     /// background, and is reached by push meanwhile, not by `notice`.
     pub const AWAY: &str = "away";
@@ -193,10 +196,20 @@ pub enum ClientMsg {
     Resync {},
     /// The agent's turns, once. The client asks again when the task's
     /// state changes; nothing is polled on the host.
-    Transcript { id: String, task: String },
+    Transcript {
+        id: String,
+        task: String,
+        /// An agent tab of the task (`cap::CHAT_TAB`); None is its main agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<String>,
+    },
     /// Push `task`'s turns while it is open (`ServerMsg::Chat`): all of them
     /// at once, then only what changed. Replaces an open one.
-    ChatOpen { task: String },
+    ChatOpen {
+        task: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<String>,
+    },
     /// Stop pushing turns.
     ChatClose {},
     /// The next piece of a file an agent showed (`Turn.files`), from byte
@@ -393,6 +406,18 @@ pub struct UsageRow {
     pub account: Option<String>,
     /// When it was read, epoch ms: Claude reports only while it works.
     pub updated_ms: i64,
+    /// How full the task's main conversation is, when its agent reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<UsageContext>,
+}
+
+/// A conversation's context window: `used` is 0 to 100, the agent's own
+/// figure; `tokens` of `window` are the counts behind it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct UsageContext {
+    pub used: f64,
+    pub tokens: i64,
+    pub window: i64,
 }
 
 /// One task as a client lists it.
@@ -744,7 +769,9 @@ mod tests {
             ),
             (ClientMsg::Interrupt { task: "x".into(), tab: None, id: Some("i1".into()) }, json!({"t":"interrupt","task":"x","id":"i1"})),
             (ClientMsg::Resync {}, json!({"t":"resync"})),
-            (ClientMsg::Transcript { id: "2".into(), task: "x".into() }, json!({"t":"transcript","id":"2","task":"x"})),
+            (ClientMsg::Transcript { id: "2".into(), task: "x".into(), tab: None }, json!({"t":"transcript","id":"2","task":"x"})),
+            (ClientMsg::Transcript { id: "2".into(), task: "x".into(), tab: Some("t2".into()) }, json!({"t":"transcript","id":"2","task":"x","tab":"t2"})),
+            (ClientMsg::ChatOpen { task: "x".into(), tab: Some("t2".into()) }, json!({"t":"chat_open","task":"x","tab":"t2"})),
             (ClientMsg::Ping {}, json!({"t":"ping"})),
             (
                 ClientMsg::PushReg { handle: "aGFuZGxl".into(), key: "a2V5".into(), ent: "e.s".into(), state: String::new() },
