@@ -13627,8 +13627,14 @@ fn build_profile_window(app: &AppHandle, id: &ProfileId) -> tauri::Result<tauri:
     {
         builder = builder.decorations(false);
     }
-    // A tiling compositor owns the window (Hyprland, Omarchy's included, may
-    // draw its own bar on every window): the app's minimize / maximize /
+    // Hyprland's hyprbars (Omarchy turns it on) draws a bar on every window,
+    // above the one this app already has: ask it to leave ours alone, and
+    // keep the app's own buttons. Before the window maps, so no frame shows it.
+    #[cfg(target_os = "linux")]
+    if is_hyprland(|k| std::env::var(k).ok()) {
+        hyprland_no_bar();
+    }
+    // A tiling compositor owns the window: the app's minimize / maximize /
     // close were a second set. Told before the first frame, so they never show.
     #[cfg(target_os = "linux")]
     if compositor_owns_windows(|k| std::env::var(k).ok()) {
@@ -30464,29 +30470,90 @@ fn detect_clis_blocking() -> Vec<CliInfo> {
 /// (and may draw a bar on each). Read from the session's environment.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn compositor_owns_windows(env: impl Fn(&str) -> Option<String>) -> bool {
-    const SOCKETS: [&str; 4] = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "NIRI_SOCKET"];
-    const DESKTOPS: [&str; 5] = ["hyprland", "sway", "i3", "niri", "river"];
-    SOCKETS.iter().any(|k| env(k).is_some_and(|v| !v.is_empty()))
+    // Hyprland is not here: hyprland_no_bar takes its bar off Termic's
+    // windows, so the app's own buttons are the only ones.
+    const SOCKETS: [&str; 3] = ["SWAYSOCK", "I3SOCK", "NIRI_SOCKET"];
+    const DESKTOPS: [&str; 4] = ["sway", "i3", "niri", "river"];
+    !is_hyprland(&env) && SOCKETS.iter().any(|k| env(k).is_some_and(|v| !v.is_empty()))
         || env("XDG_CURRENT_DESKTOP").is_some_and(|d| {
             d.split(':').any(|part| DESKTOPS.contains(&part.trim().to_ascii_lowercase().as_str()))
         })
 }
 
+fn is_hyprland(env: impl Fn(&str) -> Option<String>) -> bool {
+    env("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
+        || env("XDG_CURRENT_DESKTOP").is_some_and(|d| d.split(':').any(|p| p.trim().eq_ignore_ascii_case("hyprland")))
+}
+
+/// The class Termic's windows get, for the stable app and the Beta: GTK's
+/// default from the program name, the desktop entry's StartupWMClass, or the
+/// bundle id. Hyprland rules match the whole class, case-sensitively.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const HYPR_CLASS: &str = "^([Tt]ermic.*|com\\.simion\\.termic.*)$";
+
+/// The `hyprctl keyword` lines that take hyprbars off Termic's windows: the
+/// 0.53+ one-line rule and the older `windowrulev2`. A Hyprland rejects the
+/// form it does not speak, and one without hyprbars rejects both.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn hyprland_no_bar_rules() -> [[String; 2]; 2] {
+    [
+        ["windowrule".into(), format!("match:class {HYPR_CLASS}, hyprbars:no_bar 1")],
+        ["windowrulev2".into(), format!("plugin:hyprbars:nobar, class:{HYPR_CLASS}")],
+    ]
+}
+
+/// Once per run, and at most half a second: a wedged compositor must not
+/// hold the first window. Only in the running session; nothing is written
+/// to the user's config.
+#[cfg(target_os = "linux")]
+fn hyprland_no_bar() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for [key, value] in hyprland_no_bar_rules() {
+                let out = std::process::Command::new("hyprctl").args(["keyword", &key, &value]).output();
+                let said = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|e| e.to_string());
+                dlog(&format!("[hyprland] {key} no bar: {said}"));
+            }
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+    });
+}
+
 #[cfg(test)]
 mod compositor_tests {
-    use super::compositor_owns_windows;
+    use super::{compositor_owns_windows, hyprland_no_bar_rules, is_hyprland};
     fn with(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
     }
     #[test]
     fn tiling_compositors_own_their_windows_and_desktops_do_not() {
-        assert!(compositor_owns_windows(with(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")])));
-        assert!(compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "Hyprland")])));
+        // Hyprland's bar comes off Termic's windows, so its buttons stay.
+        assert!(!compositor_owns_windows(with(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")])));
+        assert!(!compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "Hyprland")])));
+        assert!(is_hyprland(with(&[("XDG_CURRENT_DESKTOP", "Hyprland")])));
+        assert!(!is_hyprland(with(&[("XDG_CURRENT_DESKTOP", "sway")])));
         assert!(compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "sway")])));
         assert!(!compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")])));
         assert!(!compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "KDE")])));
         assert!(!compositor_owns_windows(with(&[("SWAYSOCK", "")])));
         assert!(!compositor_owns_windows(with(&[])));
+    }
+
+    #[test]
+    fn the_no_bar_rules_match_every_name_termic_runs_under() {
+        let re = regex::Regex::new(super::HYPR_CLASS).unwrap();
+        for class in ["Termic", "termic", "Termic Beta", "com.simion.termic", "com.simion.termic.beta"] {
+            assert!(re.is_match(class), "{class}");
+        }
+        for class in ["kitty", "comXsimionXtermic", "my-termic"] {
+            assert!(!re.is_match(class), "{class}");
+        }
+        let rules = hyprland_no_bar_rules();
+        assert_eq!(rules[0][1], r"match:class ^([Tt]ermic.*|com\.simion\.termic.*)$, hyprbars:no_bar 1");
+        assert_eq!(rules[1][1], r"plugin:hyprbars:nobar, class:^([Tt]ermic.*|com\.simion\.termic.*)$");
     }
 }
 
