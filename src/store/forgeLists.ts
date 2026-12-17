@@ -23,7 +23,8 @@ import type { ForgeIssue, ForgePr, IssueLookup, IssueScope, PrPickList, PrScope 
 /** `search` turns a repo-wide list (issues `all`, PRs `open`) into a
  *  forge search of the repo's open items for that text, so the Todos search
  *  reaches past the one page a plain list holds. GitHub only; elsewhere it
- *  answers no rows. Never in the launch snapshot. */
+ *  answers no rows. Blank, or on a personal list, it is the plain list
+ *  (`searchOf`). Never in the launch snapshot. */
 export type IssueListQuery = { projectId: string; kind: "issues"; scope: IssueScope; limit?: number; search?: string };
 export type PrListQuery = { projectId: string; kind: "prs"; scope: PrScope; limit?: number; search?: string };
 export type ForgeListQuery = IssueListQuery | PrListQuery;
@@ -53,9 +54,15 @@ export const PR_LIMIT_DEFAULT = 30;
 const limitOf = (q: ForgeListQuery) =>
   q.limit ?? (q.kind === "issues" ? ISSUE_LIMIT_DEFAULT : PR_LIMIT_DEFAULT);
 
+/** A query's search as Rust reads it (lib.rs `list_of`): non-blank, on a
+ *  repo-wide list, else "". */
+export const searchOf = (q: ForgeListQuery) =>
+  q.scope === "all" || q.scope === "open" ? q.search?.trim() ?? "" : "";
+
 export function forgeListKey(q: ForgeListQuery): string {
   const base = `${q.projectId}:${q.kind}:${q.scope}:${limitOf(q)}`;
-  return q.search ? `${base}:s=${q.search}` : base;
+  const search = searchOf(q);
+  return search ? `${base}:s=${search}` : base;
 }
 
 interface ForgeListsState {
@@ -110,7 +117,7 @@ function capBodies(a: ForgeListAnswer): ForgeListAnswer {
 export function serializeSnapshot(entries: Record<string, ForgeListEntry>, live: Set<string> | null): string {
   const rows = Object.values(entries)
     // A search answer is one keystroke's worth of rows: not worth a relaunch.
-    .filter((e) => e.ok && e.okAt > 0 && !e.query.search && (!live || live.has(e.query.projectId)))
+    .filter((e) => e.ok && e.okAt > 0 && !searchOf(e.query) && (!live || live.has(e.query.projectId)))
     .sort((a, b) =>
       Number(PERSONAL_SCOPES.includes(b.query.scope)) - Number(PERSONAL_SCOPES.includes(a.query.scope))
       || b.okAt - a.okAt);
@@ -293,9 +300,16 @@ export function fetchForgeList(q: ForgeListQuery, opts: FetchOptions = {}): Prom
   const p: Promise<ForgeListAnswer> = schedule<ForgeListAnswer>(
     key,
     () =>
-      q.kind === "issues"
-        ? projectForgeIssues(q.projectId, limit, q.scope)
-        : projectForgePrs(q.projectId, { scope: q.scope, limit }),
+      // The single-list IPCs cannot search: a searched list goes the batch
+      // way, which can, so its key never holds the plain page.
+      searchOf(q)
+        ? projectForgeLists([{ ...q, limit }]).then(([a]) => {
+          if (!a) throw new Error("no answer for this list");
+          return a;
+        })
+        : q.kind === "issues"
+          ? projectForgeIssues(q.projectId, limit, q.scope)
+          : projectForgePrs(q.projectId, { scope: q.scope, limit }),
     !!opts.urgent,
   )
     .then((answer) => record(key, q, at, answer), (err) => recordFailure(key, q, at, err))

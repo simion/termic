@@ -143,7 +143,24 @@ describe("forge lists", () => {
     expect(forgeListKey(mine())).toBe(forgeListKey({ ...mine(), limit: 30 }));
     expect(forgeListKey(assigned())).toBe(forgeListKey({ ...assigned(), limit: 50 }));
     expect(forgeListKey({ ...mine(), limit: 8 })).not.toBe(forgeListKey(mine()));
-    expect(forgeListKey({ ...mine(), search: "x" })).not.toBe(forgeListKey(mine()));
+  });
+
+  it("keys a search as Rust reads it: non-blank, on a repo-wide list", () => {
+    const open = { projectId: "p1", kind: "prs" as const, scope: "open" as const };
+    expect(forgeListKey({ ...open, search: "x" })).not.toBe(forgeListKey(open));
+    expect(forgeListKey({ ...open, search: " x " })).toBe(forgeListKey({ ...open, search: "x" }));
+    expect(forgeListKey({ ...open, search: "  " })).toBe(forgeListKey(open));
+    expect(forgeListKey({ ...mine(), search: "x" })).toBe(forgeListKey(mine()));
+  });
+
+  it("sends a searched list the batch way, the one IPC that can search", async () => {
+    const open = { projectId: "p1", kind: "prs" as const, scope: "open" as const, search: "posix" };
+    vi.mocked(ipc.projectForgeLists).mockResolvedValueOnce([prsOk([pr(5296)])]);
+    const answer = await fetchForgeList(open);
+    expect(ipc.projectForgePrs).not.toHaveBeenCalled();
+    expect(ipc.projectForgeLists).toHaveBeenCalledWith([{ ...open, limit: 30 }]);
+    expect(answer.prs.map((p) => p.number)).toEqual([5296]);
+    expect(cachedForgeList(open)?.prs.map((p) => p.number)).toEqual([5296]);
   });
 
   it("keeps searched lists out of the launch snapshot", () => {
