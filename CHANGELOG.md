@@ -4,13 +4,17 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.39-beta] - 2026-12-17
+## [2.5.40-beta] - 2026-12-17
 
-The phone app shows each agent tab's chat, and how full the conversation is.
+Choose how often Termic checks GitHub; the phone shows each agent tab's chat.
 
 ### Features
+- Settings › General: choose how often Termic checks GitHub in the background (open pull requests, merged or closed ones, new PR comments) and how much of your GitHub API limit it may spend, so many open tasks no longer run the account into its rate limits. A pull request you are looking at still updates right away.
 - Remote: on the phone app, a task with several agent tabs that have a chat (two Claude tabs, or Claude and Codex) shows a chip per tab above the chat. Pick one to read that agent's conversation; what you send, stop or paste goes to that tab. Needs the phone app's next update.
 - Remote: the phone app's usage sheet shows how full the agent's conversation is, with its token counts, next to the plan limits.
+
+### Improvements
+- Linux: under Hyprland, Termic asks Hyprland not to draw its own title bar (hyprbars, which Omarchy turns on) on Termic's windows, and keeps its own minimize, maximize and close buttons, so the window no longer loses a bar's worth of height.
 
 ## [2.5.38-beta] - 2026-12-17
 
