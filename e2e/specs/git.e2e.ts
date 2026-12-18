@@ -1651,9 +1651,10 @@ describe("review comment alignment", () => {
   /**
    * Leave a comment the way a user does: select the line, click the tooltip
    * button that raises, type, save. Selecting is the only step that needs care
-   * — CodeMirror reads the DOM selection inside its content into state (a
-   * read-only editor doesn't even need focus for that), and a non-empty
-   * selection is what makes the "Comment on line N" tooltip appear.
+   * — CodeMirror reads the DOM selection inside its content into state, and a
+   * non-empty selection is what makes the "Comment on line N" tooltip appear.
+   * It only reads it while the content has focus: the diff is focusable now
+   * (readOnly, not editable(false)), so focus it first, as a mouse drag does.
    */
   async function addCommentOnLine(lineText: string, body: string) {
     await browser.execute((text) => {
@@ -1662,6 +1663,7 @@ describe("review comment alignment", () => {
       const line = [...(ed?.querySelector(".cm-content")?.children ?? [])]
         .find((el) => el.classList.contains("cm-line") && el.textContent?.trim() === text);
       if (!line) throw new Error(`no rendered diff line reading: ${text}`);
+      (ed!.querySelector(".cm-content") as HTMLElement).focus();
       const range = document.createRange();
       range.selectNodeContents(line);
       const sel = window.getSelection()!;
