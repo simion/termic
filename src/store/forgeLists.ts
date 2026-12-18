@@ -46,8 +46,9 @@ export interface ForgeListEntry {
 
 export const FORGE_LIST_TTL_MS = 2 * 60 * 1000;
 export const MAX_CONCURRENT_FETCHES = 3;
-/** What project_forge_issues and project_forge_prs use for a missing limit
- *  (lib.rs), so a bare call and an explicit default are ONE query. */
+/** What project_forge_lists uses for a missing limit (lib.rs `limit_of` in
+ *  `forge_lists_blocking`), so a bare call and an explicit default are ONE
+ *  query. */
 export const ISSUE_LIMIT_DEFAULT = 50;
 export const PR_LIMIT_DEFAULT = 30;
 

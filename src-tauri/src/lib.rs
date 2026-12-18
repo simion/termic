@@ -19308,7 +19308,8 @@ fn forge_lists_blocking(projects: &[Project], queries: &[ForgeListQuery]) -> Vec
     })).collect()
 }
 
-/// Many forge lists at once, for the Todos view. See `forge_lists_blocking`.
+/// Many forge lists at once, for the Todos view and the New Task dialog's
+/// pickers. See `forge_lists_blocking`.
 #[tauri::command]
 async fn project_forge_lists(queries: Vec<ForgeListQuery>) -> Result<Vec<ForgeListAnswer>, String> {
     tauri::async_runtime::spawn_blocking(move || forge_lists_blocking(&load_projects_all(), &queries))

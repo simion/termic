@@ -1523,9 +1523,9 @@ dialog you were already scrolling, and hid the effect of a pick below the fold.
 ### The PR picker opens on you, and the repo's list is one click away
 
 "From a PR" opens on **For you**: your own open PRs and, under them, the
-open PRs waiting on your review (`gh pr list --search review-requested:@me`,
-so a request to a team you are on counts, as on GitHub's own Review
-requests tab). Both lists are about you, so they stay short on a busy repo.
+open PRs waiting on your review (a `review-requested:@me` search, so a
+request to a team you are on counts, as on GitHub's own Review requests
+tab). Both lists are about you, so they stay short on a busy repo.
 
 **All open** is the repo's open PRs, most recent first, one page of 50. It
 is a chip, not the default, because on a repo with 1,300 open PRs those 50
@@ -1538,9 +1538,9 @@ exactly it. Three things keep it cheap for the first case:
   points at the number box, which is the path for anything not listed.
 - On GitHub it is the batched GraphQL list (`project_forge_lists`, like
   every list `fetchForgeList` asks for), ordered `UPDATED_AT` desc, the
-  same page Todos shows under the same cache key. Elsewhere it is the
-  forge's own default order (GitLab `order_by=created_at`, Azure the CLI's
-  own order, not verified). `gh pr list --search sort:updated-desc` was
+  way Todos orders its open PRs. Elsewhere it is the forge's own default
+  order (GitLab `order_by=created_at`, Azure the CLI's own order, not
+  verified). `gh pr list --search sort:updated-desc` was
   measured on a 1,300-PR repo and does not come back in updated order,
   which is why the CLI path cannot offer it.
 
