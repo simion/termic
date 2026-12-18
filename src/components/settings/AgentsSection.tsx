@@ -1331,16 +1331,6 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
             placeholder={inheritedPlaceholder(inherited, a => a.sandbox_allowed_hosts, "*.mycompany.com\nbitbucket.org", "\n")}
           />
         </Field>
-        <Field
-          label={t("agents.card.sandboxSocketsLabel")}
-          hint={t("agents.card.sandboxSocketsHint")}
-        >
-          <PathsTextarea
-            value={agent.sandbox_socket_paths ?? []}
-            onChange={(sandbox_socket_paths) => onPatch({ sandbox_socket_paths })}
-            placeholder={inheritedPlaceholder(inherited, a => a.sandbox_socket_paths, "$HOME/.tf-sockets", "\n")}
-          />
-        </Field>
         </FieldFold>
         {!isTerminal && <FooterReadouts agentId={agent.id} />}
         {/* One section for one question: how termic knows what this agent is

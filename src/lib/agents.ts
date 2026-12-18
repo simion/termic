@@ -997,7 +997,6 @@ export function resolveAgent(agents: Agent[], cli: string): Agent | undefined {
     if (!Object.keys(out.docker_env ?? {}).length) out.docker_env = parent.docker_env;
     if (!out.sandbox_allowed_paths?.length) out.sandbox_allowed_paths = parent.sandbox_allowed_paths;
     if (!out.sandbox_allowed_hosts?.length) out.sandbox_allowed_hosts = parent.sandbox_allowed_hosts;
-    if (!out.sandbox_socket_paths?.length) out.sandbox_socket_paths = parent.sandbox_socket_paths;
     if (!out.post_launch_capture) out.post_launch_capture = parent.post_launch_capture;
     // Per-LIST, not wholesale: overriding `yolo_args` alone must not silently
     // freeze the resume flags, which is the same freeze one level down.
@@ -1042,7 +1041,6 @@ export function agentOverrides(agents: Agent[], cli: string): string[] {
     ["docker_env", !!Object.keys(a.docker_env ?? {}).length],
     ["sandbox_allowed_paths", !!a.sandbox_allowed_paths?.length],
     ["sandbox_allowed_hosts", !!a.sandbox_allowed_hosts?.length],
-    ["sandbox_socket_paths", !!a.sandbox_socket_paths?.length],
     ["post_launch_capture", !!a.post_launch_capture],
     ["capabilities", !!(c.yolo_args?.length || c.runtime_yolo_command || c.runtime_default_command
       || c.resume_args?.length || c.session_id_args?.length || c.resume_id_args?.length

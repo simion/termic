@@ -21,7 +21,6 @@ describe("runSpecFromParent: the one inheritance point", () => {
       sandbox_mode: "enforce-fs",
       sandbox_rw_paths: ["/Users/u/cache"],
       sandbox_allowed_hosts: ["grafana.acme.com"],
-      sandbox_socket_paths: ["/Users/u/.sock"],
       sandbox_block_keychain: true,
       role: "reviewer",
       accounts: { codex: "work" },
@@ -31,7 +30,7 @@ describe("runSpecFromParent: the one inheritance point", () => {
       agentArgs: ["--model", "o4"],
       yolo: true,
       // a blocked parent never schedules an unblocked run.
-      sandbox: { enabled: true, mode: "enforce-fs", rwPaths: ["/Users/u/cache"], allowedHosts: ["grafana.acme.com"], socketPaths: ["/Users/u/.sock"], blockKeychain: true, role: "reviewer" },
+      sandbox: { enabled: true, mode: "enforce-fs", rwPaths: ["/Users/u/cache"], allowedHosts: ["grafana.acme.com"], blockKeychain: true, role: "reviewer" },
       accounts: { codex: "work" },
       memberPaths: undefined,
     });

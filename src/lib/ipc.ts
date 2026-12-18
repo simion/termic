@@ -173,8 +173,6 @@ export const taskOpenRepo = (
   name?: string,
   sandbox?: {
     enabled: boolean; mode?: SandboxMode; rwPaths: string[]; allowedHosts: string[]; docker?: boolean;
-    /** Unix-socket bind dirs (GH #508). Unset = the project's defaults. */
-    socketPaths?: string[];
     blockKeychain?: boolean;
     /** Secrets role (`Task.role`); Rust keeps it only when the Keychain
      *  block applies. */
@@ -203,7 +201,6 @@ export const taskOpenRepo = (
     sandboxMode: sandbox?.mode,
     sandboxRwPaths: sandbox?.rwPaths,
     sandboxAllowedHosts: sandbox?.allowedHosts,
-    sandboxSocketPaths: sandbox?.socketPaths,
     sandboxBlockKeychain: sandbox?.blockKeychain,
     role: sandbox?.role,
     dockerSandboxEnabled: sandbox?.docker,
@@ -224,8 +221,6 @@ export const taskImportWorktree = (
   cli?: string,
   sandbox?: {
     enabled: boolean; mode?: SandboxMode; rwPaths: string[]; allowedHosts: string[]; docker?: boolean;
-    /** Unix-socket bind dirs (GH #508). Unset = the project's defaults. */
-    socketPaths?: string[];
     blockKeychain?: boolean;
     role?: string | null;
     dockerExtraMounts?: string[];
@@ -245,7 +240,6 @@ export const taskImportWorktree = (
     sandboxMode: sandbox?.mode,
     sandboxRwPaths: sandbox?.rwPaths,
     sandboxAllowedHosts: sandbox?.allowedHosts,
-    sandboxSocketPaths: sandbox?.socketPaths,
     sandboxBlockKeychain: sandbox?.blockKeychain,
     role: sandbox?.role,
     dockerSandboxEnabled: sandbox?.docker,
@@ -370,11 +364,9 @@ export const taskSetSandbox = (
   killLive: boolean = true,
   /** Omit to keep the task's current value. */
   blockKeychain?: boolean,
-  /** Unix-socket bind dirs (GH #508). Omit to keep the task's current list. */
-  socketPaths?: string[],
 ) => invoke<number>("task_set_sandbox", {
   id, mode,
-  rwPaths, allowedHosts, socketPaths,
+  rwPaths, allowedHosts,
   killLive, blockKeychain,
 });
 /** Whether the OS supports the sandbox at all. Returns false on

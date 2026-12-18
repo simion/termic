@@ -152,9 +152,6 @@ export interface Project {
   /** Extra POSIX-regex hostname allowlist entries appended to the
    *  per-CLI defaults the proxy enforces. Format mirrors tinyproxy. */
   sandbox_allowed_hosts?: string[];
-  /** Dirs an Enforce-caged agent may bind unix sockets under (GH #508).
-   *  `$HOME` / `$WORKSPACE` and `regex:` work as in Allowed paths. */
-  sandbox_socket_paths?: string[];
 
   /** Follow the profile default unless this project explicitly overrides it. */
   customization_mode?: "default" | "inherit" | "override" | "none";
@@ -433,8 +430,6 @@ export interface Task {
    *  tasks - matches the immutability promise of sandbox_enabled. */
   sandbox_rw_paths?: string[];
   sandbox_allowed_hosts?: string[];
-  /** Unix-socket bind dirs, Enforce only (GH #508). Frozen like the two above. */
-  sandbox_socket_paths?: string[];
   /** Docker sandbox: PINNED at creation like `sandbox_enabled`, editable
    *  post-create via `taskSetDocker` (mirrors the mode edit path). When
    *  true AND the global `Settings.docker_sandbox_enabled` master switch
@@ -653,7 +648,6 @@ export interface CreateMultiArgs {
   sandbox_mode?: SandboxMode;
   sandbox_rw_paths?: string[];
   sandbox_allowed_hosts?: string[];
-  sandbox_socket_paths?: string[];
   /** Start with the Keychain blocked (`Task.sandbox_block_keychain`). */
   sandbox_block_keychain?: boolean;
   /** Secrets role (`Task.role`). Unset takes the defaults at creation; a role
@@ -707,7 +701,6 @@ export interface CreateTaskArgs {
    *  Rust falls back to the project's defaults verbatim. */
   sandbox_rw_paths?: string[];
   sandbox_allowed_hosts?: string[];
-  sandbox_socket_paths?: string[];
   /** Start with the Keychain blocked (`Task.sandbox_block_keychain`). */
   sandbox_block_keychain?: boolean;
   /** Secrets role (`Task.role`). Unset takes the defaults at creation; a role
@@ -878,9 +871,6 @@ export interface Agent {
    *  "Allow · per agent" appends here so every task using this CLI
    *  inherits the host. */
   sandbox_allowed_hosts?: string[];
-  /** Per-agent unix-socket bind dirs (GH #508), joined into the Enforce
-   *  profile whenever this CLI runs. */
-  sandbox_socket_paths?: string[];
   /** Whether work-done detection is active for this agent. Defaults to
    *  true. Flip to false for custom CLIs that emit signals in ways that
    *  cause false positives — disables the entire state machine (no badge,
@@ -955,8 +945,6 @@ export interface Settings {
    *  Edit Sandbox dialog when the user enables the cage from scratch. */
   sandbox_default_rw_paths?: string[];
   sandbox_default_allowed_hosts?: string[];
-  /** Global default unix-socket bind dirs (GH #508). */
-  sandbox_default_socket_paths?: string[];
   /** Master switch for Docker sandbox mode (Settings → Docker Sandbox). While off,
    *  no Docker UI appears anywhere and Docker is never invoked, even if a
    *  task has `docker_sandbox_enabled` set. */

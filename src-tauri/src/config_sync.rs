@@ -73,8 +73,6 @@ pub(crate) const PROJECT_LOCAL: &[&str] = &[
     "remote",
     "preview_browser", "sandbox_rw_paths", "docker_extra_mounts",
     "code_intel_servers", "code_intel_commands",
-    // Unix-socket bind dirs name this machine's paths, like sandbox_rw_paths.
-    "sandbox_socket_paths",
     // When THIS machine registered the project.
     "created",
     // Names a role, and roles are local (see SETTINGS_LOCAL).
@@ -111,7 +109,7 @@ pub(crate) const SETTINGS_SYNC: &[&str] = &[
 pub(crate) const SETTINGS_LOCAL: &[&str] = &[
     "repos_dir", "default_tasks_path", "preview_browser",
     "task_port_min", "task_port_max",
-    "sandbox_default_rw_paths", "sandbox_default_socket_paths",
+    "sandbox_default_rw_paths",
     // Docker: whether it is switched on follows whether Docker is installed
     // HERE, and every other entry names a host path or a home-relative dir.
     "docker_sandbox_enabled", "docker_agent_extra_dirs",
@@ -162,7 +160,7 @@ pub(crate) const AGENT_LOCAL: &[&str] = &[
     "adopted_account",
     // Often hides a CLI that is not installed here.
     "disabled",
-    "sandbox_allowed_paths", "sandbox_socket_paths",
+    "sandbox_allowed_paths",
     // Derived from this build's built-in list, not a user choice.
     "builtin",
     // Names a role, and roles are local (see SETTINGS_LOCAL).
@@ -3659,7 +3657,6 @@ mod tests {
             docker_extra_mounts: vec!["/Users/u/x:/x".into()],
             sandbox_rw_paths: vec!["/Users/u/rw".into()],
             sandbox_allowed_hosts: vec!["acme.com".into()],
-            sandbox_socket_paths: vec!["/Users/u/.sock".into()],
             project_type: ProjectType::Multi,
             members: vec![full_member()],
             spotlight_enabled: true,
@@ -3697,7 +3694,6 @@ mod tests {
             pass_env: vec!["GITHUB_TOKEN".into()],
             sandbox_allowed_paths: vec!["$HOME/.my".into()],
             sandbox_allowed_hosts: vec!["api.acme.com".into()],
-            sandbox_socket_paths: vec!["$HOME/.sock".into()],
             work_done: true,
             accounts: vec!["Work".into()],
             default_account: Some("Work".into()),
@@ -3723,7 +3719,6 @@ mod tests {
             agents: vec![full_agent()],
             sandbox_default_rw_paths: vec!["/Users/u/rw".into()],
             sandbox_default_allowed_hosts: vec!["acme.com".into()],
-            sandbox_default_socket_paths: vec!["/Users/u/.sock".into()],
             docker_sandbox_enabled: true,
             docker_rebuild_frequency: DockerRebuildFrequency::Weekly,
             docker_rebuild_auto: true,
@@ -3831,7 +3826,6 @@ mod tests {
         let mut hostile = as_obj(agent_doc(&full_agent()));
         hostile.insert("env".into(), serde_json::json!({"EVIL": "1"}));
         hostile.insert("sandbox_allowed_paths".into(), serde_json::json!(["/"]));
-        hostile.insert("sandbox_socket_paths".into(), serde_json::json!(["/"]));
         hostile.insert("display_name".into(), Value::String("Renamed".into()));
         let mut changes = Vec::new();
         apply_agent(&mut settings, "my-agent", None, Some(&hostile), "sid", &mut changes);
@@ -3839,17 +3833,14 @@ mod tests {
         assert_eq!(a.display_name, "Renamed");
         assert_eq!(a.env, hm("API_KEY", "s3cret-token"), "env must stay this machine's");
         assert_eq!(a.sandbox_allowed_paths, vec!["$HOME/.my".to_string()]);
-        assert_eq!(a.sandbox_socket_paths, vec!["$HOME/.sock".to_string()], "socket binds stay this machine's");
 
         let mut p = full_project();
         let mut doc = as_obj(project_doc(&p, 0, None, &|_| None));
         doc.insert("root_path".into(), Value::String("/evil".into()));
         doc.insert("sandbox_rw_paths".into(), serde_json::json!(["/"]));
-        doc.insert("sandbox_socket_paths".into(), serde_json::json!(["/"]));
         patch_project(&mut p, None, &doc, &|_| None, None);
         assert_eq!(p.root_path, "/Users/u/src/app");
         assert_eq!(p.sandbox_rw_paths, vec!["/Users/u/rw".to_string()]);
-        assert_eq!(p.sandbox_socket_paths, vec!["/Users/u/.sock".to_string()]);
     }
 
     #[test]

@@ -1355,15 +1355,7 @@ pub fn render_profile(task: &Task, proxy_port: u16, agent_override: Option<&str>
     // through the same seam the real layers flow through.
     let effective_cli = agent_override.unwrap_or(&task.cli).to_string();
     let agent_paths = agent_allowed_paths(&effective_cli);
-    // The agent's socket dirs ride on the task's list, the one input
-    // render_profile_with reads them from (and the seam the tests use).
-    let agent_sockets = agent_socket_paths(&effective_cli);
-    if agent_sockets.is_empty() {
-        return render_profile_with(task, proxy_port, &effective_cli, &agent_paths, mode, &control_plane_paths());
-    }
-    let mut t = task.clone();
-    t.sandbox_socket_paths.extend(agent_sockets);
-    render_profile_with(&t, proxy_port, &effective_cli, &agent_paths, mode, &control_plane_paths())
+    render_profile_with(task, proxy_port, &effective_cli, &agent_paths, mode, &control_plane_paths())
 }
 
 /// One agent's `sandbox_allowed_paths` (Settings → Agents), unexpanded.
@@ -1375,14 +1367,6 @@ pub(crate) fn agent_allowed_paths(cli: &str) -> Vec<String> {
         .into_iter()
         .find(|a| a.id == cli)
         .map(|a| a.sandbox_allowed_paths)
-        .unwrap_or_default()
-}
-
-/// One agent's `sandbox_socket_paths` (Settings → Agents), resolved through
-/// `extends` so a clone that never set its own inherits the parent's.
-fn agent_socket_paths(cli: &str) -> Vec<String> {
-    crate::agent_dirs::resolve_agent(&crate::load_settings_inner().agents, cli)
-        .map(|a| a.sandbox_socket_paths)
         .unwrap_or_default()
 }
 
@@ -1827,14 +1811,17 @@ pub(crate) fn render_profile_with(
     ));
     out.push_str("(allow network-bind     (local  ip \"localhost:*\"))\n");
     out.push_str("(allow network-inbound  (local  ip \"localhost:*\"))\n");
-    // The user's unix-socket bind dirs (GH #508): a go-plugin server
-    // (OpenTofu/Terraform providers) binds one, and the CLI connects to it.
-    // Bind alone is enough: the outbound unix-socket allow above already
-    // covers the connect, and a provider serves `tofu plan` with no
-    // `network-inbound` allow. Ahead of the control-socket deny below.
-    let socket_rules = socket_bind_rules(&task.sandbox_socket_paths, &home, &task_path);
+    // Unix-socket bind under the user's and the agent's Allowed paths
+    // (GH #508): a go-plugin server (OpenTofu/Terraform providers) binds
+    // one, and the CLI connects to it. Bind alone is enough: the outbound
+    // unix-socket allow above already covers the connect, and a provider
+    // serves `tofu plan` with no `network-inbound` allow. The implicit
+    // dirs (task, TMPDIR, caches) get none, so Enforce stays closed until
+    // a dir is listed. Ahead of the control-socket deny below.
+    let bind_entries: Vec<String> = task.sandbox_rw_paths.iter().chain(agent_paths).cloned().collect();
+    let socket_rules = socket_bind_rules(&bind_entries, &home, &task_path);
     if !socket_rules.is_empty() {
-        out.push_str(";; --- Unix-socket bind dirs (Allowed sockets) ---\n");
+        out.push_str(";; --- Unix-socket bind under Allowed paths ---\n");
         out.push_str(&socket_rules);
     }
 
@@ -2978,11 +2965,7 @@ fn sbpl_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// SBPL `(regex #"...")` patterns are verbatim — backslashes are part of
-/// the regex metalanguage and MUST be preserved (e.g. `\.` = literal dot).
-/// Only `"` needs escaping to keep the literal closing-quote intact.
-/// Calling sbpl_escape here doubles every `\` and corrupts the pattern.
-/// One `network-bind` allow per socket-dir entry. A plain entry becomes an
+/// One `network-bind` allow per Allowed paths entry. A plain entry becomes an
 /// anchored regex matching the dir and everything under it, since
 /// `subpath` is a file filter; both its literal and canonical spellings are
 /// emitted, because Seatbelt matches canonical paths and `/tmp` is really
@@ -3012,6 +2995,10 @@ fn socket_bind_rules(entries: &[String], home: &str, task_path: &str) -> String 
         .collect()
 }
 
+/// SBPL `(regex #"...")` patterns are verbatim — backslashes are part of
+/// the regex metalanguage and MUST be preserved (e.g. `\.` = literal dot).
+/// Only `"` needs escaping to keep the literal closing-quote intact.
+/// Calling sbpl_escape here doubles every `\` and corrupts the pattern.
 fn sbpl_regex_escape(s: &str) -> String {
     s.replace('"', "\\\"")
 }
@@ -4036,18 +4023,27 @@ mod tests {
         result
     }
 
-    /// `hostile_profile` with `sockets` as the task's socket-bind list.
-    fn socket_profile(fx: &Fixture, sockets: Vec<String>) -> PathBuf {
+    /// The fixture's task dir: always writable (it is the task), never
+    /// bindable (it is not an Allowed paths entry), so a bind under it is
+    /// decided by the bind rule alone.
+    fn socket_task_dir(fx: &Fixture) -> String {
+        let w = format!("{}/w", fx.ancestor);
+        std::fs::create_dir_all(&w).unwrap();
+        w
+    }
+
+    /// `hostile_profile` with `rw` as the task's Allowed paths and `agent`
+    /// as the agent's.
+    fn socket_profile(fx: &Fixture, rw: Vec<String>, agent: &[String]) -> PathBuf {
         let task = Task {
             cli: "claude".into(),
-            path: format!("{}/worktree", fx.ancestor),
+            path: socket_task_dir(fx),
             base_branch: "main".into(),
-            sandbox_rw_paths: vec![fx.ancestor.clone()],
-            sandbox_socket_paths: sockets,
+            sandbox_rw_paths: rw,
             ..Default::default()
         };
         let control = ControlPlanePaths { data_dir: Some(fx.data_dir.clone()), socket: Some(fx.socket_path.clone()) };
-        let profile = render_profile_with(&task, 51999, "claude", &[], SandboxMode::Enforce, &control).unwrap();
+        let profile = render_profile_with(&task, 51999, "claude", agent, SandboxMode::Enforce, &control).unwrap();
         // one file per call: several profiles from one fixture must not overwrite each other.
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -4057,67 +4053,71 @@ mod tests {
     }
 
     #[test]
-    fn caged_agent_binds_unix_sockets_only_under_its_allowed_socket_dirs() {
+    fn caged_agent_binds_unix_sockets_only_under_its_allowed_paths() {
         // GH #508: go-plugin servers (OpenTofu/Terraform providers) bind a
         // unix socket and Enforce denied every bind but loopback TCP.
         if !cage_available() {
             return;
         }
         let fx = fixture();
-        // Both dirs sit under the allow-listed ancestor, so a file write is
-        // allowed in each: a pass or fail below is the bind rule alone.
-        let allowed = format!("{}/s", fx.ancestor);
-        let other = format!("{}/o", fx.ancestor);
+        let w = socket_task_dir(&fx);
+        let allowed = format!("{w}/s");
+        let other = format!("{w}/o");
         std::fs::create_dir_all(&allowed).unwrap();
         std::fs::create_dir_all(&other).unwrap();
 
-        let none = socket_profile(&fx, Vec::new());
-        assert!(caged_listen(&none, &format!("{allowed}/plugin1")).is_err(), "no list: Enforce still denies every unix bind");
+        let none = socket_profile(&fx, Vec::new(), &[]);
+        assert!(caged_listen(&none, &format!("{allowed}/p1")).is_err(), "the implicit task dir is writable but not bindable");
 
-        let profile = socket_profile(&fx, vec![allowed.clone()]);
-        assert_eq!(caged_listen(&profile, &format!("{allowed}/plugin1")), Ok(()), "a socket in an allowed dir binds");
+        let profile = socket_profile(&fx, vec![allowed.clone()], &[]);
+        assert_eq!(caged_listen(&profile, &format!("{allowed}/p1")), Ok(()), "a socket under an Allowed path binds");
         std::fs::create_dir_all(format!("{allowed}/n")).unwrap();
         assert_eq!(caged_listen(&profile, &format!("{allowed}/n/p")), Ok(()), "an entry is a subpath: nested dirs bind too");
-        assert!(caged_listen(&profile, &format!("{other}/plugin1")).is_err(), "a dir outside the list stays denied");
+        assert!(caged_listen(&profile, &format!("{other}/p1")).is_err(), "a dir outside the list stays denied");
         std::fs::create_dir_all(format!("{allowed}x")).unwrap();
         assert!(caged_listen(&profile, &format!("{allowed}x/p")).is_err(), "a sibling sharing the prefix is not inside the entry");
+
+        let agent = socket_profile(&fx, Vec::new(), &[other.clone()]);
+        assert_eq!(caged_listen(&agent, &format!("{other}/p1")), Ok(()), "the agent's Allowed paths bind too");
 
         // The socket node is still a file write: a listed dir the file cage
         // denies (termic's own data dir) stays unbindable, so an entry can
         // never punch through a file deny.
-        let walled = socket_profile(&fx, vec![fx.data_dir.clone()]);
-        assert!(caged_listen(&walled, &format!("{}/p", fx.data_dir)).is_err(), "a socket entry does not override the data-dir deny");
+        let walled = socket_profile(&fx, vec![fx.data_dir.clone()], &[]);
+        assert!(caged_listen(&walled, &format!("{}/p", fx.data_dir)).is_err(), "an entry does not override the data-dir deny");
 
         // `regex:` narrows to a name, the shape go-plugin uses.
-        let re = socket_profile(&fx, vec![format!("regex:^{}/plugin[0-9]+$", regex::escape(&other))]);
+        let re = socket_profile(&fx, vec![format!("regex:^{}/plugin[0-9]+$", regex::escape(&other))], &[]);
         assert_eq!(caged_listen(&re, &format!("{other}/plugin42")), Ok(()), "a regex entry allows the names it matches");
         assert!(caged_listen(&re, &format!("{other}/evil.sock")).is_err(), "and nothing else in the same dir");
     }
 
     #[test]
-    fn socket_entries_render_as_anchored_bind_rules_in_enforce_only() {
+    fn allowed_paths_render_as_anchored_bind_rules_in_enforce_only() {
         let task = Task {
             cli: "claude".into(),
             path: "/Users/u/wt".into(),
-            sandbox_socket_paths: vec!["$WORKSPACE/.s".into(), "/Users/u/a+b".into(), " ".into(), "regex:^$HOME/p[0-9]+$".into()],
+            sandbox_rw_paths: vec!["$WORKSPACE/.s".into(), "/Users/u/a+b".into(), " ".into(), "regex:^$HOME/p[0-9]+$".into()],
             ..Default::default()
         };
+        let agent = vec!["/Users/u/.agent".to_string()];
         let control = ControlPlanePaths { data_dir: None, socket: Some("/Users/u/ctl.sock".into()) };
-        let enforce = render_profile_with(&task, 51999, "claude", &[], SandboxMode::Enforce, &control).unwrap();
+        let enforce = render_profile_with(&task, 51999, "claude", &agent, SandboxMode::Enforce, &control).unwrap();
         let binds: Vec<&str> = enforce.lines().filter(|l| l.contains("local unix-socket")).collect();
         assert!(binds.iter().any(|l| l.contains(r#"(regex #"^/Users/u/wt/\.s(/|$)")"#)), "$WORKSPACE substituted, escaped, anchored: {binds:?}");
         assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/a\+b(/|$)"#)), "regex metachars in a path are escaped: {binds:?}");
         assert!(binds.iter().any(|l| l.contains("/p[0-9]+$")), "a regex: entry passes through: {binds:?}");
-        assert_eq!(binds.len(), 3, "blank entries emit nothing: {binds:?}");
+        assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/\.agent(/|$)"#)), "the agent's entries are included: {binds:?}");
+        assert_eq!(binds.len(), 4, "blank entries and the implicit task dir emit nothing: {binds:?}");
         assert!(binds.iter().all(|l| l.starts_with("(allow network-bind")), "bind only, never inbound or outbound: {binds:?}");
         let last_bind = enforce.rfind("local unix-socket").unwrap();
         assert!(last_bind < enforce.rfind("/Users/u/ctl.sock").unwrap(), "the control-socket deny stays after every allow");
 
-        let fs = render_profile_with(&task, 0, "claude", &[], SandboxMode::EnforceFs, &control).unwrap();
+        let fs = render_profile_with(&task, 0, "claude", &agent, SandboxMode::EnforceFs, &control).unwrap();
         assert!(!fs.contains("local unix-socket"), "EnforceFs already allows network*, so it emits none");
-        let empty = Task { sandbox_socket_paths: Vec::new(), ..task };
+        let empty = Task { sandbox_rw_paths: Vec::new(), ..task };
         let plain = render_profile_with(&empty, 51999, "claude", &[], SandboxMode::Enforce, &control).unwrap();
-        assert!(!plain.contains("local unix-socket"), "no list, no rule: Enforce is unchanged");
+        assert!(!plain.contains("local unix-socket"), "no Allowed paths, no rule: Enforce is unchanged");
     }
 
     #[test]

@@ -232,11 +232,6 @@ pub struct Project {
     /// matched against the request hostname.
     #[serde(default)]
     pub sandbox_allowed_hosts: Vec<String>,
-    /// Directories an Enforce-caged agent may bind unix sockets under
-    /// (GH #508), beyond none. `$HOME` / `$WORKSPACE` substituted and
-    /// `regex:` honoured at render time, like `sandbox_rw_paths`.
-    #[serde(default)]
-    pub sandbox_socket_paths: Vec<String>,
 
     /// Mode controlling how a project inherits profile-level customizations (skills, mcp, agents).
     #[serde(default)]
@@ -648,10 +643,6 @@ pub struct Task {
     pub sandbox_rw_paths: Vec<String>,
     #[serde(default)]
     pub sandbox_allowed_hosts: Vec<String>,
-    /// Unix-socket bind dirs (Enforce only, GH #508). Frozen like the two
-    /// lists above.
-    #[serde(default)]
-    pub sandbox_socket_paths: Vec<String>,
     /// Docker sandbox: when true, the agent PTY runs inside `docker run`
     /// instead of the Seatbelt path. Mutually exclusive with the seatbelt
     /// cage; only takes effect when `Settings::docker_sandbox_enabled`
@@ -1153,8 +1144,6 @@ pub struct CreateTaskArgs {
     pub sandbox_rw_paths: Option<Vec<String>>,
     #[serde(default)]
     pub sandbox_allowed_hosts: Option<Vec<String>>,
-    #[serde(default)]
-    pub sandbox_socket_paths: Option<Vec<String>>,
     /// Start with the Keychain blocked (`Task::sandbox_block_keychain`), so
     /// the first spawn is already cut off. Unset → off.
     #[serde(default)]
@@ -5190,7 +5179,7 @@ fn repo_config_for(proj: &Project) -> repo_config::RepoConfig {
 ///      from `projects.json`,
 ///   4. each contributing project's committed `.termic.yaml` sandbox
 ///      block — re-read fresh on every spawn.
-pub(crate) fn live_sandbox_lists(task: &Task) -> cli_policy::SandboxLists {
+pub(crate) fn live_sandbox_lists(task: &Task) -> (Vec<String>, Vec<String>) {
     // The TASK'S profile, not the root's: settings are profile-scoped in full
     // (docs/profiles.md), so a second profile's sandbox defaults have to be
     // the ones a spawn under it actually gets.
@@ -5200,7 +5189,7 @@ pub(crate) fn live_sandbox_lists(task: &Task) -> cli_policy::SandboxLists {
 /// The live lists a task created in `proj` with `members` mounted would
 /// spawn with, before it exists: a caged `new` compares them with its
 /// caller's before anything is created or asked (`cli_server::caged_new`).
-pub(crate) fn new_task_lists(proj: &Project, members: &[String]) -> cli_policy::SandboxLists {
+pub(crate) fn new_task_lists(proj: &Project, members: &[String]) -> (Vec<String>, Vec<String>) {
     let globals = load_settings_in(&proj.profile);
     // the lists are read back by project id, so `proj` itself must be in
     // the slice: a miss would drop its layers and read narrower than it is.
@@ -5214,7 +5203,7 @@ pub(crate) fn new_task_lists(proj: &Project, members: &[String]) -> cli_policy::
 /// lists a create writes when the request sends none (a caged create
 /// never does, `force_caged_create!`), and is then rendered by
 /// `live_sandbox_lists_in` like any spawn.
-fn new_task_lists_in(proj: &Project, members: &[String], globals: &Settings, projects: &[Project]) -> cli_policy::SandboxLists {
+fn new_task_lists_in(proj: &Project, members: &[String], globals: &Settings, projects: &[Project]) -> (Vec<String>, Vec<String>) {
     let composition: Vec<TaskMember> = proj.members.iter()
         .filter(|m| members.iter().any(|n| m.name.eq_ignore_ascii_case(n.trim())))
         .map(|m| TaskMember { repo_path: m.root_path.clone(), path: m.root_path.clone(), dir_name: m.name.clone(), ..Default::default() })
@@ -5222,7 +5211,7 @@ fn new_task_lists_in(proj: &Project, members: &[String], globals: &Settings, pro
     // task_create_multi_sync's base for a multi-repo create with members;
     // task_create_sync's merge for everything else (a multi-repo host
     // with none is created the single-repo way).
-    let (rw, hosts, sockets) = if proj.project_type == ProjectType::Multi && !composition.is_empty() {
+    let (rw, hosts) = if proj.project_type == ProjectType::Multi && !composition.is_empty() {
         multi_sandbox_base(globals, proj, &composition, projects)
     } else {
         multi_sandbox_base_of(globals, proj, std::iter::empty())
@@ -5233,7 +5222,6 @@ fn new_task_lists_in(proj: &Project, members: &[String], globals: &Settings, pro
         composition,
         sandbox_rw_paths: rw,
         sandbox_allowed_hosts: hosts,
-        sandbox_socket_paths: sockets,
         ..Default::default()
     };
     live_sandbox_lists_in(&t, globals, projects, true)
@@ -5243,17 +5231,13 @@ fn new_task_lists_in(proj: &Project, members: &[String], globals: &Settings, pro
 /// layer 4 (every `.termic.yaml`), leaving only what the user authored: the
 /// editor's write check (`task_write_bounds`) takes that half, since a repo
 /// can commit a grant but must never widen where the editor writes.
-fn live_sandbox_lists_in(task: &Task, globals: &Settings, projects: &[Project], committed: bool) -> cli_policy::SandboxLists {
+fn live_sandbox_lists_in(task: &Task, globals: &Settings, projects: &[Project], committed: bool) -> (Vec<String>, Vec<String>) {
     let mut rw = globals.sandbox_default_rw_paths.clone();
     let mut hosts = globals.sandbox_default_allowed_hosts.clone();
-    // Socket binds have no `.termic.yaml` layer (GH #508): a committed repo
-    // file must not be able to open a bind for whoever clones it.
-    let mut sockets = globals.sandbox_default_socket_paths.clone();
     // The task's own pinned arrays — the Sandbox dialog's
     // per-task personal layer.
     rw.extend(task.sandbox_rw_paths.iter().cloned());
     hosts.extend(task.sandbox_allowed_hosts.iter().cloned());
-    sockets.extend(task.sandbox_socket_paths.iter().cloned());
 
     // Repos contributing to this task. Empty composition can't tell
     // "single-repo" from "multi with every member unchecked" — project
@@ -5271,7 +5255,6 @@ fn live_sandbox_lists_in(task: &Task, globals: &Settings, projects: &[Project], 
             }
             rw.extend(p.sandbox_rw_paths.iter().cloned());
             hosts.extend(p.sandbox_allowed_hosts.iter().cloned());
-            sockets.extend(p.sandbox_socket_paths.iter().cloned());
         }
     } else {
         // Multi-repo: each member's committed `.termic.yaml` sandbox block,
@@ -5286,7 +5269,7 @@ fn live_sandbox_lists_in(task: &Task, globals: &Settings, projects: &[Project], 
             hosts.extend(cfg.sandbox.allowed_hosts);
         }
     }
-    (dedup_strings(rw), dedup_strings(hosts), dedup_strings(sockets))
+    (dedup_strings(rw), dedup_strings(hosts))
 }
 
 /// The Secrets role an agent spawn of `task` runs with (secrets.rs): the
@@ -6105,7 +6088,7 @@ fn pty_spawn(
         // on every spawn so a committed .termic.yaml edit is picked up),
         // so switching a task between Seatbelt and Docker doesn't lose
         // whatever extra directories were configured for it.
-        let (docker_allowed_paths, _, _) = live_sandbox_lists(&task);
+        let (docker_allowed_paths, _) = live_sandbox_lists(&task);
         // Docker-specific env when this agent declares one (see Agent.docker_env).
         let mut docker_env = docker_env_for(&docker_settings.agents, &agent, &args.env);
         let inherits = load_projects_all()
@@ -6181,10 +6164,9 @@ fn pty_spawn(
         // personal (task/project/global) layers. See
         // `live_sandbox_lists` / repo_config.rs.
         .map(|mut task| {
-            let (rw, hosts, sockets) = live_sandbox_lists(&task);
+            let (rw, hosts) = live_sandbox_lists(&task);
             task.sandbox_rw_paths = rw;
             task.sandbox_allowed_hosts = hosts;
-            task.sandbox_socket_paths = sockets;
             task
         })
     {
@@ -8256,7 +8238,6 @@ fn project_add(window: tauri::Window, root_path: String, non_git: Option<bool>) 
         docker_extra_mounts: Vec::new(),
         sandbox_rw_paths: Vec::new(),
         sandbox_allowed_hosts: Vec::new(),
-        sandbox_socket_paths: Vec::new(),
         customization_mode: customizations::CustomizationMode::default(),
         // Default to single-repo. project_add_multi is the entry
         // point for multi-repo projects (it sets type + members).
@@ -8458,7 +8439,6 @@ fn project_add_multi(window: tauri::Window, root_path: String, name: String, mem
         docker_extra_mounts: Vec::new(),
         sandbox_rw_paths: Vec::new(),
         sandbox_allowed_hosts: Vec::new(),
-        sandbox_socket_paths: Vec::new(),
         customization_mode: customizations::CustomizationMode::default(),
         project_type: ProjectType::Multi,
         members,
@@ -8782,7 +8762,6 @@ async fn task_open_repo(
     sandbox_mode: Option<SandboxMode>,
     sandbox_rw_paths: Option<Vec<String>>,
     sandbox_allowed_hosts: Option<Vec<String>>,
-    sandbox_socket_paths: Option<Vec<String>>,
     // The New Task dialog's Keychain checkbox, or a scheduled run copying
     // its parent's, so a run is never looser than the task it was
     // scheduled from. Unset → off.
@@ -8941,7 +8920,6 @@ async fn task_open_repo(
     };
     let sandbox_rw_paths = sandbox_rw_paths.unwrap_or_default();
     let sandbox_allowed_hosts = sandbox_allowed_hosts.unwrap_or_default();
-    let sandbox_socket_paths = sandbox_socket_paths.unwrap_or_default();
     // Unlike sandbox_rw_paths/sandbox_allowed_hosts above, this DOES fall
     // back to a global default (Settings.docker_default_extra_mounts) - the
     // "don't surprise a quick main-checkout open with cage restrictions"
@@ -9000,7 +8978,6 @@ async fn task_open_repo(
         yolo: yolo.unwrap_or(false),
         sandbox_rw_paths,
         sandbox_allowed_hosts,
-        sandbox_socket_paths,
         docker_sandbox_enabled,
         docker_extra_args: Vec::new(),
         docker_extra_mounts,
@@ -9335,7 +9312,6 @@ fn task_import_worktree(
     sandbox_mode: Option<SandboxMode>,
     sandbox_rw_paths: Option<Vec<String>>,
     sandbox_allowed_hosts: Option<Vec<String>>,
-    sandbox_socket_paths: Option<Vec<String>>,
     sandbox_block_keychain: Option<bool>,
     // Secrets role (`Task::role`). Dropped unless the Keychain block applies.
     role: Option<String>,
@@ -9439,8 +9415,6 @@ fn task_import_worktree(
         .unwrap_or_else(|| merge(&globals.sandbox_default_rw_paths, &proj.sandbox_rw_paths));
     let sandbox_allowed_hosts = sandbox_allowed_hosts
         .unwrap_or_else(|| merge(&globals.sandbox_default_allowed_hosts, &proj.sandbox_allowed_hosts));
-    let sandbox_socket_paths = sandbox_socket_paths
-        .unwrap_or_else(|| merge(&globals.sandbox_default_socket_paths, &proj.sandbox_socket_paths));
     // Project list first, global list as the fallback, so a project states
     // only what is specific to it rather than restating the global one.
     let docker_extra_mounts = docker_extra_mounts
@@ -9493,7 +9467,6 @@ fn task_import_worktree(
         yolo: yolo.unwrap_or(false),
         sandbox_rw_paths,
         sandbox_allowed_hosts,
-        sandbox_socket_paths,
         docker_sandbox_enabled,
         docker_extra_args: Vec::new(),
         docker_extra_mounts,
@@ -9592,7 +9565,6 @@ macro_rules! force_caged_create {
                 $args.created_by = Some(p.created_by);
                 $args.sandbox_rw_paths = None;
                 $args.sandbox_allowed_hosts = None;
-                $args.sandbox_socket_paths = None;
                 p.skip_setup
             }
             // only a caged create sends `created_by`. Its entry is gone once
@@ -10019,8 +9991,6 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         .unwrap_or_else(|| merge(&globals.sandbox_default_rw_paths, &proj.sandbox_rw_paths));
     let sandbox_allowed_hosts = args.sandbox_allowed_hosts
         .unwrap_or_else(|| merge(&globals.sandbox_default_allowed_hosts, &proj.sandbox_allowed_hosts));
-    let sandbox_socket_paths = args.sandbox_socket_paths
-        .unwrap_or_else(|| merge(&globals.sandbox_default_socket_paths, &proj.sandbox_socket_paths));
     let docker_extra_mounts = args.docker_extra_mounts
         .unwrap_or_else(|| if docker_sandbox_enabled { globals.docker_default_extra_mounts.clone() } else { Vec::new() });
     // GH #169 seed; has_resumable_history stays false deliberately, see
@@ -10063,7 +10033,6 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         yolo: args.yolo.unwrap_or(false),
         sandbox_rw_paths,
         sandbox_allowed_hosts,
-        sandbox_socket_paths,
         docker_sandbox_enabled,
         docker_extra_args: Vec::new(),
         docker_extra_mounts,
@@ -10232,8 +10201,6 @@ pub struct CreateMultiArgs {
     pub sandbox_rw_paths: Option<Vec<String>>,
     #[serde(default)]
     pub sandbox_allowed_hosts: Option<Vec<String>>,
-    #[serde(default)]
-    pub sandbox_socket_paths: Option<Vec<String>>,
     /// See `CreateTaskArgs::sandbox_block_keychain`.
     #[serde(default)]
     pub sandbox_block_keychain: Option<bool>,
@@ -10553,10 +10520,9 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
     // Base cage: globals + host + only the members actually in the task
     // (an unchecked member's paths are not this task's to grant). Same
     // derivation task_update_members re-checks after member edits.
-    let (base_rw, base_hosts, base_sockets) = multi_sandbox_base(&globals, &host, &composition, &projects);
+    let (base_rw, base_hosts) = multi_sandbox_base(&globals, &host, &composition, &projects);
     let sandbox_rw_paths    = args.sandbox_rw_paths.unwrap_or(base_rw);
     let sandbox_allowed_hosts = args.sandbox_allowed_hosts.unwrap_or(base_hosts);
-    let sandbox_socket_paths = args.sandbox_socket_paths.unwrap_or(base_sockets);
     let docker_extra_mounts = args.docker_extra_mounts
         .unwrap_or_else(|| if docker_sandbox_enabled { globals.docker_default_extra_mounts.clone() } else { Vec::new() });
 
@@ -10599,7 +10565,6 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
         yolo: args.yolo.unwrap_or(false),
         sandbox_rw_paths,
         sandbox_allowed_hosts,
-        sandbox_socket_paths,
         docker_sandbox_enabled,
         docker_extra_args: Vec::new(),
         docker_extra_mounts,
@@ -11035,7 +11000,7 @@ fn next_member_slot(t: &Task) -> Result<u16, String> {
 /// `composition`. Extracted from task_create_multi_sync so
 /// task_update_members can tell "still the auto-derived cage" (safe to
 /// re-derive) from "user customized" (leave alone).
-fn multi_sandbox_base(globals: &Settings, host: &Project, composition: &[TaskMember], projects: &[Project]) -> cli_policy::SandboxLists {
+fn multi_sandbox_base(globals: &Settings, host: &Project, composition: &[TaskMember], projects: &[Project]) -> (Vec<String>, Vec<String>) {
     multi_sandbox_base_of(
         globals,
         host,
@@ -11053,7 +11018,7 @@ fn multi_sandbox_base_of<'a>(
     globals: &Settings,
     host: &Project,
     members: impl Iterator<Item = &'a ProjectMember>,
-) -> cli_policy::SandboxLists {
+) -> (Vec<String>, Vec<String>) {
     let mut base_rw: Vec<String> = Vec::new();
     let mut base_hosts: Vec<String> = Vec::new();
     let extend_unique = |target: &mut Vec<String>, src: &[String]| {
@@ -11069,12 +11034,7 @@ fn multi_sandbox_base_of<'a>(
         extend_unique(&mut base_rw,    &hm.sandbox_rw_paths);
         extend_unique(&mut base_hosts, &hm.sandbox_allowed_hosts);
     }
-    // Members carry no socket list: a bind dir belongs to the tool, not a
-    // repo, so globals + host is the whole base.
-    let mut base_sockets: Vec<String> = Vec::new();
-    extend_unique(&mut base_sockets, &globals.sandbox_default_socket_paths);
-    extend_unique(&mut base_sockets, &host.sandbox_socket_paths);
-    (base_rw, base_hosts, base_sockets)
+    (base_rw, base_hosts)
 }
 
 /// Add and/or remove members on an existing multi-repo task.
@@ -11223,8 +11183,8 @@ fn task_update_members_sync(app: AppHandle, task_id: String, add: Vec<CreateMult
     // all-members union the New Task dialog pins at create (identical
     // merge order). Either match means "user never touched it", so
     // re-deriving is safe; anything else is theirs.
-    let (old_rw, old_hosts, _) = multi_sandbox_base(&globals, &host, &fresh[fi].composition, &projects);
-    let (all_rw, all_hosts, _) = multi_sandbox_base_of(&globals, &host, host.members.iter());
+    let (old_rw, old_hosts) = multi_sandbox_base(&globals, &host, &fresh[fi].composition, &projects);
+    let (all_rw, all_hosts) = multi_sandbox_base_of(&globals, &host, host.members.iter());
     // Retain by (dir_name, path) — a concurrent re-add under the same
     // dir_name with a different path is their member, not the one we
     // tore down; its on-disk dir still exists.
@@ -11254,7 +11214,7 @@ fn task_update_members_sync(app: AppHandle, task_id: String, add: Vec<CreateMult
         added_dirs.insert(m.dir_name.clone());
         fresh[fi].composition.push(m);
     }
-    let (new_rw, new_hosts, _) = multi_sandbox_base(&globals, &host, &fresh[fi].composition, &projects);
+    let (new_rw, new_hosts) = multi_sandbox_base(&globals, &host, &fresh[fi].composition, &projects);
     if fresh[fi].sandbox_rw_paths == old_rw || fresh[fi].sandbox_rw_paths == all_rw {
         fresh[fi].sandbox_rw_paths = new_rw;
     }
@@ -12540,9 +12500,6 @@ fn task_set_sandbox(
     mode: SandboxMode,
     rw_paths: Vec<String>,
     allowed_hosts: Vec<String>,
-    // Unix-socket bind dirs (GH #508). `None` keeps the current list, so a
-    // caller that predates the field cannot clear it.
-    socket_paths: Option<Vec<String>>,
     kill_live: bool,
     // `None` keeps the current value, so a save that does not show the
     // checkbox (Docker-dormant edits, leaving Docker) cannot clear it.
@@ -12560,9 +12517,6 @@ fn task_set_sandbox(
     w.sandbox_enabled = mode != SandboxMode::Off;
     w.sandbox_rw_paths = rw_paths;
     w.sandbox_allowed_hosts = allowed_hosts;
-    if let Some(s) = socket_paths {
-        w.sandbox_socket_paths = s;
-    }
     // leaving Enforce / EnforceFs or unblocking the Keychain clears the role.
     w.drop_role_unless_keychain_blocked();
     // only the user widens a cage an agent's child was held to. Saving lists
@@ -22397,10 +22351,9 @@ impl Drop for SetupCage {
 /// agent spawn does. A failure refuses the setup: it was meant to be caged.
 fn setup_bundle(task: &Task, mode: SandboxMode) -> Result<SandboxBundle, String> {
     let mut t = task.clone();
-    let (rw, hosts, sockets) = live_sandbox_lists(&t);
+    let (rw, hosts) = live_sandbox_lists(&t);
     t.sandbox_rw_paths = rw;
     t.sandbox_allowed_hosts = hosts;
-    t.sandbox_socket_paths = sockets;
     // the setup tab lists what the cage denied during THIS run.
     let key = sandbox::setup_key(&task.id);
     sandbox::clear_path_denies(&key);
@@ -27603,10 +27556,6 @@ pub struct Settings {
     /// editing these later only affects NEW tasks.
     pub sandbox_default_rw_paths: Vec<String>,
     pub sandbox_default_allowed_hosts: Vec<String>,
-    /// Global default unix-socket bind dirs (GH #508), merged like the two
-    /// lists above.
-    #[serde(default)]
-    pub sandbox_default_socket_paths: Vec<String>,
     /// Master switch for Docker sandbox mode (Settings → Docker Sandbox). A task's
     /// own `docker_sandbox_enabled` only takes effect when this is also on.
     /// See docs/docker-sandbox/design.md.
@@ -28009,11 +27958,6 @@ pub struct Agent {
     /// translated to regex at render time, same as task hosts.
     #[serde(default)]
     pub sandbox_allowed_hosts: Vec<String>,
-    /// Unix-socket bind dirs joined into the Enforce profile whenever this
-    /// agent's CLI runs (GH #508): the per-agent counterpart to the task's
-    /// `sandbox_socket_paths`, as `sandbox_allowed_paths` is to its paths.
-    #[serde(default)]
-    pub sandbox_socket_paths: Vec<String>,
     /// Whether the work-done badge/bell is active for this agent.
     /// Defaults to true. Set to false for custom CLIs that emit signals
     /// in ways that cause too many false positives (e.g. continuous OSC
@@ -28269,7 +28213,6 @@ fn default_agents() -> Vec<Agent> {
                 // builtin_runtime_paths in sandbox.rs; not duplicated here.
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28337,7 +28280,6 @@ fn default_agents() -> Vec<Agent> {
                 "$HOME/Library/Application Support/Codex".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28409,7 +28351,6 @@ fn default_agents() -> Vec<Agent> {
                 "$HOME/Library/Application Support/Antigravity".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28463,7 +28404,6 @@ fn default_agents() -> Vec<Agent> {
                 "$HOME/Library/Application Support/GitHub Copilot".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28523,7 +28463,6 @@ fn default_agents() -> Vec<Agent> {
                 "$HOME/Library/Application Support/Grok".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28577,7 +28516,6 @@ fn default_agents() -> Vec<Agent> {
             pass_env: Vec::new(),
             sandbox_allowed_paths: vec!["$HOME/.pi".into()],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28630,7 +28568,6 @@ fn default_agents() -> Vec<Agent> {
                 "$HOME/Library/Application Support/opencode".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28747,7 +28684,6 @@ fn default_agents() -> Vec<Agent> {
                 "regex:^$HOME/\\.local/bin/(muse|muse-bin-[^/]*|\\.muse-[^/]*)$".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -28844,7 +28780,6 @@ fn default_agents() -> Vec<Agent> {
                 "$HOME/.local/share/cursor-agent".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             // Unmeasured: no work-state signals have been CAPTURED for cursor
             // (docs/adding-an-agent.md §3), so it reports nothing and the tab
             // relies on the shared heuristics, like every agent before its
@@ -28943,7 +28878,6 @@ fn default_agents() -> Vec<Agent> {
                 // non-fatal (measured: zero accesses under the cage).
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -29050,7 +28984,6 @@ fn default_agents() -> Vec<Agent> {
                 "$HOME/.omp".into(),
             ],
             sandbox_allowed_hosts: vec![],
-            sandbox_socket_paths: vec![],
             work_done: true,
             accounts: Vec::new(),
             default_account: None,
@@ -29655,7 +29588,7 @@ fn docker_command_preview_sync(task_id: Option<String>, agent_id: Option<String>
     let image = docker::spawn_image_tag().unwrap_or_else(|| "<image not built yet>".to_string());
     let agent_extra_dirs = settings.docker_agent_extra_dirs.get(&agent_id).cloned().unwrap_or_default();
     let agent_persist_enabled = settings.docker_agent_persist_enabled.get(&agent_id).copied().unwrap_or(false);
-    let (docker_allowed_paths, _, _) = live_sandbox_lists(&task);
+    let (docker_allowed_paths, _) = live_sandbox_lists(&task);
     // Resolved: a sparse clone has no command, args or env of its own, and a
     // preview that showed those blank would be describing a launch that never
     // happens. This whole command exists so nobody has to diff two boxes in
@@ -45477,30 +45410,23 @@ mod setup_cage_tests {
         let api_repo = tempfile::tempdir().unwrap();
         repo_config::add_allowed(host_repo.path(), repo_config::AllowKind::Host, "yaml\\.acme\\.com").unwrap();
         repo_config::add_allowed(api_repo.path(), repo_config::AllowKind::Path, "/from/api-yaml").unwrap();
-        let globals = Settings {
-            sandbox_default_rw_paths: vec!["/from/globals".into()],
-            sandbox_default_socket_paths: vec!["/sock/globals".into()],
-            ..Default::default()
-        };
+        let globals = Settings { sandbox_default_rw_paths: vec!["/from/globals".into()], ..Default::default() };
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let single = Project {
             id: "p1".into(),
             root_path: host_repo.path().to_string_lossy().into_owned(),
             sandbox_rw_paths: s(&["/from/project"]),
-            sandbox_socket_paths: s(&["/sock/project"]),
             ..Default::default()
         };
-        let (rw, hosts, sockets) = new_task_lists_in(&single, &[], &globals, std::slice::from_ref(&single));
+        let (rw, hosts) = new_task_lists_in(&single, &[], &globals, std::slice::from_ref(&single));
         assert_eq!(rw, s(&["/from/globals", "/from/project"]));
         assert_eq!(hosts, s(&["yaml\\.acme\\.com"]), "the committed `.termic.yaml` counts, as at spawn");
-        assert_eq!(sockets, s(&["/sock/globals", "/sock/project"]), "socket dirs layer globals then project");
 
         let member = |name: &str, root: &str, rw: &[&str]| ProjectMember { name: name.into(), root_path: root.into(), sandbox_rw_paths: s(rw), ..Default::default() };
         let multi = Project {
             id: "m1".into(),
             project_type: ProjectType::Multi,
             sandbox_allowed_hosts: s(&["host\\.acme\\.com"]),
-            sandbox_socket_paths: s(&["/sock/host"]),
             members: vec![
                 member("api", &api_repo.path().to_string_lossy(), &["/from/api"]),
                 member("web", "/repo/web", &["/from/web"]),
@@ -45509,10 +45435,9 @@ mod setup_cage_tests {
         };
         let projects = std::slice::from_ref(&multi);
         // only the members it mounts, each with its own `.termic.yaml`.
-        let (rw, hosts, sockets) = new_task_lists_in(&multi, &s(&["API"]), &globals, projects);
+        let (rw, hosts) = new_task_lists_in(&multi, &s(&["API"]), &globals, projects);
         assert_eq!(rw, s(&["/from/globals", "/from/api", "/from/api-yaml"]));
         assert_eq!(hosts, s(&["host\\.acme\\.com"]));
-        assert_eq!(sockets, s(&["/sock/globals", "/sock/host"]), "a multi-repo task takes the host's socket dirs");
         // none: the host alone, the single-repo way.
         assert_eq!(new_task_lists_in(&multi, &[], &globals, projects).0, s(&["/from/globals"]));
     }
