@@ -1527,19 +1527,22 @@ open PRs waiting on your review (`gh pr list --search review-requested:@me`,
 so a request to a team you are on counts, as on GitHub's own Review
 requests tab). Both lists are about you, so they stay short on a busy repo.
 
-**All open** is the repo's open PRs, newest first, one page of 50. It is a
-chip, not the default, because on a repo with 1,300 open PRs the newest 50
+**All open** is the repo's open PRs, most recent first, one page of 50. It
+is a chip, not the default, because on a repo with 1,300 open PRs those 50
 are rarely the one you came for, while on a small team repo they are
 exactly it. Three things keep it cheap for the first case:
 
 - It is fetched on the click, never on entry. Nobody who stays on For you
   pays for it.
-- It is capped. A full page says so under the list ("Showing the newest
-  50") and points at the number box, which is the path for anything older.
-- It is the forge's own default order (`gh pr list` with no filter, GitLab
-  `order_by=created_at`, Azure the CLI's own order, not verified).
-  `--search sort:updated-desc` was measured on a 1,300-PR repo and does not
-  come back in updated order, so "most active first" is not on offer.
+- It is capped. A full page says so under the list ("Showing 50") and
+  points at the number box, which is the path for anything not listed.
+- On GitHub it is the batched GraphQL list (`project_forge_lists`, like
+  every list `fetchForgeList` asks for), ordered `UPDATED_AT` desc, the
+  same page Todos shows under the same cache key. Elsewhere it is the
+  forge's own default order (GitLab `order_by=created_at`, Azure the CLI's
+  own order, not verified). `gh pr list --search sort:updated-desc` was
+  measured on a 1,300-PR repo and does not come back in updated order,
+  which is why the CLI path cannot offer it.
 
 The chips draw only for an `ok` lookup of your own list: a forge that
 cannot be reached is already explained there, and All open would fail the
@@ -1556,7 +1559,7 @@ does not accept a `scope` value answers 400; for `reviews_for_me` that
 reads as an empty review list, so the section hides instead of erroring
 under your own MRs.
 
-The review list is a second `project_forge_prs` call (`scope: "review"`) fired
+The review list is a second list fetch (`scope: "review"`) fired
 beside the first, never before it. It renders BELOW your own PRs, because it
 lands on its own clock and a list that arrives late must not push down a row
 you are about to click. It draws only for an `ok` status with rows: a forge

@@ -70,6 +70,12 @@ const mine = (projectId = "p1") => ({ projectId, kind: "prs" as const, scope: "m
 describe("forge lists", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The batch answers each list the way its single call would, so the
+    // assertions below can name the list they expect.
+    vi.mocked(ipc.projectForgeLists).mockImplementation(async (qs) => Promise.all(qs.map((q) =>
+      q.kind === "issues"
+        ? ipc.projectForgeIssues(q.projectId, q.limit, q.scope as never)
+        : ipc.projectForgePrs(q.projectId, { scope: q.scope as never, limit: q.limit }))));
     clearForgeLists();
     stored.clear();
     useApp.setState({ projects: [] });
@@ -151,6 +157,14 @@ describe("forge lists", () => {
     expect(forgeListKey({ ...open, search: " x " })).toBe(forgeListKey({ ...open, search: "x" }));
     expect(forgeListKey({ ...open, search: "  " })).toBe(forgeListKey(open));
     expect(forgeListKey({ ...mine(), search: "x" })).toBe(forgeListKey(mine()));
+  });
+
+  it("sends a plain list the batch way too, so a dialog and Todos fill one key the same way", async () => {
+    vi.mocked(ipc.projectForgeLists).mockResolvedValueOnce([prsOk([pr(5296)])]);
+    const open = { projectId: "p1", kind: "prs" as const, scope: "open" as const };
+    await fetchForgeList(open);
+    expect(ipc.projectForgeLists).toHaveBeenCalledWith([{ ...open, limit: 30 }]);
+    expect(ipc.projectForgePrs).not.toHaveBeenCalled();
   });
 
   it("sends a searched list the batch way, the one IPC that can search", async () => {

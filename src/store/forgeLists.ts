@@ -13,7 +13,7 @@
 
 import { create } from "zustand";
 import { useApp } from "@/store/app";
-import { projectForgeIssues, projectForgeLists, projectForgePrs } from "@/lib/ipc";
+import { projectForgeLists } from "@/lib/ipc";
 import { lookupMessage } from "@/store/forgeRate";
 import { scoped } from "@/lib/profileScope";
 import { BODY_MAX as ISSUE_BODY_MAX, cleanIssueText } from "@/lib/issuePrompt";
@@ -300,16 +300,14 @@ export function fetchForgeList(q: ForgeListQuery, opts: FetchOptions = {}): Prom
   const p: Promise<ForgeListAnswer> = schedule<ForgeListAnswer>(
     key,
     () =>
-      // The single-list IPCs cannot search: a searched list goes the batch
-      // way, which can, so its key never holds the plain page.
-      searchOf(q)
-        ? projectForgeLists([{ ...q, limit }]).then(([a]) => {
-          if (!a) throw new Error("no answer for this list");
-          return a;
-        })
-        : q.kind === "issues"
-          ? projectForgeIssues(q.projectId, limit, q.scope)
-          : projectForgePrs(q.projectId, { scope: q.scope, limit }),
+      // Always the batch way, even for one list: a GitHub repo-wide list
+      // there is ordered by update (the single-list `gh pr list` path is
+      // newest-created), and Todos reads this same key, so a dialog's fetch
+      // must not swap a different page into it. Only the batch can search.
+      projectForgeLists([{ ...q, limit }]).then(([a]) => {
+        if (!a) throw new Error("no answer for this list");
+        return a;
+      }),
     !!opts.urgent,
   )
     .then((answer) => record(key, q, at, answer), (err) => recordFailure(key, q, at, err))
