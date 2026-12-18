@@ -19,8 +19,7 @@
 // (no terminal inside) and focus would never take.
 //
 // `fallbackSelector` (the tab host wrapper, which carries tabIndex=-1): some
-// tab content is present and visible but UNFOCUSABLE — a read-only CodeMirror
-// (DiffPane) renders contenteditable=false with no tabindex, and MarkdownPane
+// tab content is present and visible but UNFOCUSABLE — MarkdownPane
 // in preview mode keeps its .cm-content inside a display:none wrapper (its
 // computed `visibility` is still "visible", so the guard below doesn't catch
 // it). When focus() on such an element doesn't take, focus the host wrapper

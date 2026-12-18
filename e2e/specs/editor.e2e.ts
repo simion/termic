@@ -1,8 +1,8 @@
 import { execSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { archiveTask, cliRpc, dismissOverlays, FILE_MANAGER_NAME, ensureActiveTask, openTask, requireTermicApi, snap, waitForAgentReady, waitForAppShell, waitVisible, rmTree } from "../helpers";
+import { archiveTask, cliRpc, createWorktreeTask, dismissOverlays, FILE_MANAGER_NAME, ensureActiveTask, openTask, requireTermicApi, snap, waitForAgentReady, waitForAppShell, waitVisible, rmTree } from "../helpers";
 
 declare global {
   interface Window {
@@ -4435,5 +4435,128 @@ describe("markdown split: scroll sync and preview comments", () => {
     }, { timeout: 5_000, timeoutMsg: "the editor did not follow the preview to section 10" });
     // and the preview did not get dragged to the editor's old place instead
     expect(await previewTopSection()).toBe(10);
+  });
+});
+
+// Copying from a read-only editor (an out-of-task file, either side of a diff)
+// must give the document, never the page around it. These editors used to be
+// built with `EditorView.editable.of(false)`, which leaves the content
+// unfocusable: a click did not give the editor the keyboard, so ⌘A selected
+// the whole window, and since `.cm-editor *` opts back into selection the
+// copy carried every line number and fold arrow in the gutter. Each case is
+// the user's own path: focus where a click puts it, ⌘A at whatever holds the
+// keyboard, then copy from there.
+describe("read-only editors copy the text, not the gutter", () => {
+  let taskId!: string;
+  let dir!: string;
+  const HTML = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <title>Copy me</title>\n  <style>\n    body { margin: 0; }\n  </style>\n</head>\n<body>\n  <p>one</p>\n  <script>\n    console.log(1);\n  </script>\n</body>\n</html>\n";
+
+  after(async () => {
+    if (taskId) await archiveTask(taskId);
+    if (dir) rmTree(dir, { bestEffort: true });
+  });
+
+  /** The visible editor `pick` finds in this task, focused the way a click
+   *  focuses it, then ⌘A pressed at whatever ended up holding the keyboard and
+   *  a copy fired from there. Reports where focus went and what was copied. */
+  const selectAllAndCopy = (pick: "external" | "diff") =>
+    browser.execute((id, which) => {
+      const root = document.querySelector(`[data-task-id="${id}"]`)!;
+      const shown = (el: Element) => (el as HTMLElement).offsetParent !== null;
+      let editor: Element | undefined;
+      if (which === "diff") {
+        const pane = [...root.querySelectorAll('[data-testid="diff-pane"]')].find(shown);
+        editor = pane?.querySelector(".cm-merge-b .cm-editor") ?? pane?.querySelector(".cm-editor") ?? undefined;
+      } else {
+        editor = [...root.querySelectorAll(".cm-editor")].find(e => shown(e) && !e.closest('[data-testid="diff-pane"]'));
+      }
+      if (!editor) throw new Error(`no visible ${which} editor`);
+      const content = editor.querySelector(".cm-content") as HTMLElement;
+      content.focus();
+      const target = (document.activeElement ?? document.body) as HTMLElement;
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", keyCode: 65, metaKey: true, bubbles: true, cancelable: true }));
+      const dt = new DataTransfer();
+      target.dispatchEvent(new ClipboardEvent("copy", { clipboardData: dt, bubbles: true, cancelable: true }));
+      return { focused: editor.contains(document.activeElement), text: dt.getData("text/plain") };
+    }, taskId, pick) as Promise<{ focused: boolean; text: string }>;
+
+  it("an out-of-task file takes the keyboard and copies exactly its text", async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    taskId = await createWorktreeTask("e2e-ro-copy", "wt-ro-copy");
+    await ensureActiveTask(taskId);
+    dir = mkdtempSync(path.join(tmpdir(), "termic-e2e-rocopy-"));
+    const file = path.join(dir, "test.html");
+    writeFileSync(file, HTML);
+    await browser.execute((id, p) => {
+      const st = window.__termic!.useApp.getState();
+      st.openPreviewTab(id, { type: "external", path: p, title: "test.html" });
+      // An html file opens on its preview; the bug is in the Editor view.
+      const tab = (window.__termic!.useApp.getState().tabs[id] ?? []).find((t: any) => t.type === "external" && t.path === p);
+      if (tab) st.patchTab(id, tab.id, { mdView: "source" });
+    }, taskId, file);
+    await browser.waitUntil(() => browser.execute((id) =>
+      [...document.querySelectorAll(`[data-task-id="${id}"] .cm-content`)]
+        .some(c => (c as HTMLElement).offsetParent !== null && (c.textContent ?? "").includes("Copy me")), taskId),
+    { timeout: 10_000, timeoutMsg: "the external html file never loaded in the editor" });
+
+    const out = await selectAllAndCopy("external");
+    expect(out.focused).toBe(true);
+    expect(out.text).toBe(HTML);
+  });
+
+  it("an out-of-task file still refuses typing", async () => {
+    const after = await browser.execute((id) => {
+      const editor = [...document.querySelectorAll(`[data-task-id="${id}"] .cm-editor`)]
+        .find(e => (e as HTMLElement).offsetParent !== null && !e.closest('[data-testid="diff-pane"]'))!;
+      const view = (editor as unknown as { __cmView: any }).__cmView;
+      view.dispatch({ selection: { anchor: 0 } });
+      (editor.querySelector(".cm-content") as HTMLElement).focus();
+      document.execCommand("insertText", false, "TYPED");
+      return view.state.doc.toString() as string;
+    }, taskId);
+    expect(after).toBe(HTML);
+  });
+
+  it("the gutter is never part of a selection, even one made around the editor", async () => {
+    const out = await browser.execute((id) => {
+      const editor = [...document.querySelectorAll(`[data-task-id="${id}"] .cm-editor`)]
+        .find(e => (e as HTMLElement).offsetParent !== null && !e.closest('[data-testid="diff-pane"]'))!;
+      const gutters = editor.querySelector(".cm-gutters") as HTMLElement;
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const text = sel.toString();
+      sel.removeAllRanges();
+      return { userSelect: getComputedStyle(gutters).userSelect || getComputedStyle(gutters).webkitUserSelect, text };
+    }, taskId);
+    expect(out.userSelect).toBe("none");
+    expect(out.text).not.toMatch(/^\s*1\s*\n\s*2\s*\n/);
+    expect(out.text).not.toContain("⌄");
+    expect(out.text).toContain("Copy me");
+  });
+
+  it("a diff copies the file as it is now, collapsed lines included", async () => {
+    const wt = await browser.execute((id) =>
+      (window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id))!.path as string, taskId);
+    const readme = path.join(wt, "README.md");
+    // Enough unchanged lines between the edits that the diff collapses some:
+    // a copy of the page would carry the "unchanged lines" bar instead.
+    const body = ["# changed title", ...Array.from({ length: 30 }, (_, i) => `line ${i + 1}`), "changed tail", ""].join("\n");
+    writeFileSync(readme, body);
+    await browser.execute((id) => {
+      window.__termic!.useApp.getState().openPreviewTab(id, { type: "diff", path: "README.md", title: "README.md", scope: "unstaged" });
+    }, taskId);
+    await browser.waitUntil(() => browser.execute((id) =>
+      [...document.querySelectorAll(`[data-task-id="${id}"] [data-testid="diff-pane"]`)]
+        .some(p => (p as HTMLElement).offsetParent !== null && p.getAttribute("data-diff-loaded") === "1"
+          && (p.textContent ?? "").includes("changed tail")), taskId),
+    { timeout: 10_000, timeoutMsg: "the README diff never loaded" });
+
+    const out = await selectAllAndCopy("diff");
+    expect(out.focused).toBe(true);
+    expect(out.text).toBe(readFileSync(readme, "utf8"));
   });
 });

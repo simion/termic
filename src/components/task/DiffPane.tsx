@@ -18,7 +18,8 @@ import { useFileViewed, useIsViewed } from "@/store/fileViewed";
 import { usePrefs, resolveTheme } from "@/store/prefs";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { EditorState, Prec, type Extension } from "@codemirror/state";
-import { EditorView, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { standardKeymap } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { cn } from "@/lib/utils";
@@ -317,8 +318,14 @@ export function DiffPane({ task, tab }: { task: Task; tab: DiffTab }) {
 
       const lang = byPath?.ext ?? null;
       const baseExt: Extension[] = [
-        EditorView.editable.of(false),
+        // readOnly without `EditorView.editable.of(false)`, so a click gives
+        // the diff the keyboard: ⌘A then selects this side's text and the
+        // copy is the document, not the page with its gutter and collapsed-
+        // lines bars (see the out-of-task note in EditorPane).
         EditorState.readOnly.of(true),
+        // ⌘A, arrows and shift-select for a focusable read-only view. The
+        // keymap's editing commands all refuse under readOnly.
+        keymap.of(standardKeymap),
         lineNumbers(),
         highlightActiveLine(),
         EditorView.lineWrapping,

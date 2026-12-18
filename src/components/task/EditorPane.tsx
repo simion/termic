@@ -555,9 +555,12 @@ export function EditorPane({ task, tab, active, onContent }: {
               // Out-of-task files are read-only (GH #240). There is no write
               // path for an absolute path, so an editable buffer could only
               // ever invite work that cannot be saved.
-              ...(tab.type === "external"
-                ? [EditorView.editable.of(false), EditorState.readOnly.of(true)]
-                : []),
+              // readOnly ALONE, never `EditorView.editable.of(false)`: that
+              // makes the content unfocusable, so a click leaves the keyboard
+              // on <body>, ⌘A selects the whole window and the copy carries
+              // the gutter's line numbers and fold arrows. readOnly still
+              // refuses every edit while CodeMirror keeps selection and copy.
+              ...(tab.type === "external" ? [EditorState.readOnly.of(true)] : []),
               // Read off the file rather than assumed: two spaces is wrong for
               // most of what an agent writes (Python is 4, Go and Makefiles are
               // tabs, and a Makefile's tabs are the format). Its own

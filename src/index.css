@@ -528,6 +528,15 @@
     -webkit-user-select: text;
     user-select: text;
   }
+
+  /* ...except a CodeMirror gutter. The rule above opts every `.cm-editor`
+     descendant back in, so a selection that runs over an editor (⌘A with
+     focus outside it, a drag that starts above it) copied each line number
+     and fold arrow into the text. */
+  .cm-editor .cm-gutters, .cm-editor .cm-gutters * {
+    -webkit-user-select: none;
+    user-select: none;
+  }
 }
 
 /* Tab strips scroll horizontally on overflow, but a persistent scrollbar
