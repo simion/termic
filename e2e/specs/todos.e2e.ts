@@ -2,7 +2,21 @@ import { execSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { clickByText, clickWhenVisible, dismissOverlays, requireTermicApi, snap, waitForAppShell, waitGone, waitVisible } from "../helpers";
+import { clickByText, clickWhenVisible, dismissOverlays, requireTermicApi, setInputValue, snap, waitForAppShell, waitGone, waitVisible } from "../helpers";
+
+const rowTexts = async () =>
+  (await browser.execute(() =>
+    Array.from(document.querySelectorAll('[data-testid="todos-row"]'), (r) => (r as HTMLElement).innerText),
+  )) as string[];
+
+const waitFor = async (pred: () => Promise<boolean>, msg: string) =>
+  browser.waitUntil(pred, { timeout: 8_000, timeoutMsg: msg });
+
+const waitRows = (titles: string[]) =>
+  waitFor(async () => {
+    const rows = await rowTexts();
+    return rows.length === titles.length && titles.every((t) => rows.some((r) => r.includes(t)));
+  }, `rows never became [${titles.join(", ")}]`);
 
 // The Todos view's project filter, a multi-select. Cases: it opens on All
 // projects with every project's rows; ticking a project narrows to it and
@@ -49,22 +63,8 @@ describe("todos project filter", () => {
   const triggerText = async () =>
     (await browser.execute((s) => (document.querySelector(s) as HTMLElement | null)?.innerText.trim() ?? "", TRIGGER)) as string;
 
-  const rowTexts = async () =>
-    (await browser.execute(() =>
-      Array.from(document.querySelectorAll('[data-testid="todos-row"]'), (r) => (r as HTMLElement).innerText),
-    )) as string[];
-
-  const waitFor = async (pred: () => Promise<boolean>, msg: string) =>
-    browser.waitUntil(pred, { timeout: 8_000, timeoutMsg: msg });
-
   const waitTrigger = (label: string) =>
     waitFor(async () => (await triggerText()) === label, `trigger never read "${label}"`);
-
-  const waitRows = (titles: string[]) =>
-    waitFor(async () => {
-      const rows = await rowTexts();
-      return rows.length === titles.length && titles.every((t) => rows.some((r) => r.includes(t)));
-    }, `rows never became [${titles.join(", ")}]`);
 
   // Radix opens on pointerdown, so a bare .click() isn't enough.
   const openPicker = async () => {
@@ -217,5 +217,157 @@ describe("todos project filter", () => {
     await waitRows([FIXTURE_TITLE]);
     // Derived on read, never written back.
     expect(JSON.parse((await saved()) ?? "null")).toEqual([removed]);
+  });
+});
+
+// The Todos filter bar: the board's bar with a Todos grammar. Cases: the kind
+// and scope toggles mark the selected option; typed text narrows the rows and
+// the count reads shown of the rows listed with no query; the funnel menu's
+// chips write a clause and Clear empties it; a row's label narrows to it; a
+// row the forge search returned shows though its text does not match here; `/`
+// focuses the bar.
+//
+// Seeded like the project filter above. The forge search itself cannot run
+// (the fixture's origin is a local path, and only GitHub searches), so the
+// searched list is seeded too, under the key the view asks for.
+describe("todos filter bar", () => {
+  let pid = "";
+  const BUG = "e2e-todos-bug-issue";
+  const DOCS = "e2e-todos-docs-issue";
+  const REVIEW = "e2e-todos-review-pr";
+  const OLD = "e2e-todos-old-pr";
+  const INPUT = '[data-testid="todos-filter-input"]';
+  const COUNT = '[data-testid="todos-filter-count"]';
+
+  const query = async () =>
+    (await browser.execute((sel) => (document.querySelector(sel) as HTMLInputElement).value, INPUT)) as string;
+  const setQuery = (q: string) => browser.execute((v) => window.__termic!.useTodos.getState().setSearchQuery(v), q);
+  const waitCount = (text: string) =>
+    waitFor(async () => (await browser.execute((s) => document.querySelector(s)?.textContent ?? "", COUNT)) === text,
+      `the count never read "${text}"`);
+  const checked = (testid: string) =>
+    browser.execute((t) => document.querySelector(`[data-testid="${t}"]`)?.getAttribute("aria-checked") ?? null, testid);
+
+  /** An ok list entry, fresh for the hour so no real fetch lands on it. */
+  const seed = (lists: Array<[string, object]>) =>
+    browser.execute((rows) => {
+      const t = window.__termic!;
+      const entries: Record<string, unknown> = {};
+      for (const [key, ok] of rows) {
+        const [projectId, kind, scope, , s] = key.split(":");
+        const query = { projectId, kind, scope, ...(s ? { search: s.slice(2) } : {}) };
+        entries[key] = { query, status: "ok", ok, okAt: Date.now(), fetchedAt: Date.now() + 60 * 60 * 1000 };
+      }
+      t.useForgeLists.setState((st: any) => ({ entries: { ...st.entries, ...entries } }));
+    }, lists);
+
+  const head = { provider: "github", remote_url: "", status: "ok", message: "" };
+  const issue = (number: number, title: string, author: string, labels: string[]) => ({
+    provider: "github", number, title, url: "", body: "", author, comments: 0, labels, updated_at: "2026-10-24T10:00:00Z",
+  });
+  const pr = (number: number, title: string, author: string) => ({
+    provider: "github", number, title, url: "", body: "", author, head_ref: "feat", cross_repository: false,
+    draft: false, updated_at: "2026-10-24T11:00:00Z",
+  });
+
+  after(async () => {
+    await browser.execute(() => {
+      const t = window.__termic!;
+      t.useTodos.setState({ selectedProjectIds: [], kindFilter: "all", scopeFilter: "for_me", searchQuery: "", serverSearch: "" });
+      localStorage.removeItem("todosProjects");
+      t.clearForgeLists();
+    });
+    await dismissOverlays();
+  });
+
+  it("marks the selected kind and scope, over the rows every list holds", async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    await dismissOverlays();
+    pid = (await browser.execute(
+      () => window.__termic!.useApp.getState().projects.find((p: any) => p.name === "fixture-repo").id as string,
+    )) as string;
+    await browser.execute((id) => {
+      const t = window.__termic!;
+      t.clearForgeLists();
+      // The fixture only, so the view asks for nothing the seed does not hold.
+      t.useTodos.setState({ selectedProjectIds: [id], kindFilter: "all", scopeFilter: "all", searchQuery: "", serverSearch: "" });
+    }, pid);
+    await seed([
+      [`${pid}:issues:all:50`, { ...head, issues: [issue(12, DOCS, "bob", ["docs"])] }],
+      [`${pid}:issues:assigned:50`, { ...head, issues: [issue(11, BUG, "alice", ["bug"])] }],
+      [`${pid}:prs:open:30`, { ...head, prs: [] }],
+      [`${pid}:prs:review:30`, { ...head, prs: [pr(21, REVIEW, "carol")] }],
+      [`${pid}:prs:mine:30`, { ...head, prs: [] }],
+    ]);
+
+    await clickWhenVisible('[data-testid="nav-todos"]');
+    await waitVisible('[data-testid="todos-view"]');
+    await waitRows([BUG, DOCS, REVIEW]);
+    expect(await checked("todos-kind-all")).toBe("true");
+    expect(await checked("todos-kind-prs")).toBe("false");
+    expect(await checked("todos-scope-all")).toBe("true");
+    expect(await checked("todos-scope-for_me")).toBe("false");
+    await snap("todos-filter-bar.png");
+  });
+
+  it("narrows to typed text and counts shown of the rows listed with no query", async () => {
+    await setInputValue(INPUT, "docs");
+    await waitRows([DOCS]);
+    await waitCount("1 of 3");
+    await setQuery("");
+    await waitRows([BUG, DOCS, REVIEW]);
+  });
+
+  it("the funnel's chips write a clause, and Clear empties it", async () => {
+    await clickWhenVisible('[data-testid="todos-filter-menu-trigger"]');
+    await waitVisible('[data-testid="todos-filter-menu"]');
+    const CHIP = '[data-board-filter-chip="role:review"]';
+    await clickWhenVisible(CHIP);
+    await waitFor(async () => (await query()) === "role:review", "the chip did not write role:review");
+    expect(await browser.execute((s) => document.querySelector(s)?.getAttribute("data-state"), CHIP)).toBe("include");
+    await waitRows([REVIEW]);
+    await snap("todos-filter-menu.png");
+
+    await clickWhenVisible('[data-testid="todos-filter-menu-clear"]');
+    await waitFor(async () => (await query()) === "", "Clear all did not clear");
+    await browser.keys(["Escape"]);
+    await waitGone('[data-testid="todos-filter-menu"]');
+    await waitRows([BUG, DOCS, REVIEW]);
+  });
+
+  it("narrows to a label clicked on a row", async () => {
+    await browser.execute(() =>
+      (document.querySelector('[data-testid="todos-row-label"][data-label="bug"]') as HTMLElement).click());
+    await waitFor(async () => (await query()) === "label:bug", "the label click did not filter");
+    await waitRows([BUG]);
+    await setQuery("");
+    await waitRows([BUG, DOCS, REVIEW]);
+  });
+
+  it("shows a row the forge search returned though its text does not match here", async () => {
+    // Matched on GitHub's terms (a comment), so nothing on the row says "posix".
+    await seed([
+      [`${pid}:issues:all:50:s=posix`, { ...head, issues: [] }],
+      [`${pid}:prs:open:30:s=posix`, { ...head, prs: [pr(5296, OLD, "dave")] }],
+    ]);
+    await setInputValue(INPUT, "posix");
+    await waitRows([OLD]);
+    // A row only the search returned is not one of the rows listed with no
+    // query, so the count drops "of total" rather than reading past it.
+    await waitCount("1");
+    await snap("todos-filter-search.png");
+    await setQuery("");
+    await waitRows([BUG, DOCS, REVIEW]);
+  });
+
+  it("/ focuses the bar without typing into it", async () => {
+    await browser.execute(() => (document.activeElement as HTMLElement | null)?.blur());
+    await browser.keys(["/"]);
+    await waitFor(
+      () => browser.execute((sel) => document.activeElement === document.querySelector(sel), INPUT) as Promise<boolean>,
+      "/ did not focus the filter bar",
+    );
+    expect(await query()).toBe("");
   });
 });

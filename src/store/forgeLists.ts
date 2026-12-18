@@ -13,15 +13,20 @@
 
 import { create } from "zustand";
 import { useApp } from "@/store/app";
-import { projectForgeIssues, projectForgeLists, projectForgePrs } from "@/lib/ipc";
+import { projectForgeLists } from "@/lib/ipc";
 import { lookupMessage } from "@/store/forgeRate";
 import { scoped } from "@/lib/profileScope";
 import { BODY_MAX as ISSUE_BODY_MAX, cleanIssueText } from "@/lib/issuePrompt";
 import { BODY_MAX as PR_BODY_MAX, cleanPrText } from "@/lib/prReview";
 import type { ForgeIssue, ForgePr, IssueLookup, IssueScope, PrPickList, PrScope } from "@/lib/types";
 
-export type IssueListQuery = { projectId: string; kind: "issues"; scope: IssueScope; limit?: number };
-export type PrListQuery = { projectId: string; kind: "prs"; scope: PrScope; limit?: number };
+/** `search` turns a repo-wide list (issues `all`, PRs `open`) into a
+ *  forge search of the repo's open items for that text, so the Todos search
+ *  reaches past the one page a plain list holds. GitHub only; elsewhere it
+ *  answers no rows. Blank, or on a personal list, it is the plain list
+ *  (`searchOf`). Never in the launch snapshot. */
+export type IssueListQuery = { projectId: string; kind: "issues"; scope: IssueScope; limit?: number; search?: string };
+export type PrListQuery = { projectId: string; kind: "prs"; scope: PrScope; limit?: number; search?: string };
 export type ForgeListQuery = IssueListQuery | PrListQuery;
 export type ForgeListAnswer = IssueLookup | PrPickList;
 
@@ -41,16 +46,24 @@ export interface ForgeListEntry {
 
 export const FORGE_LIST_TTL_MS = 2 * 60 * 1000;
 export const MAX_CONCURRENT_FETCHES = 3;
-/** What project_forge_issues and project_forge_prs use for a missing limit
- *  (lib.rs), so a bare call and an explicit default are ONE query. */
+/** What project_forge_lists uses for a missing limit (lib.rs `limit_of` in
+ *  `forge_lists_blocking`), so a bare call and an explicit default are ONE
+ *  query. */
 export const ISSUE_LIMIT_DEFAULT = 50;
 export const PR_LIMIT_DEFAULT = 30;
 
 const limitOf = (q: ForgeListQuery) =>
   q.limit ?? (q.kind === "issues" ? ISSUE_LIMIT_DEFAULT : PR_LIMIT_DEFAULT);
 
+/** A query's search as Rust reads it (lib.rs `list_of`): non-blank, on a
+ *  repo-wide list, else "". */
+export const searchOf = (q: ForgeListQuery) =>
+  q.scope === "all" || q.scope === "open" ? q.search?.trim() ?? "" : "";
+
 export function forgeListKey(q: ForgeListQuery): string {
-  return `${q.projectId}:${q.kind}:${q.scope}:${limitOf(q)}`;
+  const base = `${q.projectId}:${q.kind}:${q.scope}:${limitOf(q)}`;
+  const search = searchOf(q);
+  return search ? `${base}:s=${search}` : base;
 }
 
 interface ForgeListsState {
@@ -104,7 +117,8 @@ function capBodies(a: ForgeListAnswer): ForgeListAnswer {
  *  null means the project list has not loaded, and then nothing is dropped. */
 export function serializeSnapshot(entries: Record<string, ForgeListEntry>, live: Set<string> | null): string {
   const rows = Object.values(entries)
-    .filter((e) => e.ok && e.okAt > 0 && (!live || live.has(e.query.projectId)))
+    // A search answer is one keystroke's worth of rows: not worth a relaunch.
+    .filter((e) => e.ok && e.okAt > 0 && !searchOf(e.query) && (!live || live.has(e.query.projectId)))
     .sort((a, b) =>
       Number(PERSONAL_SCOPES.includes(b.query.scope)) - Number(PERSONAL_SCOPES.includes(a.query.scope))
       || b.okAt - a.okAt);
@@ -287,9 +301,14 @@ export function fetchForgeList(q: ForgeListQuery, opts: FetchOptions = {}): Prom
   const p: Promise<ForgeListAnswer> = schedule<ForgeListAnswer>(
     key,
     () =>
-      q.kind === "issues"
-        ? projectForgeIssues(q.projectId, limit, q.scope)
-        : projectForgePrs(q.projectId, { scope: q.scope, limit }),
+      // Always the batch way, even for one list: a GitHub repo-wide list
+      // there is ordered by update (the single-list `gh pr list` path is
+      // newest-created), and Todos reads this same key, so a dialog's fetch
+      // must not swap a different page into it. Only the batch can search.
+      projectForgeLists([{ ...q, limit }]).then(([a]) => {
+        if (!a) throw new Error("no answer for this list");
+        return a;
+      }),
     !!opts.urgent,
   )
     .then((answer) => record(key, q, at, answer), (err) => recordFailure(key, q, at, err))
@@ -342,12 +361,28 @@ function setEntries(keys: string[], next: (key: string, prev: ForgeListEntry | u
   });
 }
 
+/** Drop the searched lists `wanted` does not name. Each search string is
+ *  its own key, so without this every search typed would stay in memory
+ *  (and in every snapshot pass) for the life of the window. A search still
+ *  in flight lands anyway, and goes at the next refresh. */
+function dropOtherSearches(wanted: Set<string>) {
+  const { entries } = useForgeLists.getState();
+  const stale = Object.keys(entries).filter((k) => searchOf(entries[k].query) && !wanted.has(k));
+  if (!stale.length) return;
+  const next = { ...entries };
+  for (const k of stale) delete next[k];
+  useForgeLists.setState({ entries: next });
+}
+
 /** Fetch every list in `qs` that is missing or past the TTL (all of them
  *  with `force`) in ONE IPC, which Rust answers with one GraphQL query per
  *  GitHub host and the per-project CLI path for the rest. Lists already in
  *  flight are joined, not fetched twice, and each list joins the batch under
- *  its own key, so a dialog asking for one of them meanwhile waits on it. */
+ *  its own key, so a dialog asking for one of them meanwhile waits on it.
+ *  `qs` is the whole of what Todos reads: searched lists it no longer asks
+ *  for are dropped. */
 export async function refreshForgeLists(qs: ForgeListQuery[], force = false): Promise<void> {
+  dropOtherSearches(new Set(qs.map(forgeListKey)));
   const { entries } = useForgeLists.getState();
   const joined: Promise<unknown>[] = [];
   const due = new Map<string, ForgeListQuery>();

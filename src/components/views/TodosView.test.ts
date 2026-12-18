@@ -72,6 +72,7 @@ describe("TodosView component", () => {
       kindFilter: "all",
       scopeFilter: "for_me",
       searchQuery: "",
+      serverSearch: "",
     });
     useApp.setState({
       projects: [
@@ -202,6 +203,74 @@ describe("TodosView component", () => {
     const root = await render();
     expect(container.querySelector('[data-testid="todos-row"]')).not.toBeNull();
     expect(container.textContent).toContain("Memory leak");
+    await act(async () => root.unmount());
+  });
+
+  it("searches the forge for typed text on All open and shows a row from past the first page", async () => {
+    useTodos.setState({ scopeFilter: "all", kindFilter: "prs" });
+    const old = pr(5296, "fix: preserve POSIX info paths");
+    vi.mocked(ipc.projectForgeLists).mockImplementation(async (qs) =>
+      qs.map((q) => prsOk(q.search === "5296" && q.projectId === "p1" ? [old] : [])));
+    const root = await render();
+    expect(container.querySelector('[data-testid="todos-row"]')).toBeNull();
+
+    const sent = () => vi.mocked(ipc.projectForgeLists).mock.calls.flatMap(([qs]) => qs).filter((q) => q.search);
+    vi.useFakeTimers();
+    try {
+      await act(async () => useTodos.getState().setSearchQuery("#5296"));
+      // Nothing goes to the forge while the text is still moving.
+      await act(async () => { await vi.advanceTimersByTimeAsync(399); });
+      expect(sent()).toEqual([]);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(sent().map((q) => `${q.projectId}:${q.kind}:${q.search}`).sort()).toEqual(["p1:prs:5296", "p2:prs:5296"]);
+      expect(container.textContent).toContain("preserve POSIX info paths");
+
+      // Clearing the bar drops the searched lists at once, no debounce.
+      await act(async () => useTodos.getState().setSearchQuery(""));
+      expect(useTodos.getState().serverSearch).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(async () => root.unmount());
+  });
+
+  it("says Loading while a search is on its way, and shows what the forge matched beyond the local text", async () => {
+    useTodos.setState({ scopeFilter: "all", kindFilter: "prs" });
+    seed({ projectId: "p1", kind: "prs", scope: "open" }, prsOk([pr(1, "Unrelated")]));
+    let answer!: (v: PrPickList[]) => void;
+    // Matched in a comment: nothing the local text match can see says "posix".
+    const old = pr(5296, "fix: preserve info paths");
+    const root = await render();
+    vi.mocked(ipc.projectForgeLists).mockImplementation(() => new Promise((r) => { answer = r; }));
+    vi.useFakeTimers();
+    try {
+      await act(async () => useTodos.getState().setSearchQuery("posix"));
+      // In the debounce: no search sent yet, and no "No items" claim either.
+      expect(container.querySelector('[data-testid="todos-loading"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="todos-empty"]')).toBeNull();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(container.querySelector('[data-testid="todos-loading"]')).not.toBeNull();
+
+      await act(async () => {
+        answer([prsOk([old]), prsOk([])]);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(container.textContent).toContain("preserve info paths");
+      expect(container.textContent).not.toContain("Unrelated");
+      // A row only the search returned is not one of the plain lists' rows,
+      // so the bar drops "of total" and the footer its "filtered from".
+      expect(container.querySelector('[data-testid="todos-filter-count"]')?.textContent).toBe("1");
+      expect(container.querySelector('[data-testid="todos-footer"]')?.textContent).not.toContain("filtered from");
+
+      // A negated term still applies to searched rows.
+      await act(async () => useTodos.getState().setSearchQuery("posix -info"));
+      expect(container.textContent).not.toContain("preserve info paths");
+    } finally {
+      vi.useRealTimers();
+    }
     await act(async () => root.unmount());
   });
 

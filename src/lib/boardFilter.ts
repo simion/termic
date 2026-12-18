@@ -28,29 +28,6 @@ export type BoardQualifier = (typeof BOARD_QUALIFIERS)[number];
 
 const ALIASES: Record<string, BoardQualifier> = { repo: "project", column: "status" };
 
-/** Everything a user can type before the colon, canonical keys first:
- *  the pending-negation rule and key completion both offer aliases too. */
-const TYPABLE_KEYS: readonly string[] = [...BOARD_QUALIFIERS, ...Object.keys(ALIASES)];
-
-/** A negation still being typed: `-`, or `-a`, `-re`, ... on the way to a
- *  key. Excluding every card holding "a" would blank the board a keystroke
- *  at a time. */
-function pendingNegation(tok: string): boolean {
-  if (tok === "-") return true;
-  if (!tok.startsWith("-") || tok.includes(":")) return false;
-  const body = tok.slice(1).toLowerCase();
-  return TYPABLE_KEYS.some(k => k.startsWith(body));
-}
-
-/** A typed key (any case) to its qualifier, or undefined. Own-property
- *  lookups only: `constructor:` must read as an unknown key, not resolve
- *  through Object.prototype. */
-function resolveKey(raw: string): BoardQualifier | undefined {
-  const k = raw.toLowerCase();
-  if ((BOARD_QUALIFIERS as readonly string[]).includes(k)) return k as BoardQualifier;
-  return Object.hasOwn(ALIASES, k) ? ALIASES[k] : undefined;
-}
-
 /** Closed value sets. Keys missing here take free values (project names,
  *  agents, branches) that the caller supplies for autocomplete. */
 const BOARD_ENUM_VALUES: Partial<Record<BoardQualifier, readonly string[]>> = {
@@ -65,8 +42,47 @@ const BOARD_ENUM_VALUES: Partial<Record<BoardQualifier, readonly string[]>> = {
   no: ["pr", "changes"],
 };
 
-export interface BoardClause {
-  key: BoardQualifier;
+/** The keys one surface's query language knows. The parsing, the clause
+ *  editing and the completions below are shared; the board's grammar is the
+ *  default, and the Todos view brings its own (src/lib/todosFilter.ts). */
+export interface FilterGrammar<K extends string = BoardQualifier> {
+  keys: readonly K[];
+  aliases: Readonly<Record<string, K>>;
+  /** Closed value sets; a key missing here takes the caller's `valuesFor`. */
+  enums: Readonly<Partial<Record<K, readonly string[]>>>;
+}
+
+export const BOARD_GRAMMAR: FilterGrammar = { keys: BOARD_QUALIFIERS, aliases: ALIASES, enums: BOARD_ENUM_VALUES };
+
+/** For the generic functions' default: the board's grammar, which is right
+ *  whenever K is left at its default. */
+const boardGrammar = <K extends string>() => BOARD_GRAMMAR as unknown as FilterGrammar<K>;
+
+/** Everything a user can type before the colon, canonical keys first:
+ *  the pending-negation rule and key completion both offer aliases too. */
+const typableKeys = (g: FilterGrammar<string>): readonly string[] => [...g.keys, ...Object.keys(g.aliases)];
+
+/** A negation still being typed: `-`, or `-a`, `-re`, ... on the way to a
+ *  key. Excluding every card holding "a" would blank the board a keystroke
+ *  at a time. */
+function pendingNegation(tok: string, g: FilterGrammar<string>): boolean {
+  if (tok === "-") return true;
+  if (!tok.startsWith("-") || tok.includes(":")) return false;
+  const body = tok.slice(1).toLowerCase();
+  return typableKeys(g).some(k => k.startsWith(body));
+}
+
+/** A typed key (any case) to its qualifier, or undefined. Own-property
+ *  lookups only: `constructor:` must read as an unknown key, not resolve
+ *  through Object.prototype. */
+function resolveKey<K extends string>(raw: string, g: FilterGrammar<K>): K | undefined {
+  const k = raw.toLowerCase();
+  if ((g.keys as readonly string[]).includes(k)) return k as K;
+  return Object.hasOwn(g.aliases, k) ? g.aliases[k] : undefined;
+}
+
+export interface BoardClause<K extends string = BoardQualifier> {
+  key: K;
   /** Lower-cased, unquoted. Any one matching satisfies the clause. */
   values: string[];
   negated: boolean;
@@ -78,15 +94,15 @@ export interface BoardTerm {
   negated: boolean;
 }
 
-export interface BoardQuery {
+export interface BoardQuery<K extends string = BoardQualifier> {
   terms: BoardTerm[];
-  clauses: BoardClause[];
+  clauses: BoardClause<K>[];
   /** Raw `key:` prefixes that named no qualifier. They still match as free
    *  text; the bar marks them so a typo does not silently look like a rule. */
   unknownKeys: string[];
 }
 
-export function isBoardQueryActive(q: BoardQuery): boolean {
+export function isBoardQueryActive(q: BoardQuery<string>): boolean {
   return q.terms.length > 0 || q.clauses.length > 0;
 }
 
@@ -140,8 +156,8 @@ function splitValues(raw: string): string[] {
 
 const KEY_RE = /^([a-zA-Z]+):(.*)$/;
 
-export function parseBoardQuery(input: string): BoardQuery {
-  const q: BoardQuery = { terms: [], clauses: [], unknownKeys: [] };
+export function parseBoardQuery<K extends string = BoardQualifier>(input: string, g: FilterGrammar<K> = boardGrammar<K>()): BoardQuery<K> {
+  const q: BoardQuery<K> = { terms: [], clauses: [], unknownKeys: [] };
   const toks = tokenize(input);
   const typing = !/\s$/.test(input);
   for (const [i, tok] of toks.entries()) {
@@ -151,10 +167,10 @@ export function parseBoardQuery(input: string): BoardQuery {
     const body = negated ? tok.slice(1) : tok;
     // `-a`, `-ag`, `-re` ... on the way to a key. A trailing space commits
     // it as text.
-    if (typing && i === toks.length - 1 && pendingNegation(tok)) continue;
+    if (typing && i === toks.length - 1 && pendingNegation(tok, g)) continue;
     const m = KEY_RE.exec(body);
     if (m) {
-      const key = resolveKey(m[1]);
+      const key = resolveKey(m[1], g);
       if (key) {
         const values = splitValues(m[2]);
         // `project:` with nothing after it yet: still typing, filter nothing.
@@ -283,7 +299,7 @@ export type BoardClauseState = "include" | "exclude" | null;
 /** How `key:value` stands in the query right now. Exclude wins a tie: a
  *  value both included and excluded matches nothing, and the exclusion is
  *  the part that says so. */
-export function boardClauseState(q: BoardQuery, key: BoardQualifier, value: string): BoardClauseState {
+export function boardClauseState<K extends string>(q: BoardQuery<K>, key: K, value: string): BoardClauseState {
   const v = value.toLowerCase();
   const held = q.clauses.filter(c => c.key === key && c.values.includes(v));
   if (held.some(c => c.negated)) return "exclude";
@@ -296,7 +312,7 @@ export function boardClauseState(q: BoardQuery, key: BoardQualifier, value: stri
  *  key first; then, if it stays, it joins an existing token of the same key
  *  and sign (`project:a` + b -> `project:a,b`, the way GitHub writes it) or
  *  starts a new one at the end. */
-export function setBoardClause(input: string, key: BoardQualifier, value: string, state: BoardClauseState): string {
+export function setBoardClause<K extends string = BoardQualifier>(input: string, key: K, value: string, state: BoardClauseState, g: FilterGrammar<K> = boardGrammar<K>()): string {
   const want = value.toLowerCase();
   const kept: string[] = [];
   // Index into `kept` of the first token of this key and sign, to merge into.
@@ -305,11 +321,11 @@ export function setBoardClause(input: string, key: BoardQualifier, value: string
   // A trailing `-ag` filters nothing only while it is the LAST token. The
   // clause this click appends would push it into the middle, where it turns
   // into an exclusion of every card holding "ag", so it goes.
-  if (toks.length && !/\s$/.test(input) && pendingNegation(toks[toks.length - 1])) toks.pop();
+  if (toks.length && !/\s$/.test(input) && pendingNegation(toks[toks.length - 1], g)) toks.pop();
   for (const tok of toks) {
     const neg = tok.length > 1 && tok.startsWith("-");
     const m = KEY_RE.exec(neg ? tok.slice(1) : tok);
-    const k = m ? resolveKey(m[1]) : undefined;
+    const k = m ? resolveKey(m[1], g) : undefined;
     if (!m || k !== key) { kept.push(tok); continue; }
     const vals = rawValues(m[2]);
     const rest = vals.filter(v => v.toLowerCase() !== want);
@@ -329,26 +345,26 @@ export function setBoardClause(input: string, key: BoardQualifier, value: string
 }
 
 /** Click-to-filter on a lane divider or project header: in, or back out. */
-export function toggleBoardClause(input: string, key: BoardQualifier, value: string): string {
-  const state = boardClauseState(parseBoardQuery(input), key, value);
-  return setBoardClause(input, key, value, state === "include" ? null : "include");
+export function toggleBoardClause<K extends string = BoardQualifier>(input: string, key: K, value: string, g: FilterGrammar<K> = boardGrammar<K>()): string {
+  const state = boardClauseState(parseBoardQuery(input, g), key, value);
+  return setBoardClause(input, key, value, state === "include" ? null : "include", g);
 }
 
 /** The filter menu's chip cycle: off -> include -> exclude -> off. */
-export function cycleBoardClause(input: string, key: BoardQualifier, value: string): string {
-  const state = boardClauseState(parseBoardQuery(input), key, value);
-  return setBoardClause(input, key, value, state === null ? "include" : state === "include" ? "exclude" : null);
+export function cycleBoardClause<K extends string = BoardQualifier>(input: string, key: K, value: string, g: FilterGrammar<K> = boardGrammar<K>()): string {
+  const state = boardClauseState(parseBoardQuery(input, g), key, value);
+  return setBoardClause(input, key, value, state === null ? "include" : state === "include" ? "exclude" : null, g);
 }
 
 /** Strip all clauses on `key` from the query text, leaving other keys and free text. */
 export function stripBoardKey(input: string, key: BoardQualifier): string {
   const kept: string[] = [];
   const toks = tokenize(input);
-  if (toks.length && !/\s$/.test(input) && pendingNegation(toks[toks.length - 1])) toks.pop();
+  if (toks.length && !/\s$/.test(input) && pendingNegation(toks[toks.length - 1], BOARD_GRAMMAR)) toks.pop();
   for (const tok of toks) {
     const neg = tok.length > 1 && tok.startsWith("-");
     const m = KEY_RE.exec(neg ? tok.slice(1) : tok);
-    const k = m ? resolveKey(m[1]) : undefined;
+    const k = m ? resolveKey(m[1], BOARD_GRAMMAR) : undefined;
     if (m && k === key) continue;
     kept.push(tok);
   }
@@ -370,10 +386,11 @@ export interface BoardSuggestion {
  *  only completes at the end, which is where a query is typed). A bare word
  *  offers qualifier keys; `key:partial` offers that key's values from
  *  `valuesFor`, ranked by fuzzyMatch, the palettes' matcher. */
-export function boardSuggestions(
+export function boardSuggestions<K extends string = BoardQualifier>(
   input: string,
-  valuesFor: (key: BoardQualifier) => readonly string[],
+  valuesFor: (key: K) => readonly string[],
   limit = 8,
+  g: FilterGrammar<K> = boardGrammar<K>(),
 ): BoardSuggestion[] {
   if (input === "" || /\s$/.test(input)) return [];
   const toks = tokenize(input);
@@ -385,21 +402,21 @@ export function boardSuggestions(
 
   if (!m) {
     if (!body) return [];
-    return TYPABLE_KEYS
+    return typableKeys(g)
       // An exact key stays offered (`pr` completes to `pr:`), and sorts first.
       .filter(k => k.startsWith(body.toLowerCase()))
       .sort((a, b) => Number(b === body.toLowerCase()) - Number(a === body.toLowerCase()))
       .map(k => ({ label: `${k}:`, next: `${head}${neg}${k}:`, matches: [...body].map((_, i) => i) }));
   }
 
-  const key = resolveKey(m[1]);
+  const key = resolveKey(m[1], g);
   if (!key) return [];
   // Complete the value after the last comma; the ones before it stay.
   const lastComma = m[2].lastIndexOf(",");
   const done = lastComma === -1 ? "" : m[2].slice(0, lastComma + 1);
   const partial = m[2].slice(lastComma + 1).replace(/"/g, "");
   const already = new Set(splitValues(done));
-  const pool = [...new Set(BOARD_ENUM_VALUES[key] ?? valuesFor(key))]
+  const pool = [...new Set(g.enums[key] ?? valuesFor(key))]
     .filter(v => !already.has(v.toLowerCase()));
   const ranked = partial
     ? pool.flatMap(v => {

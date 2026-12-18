@@ -54,6 +54,7 @@ describe("todos store", () => {
       kindFilter: "all",
       scopeFilter: "for_me",
       searchQuery: "",
+      serverSearch: "",
     });
   });
 
@@ -140,6 +141,18 @@ describe("todos store", () => {
     expect(todoQueries(p, "issues", "for_me").map(forgeListKey)).toEqual(["p1:issues:assigned:50"]);
   });
 
+  it("searches only the repo-wide lists, and only on All open", () => {
+    const p = [{ id: "p1", name: "Repo 1", non_git: false } as Project];
+    const searched = (kind: "all" | "issues" | "prs") =>
+      todoQueries(p, kind, "all", "5296").filter((q) => q.search).map(forgeListKey);
+    expect(searched("all")).toEqual(["p1:issues:all:50:s=5296", "p1:prs:open:30:s=5296"]);
+    expect(searched("prs")).toEqual(["p1:prs:open:30:s=5296"]);
+    // The plain lists stay: the search adds rows, it does not replace them.
+    expect(todoQueries(p, "prs", "all", "5296")).toHaveLength(4);
+    // The personal lists are already the whole inbox.
+    expect(todoQueries(p, "all", "for_me", "5296").some((q) => q.search)).toBe(false);
+  });
+
   describe("rows", () => {
     const projects = [{ id: "p1", name: "Renamed Repo", non_git: false } as Project];
 
@@ -176,6 +189,22 @@ describe("todos store", () => {
       expect(items.map((i) => i.id)).toEqual(["p1:issue:99"]);
       expect(errors).toEqual([{ key: forgeListKey(q), message: "Network unreachable" }]);
       expect(pending).toBe(false);
+    });
+
+    it("counts only the plain lists in the total, and marks the rows a search returned", () => {
+      const queries = todoQueries(projects, "prs", "all", "posix");
+      const searchQ = queries.find((q) => q.search)!;
+      const plainQ = queries.find((q) => q.scope === "open" && !q.search)!;
+      const entries = {
+        [forgeListKey(plainQ)]: okEntry(plainQ, { ...okPrs, prs: [pr(1), pr(2)] }),
+        [forgeListKey(searchQ)]: { ...okEntry(searchQ, { ...okPrs, prs: [pr(2), pr(5296)] }), status: "loading" as const },
+      };
+      const { items, total, searched, searchedOnly, searchPending } = todoRows(queries, entries, projects);
+      expect(items).toHaveLength(3);
+      expect(total).toBe(2);
+      expect(searchedOnly).toBe(1);
+      expect([...searched].sort()).toEqual(["p1:pr:2", "p1:pr:5296"]);
+      expect(searchPending).toBe(true);
     });
 
     it("is pending while a list is loading, even with rows from before", () => {

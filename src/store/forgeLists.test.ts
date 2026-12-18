@@ -70,6 +70,12 @@ const mine = (projectId = "p1") => ({ projectId, kind: "prs" as const, scope: "m
 describe("forge lists", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The batch answers each list the way its single call would, so the
+    // assertions below can name the list they expect.
+    vi.mocked(ipc.projectForgeLists).mockImplementation(async (qs) => Promise.all(qs.map((q) =>
+      q.kind === "issues"
+        ? ipc.projectForgeIssues(q.projectId, q.limit, q.scope as never)
+        : ipc.projectForgePrs(q.projectId, { scope: q.scope as never, limit: q.limit }))));
     clearForgeLists();
     stored.clear();
     useApp.setState({ projects: [] });
@@ -143,6 +149,60 @@ describe("forge lists", () => {
     expect(forgeListKey(mine())).toBe(forgeListKey({ ...mine(), limit: 30 }));
     expect(forgeListKey(assigned())).toBe(forgeListKey({ ...assigned(), limit: 50 }));
     expect(forgeListKey({ ...mine(), limit: 8 })).not.toBe(forgeListKey(mine()));
+  });
+
+  it("keys a search as Rust reads it: non-blank, on a repo-wide list", () => {
+    const open = { projectId: "p1", kind: "prs" as const, scope: "open" as const };
+    expect(forgeListKey({ ...open, search: "x" })).not.toBe(forgeListKey(open));
+    expect(forgeListKey({ ...open, search: " x " })).toBe(forgeListKey({ ...open, search: "x" }));
+    expect(forgeListKey({ ...open, search: "  " })).toBe(forgeListKey(open));
+    expect(forgeListKey({ ...mine(), search: "x" })).toBe(forgeListKey(mine()));
+  });
+
+  it("sends a plain list the batch way too, so a dialog and Todos fill one key the same way", async () => {
+    vi.mocked(ipc.projectForgeLists).mockResolvedValueOnce([prsOk([pr(5296)])]);
+    const open = { projectId: "p1", kind: "prs" as const, scope: "open" as const };
+    await fetchForgeList(open);
+    expect(ipc.projectForgeLists).toHaveBeenCalledWith([{ ...open, limit: 30 }]);
+    expect(ipc.projectForgePrs).not.toHaveBeenCalled();
+  });
+
+  it("sends a searched list the batch way, the one IPC that can search", async () => {
+    const open = { projectId: "p1", kind: "prs" as const, scope: "open" as const, search: "posix" };
+    vi.mocked(ipc.projectForgeLists).mockResolvedValueOnce([prsOk([pr(5296)])]);
+    const answer = await fetchForgeList(open);
+    expect(ipc.projectForgePrs).not.toHaveBeenCalled();
+    expect(ipc.projectForgeLists).toHaveBeenCalledWith([{ ...open, limit: 30 }]);
+    expect(answer.prs.map((p) => p.number)).toEqual([5296]);
+    expect(cachedForgeList(open)?.prs.map((p) => p.number)).toEqual([5296]);
+  });
+
+  it("drops the searched lists a refresh no longer asks for, and only those", async () => {
+    const open = (search?: string) => ({ projectId: "p1", kind: "prs" as const, scope: "open" as const, search });
+    vi.mocked(ipc.projectForgeLists)
+      .mockResolvedValueOnce([prsOk([pr(1)]), prsOk([pr(2)]), issuesOk([issue(3)])])
+      .mockResolvedValueOnce([prsOk([pr(4)])]);
+    await refreshForgeLists([open(), open("posix"), assigned()]);
+    const before = useForgeLists.getState().entries;
+    await refreshForgeLists([open(), open("posi")]);
+    const keys = Object.keys(useForgeLists.getState().entries);
+    expect(keys).toContain(forgeListKey(open("posi")));
+    expect(keys).not.toContain(forgeListKey(open("posix")));
+    expect(keys).toContain(forgeListKey(open()));
+    expect(keys).toContain(forgeListKey(assigned()));
+    // Nothing to drop: no store write (bear trap 8).
+    const now = useForgeLists.getState().entries;
+    await refreshForgeLists([open(), open("posi")]);
+    expect(useForgeLists.getState().entries).toBe(now);
+    expect(before).not.toBe(now);
+  });
+
+  it("keeps searched lists out of the launch snapshot", () => {
+    const q = { projectId: "p1", kind: "prs" as const, scope: "open" as const };
+    const ok: PrPickList = { provider: "github", remote_url: "", status: "ok", message: "", prs: [] };
+    const entry = (search?: string) => ({ query: { ...q, search }, status: "ok" as const, ok, okAt: 1, fetchedAt: 1 });
+    const rows = JSON.parse(serializeSnapshot({ a: entry(), b: entry("posix") }, null));
+    expect(rows.map((r: any) => r.q.search)).toEqual([undefined]);
   });
 
   it("joins a fetch already in flight instead of starting a second one", async () => {

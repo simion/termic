@@ -2,7 +2,7 @@
 // Filters live in useTodos and the lists in useForgeLists; does not write to
 // useApp (bear traps 5 and 8).
 
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
@@ -15,8 +15,6 @@ import {
   ListTodo,
   Play,
   RefreshCw,
-  Search,
-  X,
 } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
@@ -35,6 +33,51 @@ import {
 } from "@/components/ui/Dropdown";
 import { cn } from "@/lib/utils";
 import { i18n } from "@/lib/i18n";
+import { BoardFilterBar, type FilterFacetOption, type FilterFacetSection } from "@/components/views/BoardFilterBar";
+import { parseBoardQuery, setBoardClause, toggleBoardClause } from "@/lib/boardFilter";
+import { TODO_ROLES, TODOS_GRAMMAR, todoMatches, todoServerSearch, type TodoQualifier } from "@/lib/todosFilter";
+
+/** How long the filter text sits still before it goes to the forge as a search. */
+const SERVER_SEARCH_DEBOUNCE_MS = 400;
+const NO_SECTIONS: FilterFacetSection[] = [];
+
+/** A segmented control whose pressed segment is unmistakable: accent fill
+ *  and text, not the one-step-lighter grey that read the same as its
+ *  neighbours. No `transition-colors`: WKWebView skips repainting a themed
+ *  colour under it (CLAUDE.md, the profiles radio group). */
+function Segmented<T extends string>({ value, options, onChange, testid }: {
+  value: T;
+  options: Array<{ value: T; label: string }>;
+  onChange: (v: T) => void;
+  testid: string;
+}) {
+  return (
+    <div role="radiogroup" className="flex items-center gap-0.5 rounded-md border border-[var(--color-border-soft)] bg-[var(--color-bg-1)] p-0.5">
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            data-state={on ? "on" : "off"}
+            onClick={() => onChange(o.value)}
+            data-testid={`${testid}-${o.value}`}
+            className={cn(
+              "rounded px-2.5 py-1 text-[11.5px]",
+              on
+                ? "bg-[var(--color-accent)]/15 font-semibold text-[var(--color-accent)] ring-1 ring-inset ring-[var(--color-accent)]/45"
+                : "font-medium text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-3)] hover:text-[var(--color-fg)]",
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 const TODOS_GRID = "grid grid-cols-[minmax(300px,1fr)_minmax(110px,160px)_76px_128px] items-center gap-x-4";
 
@@ -75,11 +118,24 @@ export function TodosView() {
   const kindFilter = useTodos((s) => s.kindFilter);
   const scopeFilter = useTodos((s) => s.scopeFilter);
   const searchQuery = useTodos((s) => s.searchQuery);
+  const serverSearch = useTodos((s) => s.serverSearch);
 
   const setSelectedProjectIds = useTodos((s) => s.setSelectedProjectIds);
   const setKindFilter = useTodos((s) => s.setKindFilter);
   const setScopeFilter = useTodos((s) => s.setScopeFilter);
   const setSearchQuery = useTodos((s) => s.setSearchQuery);
+  const setServerSearch = useTodos((s) => s.setServerSearch);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const parsed = useMemo(() => parseBoardQuery(searchQuery, TODOS_GRAMMAR), [searchQuery]);
+  // The free text goes to the forge once typing pauses; clearing it is
+  // immediate, so the searched lists drop out as soon as the bar is empty.
+  const wantSearch = todoServerSearch(parsed);
+  useEffect(() => {
+    if (!wantSearch) { setServerSearch(""); return; }
+    const timer = setTimeout(() => setServerSearch(wantSearch), SERVER_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [wantSearch, setServerSearch]);
   const fetchVisibleTodos = useTodos((s) => s.fetchVisibleTodos);
 
   const gitProjects = useMemo(() => projects.filter((p) => !p.non_git), [projects]);
@@ -110,8 +166,8 @@ export function TodosView() {
   };
 
   const queries = useMemo(
-    () => todoQueries(picked.length ? picked : gitProjects, kindFilter, scopeFilter),
-    [picked, gitProjects, kindFilter, scopeFilter]
+    () => todoQueries(picked.length ? picked : gitProjects, kindFilter, scopeFilter, serverSearch),
+    [picked, gitProjects, kindFilter, scopeFilter, serverSearch]
   );
   const querySig = useMemo(() => queries.map(forgeListKey).join("|"), [queries]);
 
@@ -122,33 +178,21 @@ export function TodosView() {
     void fetchVisibleTodos(false);
   }, [querySig, fetchVisibleTodos]);
 
-  const { items, totalUnfiltered, errors, pending } = useMemo(() => {
-    const { items: allItems, errors, pending } = todoRows(queries, entries, gitProjects);
+  // The search the lists on screen were fetched for is the one typed.
+  const repoWide = scopeFilter === "all" || scopeFilter === "open";
+  const searchCurrent = repoWide && !!wantSearch && wantSearch === serverSearch;
 
-    const totalUnfiltered = allItems.length;
+  const { allItems, items, totalUnfiltered, searchedOnly, errors, pending, matches, searching } = useMemo(() => {
+    const { items: allItems, errors, pending, searchPending, total, searched, searchedOnly } = todoRows(queries, entries, gitProjects);
 
-    // Filter by text search if present
-    const rawQ = searchQuery.trim().toLowerCase();
-    const cleanQ = rawQ.replace(/^[#!]/, "");
-    const filtered = rawQ
-      ? allItems.filter((item) => {
-          const title = item.kind === "issue" ? item.issue.title : item.pr.title;
-          const author = item.kind === "issue" ? item.issue.author : item.pr.author;
-          const num = item.kind === "issue" ? String(item.issue.number) : String(item.pr.number);
-          const ref = item.kind === "issue" ? `#${item.issue.number}` : `!${item.pr.number}`;
-          const labels = item.kind === "issue" ? item.issue.labels.join(" ") : "";
-          const pName = item.projectName;
-
-          return (
-            title.toLowerCase().includes(rawQ) ||
-            author.toLowerCase().includes(rawQ) ||
-            num.includes(cleanQ) ||
-            ref.toLowerCase().includes(rawQ) ||
-            labels.toLowerCase().includes(rawQ) ||
-            pName.toLowerCase().includes(rawQ)
-          );
-        })
-      : allItems;
+    // Rows the current search returned are matched by the forge, not by the
+    // local text match (see todoMatches).
+    const matches = (item: TodoItem, q: typeof parsed) => todoMatches(item, q, searchCurrent && searched.has(item.id));
+    const filtered = allItems.filter((item) => matches(item, parsed));
+    // A search on its way: typed but not yet sent (the debounce), or sent
+    // and not yet answered. Until then "No items" would be a claim about
+    // rows the forge has not been asked for.
+    const searching = repoWide && !!wantSearch && (!searchCurrent || searchPending);
 
     // Sort newest updated first
     filtered.sort((a, b) => {
@@ -157,8 +201,68 @@ export function TodosView() {
       return tB - tA;
     });
 
-    return { items: filtered, totalUnfiltered, errors, pending };
-  }, [queries, entries, gitProjects, searchQuery]);
+    return { allItems, items: filtered, totalUnfiltered: total, searchedOnly, errors, pending, matches, searching };
+  }, [queries, entries, gitProjects, parsed, repoWide, wantSearch, searchCurrent]);
+  // "Loading" in place of "No items" only while a list this query depends on
+  // is on its way: the search, or with nothing listed yet, any list.
+  const loading = searching || (pending && totalUnfiltered === 0);
+
+  // Completions for the free-valued keys, from the rows the lists hold.
+  const valuesFor = useCallback((key: string): readonly string[] => {
+    const vals = allItems.flatMap((i) => {
+      switch (key as TodoQualifier) {
+        case "project": return [i.projectName];
+        case "author": return [i.kind === "issue" ? i.issue.author : i.pr.author];
+        case "label": return i.kind === "issue" ? i.issue.labels : [];
+        default: return [];
+      }
+    });
+    return [...new Set(vals.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  }, [allItems]);
+
+  // The menu's chips, built only while it is open. Each count is the query
+  // with that chip INCLUDED, the edit a click makes, as the board does.
+  const sections = useMemo((): FilterFacetSection[] => {
+    if (!menuOpen) return NO_SECTIONS;
+    const count = (key: TodoQualifier, value: string) => {
+      const q = parseBoardQuery(setBoardClause(searchQuery, key, value, "include", TODOS_GRAMMAR), TODOS_GRAMMAR);
+      return allItems.reduce((n, i) => n + Number(matches(i, q)), 0);
+    };
+    const opt = (key: TodoQualifier, value: string, label: string, extra: Partial<FilterFacetOption> = {}): FilterFacetOption =>
+      ({ key, value, label, count: count(key, value), ...extra });
+    // Free-valued sections list only values some row has, busiest first.
+    const top = (key: TodoQualifier, n: number) => {
+      const seen = new Map<string, number>();
+      for (const i of allItems) {
+        const vals = key === "project" ? [i.projectName]
+          : key === "author" ? [i.kind === "issue" ? i.issue.author : i.pr.author]
+          : i.kind === "issue" ? i.issue.labels : [];
+        for (const v of vals) if (v) seen.set(v, (seen.get(v) ?? 0) + 1);
+      }
+      return [...seen].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([v]) => opt(key, v, v));
+    };
+    const roleLabel: Record<(typeof TODO_ROLES)[number], string> = {
+      assigned: t("todos.actionAssigned"),
+      review: t("todos.actionReview"),
+      authored: t("todos.actionAuthored"),
+      mentioned: t("todos.actionMentioned"),
+      none: t("todos.roleNone"),
+    };
+    return [
+      { id: "is", title: t("todos.filterSecType"), options: [
+        opt("is", "issue", t("todos.kindIssues"), { icon: <CircleDot className="h-3 w-3" /> }),
+        opt("is", "pr", t("todos.kindPrs"), { icon: <GitPullRequest className="h-3 w-3" /> }),
+        opt("is", "draft", t("todos.filterDraft")),
+      ] },
+      { id: "role", title: t("todos.filterSecRole"), options: TODO_ROLES.map((r) => opt("role", r, roleLabel[r])) },
+      { id: "project", title: t("todos.colProject"), options: top("project", 24) },
+      { id: "author", title: t("todos.filterSecAuthor"), options: top("author", 24) },
+      { id: "label", title: t("todos.filterSecLabel"), options: top("label", 24) },
+    ];
+  }, [menuOpen, allItems, matches, searchQuery, t]);
+
+  const filterBy = (key: TodoQualifier, value: string) =>
+    setSearchQuery(toggleBoardClause(searchQuery, key, value, TODOS_GRAMMAR));
 
   const { issueCount, prCount, assignedCount, reviewCount, authoredCount, projectCount } = useMemo(() => {
     let issues = 0;
@@ -281,84 +385,43 @@ export function TodosView() {
         </div>
       </div>
 
-      {/* Filter and Search Controls Bar */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-soft)] px-6 py-2.5 bg-[var(--color-bg-2)]/30">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Kind Filter Pills */}
-          <div className="flex items-center rounded-md bg-[var(--color-bg-1)] p-0.5 border border-[var(--color-border-soft)]">
-            {(["all", "issues", "prs"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => handleKindClick(k)}
-                data-testid={`todos-kind-${k}`}
-                className={cn(
-                  "rounded px-2.5 py-1 text-[11.5px] font-medium transition-colors",
-                  kindFilter === k
-                    ? "bg-[var(--color-bg-2)] text-[var(--color-fg)] shadow-xs"
-                    : "text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]"
-                )}
-              >
-                {k === "all"
-                  ? t("todos.kindAll")
-                  : k === "issues"
-                    ? t("todos.kindIssues")
-                    : t("todos.kindPrs")}
-              </button>
-            ))}
-          </div>
-
-          <div className="h-4 w-px bg-[var(--color-border-soft)]" />
-
-          {/* Scope Filter Pills */}
-          <div className="flex items-center rounded-md bg-[var(--color-bg-1)] p-0.5 border border-[var(--color-border-soft)]">
-            {(["for_me", "review", "all"] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => handleScopeClick(s)}
-                data-testid={`todos-scope-${s}`}
-                className={cn(
-                  "rounded px-2.5 py-1 text-[11.5px] font-medium transition-colors",
-                  scopeFilter === s || (s === "all" && scopeFilter === "open")
-                    ? "bg-[var(--color-bg-2)] text-[var(--color-fg)] shadow-xs"
-                    : "text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]"
-                )}
-              >
-                {s === "all"
-                  ? t("todos.scopeAll")
-                  : s === "for_me"
-                    ? t("todos.scopeForMe")
-                    : t("todos.scopeReview")}
-              </button>
-            ))}
-          </div>
-
-        </div>
-
-        {/* Text Search Bar */}
-        <div className="relative flex min-w-[220px] max-w-sm flex-1 items-center">
-          <Search className="absolute left-2.5 h-3.5 w-3.5 text-[var(--color-fg-faint)] pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t("todos.searchPlaceholder")}
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="off"
-            className="h-7 w-full rounded-md border border-[var(--color-border-soft)] bg-[var(--color-bg-1)] pl-8 pr-7 text-[12px] text-[var(--color-fg)] placeholder:text-[var(--color-fg-faint)] outline-none focus:border-[var(--color-accent)]"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="absolute right-2 text-[var(--color-fg-faint)] hover:text-[var(--color-fg)]"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+      {/* Fetch toggles (what the forge is asked for) and the filter bar
+          (what of it is shown), the board's bar with its own grammar. */}
+      <div className="shrink-0 flex flex-wrap items-center gap-3 border-b border-[var(--color-border-soft)] px-6 py-2.5">
+        <Segmented
+          testid="todos-kind"
+          value={kindFilter}
+          onChange={handleKindClick}
+          options={[
+            { value: "all", label: t("todos.kindAll") },
+            { value: "issues", label: t("todos.kindIssues") },
+            { value: "prs", label: t("todos.kindPrs") },
+          ]}
+        />
+        <Segmented
+          testid="todos-scope"
+          // "open" is the older spelling of the repo-wide scope.
+          value={scopeFilter === "open" ? "all" : scopeFilter}
+          onChange={handleScopeClick}
+          options={[
+            { value: "for_me", label: t("todos.scopeForMe") },
+            { value: "review", label: t("todos.scopeReview") },
+            { value: "all", label: t("todos.scopeOpen") },
+          ]}
+        />
+        <BoardFilterBar
+          variant="todos"
+          grammar={TODOS_GRAMMAR}
+          text={searchQuery}
+          onTextChange={setSearchQuery}
+          shown={items.length}
+          total={searchedOnly > 0 ? undefined : totalUnfiltered}
+          unknownKeys={parsed.unknownKeys}
+          valuesFor={valuesFor}
+          sections={sections}
+          menuOpen={menuOpen}
+          onMenuOpenChange={setMenuOpen}
+        />
       </div>
 
       {/* Partial Error / Unsupported Notice */}
@@ -374,16 +437,16 @@ export function TodosView() {
       {/* Content Table / List */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3" data-testid="todos-list">
         {items.length === 0 ? (
-          // "No items" only once every list has answered: before that it would
-          // be a claim about lists that are still on their way.
+          // "No items" only once the lists this query needs have answered
+          // (`loading`).
           <div
-            data-testid={pending && totalUnfiltered === 0 ? "todos-loading" : "todos-empty"}
+            data-testid={loading ? "todos-loading" : "todos-empty"}
             className="flex h-full flex-col items-center justify-center p-8 text-center"
           >
             <div className="mb-3 rounded-full bg-[var(--color-bg-2)] p-3 text-[var(--color-fg-faint)]">
               <ListTodo className="h-8 w-8" />
             </div>
-            {pending && totalUnfiltered === 0 ? (
+            {loading ? (
               <h3 className="text-[14px] font-medium text-[var(--color-fg)]">{t("todos.loadingTitle")}</h3>
             ) : (
               <>
@@ -490,16 +553,24 @@ export function TodosView() {
                         </span>
                       )}
                       {labels.slice(0, 3).map((l) => (
-                        <span
+                        <button
+                          type="button"
                           key={l}
-                          className="hidden md:inline-flex items-center rounded-full bg-[var(--color-bg-2)] border border-[var(--color-border-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--color-fg-muted)] shrink-0"
+                          data-testid="todos-row-label"
+                          data-label={l}
+                          onClick={() => filterBy("label", l)}
+                          className="hidden md:inline-flex items-center rounded-full bg-[var(--color-bg-2)] border border-[var(--color-border-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--color-fg-muted)] hover:text-[var(--color-fg)] shrink-0"
                         >
                           {l}
-                        </span>
+                        </button>
                       ))}
-                      <span className="text-[11.5px] text-[var(--color-fg-faint)] hidden lg:inline shrink-0 ml-auto pl-3">
+                      <button
+                        type="button"
+                        onClick={() => filterBy("author", author)}
+                        className="text-[11.5px] text-[var(--color-fg-faint)] hover:text-[var(--color-fg)] hidden lg:inline shrink-0 ml-auto pl-3"
+                      >
                         by {author}
-                      </span>
+                      </button>
                     </div>
 
                     {/* Project */}
@@ -580,7 +651,7 @@ export function TodosView() {
               prs: t(prCount === 1 ? "todos.footerPrs_one" : "todos.footerPrs_other", { count: prCount }),
             })}
           </span>
-          {items.length !== totalUnfiltered && (
+          {searchedOnly === 0 && items.length !== totalUnfiltered && (
             <>
               <span className="text-[var(--color-border-subtle)]">•</span>
               <span className="text-[var(--color-fg-faint)]">
