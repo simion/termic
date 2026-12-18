@@ -2970,13 +2970,15 @@ fn sbpl_escape(s: &str) -> String {
 /// `subpath` is a file filter; both its literal and canonical spellings are
 /// emitted, because Seatbelt matches canonical paths and `/tmp` is really
 /// `/private/tmp`. A `regex:` entry passes through after `$HOME` /
-/// `$WORKSPACE` substitution, as it does for Allowed paths.
+/// `$WORKSPACE` substitution, as it does for Allowed paths. Paths are
+/// escaped with `ere_escape`, not `regex::escape`, so the pattern holds
+/// only POSIX ERE syntax Seatbelt is known to accept.
 fn socket_bind_rules(entries: &[String], home: &str, task_path: &str) -> String {
     let mut pats: Vec<String> = Vec::new();
     for raw in entries {
         let raw = raw.trim();
         if let Some(rest) = raw.strip_prefix("regex:") {
-            let pat = rest.trim().replace("$HOME", &regex::escape(home)).replace("$WORKSPACE", &regex::escape(task_path));
+            let pat = rest.trim().replace("$HOME", &ere_escape(home)).replace("$WORKSPACE", &ere_escape(task_path));
             if !pat.is_empty() { pats.push(pat); }
             continue;
         }
@@ -2985,7 +2987,7 @@ fn socket_bind_rules(entries: &[String], home: &str, task_path: &str) -> String 
         let canon = canonicalize_or_keep(&lit);
         for p in [lit, canon] {
             // "/" alone: `^/(/|$)` would miss every child, so match all.
-            let pat = if p == "/" { "^/".to_string() } else { format!("^{}(/|$)", regex::escape(&p)) };
+            let pat = if p == "/" { "^/".to_string() } else { format!("^{}(/|$)", ere_escape(&p)) };
             pats.push(pat);
         }
     }
@@ -2993,6 +2995,18 @@ fn socket_bind_rules(entries: &[String], home: &str, task_path: &str) -> String 
     pats.iter()
         .map(|p| format!("(allow network-bind (local unix-socket (regex #\"{}\")))\n", sbpl_regex_escape(p)))
         .collect()
+}
+
+/// Backslash-escape only the POSIX ERE metacharacters. `regex::escape`
+/// also escapes `-`, `#`, `&` and `~`, and an escaped ordinary character
+/// is undefined in ERE, so a path like `cursor-agent` must stay as is.
+fn ere_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if r"\.[]()*+?{}|^$".contains(c) { out.push('\\'); }
+        out.push(c);
+    }
+    out
 }
 
 /// SBPL `(regex #"...")` patterns are verbatim — backslashes are part of
@@ -4027,7 +4041,9 @@ mod tests {
     /// bindable (it is not an Allowed paths entry), so a bind under it is
     /// decided by the bind rule alone.
     fn socket_task_dir(fx: &Fixture) -> String {
-        let w = format!("{}/w", fx.ancestor);
+        // Hyphenated on purpose: `$WORKSPACE` and listed dirs must match
+        // with `-` left unescaped (GH #508 review).
+        let w = format!("{}/t-w", fx.ancestor);
         std::fs::create_dir_all(&w).unwrap();
         w
     }
@@ -4077,6 +4093,14 @@ mod tests {
         std::fs::create_dir_all(format!("{allowed}x")).unwrap();
         assert!(caged_listen(&profile, &format!("{allowed}x/p")).is_err(), "a sibling sharing the prefix is not inside the entry");
 
+        let hy = format!("{w}/a-b");
+        std::fs::create_dir_all(&hy).unwrap();
+        let hyp = socket_profile(&fx, vec![hy.clone()], &[]);
+        assert_eq!(caged_listen(&hyp, &format!("{hy}/p1")), Ok(()), "a hyphenated dir compiles and matches");
+        let hyre = socket_profile(&fx, vec!["regex:^$WORKSPACE/a-b/plugin[0-9]+$".into()], &[]);
+        assert_eq!(caged_listen(&hyre, &format!("{hy}/plugin7")), Ok(()), "a hyphenated $WORKSPACE in a regex entry matches");
+        assert!(caged_listen(&hyre, &format!("{hy}/x")).is_err(), "and still narrows to the names it matches");
+
         let agent = socket_profile(&fx, Vec::new(), &[other.clone()]);
         assert_eq!(caged_listen(&agent, &format!("{other}/p1")), Ok(()), "the agent's Allowed paths bind too");
 
@@ -4100,7 +4124,7 @@ mod tests {
             sandbox_rw_paths: vec!["$WORKSPACE/.s".into(), "/Users/u/a+b".into(), " ".into(), "regex:^$HOME/p[0-9]+$".into()],
             ..Default::default()
         };
-        let agent = vec!["/Users/u/.agent".to_string()];
+        let agent = vec!["/Users/u/.agent".to_string(), "/Users/u/cursor-agent".to_string()];
         let control = ControlPlanePaths { data_dir: None, socket: Some("/Users/u/ctl.sock".into()) };
         let enforce = render_profile_with(&task, 51999, "claude", &agent, SandboxMode::Enforce, &control).unwrap();
         let binds: Vec<&str> = enforce.lines().filter(|l| l.contains("local unix-socket")).collect();
@@ -4108,7 +4132,8 @@ mod tests {
         assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/a\+b(/|$)"#)), "regex metachars in a path are escaped: {binds:?}");
         assert!(binds.iter().any(|l| l.contains("/p[0-9]+$")), "a regex: entry passes through: {binds:?}");
         assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/\.agent(/|$)"#)), "the agent's entries are included: {binds:?}");
-        assert_eq!(binds.len(), 4, "blank entries and the implicit task dir emit nothing: {binds:?}");
+        assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/cursor-agent(/|$)"#)), "a hyphen is left unescaped: {binds:?}");
+        assert_eq!(binds.len(), 5, "blank entries and the implicit task dir emit nothing: {binds:?}");
         assert!(binds.iter().all(|l| l.starts_with("(allow network-bind")), "bind only, never inbound or outbound: {binds:?}");
         let last_bind = enforce.rfind("local unix-socket").unwrap();
         assert!(last_bind < enforce.rfind("/Users/u/ctl.sock").unwrap(), "the control-socket deny stays after every allow");
