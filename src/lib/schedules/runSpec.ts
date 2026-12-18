@@ -16,6 +16,8 @@ export interface RunSpec {
   yolo: boolean;
   sandbox: {
     enabled: boolean; mode?: SandboxMode; rwPaths: string[]; allowedHosts: string[]; blockKeychain?: boolean;
+    /** Unix-socket bind dirs (GH #508). Unset = the project's defaults. */
+    socketPaths?: string[];
     /** Secrets role: the parent's id, or "" for No secrets. Never null,
      *  which create would read as "seed the defaults". */
     role?: string | null;
@@ -59,6 +61,7 @@ export function runSpecFromParent(parent: Task, project?: Pick<Project, "type"> 
           mode,
           rwPaths: [...(parent.sandbox_rw_paths ?? [])],
           allowedHosts: [...(parent.sandbox_allowed_hosts ?? [])],
+          socketPaths: [...(parent.sandbox_socket_paths ?? [])],
           blockKeychain: !!parent.sandbox_block_keychain,
           // the parent's own role. A parent with none runs No secrets, so
           // the run does too: null here would be seeded at create and could

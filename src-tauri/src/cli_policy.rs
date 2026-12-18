@@ -303,8 +303,8 @@ pub(crate) fn may_reach(caller: &Task, child: &Task, lists: (&SandboxLists, &San
     Ok(())
 }
 
-/// A task's live (writable paths, allowed hosts).
-pub(crate) type SandboxLists = (Vec<String>, Vec<String>);
+/// A task's live (writable paths, allowed hosts, unix-socket bind dirs).
+pub(crate) type SandboxLists = (Vec<String>, Vec<String>, Vec<String>);
 
 /// The entries `child` may write to or reach that a caller caged in
 /// `caller_mode` with `caller` lists may not. Entries compare as written, so
@@ -315,6 +315,9 @@ pub(crate) fn wider_lists(caller_mode: SandboxMode, caller: &SandboxLists, child
     let mut out = extra(&caller.0, &child.0);
     if caller_mode == SandboxMode::Enforce {
         out.extend(extra(&caller.1, &child.1));
+        // socket binds are a network grant too (GH #508): EnforceFs already
+        // allows every bind, so only an Enforce caller has one to keep in.
+        out.extend(extra(&caller.2, &child.2));
     }
     out
 }
@@ -1025,7 +1028,7 @@ mod tests {
             created_by: Some(CreatedBy { task_id: "caller".into(), floor: Some(SandboxMode::Enforce) }),
             ..caller(SandboxMode::Enforce)
         };
-        let same = (Vec::new(), Vec::new());
+        let same = (Vec::new(), Vec::new(), Vec::new());
         let reach = |c: &Task, k: &Task| may_reach(c, k, (&same, &same));
         assert!(reach(&parent, &kid).is_ok());
         assert!(reach(&parent, &Task { role: Some(String::new()), ..kid.clone() }).is_ok(), "No secrets is fewer");
@@ -1037,18 +1040,28 @@ mod tests {
         let open = Task { sandbox_block_keychain: false, ..parent.clone() };
         assert!(reach(&open, &unblocked).is_ok());
         // a host its project allows and the caller does not.
-        let narrow = (vec![], vec!["api\\.acme\\.com".to_string()]);
-        let broad = (vec![], vec!["api\\.acme\\.com".to_string(), "internal\\.acme\\.com".to_string()]);
+        let narrow = (vec![], vec!["api\\.acme\\.com".to_string()], vec![]);
+        let broad = (vec![], vec!["api\\.acme\\.com".to_string(), "internal\\.acme\\.com".to_string()], vec![]);
         assert!(may_reach(&parent, &kid, (&narrow, &broad)).unwrap_err().message.contains("what its project allows"));
         assert!(may_reach(&parent, &kid, (&broad, &narrow)).is_ok(), "narrower is fine");
+        // a socket bind dir its project allows and the caller does not (GH #508).
+        let binds = (vec![], vec!["api\\.acme\\.com".to_string()], vec!["/private/tmp".to_string()]);
+        assert!(may_reach(&parent, &kid, (&narrow, &binds)).is_err(), "a wider socket list is looser too");
     }
 
     #[test]
     fn wider_lists_names_what_the_caller_lacks() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let caller = (s(&["$HOME/.cache/x"]), s(&["api\\.acme\\.com"]));
-        let child = (s(&["$HOME/.cache/x", "/Users/u/secrets"]), s(&["api\\.acme\\.com", "internal\\.acme\\.com"]));
-        assert_eq!(wider_lists(SandboxMode::Enforce, &caller, &child), s(&["/Users/u/secrets", "internal\\.acme\\.com"]));
+        let caller = (s(&["$HOME/.cache/x"]), s(&["api\\.acme\\.com"]), s(&["/Users/u/.sock"]));
+        let child = (
+            s(&["$HOME/.cache/x", "/Users/u/secrets"]),
+            s(&["api\\.acme\\.com", "internal\\.acme\\.com"]),
+            s(&["/Users/u/.sock", "/private/tmp"]),
+        );
+        assert_eq!(
+            wider_lists(SandboxMode::Enforce, &caller, &child),
+            s(&["/Users/u/secrets", "internal\\.acme\\.com", "/private/tmp"])
+        );
         // an EnforceFs caller's network is open: only paths bound its child.
         assert_eq!(wider_lists(SandboxMode::EnforceFs, &caller, &child), s(&["/Users/u/secrets"]));
         assert!(wider_lists(SandboxMode::Enforce, &child, &caller).is_empty());

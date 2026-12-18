@@ -1126,6 +1126,30 @@ export function RepositorySection({ projectId }: { projectId: string }) {
                 />
               }
             />
+            {/* Socket binds (GH #508) have no .termic.yaml layer: a committed
+                file must not open a bind for whoever clones the repo. */}
+            {sandboxTarget === "personal" && (
+              <Field
+                label={t("repo.allowedSocketsLabel")}
+                hint={t("repo.allowedSocketsHint")}
+                control={
+                  <textarea
+                    value={(draft.sandbox_socket_paths ?? []).join("\n")}
+                    onChange={(e) => {
+                      patch("sandbox_socket_paths", e.target.value.split("\n").map(s => s.trim()).filter(Boolean) as any);
+                    }}
+                    rows={2}
+                    placeholder={"$HOME/.tf-sockets"}
+                    data-testid="project-socket-paths"
+                    autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+                    className={cn(
+                      "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 font-mono text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]",
+                      flashRing("sandbox_socket_paths"),
+                    )}
+                  />
+                }
+              />
+            )}
           </div>
         </div>
       )}

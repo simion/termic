@@ -819,13 +819,13 @@ pub(crate) trait CliHost: Send + Sync {
     /// A task's live sandbox lists as a spawn renders them
     /// (`live_sandbox_lists`). The default is the task's own pinned lists.
     fn sandbox_lists(&self, t: &Task) -> cli_policy::SandboxLists {
-        (t.sandbox_rw_paths.clone(), t.sandbox_allowed_hosts.clone())
+        (t.sandbox_rw_paths.clone(), t.sandbox_allowed_hosts.clone(), t.sandbox_socket_paths.clone())
     }
     /// The live lists a task created in `proj` with `members` mounted would
     /// spawn with (`crate::new_task_lists`). The default is the project's
     /// own pinned lists.
     fn new_task_lists(&self, proj: &Project, _members: &[String]) -> cli_policy::SandboxLists {
-        (proj.sandbox_rw_paths.clone(), proj.sandbox_allowed_hosts.clone())
+        (proj.sandbox_rw_paths.clone(), proj.sandbox_allowed_hosts.clone(), proj.sandbox_socket_paths.clone())
     }
     /// This app's LAN pairing node (docs/peers.md): the `peer` verbs and
     /// `--peer` forwarding go through it. None in test hosts that do not

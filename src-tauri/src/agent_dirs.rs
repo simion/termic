@@ -147,6 +147,9 @@ pub fn resolve_agent(agents: &[crate::Agent], id: &str) -> Option<crate::Agent> 
         if out.sandbox_allowed_hosts.is_empty() {
             out.sandbox_allowed_hosts = parent.sandbox_allowed_hosts.clone();
         }
+        if out.sandbox_socket_paths.is_empty() {
+            out.sandbox_socket_paths = parent.sandbox_socket_paths.clone();
+        }
         if out.post_launch_capture.is_none() {
             out.post_launch_capture = parent.post_launch_capture.clone();
         }

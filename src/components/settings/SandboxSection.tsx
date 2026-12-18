@@ -24,7 +24,8 @@ export function SandboxSection() {
   // their cursor.
   const [sbRw, setSbRw]       = useState("");
   const [sbHosts, setSbHosts] = useState("");
-  const [sbOriginal, setSbOriginal] = useState({ rw: "", hosts: "" });
+  const [sbSockets, setSbSockets] = useState("");
+  const [sbOriginal, setSbOriginal] = useState({ rw: "", hosts: "", sockets: "" });
 
   const globalDefaultSandboxKind = usePrefs(s => s.globalDefaultSandboxKind);
   const setGlobalDefaultSandboxKind = usePrefs(s => s.setGlobalDefaultSandboxKind);
@@ -49,11 +50,12 @@ export function SandboxSection() {
     hydrated.current = true;
     const rw    = (settings.sandbox_default_rw_paths      ?? []).join("\n");
     const hosts = (settings.sandbox_default_allowed_hosts ?? []).join("\n");
-    setSbRw(rw); setSbHosts(hosts);
-    setSbOriginal({ rw, hosts });
+    const sockets = (settings.sandbox_default_socket_paths ?? []).join("\n");
+    setSbRw(rw); setSbHosts(hosts); setSbSockets(sockets);
+    setSbOriginal({ rw, hosts, sockets });
   }, [settings]);
 
-  const sbDirty = sbRw !== sbOriginal.rw || sbHosts !== sbOriginal.hosts;
+  const sbDirty = sbRw !== sbOriginal.rw || sbHosts !== sbOriginal.hosts || sbSockets !== sbOriginal.sockets;
 
   async function saveSb() {
     if (!settings) return;
@@ -65,8 +67,9 @@ export function SandboxSection() {
       const ok = await patch({
         sandbox_default_rw_paths:      cleanLines(sbRw),
         sandbox_default_allowed_hosts: cleanLines(sbHosts),
+        sandbox_default_socket_paths:  cleanLines(sbSockets),
       });
-      if (ok) setSbOriginal({ rw: sbRw, hosts: sbHosts });
+      if (ok) setSbOriginal({ rw: sbRw, hosts: sbHosts, sockets: sbSockets });
     } finally { setBusy(false); }
   }
 
@@ -159,6 +162,10 @@ export function SandboxSection() {
               for this list to do. */}
           {SEATBELT_AVAILABLE && (
             <ListField label={t("sandbox.global.allowedHosts")} placeholder={"*.example.com\nbitbucket.org"} value={sbHosts} onChange={setSbHosts} />
+          )}
+          {/* Socket binds are an Enforce (Seatbelt) rule too (GH #508). */}
+          {SEATBELT_AVAILABLE && (
+            <ListField label={t("sandbox.global.allowedSockets")} placeholder={"~/.tf-sockets"} value={sbSockets} onChange={setSbSockets} />
           )}
         </div>
         <div className="mt-3">

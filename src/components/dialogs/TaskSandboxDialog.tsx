@@ -47,6 +47,7 @@ export function TaskSandboxDialog() {
   const [mode, setMode] = useState<SandboxMode>("off");
   const [rwText,    setRwText]    = useState("");
   const [hostsText, setHostsText] = useState("");
+  const [socketsText, setSocketsText] = useState("");
   const [blockKeychain, setBlockKeychain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr]   = useState<string | null>(null);
@@ -217,6 +218,7 @@ export function TaskSandboxDialog() {
     setMode(effectiveSandboxMode(task));
     setRwText((task.sandbox_rw_paths ?? []).join("\n"));
     setHostsText((task.sandbox_allowed_hosts ?? []).join("\n"));
+    setSocketsText((task.sandbox_socket_paths ?? []).join("\n"));
     setBlockKeychain(!!task.sandbox_block_keychain);
     setErr(null);
     setBusy(false);
@@ -237,6 +239,7 @@ export function TaskSandboxDialog() {
     mode !== effectiveSandboxMode(task) ||
     !arrEq(splitLines(rwText),    task.sandbox_rw_paths      ?? []) ||
     !arrEq(splitLines(hostsText), task.sandbox_allowed_hosts ?? []) ||
+    !arrEq(splitLines(socketsText), task.sandbox_socket_paths ?? []) ||
     (keychainRow && blockKeychain !== !!task.sandbox_block_keychain)
   ) : false;
 
@@ -265,7 +268,7 @@ export function TaskSandboxDialog() {
       const killed = await taskSetSandbox(
         task.id, mode,
         lines(rwText), lines(hostsText),
-        restart, block,
+        restart, block, lines(socketsText),
       );
       await loadAll();
       // Quiet success - the kill is the visible feedback (overlay
@@ -288,7 +291,7 @@ export function TaskSandboxDialog() {
   async function chooseMode(next: SandboxMode) {
     const wasOff = mode === "off";
     setMode(next);
-    if (next !== "off" && wasOff && !rwText.trim() && !hostsText.trim()) {
+    if (next !== "off" && wasOff && !rwText.trim() && !hostsText.trim() && !socketsText.trim()) {
       try {
         const s = await settingsLoad();
         const merge = (g: string[] = [], pr: string[] = []) => {
@@ -298,6 +301,7 @@ export function TaskSandboxDialog() {
         };
         setRwText(merge(s.sandbox_default_rw_paths, project?.sandbox_rw_paths));
         setHostsText(merge(s.sandbox_default_allowed_hosts, project?.sandbox_allowed_hosts));
+        setSocketsText(merge(s.sandbox_default_socket_paths, project?.sandbox_socket_paths));
       } catch {}
     }
   }
@@ -557,6 +561,7 @@ export function TaskSandboxDialog() {
                 onClick={() => {
                   setRwText((project.sandbox_rw_paths ?? []).join("\n"));
                   setHostsText((project.sandbox_allowed_hosts ?? []).join("\n"));
+                  setSocketsText((project.sandbox_socket_paths ?? []).join("\n"));
                 }}
                 className="rounded-md border border-[var(--color-accent-soft)] bg-[var(--color-bg)] px-2 py-0.5 text-[13px] text-[var(--color-fg-dim)] hover:border-[var(--color-accent)] hover:text-[var(--color-fg)]"
               >
@@ -668,6 +673,38 @@ export function TaskSandboxDialog() {
                   <Chip tone="allow">crates.io</Chip>
                   <Chip tone="allow" muted>{t("taskSandbox.chipCaOcsp")}</Chip>
                 </ChipGroup>
+              </DefaultsPanel>
+            </div>
+          </Field>
+        )}
+        {/* Unix-socket binds (GH #508). Enforce only: EnforceFs already
+            allows every bind and Monitor blocks nothing. */}
+        {mode === "enforce" && (
+          <Field label={t("taskSandbox.allowedSocketsLabel")} hint={t("taskSandbox.allowedSocketsHint")}>
+            <div className="grid grid-cols-2 items-stretch gap-3">
+              <AutoGrowTextarea
+                value={socketsText}
+                onChange={e => setSocketsText(e.target.value)}
+                rows={2}
+                data-testid="sandbox-sockets"
+                placeholder={"$HOME/.tf-sockets"}
+                className="h-full min-h-[64px] w-full resize-none rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-2 font-mono text-[13px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)] [field-sizing:content]"
+              />
+              <DefaultsPanel className="h-full">
+                {agent && (agent.sandbox_socket_paths?.length ?? 0) > 0 ? (
+                  <ChipGroup tone="allow" label={t("taskSandbox.chipGroupAgent", { agent: agent.display_name || agent.id })}>
+                    {(agent.sandbox_socket_paths ?? []).map(p => (
+                      <Chip key={p} tone="allow">{p.replace(/^\$HOME/, "~")}</Chip>
+                    ))}
+                  </ChipGroup>
+                ) : null}
+                <p className="text-[11.5px] leading-snug text-[var(--color-fg-faint)]">
+                  <Trans
+                    t={t}
+                    i18nKey="taskSandbox.allowedSocketsNote"
+                    components={{ mono: <span className="font-mono" /> }}
+                  />
+                </p>
               </DefaultsPanel>
             </div>
           </Field>
