@@ -1811,6 +1811,19 @@ pub(crate) fn render_profile_with(
     ));
     out.push_str("(allow network-bind     (local  ip \"localhost:*\"))\n");
     out.push_str("(allow network-inbound  (local  ip \"localhost:*\"))\n");
+    // Unix-socket bind under the user's and the agent's Allowed paths
+    // (GH #508): a go-plugin server (OpenTofu/Terraform providers) binds
+    // one, and the CLI connects to it. Bind alone is enough: the outbound
+    // unix-socket allow above already covers the connect, and a provider
+    // serves `tofu plan` with no `network-inbound` allow. The implicit
+    // dirs (task, TMPDIR, caches) get none, so Enforce stays closed until
+    // a dir is listed. Ahead of the control-socket deny below.
+    let bind_entries: Vec<String> = task.sandbox_rw_paths.iter().chain(agent_paths).cloned().collect();
+    let socket_rules = socket_bind_rules(&bind_entries, &home, &task_path);
+    if !socket_rules.is_empty() {
+        out.push_str(";; --- Unix-socket bind under Allowed paths ---\n");
+        out.push_str(&socket_rules);
+    }
 
     if effective_cli == "agy" {
         out.push_str("\n;; --- Antigravity: allow direct outbound connections to Google APIs ---\n");
@@ -2952,6 +2965,50 @@ fn sbpl_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// One `network-bind` allow per Allowed paths entry. A plain entry becomes an
+/// anchored regex matching the dir and everything under it, since
+/// `subpath` is a file filter; both its literal and canonical spellings are
+/// emitted, because Seatbelt matches canonical paths and `/tmp` is really
+/// `/private/tmp`. A `regex:` entry passes through after `$HOME` /
+/// `$WORKSPACE` substitution, as it does for Allowed paths. Paths are
+/// escaped with `ere_escape`, not `regex::escape`, so the pattern holds
+/// only POSIX ERE syntax Seatbelt is known to accept.
+fn socket_bind_rules(entries: &[String], home: &str, task_path: &str) -> String {
+    let mut pats: Vec<String> = Vec::new();
+    for raw in entries {
+        let raw = raw.trim();
+        if let Some(rest) = raw.strip_prefix("regex:") {
+            let pat = rest.trim().replace("$HOME", &ere_escape(home)).replace("$WORKSPACE", &ere_escape(task_path));
+            if !pat.is_empty() { pats.push(pat); }
+            continue;
+        }
+        let lit = subst_path(raw, home, task_path);
+        if !lit.starts_with('/') { continue; }
+        let canon = canonicalize_or_keep(&lit);
+        for p in [lit, canon] {
+            // "/" alone: `^/(/|$)` would miss every child, so match all.
+            let pat = if p == "/" { "^/".to_string() } else { format!("^{}(/|$)", ere_escape(&p)) };
+            pats.push(pat);
+        }
+    }
+    dedupe(&mut pats);
+    pats.iter()
+        .map(|p| format!("(allow network-bind (local unix-socket (regex #\"{}\")))\n", sbpl_regex_escape(p)))
+        .collect()
+}
+
+/// Backslash-escape only the POSIX ERE metacharacters. `regex::escape`
+/// also escapes `-`, `#`, `&` and `~`, and an escaped ordinary character
+/// is undefined in ERE, so a path like `cursor-agent` must stay as is.
+fn ere_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if r"\.[]()*+?{}|^$".contains(c) { out.push('\\'); }
+        out.push(c);
+    }
+    out
+}
+
 /// SBPL `(regex #"...")` patterns are verbatim — backslashes are part of
 /// the regex metalanguage and MUST be preserved (e.g. `\.` = literal dot).
 /// Only `"` needs escaping to keep the literal closing-quote intact.
@@ -3942,6 +3999,150 @@ mod tests {
                 "{mode:?}: connect() to the control socket must be denied inside the cage"
             );
         }
+    }
+
+    /// Start `nc -lU sock` inside `profile` and connect to it from outside.
+    /// Ok once the caged listener accepts a connect, so the bind (and
+    /// listen) went through; Err with nc's stderr if the cage refused it.
+    fn caged_listen(profile: &Path, sock: &str) -> Result<(), String> {
+        use std::os::unix::net::UnixStream;
+        use std::process::Stdio;
+        let _ = std::fs::remove_file(sock);
+        let mut child = Command::new("/usr/bin/sandbox-exec")
+            .args(["-f".as_ref(), profile.as_os_str(), "/usr/bin/nc".as_ref(), "-lU".as_ref(), sock.as_ref()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sandbox-exec nc -lU");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let result = loop {
+            if child.try_wait().unwrap().is_some() {
+                let mut err = String::new();
+                use std::io::Read;
+                let _ = child.stderr.take().unwrap().read_to_string(&mut err);
+                break Err(err);
+            }
+            if UnixStream::connect(sock).is_ok() {
+                break Ok(());
+            }
+            if std::time::Instant::now() > deadline {
+                break Err("timed out waiting for the caged listener".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(sock);
+        result
+    }
+
+    /// The fixture's task dir: always writable (it is the task), never
+    /// bindable (it is not an Allowed paths entry), so a bind under it is
+    /// decided by the bind rule alone.
+    fn socket_task_dir(fx: &Fixture) -> String {
+        // Hyphenated on purpose: `$WORKSPACE` and listed dirs must match
+        // with `-` left unescaped (GH #508 review).
+        let w = format!("{}/t-w", fx.ancestor);
+        std::fs::create_dir_all(&w).unwrap();
+        w
+    }
+
+    /// `hostile_profile` with `rw` as the task's Allowed paths and `agent`
+    /// as the agent's.
+    fn socket_profile(fx: &Fixture, rw: Vec<String>, agent: &[String]) -> PathBuf {
+        let task = Task {
+            cli: "claude".into(),
+            path: socket_task_dir(fx),
+            base_branch: "main".into(),
+            sandbox_rw_paths: rw,
+            ..Default::default()
+        };
+        let control = ControlPlanePaths { data_dir: Some(fx.data_dir.clone()), socket: Some(fx.socket_path.clone()) };
+        let profile = render_profile_with(&task, 51999, "claude", agent, SandboxMode::Enforce, &control).unwrap();
+        // one file per call: several profiles from one fixture must not overwrite each other.
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let out = fx.tmp.path().join(format!("profile-sockets-{n}.sb"));
+        std::fs::write(&out, profile).unwrap();
+        out
+    }
+
+    #[test]
+    fn caged_agent_binds_unix_sockets_only_under_its_allowed_paths() {
+        // GH #508: go-plugin servers (OpenTofu/Terraform providers) bind a
+        // unix socket and Enforce denied every bind but loopback TCP.
+        if !cage_available() {
+            return;
+        }
+        let fx = fixture();
+        let w = socket_task_dir(&fx);
+        let allowed = format!("{w}/s");
+        let other = format!("{w}/o");
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+
+        let none = socket_profile(&fx, Vec::new(), &[]);
+        assert!(caged_listen(&none, &format!("{allowed}/p1")).is_err(), "the implicit task dir is writable but not bindable");
+
+        let profile = socket_profile(&fx, vec![allowed.clone()], &[]);
+        assert_eq!(caged_listen(&profile, &format!("{allowed}/p1")), Ok(()), "a socket under an Allowed path binds");
+        std::fs::create_dir_all(format!("{allowed}/n")).unwrap();
+        assert_eq!(caged_listen(&profile, &format!("{allowed}/n/p")), Ok(()), "an entry is a subpath: nested dirs bind too");
+        assert!(caged_listen(&profile, &format!("{other}/p1")).is_err(), "a dir outside the list stays denied");
+        std::fs::create_dir_all(format!("{allowed}x")).unwrap();
+        assert!(caged_listen(&profile, &format!("{allowed}x/p")).is_err(), "a sibling sharing the prefix is not inside the entry");
+
+        let hy = format!("{w}/a-b");
+        std::fs::create_dir_all(&hy).unwrap();
+        let hyp = socket_profile(&fx, vec![hy.clone()], &[]);
+        assert_eq!(caged_listen(&hyp, &format!("{hy}/p1")), Ok(()), "a hyphenated dir compiles and matches");
+        let hyre = socket_profile(&fx, vec!["regex:^$WORKSPACE/a-b/plugin[0-9]+$".into()], &[]);
+        assert_eq!(caged_listen(&hyre, &format!("{hy}/plugin7")), Ok(()), "a hyphenated $WORKSPACE in a regex entry matches");
+        assert!(caged_listen(&hyre, &format!("{hy}/x")).is_err(), "and still narrows to the names it matches");
+
+        let agent = socket_profile(&fx, Vec::new(), &[other.clone()]);
+        assert_eq!(caged_listen(&agent, &format!("{other}/p1")), Ok(()), "the agent's Allowed paths bind too");
+
+        // The socket node is still a file write: a listed dir the file cage
+        // denies (termic's own data dir) stays unbindable, so an entry can
+        // never punch through a file deny.
+        let walled = socket_profile(&fx, vec![fx.data_dir.clone()], &[]);
+        assert!(caged_listen(&walled, &format!("{}/p", fx.data_dir)).is_err(), "an entry does not override the data-dir deny");
+
+        // `regex:` narrows to a name, the shape go-plugin uses.
+        let re = socket_profile(&fx, vec![format!("regex:^{}/plugin[0-9]+$", regex::escape(&other))], &[]);
+        assert_eq!(caged_listen(&re, &format!("{other}/plugin42")), Ok(()), "a regex entry allows the names it matches");
+        assert!(caged_listen(&re, &format!("{other}/evil.sock")).is_err(), "and nothing else in the same dir");
+    }
+
+    #[test]
+    fn allowed_paths_render_as_anchored_bind_rules_in_enforce_only() {
+        let task = Task {
+            cli: "claude".into(),
+            path: "/Users/u/wt".into(),
+            sandbox_rw_paths: vec!["$WORKSPACE/.s".into(), "/Users/u/a+b".into(), " ".into(), "regex:^$HOME/p[0-9]+$".into()],
+            ..Default::default()
+        };
+        let agent = vec!["/Users/u/.agent".to_string(), "/Users/u/cursor-agent".to_string()];
+        let control = ControlPlanePaths { data_dir: None, socket: Some("/Users/u/ctl.sock".into()) };
+        let enforce = render_profile_with(&task, 51999, "claude", &agent, SandboxMode::Enforce, &control).unwrap();
+        let binds: Vec<&str> = enforce.lines().filter(|l| l.contains("local unix-socket")).collect();
+        assert!(binds.iter().any(|l| l.contains(r#"(regex #"^/Users/u/wt/\.s(/|$)")"#)), "$WORKSPACE substituted, escaped, anchored: {binds:?}");
+        assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/a\+b(/|$)"#)), "regex metachars in a path are escaped: {binds:?}");
+        assert!(binds.iter().any(|l| l.contains("/p[0-9]+$")), "a regex: entry passes through: {binds:?}");
+        assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/\.agent(/|$)"#)), "the agent's entries are included: {binds:?}");
+        assert!(binds.iter().any(|l| l.contains(r#"^/Users/u/cursor-agent(/|$)"#)), "a hyphen is left unescaped: {binds:?}");
+        assert_eq!(binds.len(), 5, "blank entries and the implicit task dir emit nothing: {binds:?}");
+        assert!(binds.iter().all(|l| l.starts_with("(allow network-bind")), "bind only, never inbound or outbound: {binds:?}");
+        let last_bind = enforce.rfind("local unix-socket").unwrap();
+        assert!(last_bind < enforce.rfind("/Users/u/ctl.sock").unwrap(), "the control-socket deny stays after every allow");
+
+        let fs = render_profile_with(&task, 0, "claude", &agent, SandboxMode::EnforceFs, &control).unwrap();
+        assert!(!fs.contains("local unix-socket"), "EnforceFs already allows network*, so it emits none");
+        let empty = Task { sandbox_rw_paths: Vec::new(), ..task };
+        let plain = render_profile_with(&empty, 51999, "claude", &[], SandboxMode::Enforce, &control).unwrap();
+        assert!(!plain.contains("local unix-socket"), "no Allowed paths, no rule: Enforce is unchanged");
     }
 
     #[test]

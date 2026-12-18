@@ -933,7 +933,7 @@ export default {
     resetProjectDefaults: "Reset to project defaults",
     resetProjectDefaultsTitle: "Re-sync from {{project}}'s current sandbox defaults (Settings → Projects).",
     allowedPathsLabel: "Allowed paths",
-    allowedPathsHint: "Extra dirs the agent can read AND write, on top of the task + agent + runtime defaults shown on the right. One per line. ~, $HOME, and $WORKSPACE expand at spawn time.",
+    allowedPathsHint: "Extra dirs the agent can read AND write, on top of the task + agent + runtime defaults shown on the right. One per line. ~, $HOME, and $WORKSPACE expand at spawn time. Under Enforce, tools can also bind unix sockets here, such as OpenTofu and Terraform providers (point PLUGIN_UNIX_SOCKET_DIR at one of these dirs).",
     chipGroupRw: "Always allowed, read + write (task + runtime)",
     chipGroupRo: "Always allowed, read only (system bins + linker)",
     chipGroupAgent: "Always allowed for {{agent}}",

@@ -926,7 +926,7 @@ export default {
     resetProjectDefaults: "重置为项目默认值",
     resetProjectDefaultsTitle: "从 {{project}} 当前的沙箱默认值重新同步（设置 → 项目）。",
     allowedPathsLabel: "允许的路径",
-    allowedPathsHint: "智能体可读取并写入的额外目录，在右侧显示的任务、智能体和运行时默认值之上。每行一个。~、$HOME 和 $WORKSPACE 在启动时展开。",
+    allowedPathsHint: "智能体可读取并写入的额外目录，在右侧显示的任务、智能体和运行时默认值之上。每行一个。~、$HOME 和 $WORKSPACE 在启动时展开。在 Enforce 模式下，工具也可以在这些目录中绑定 unix 套接字，例如 OpenTofu 和 Terraform 的 provider（将 PLUGIN_UNIX_SOCKET_DIR 指向其中一个目录）。",
     chipGroupRw: "始终允许，可读可写（任务 + 运行时）",
     chipGroupRo: "始终允许，只读（系统二进制 + 链接器）",
     chipGroupAgent: "对 {{agent}} 始终允许",
