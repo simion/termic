@@ -52,9 +52,18 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
     if mode != "dictate" && mode != "call" {
         return state("error", Some(format!("unknown voice mode {mode}")));
     }
+    // An agent that is not running is started first (what opening its
+    // terminal does), so a call or dictation on an idle task just works: the
+    // phone says Starting until this goes live.
     let (task_id, pty) = match resolve_pty(s, task, tab) {
-        Ok(p) => p,
-        Err(e) => return state("error", Some(e)),
+        Ok((id, pty)) => (id, Some(pty)),
+        Err(e) => {
+            let (projects, tasks) = s.host.projects_tasks();
+            match crate::cli_server::resolve_by_name(&projects, &tasks, task, None) {
+                Ok(t) => (t.id.clone(), None),
+                Err(_) => return state("error", Some(e)),
+            }
+        }
     };
     let (_, tasks) = s.host.projects_tasks();
     if tasks.iter().find(|t| t.id == task_id).is_some_and(|t| t.cli != "claude") {
@@ -83,13 +92,23 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
     *s.voice.lock().unwrap() = Some(tx);
     let s = s.clone();
     let call = mode == "call";
+    let (task, tab) = (task.to_string(), tab.map(str::to_string));
     std::thread::spawn(move || {
         dlog(&format!("[voice] {} {} in {task_id}", s.client.name, if call { "calls" } else { "dictates" }));
         HEARD.store(0, Ordering::Relaxed);
         PEAK.store(0, Ordering::Relaxed);
         SAID.store(0, Ordering::Relaxed);
         SAID_PEAK.store(0, Ordering::Relaxed);
-        let r = Live::open(&s, &pty).and_then(|mut live| if call { run_call(&s, &pty, &mut live, rx) } else { run_dictation(&s, &pty, &mut live, rx) });
+        let woke = pty.is_none();
+        let r = pty
+            .map_or_else(|| wake(&s, &task_id, &task, tab.as_deref()), Ok)
+            .and_then(|pty| {
+                // Hung up or cancelled while the agent started: stop there.
+                if woke && rx.try_recv().is_ok() {
+                    return Ok(());
+                }
+                Live::open(&s, &pty, woke).and_then(|mut live| if call { run_call(&s, &pty, &mut live, rx) } else { run_dictation(&s, &pty, &mut live, rx) })
+            });
         dlog(&format!(
             "[voice] ended: {:.1} s of microphone, peak {}; {:.1} s of Claude, peak {}",
             HEARD.load(Ordering::Relaxed) as f64 / 16000.0,
@@ -107,6 +126,21 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
             }
         }
     });
+}
+
+/// Start a task's agent in its last session (the webview's `wake_agent`) and
+/// wait for its PTY.
+fn wake(s: &Session, task_id: &str, task: &str, tab: Option<&str>) -> Result<String, String> {
+    dlog(&format!("[voice] starting the agent in {task_id}"));
+    s.host.rpc("wake_agent", serde_json::json!({ "taskId": task_id }), Duration::from_secs(30))?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match resolve_pty(s, task, tab) {
+            Ok((_, pty)) => return Ok(pty),
+            Err(e) if Instant::now() >= deadline => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
 }
 
 /// The phone's microphone, while a session is up.
@@ -140,7 +174,9 @@ struct Live {
 }
 
 impl Live {
-    fn open(s: &Session, pty: &str) -> Result<Live, String> {
+    /// `woke`: the agent was just started, so give Claude Code time to boot
+    /// and draw its input box, not the two seconds a repaint takes.
+    fn open(s: &Session, pty: &str, woke: bool) -> Result<Live, String> {
         let att = s.host.pty_subscribe(pty)?;
         let (rows, cols) = s.host.pty_size(pty).unwrap_or((24, 80));
         let mut screen = Screen::new(rows, cols);
@@ -149,7 +185,7 @@ impl Live {
         if live.look(s).input.is_none() {
             // Ctrl-L: Claude Code draws its whole screen again.
             s.host.pty_input(pty, b"\x0c")?;
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + Duration::from_secs(if woke { 30 } else { 2 });
             while live.look(s).input.is_none() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(100));
             }
