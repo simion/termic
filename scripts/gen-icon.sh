@@ -147,8 +147,8 @@ rsvg-convert -w 44 -h 32 "$OUT_DIR/tray-mac.svg" -o "$OUT_DIR/tray/tray-mac.png"
 # Variant icon sets: same tile plus a band in the UI's pill colour, so the
 # Termics that can run at once are told apart in the dock:
 #
-#   local/ blue band  (--color-info)  → `make local-beta`, bundled into Termic Beta.app
-#                                        via tauri.beta.conf.json
+#   local/ green band (--color-ok)    → `make local`, bundled into Termic Local.app
+#                                        via tauri.local.conf.json
 #   beta/  blue band  (--color-info)  → the Beta update channel. Only icon.png:
 #                                        updates.rs paints it onto NSApplication at
 #                                        run time, the bundle keeps the normal icon
@@ -170,7 +170,7 @@ for variant in local beta dev; do
   rm -rf "$VARIANT_DIR/android" "$VARIANT_DIR/ios" "$VARIANT_DIR"/Square*Logo.png "$VARIANT_DIR/StoreLogo.png"
   cp "$TMP/$variant.png" "$VARIANT_DIR/icon.png"
   pack_icns "$VARIANT_SVG" "$VARIANT_SVG" "$VARIANT_DIR/icon.icns"
-  # Only local ships a Windows bundle (tauri.beta.conf.json); dev never gets an .ico.
+  # Only local ships a Windows bundle (tauri.local.conf.json); dev never gets an .ico.
   if [[ "$variant" == local ]]; then
     bleed "$VARIANT_SVG" "$TMP/bleed-$variant.svg"
     pack_ico "$TMP/bleed-$variant.svg" "$TMP/bleed-$variant.svg" "$VARIANT_DIR/icon.ico"

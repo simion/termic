@@ -3,7 +3,7 @@
 // and the channel label; it has no rail row of its own.
 //
 // The channel, auto-download and badge are one switch each for every profile,
-// kept by Rust (updates.rs). The `make local-beta` build never updates itself,
+// kept by Rust (updates.rs). The `make local` build never updates itself,
 // so it shows the version alone.
 
 import { useEffect, useState } from "react";

@@ -128,7 +128,7 @@ pub async fn update_channel_set(app: AppHandle, beta: bool) -> Result<(), String
 /// The BETA Dock icon while Beta (and its badge) is on, painted onto the running app only:
 /// the bundle's icon file is never touched (that would break its signature),
 /// so Finder, and the Dock once the app quits, keep the normal icon. Only the
-/// shipped app: `make local-beta` shares the channel file but has its own
+/// shipped app: `make local` shares the channel file but has its own
 /// LOCAL icon, and dev has its own. Off clears it back to the bundle's icon.
 pub fn paint_channel_icon(app: &AppHandle, beta: bool) {
     #[cfg(all(target_os = "macos", not(debug_assertions)))]
@@ -522,9 +522,11 @@ fn unhealthy_before(contents: Option<&str>) -> u32 {
 /// Rescue at once, without waiting to see whether this launch comes up.
 fn rescue_at_once(before: u32) -> bool { before >= CRASH_LOOP }
 
-/// A beta bundle must not update itself into the shipped app (store/update.ts).
+/// A local bundle (`make local`, once `.beta`) must not update itself into
+/// the shipped app (store/update.ts).
 fn rescue_allowed(app: &AppHandle) -> bool {
-    supported() && !app.config().identifier.ends_with(".beta")
+    let id = &app.config().identifier;
+    supported() && !id.ends_with(".local") && !id.ends_with(".beta")
 }
 
 /// Called first thing in setup.

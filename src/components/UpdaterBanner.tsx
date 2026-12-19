@@ -80,7 +80,7 @@ export function UpdaterBanner() {
     );
   }
 
-  // Beta: "Termic Beta.app", built from a branch by `make local-beta` and installed
+  // Beta: "Termic Beta.app", built from a branch by `make local` and installed
   // next to the shipped app, sharing its data dir. It never self-updates
   // (store/update.ts skips the probe), so `update` is always null here and the
   // pill is permanent: the one thing telling this window apart from a shipped
@@ -94,9 +94,9 @@ export function UpdaterBanner() {
             ? t("updaterBanner.betaBuilt", { info })
             : t("updaterBanner.betaLocal")
         }
-        className="flex select-none items-center rounded-full border border-[var(--color-info)]/40 bg-[var(--color-info)]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-info)]"
+        className="flex select-none items-center rounded-full border border-[var(--color-ok)]/40 bg-[var(--color-ok)]/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ok)]"
       >
-        BETA
+        LOCAL
       </span>
     );
   }

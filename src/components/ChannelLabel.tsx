@@ -1,7 +1,7 @@
 // The update channel, Stable or Beta, where people look for the version: the
 // Settings rail's version line and the Changelog. A click leads to the switch
 // (Settings > Updates, the channel highlighted), the BETA pill's way in.
-// Not in the `make local-beta` build: it never updates itself.
+// Not in the `make local` build: it never updates itself.
 
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store/app";

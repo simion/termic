@@ -3078,13 +3078,15 @@ pub(crate) fn node() -> Option<Arc<Node>> {
     node_slot().lock().unwrap().clone()
 }
 
-/// "Beta" (its own bundle identifier) or "Dev" (a debug build, which shares
-/// the release's identifier); None for the release.
+/// "Local" (`make local`, its own bundle identifier; `.beta` is what it was
+/// called before the Beta channel took the word) or "Dev" (a debug build,
+/// which shares the release's identifier); None for the release.
 static FLAVOR: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
 
 fn ensure_node(app: &tauri::AppHandle) -> Option<Arc<Node>> {
-    let _ = FLAVOR.set(if app.config().identifier.ends_with(".beta") {
-        Some("Beta")
+    let id = &app.config().identifier;
+    let _ = FLAVOR.set(if id.ends_with(".local") || id.ends_with(".beta") {
+        Some("Local")
     } else if cfg!(debug_assertions) {
         Some("Dev")
     } else {

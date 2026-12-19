@@ -91,10 +91,10 @@ code.
   painted onto the running app (`paint_channel_icon`), at launch and the moment
   the switch flips. The bundle's icon file is never touched: rewriting it
   breaks the signature. Finder, and the Dock after quitting, show the normal
-  icon. Shipped app on macOS only (`com.simion.termic`): `make local-beta`
+  icon. Shipped app on macOS only (`com.simion.termic`): `make local`
   reads the same channel file and keeps its LOCAL icon.
 - **The BETA pill** in the top bar shows on a version with `-beta` and opens
-  the switch. The local `make local-beta` bundle (`isBetaBuild()`, its own bundle
+  the switch. The local `make local` bundle (`isBetaBuild()`, its own bundle
   id, never self-updates) is a different thing and keeps its own pill.
 - **Agents keep running through an update restart** (`pty_handoff.rs`, macOS
   and Linux, not AppImage). `relaunch` sets `ON_EXIT`; `cleanup_children` then

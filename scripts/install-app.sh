@@ -2,8 +2,8 @@
 # Swap a freshly-built .app into /Applications and launch it.
 #
 # Shared by `make install` (the shipped app: Termic.app, com.simion.termic)
-# and `make local-beta` (Termic Beta.app, com.simion.termic.beta — a parallel
-# install that shares the production data dir, see src-tauri/tauri.beta.conf.json).
+# and `make local` (Termic Local.app, com.simion.termic.local, a parallel
+# install that shares the production data dir, see src-tauri/tauri.local.conf.json).
 #
 # Usage: scripts/install-app.sh [APP_NAME] [BUNDLE_ID]
 #   APP_NAME  bundle basename without .app  (default: Termic)
@@ -87,7 +87,7 @@ fi
 
 # `-g` (background), NOT a plain `open`. Activating an app on macOS switches
 # the user to whichever Space its window lands on, and a rebuild is the worst
-# possible moment for that: you kicked off `make local-beta`, went to do something
+# possible moment for that: you kicked off `make local`, went to do something
 # else on another desktop, and get yanked back mid-sentence minutes later.
 # lib.rs already carries the same reasoning for `set_focus` (see
 # `focus_window_unless_e2e`), and the CLI's own auto-launch is `open -ga`

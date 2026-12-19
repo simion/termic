@@ -22,5 +22,5 @@ export const betaBadgeGet = () => invoke<boolean>("update_beta_badge_get");
 export const betaBadgeSet = (on: boolean) => invoke<void>("update_beta_badge_set", { on });
 
 /** A build published to the Beta channel: its version carries `-beta`. Not the
- *  local `make local-beta` bundle, which is `isBetaBuild()`. */
+ *  local `make local` bundle, which is `isBetaBuild()`. */
 export const isBetaVersion = (version: string) => /-beta\b/.test(version);

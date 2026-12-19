@@ -321,7 +321,7 @@ icons: ## Regenerate every icon size + format from src-tauri/icons/icon.svg.
 
 # ─── relaunch: keep the profile windows that were open ────────────────
 #
-# `make install` / `make local-beta` quit the running app and launch the new bundle.
+# `make install` / `make local` quit the running app and launch the new bundle.
 # With MORE THAN ONE profile window open (GH #280) the wrong set of windows
 # comes back: usually the root window stays hidden and a second profile comes
 # up alone.
@@ -433,10 +433,11 @@ install: build ## Build a release app, install it (/Applications on macOS, per-u
 	@./scripts/install-app.sh
 .PHONY: install
 
-# `Termic Beta.app` — a SECOND app installed next to the shipped one, from the
-# current branch. tauri.beta.conf.json renames the bundle, gives it its own
-# identifier (com.simion.termic.beta) and a LOCAL icon, so both live in
-# /Applications and both can run.
+# `Termic Local.app` — a SECOND app installed next to the shipped one, from the
+# current branch. tauri.local.conf.json renames the bundle, gives it its own
+# identifier (com.simion.termic.local) and a LOCAL icon, so both live in
+# /Applications. It was `make local-beta` / Termic Beta until the Beta update
+# channel took the word; that name still works.
 #
 # It deliberately shares the PRODUCTION data dir (~/Library/Application
 # Support/termic + ~/termic): APP_DIR only splits on debug_assertions
@@ -456,11 +457,11 @@ install: build ## Build a release app, install it (/Applications on macOS, per-u
 # (branch@sha, `+` when the tree was dirty) shows in its tooltip. The beta
 # never self-updates (store/update.ts skips the probe), so nothing can
 # overwrite this bundle with a shipped build behind your back. To move it
-# forward, re-run `make local-beta`.
+# forward, re-run `make local`.
 #
 # --bundles app: just the .app. No .dmg (nothing to distribute) and no updater
 # tarball, which is what wanted TAURI_SIGNING_PRIVATE_KEY.
-local-beta: ## Build the CURRENT BRANCH as Termic Beta (parallel install, shared data dir) and launch it.
+local: ## Build the CURRENT BRANCH as Termic Local (parallel install, shared data dir) and launch it.
 	@# Signed with the keychain's Developer ID when there is one. Ad-hoc, every
 	@# build was a NEW app to macOS: Local Network (and any other TCC grant)
 	@# switched on in System Settings never stuck, and discovery stayed
@@ -481,7 +482,7 @@ local-beta: ## Build the CURRENT BRANCH as Termic Beta (parallel install, shared
 	SHA="$$(git rev-parse --short HEAD)"; \
 	DIRTY=""; \
 	if [ -n "$$(git status --porcelain)" ]; then DIRTY="+"; fi; \
-	echo "→ Building Termic Beta from $$BRANCH@$$SHA$$DIRTY"; \
+	echo "→ Building Termic Local from $$BRANCH@$$SHA$$DIRTY"; \
 	SIGN=""; \
 	if [ "$$(uname)" = "Darwin" ]; then \
 	    SIGN="$$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ {print $$2; exit}')"; \
@@ -490,37 +491,37 @@ local-beta: ## Build the CURRENT BRANCH as Termic Beta (parallel install, shared
 	    echo "→ Tauri will warn 'skipping app notarization': expected. Only a DOWNLOADED app is checked for it; one installed from this machine is not."; \
 	else echo "→ No Developer ID in this keychain: ad-hoc signed (macOS forgets its permissions on every rebuild)"; fi; \
 	APPLE_SIGNING_IDENTITY="$${SIGN:--}" VITE_BETA=1 VITE_BETA_INFO="$$BRANCH@$$SHA$$DIRTY" \
-	    npm run tauri build -- --config src-tauri/tauri.beta.conf.json --bundles $(BETA_BUNDLES)
-	$(call quit_keeping_profiles,Termic Beta,com.simion.termic.beta)
-	@./scripts/install-app.sh "Termic Beta" com.simion.termic.beta
-.PHONY: local-beta
+	    npm run tauri build -- --config src-tauri/tauri.local.conf.json --bundles $(BETA_BUNDLES)
+	$(call quit_keeping_profiles,Termic Local,com.simion.termic.local)
+	@./scripts/install-app.sh "Termic Local" com.simion.termic.local
+.PHONY: local
 
-install-local-beta: local-beta ## Alias for `make local-beta`.
-.PHONY: install-local-beta
+local-beta install-local-beta: local ## Old names for `make local`.
+.PHONY: local-beta install-local-beta
 
 # `make beta` was the local build until the Beta channel took the word. It
 # stops rather than guess: a short name must never publish a release.
 beta install-beta:
 	@echo "make beta is gone. Pick one:"
-	@echo "  make local-beta     build this branch as Termic Beta, on this Mac only"
+	@echo "  make local          build this branch as Termic Local, on this Mac only"
 	@echo "  make release-beta   publish main to the Beta update channel"
 	@exit 1
 .PHONY: beta install-beta
 
 ifdef IS_WINDOWS
 uninstall: ## Remove the installed copies (shipped + beta). User data untouched.
-	@for app in "Termic" "Termic Beta"; do \
+	@for app in "Termic" "Termic Local" "Termic Beta"; do \
 	    un="$$LOCALAPPDATA/$$app/uninstall.exe"; \
 	    if [ -f "$$un" ]; then "$$un" //S && echo "✓ Uninstalled $$app"; else echo "  (not installed) $$app"; fi; \
 	done
 else ifdef IS_LINUX
 uninstall: ## Remove the installed copies (shipped + beta). User data untouched.
-	@D="$${TERMIC_INSTALL_DIR:-$$HOME/Applications}"; rm -f "$$D/Termic.AppImage" "$$D/Termic-Beta.AppImage" \
-	  && echo "✓ Removed Termic.AppImage + Termic-Beta.AppImage from $$D"
+	@D="$${TERMIC_INSTALL_DIR:-$$HOME/Applications}"; rm -f "$$D/Termic.AppImage" "$$D/Termic-Local.AppImage" "$$D/Termic-Beta.AppImage" \
+	  && echo "✓ Removed Termic.AppImage + Termic-Local.AppImage from $$D"
 else
 uninstall: ## Remove the installed copies (shipped + beta). User data untouched.
-	@rm -rf /Applications/Termic.app /Applications/termic.app "/Applications/Termic Beta.app" \
-	  && echo "✓ Removed Termic.app + Termic Beta.app from /Applications"
+	@rm -rf /Applications/Termic.app /Applications/termic.app "/Applications/Termic Local.app" "/Applications/Termic Beta.app" \
+	  && echo "✓ Removed Termic.app + Termic Local.app from /Applications"
 endif
 .PHONY: uninstall
 
