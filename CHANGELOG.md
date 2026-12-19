@@ -4,6 +4,17 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.42] - 2026-12-19
+
+Talk to Claude Code from your phone, and find any open PR in Todos.
+
+### Features
+- Remote: talk to Claude Code from the phone app. Dictate into a task's Claude (hold or tap the mic), or call it and talk out loud through Claude Code's own `/voice`. Turn it on in the new Settings › Mobile page: it adds a microphone named Termic Remote Voice that Claude Code hears while you talk, and your usual microphone comes back when you stop. During a call the phone hears only Claude Code, so the Mac keeps its own speakers. Calls need macOS 14.2 or later and the phone app's latest update.
+- A task's footer has buttons for Claude Code's `/voice`: dictate by holding or tapping, start a call, hang up.
+- Settings has a Mobile page for pairing a phone, the phone apps and voice, separate from Remote.
+- Todos: the filter bar searches each repo's open pull requests and issues on GitHub, not just the first page, and lists are ordered by last activity, so an older PR with recent comments shows up. The bar is the board's, with `is:`, `role:`, `project:`, `author:` and `label:` filters. Thanks to [wagoodman](https://github.com/wagoodman) ([#515](https://github.com/simion/termic/pull/515)).
+- Sandbox: an Enforce-caged agent may now bind unix sockets inside the folders in its Allowed paths, so tools that run a local plugin server (OpenTofu and Terraform providers) start inside the cage. Thanks to [brkane](https://github.com/brkane) ([#514](https://github.com/simion/termic/pull/514), #508).
+
 ## [2.5.41] - 2026-12-17
 
 Tasks name themselves, updates keep your agents running, and GitHub polling is yours to tune.

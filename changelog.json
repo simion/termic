@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.42",
+      "date": "2026-12-19",
+      "summary": "Talk to Claude Code from your phone, and find any open PR in Todos."
+    },
+    {
       "version": "2.5.41",
       "date": "2026-12-17",
       "summary": "Tasks name themselves, updates keep your agents running, and GitHub polling is yours to tune."
