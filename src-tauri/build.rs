@@ -3,6 +3,7 @@ use std::process::Command;
 
 fn main() {
     build_cli_sidecar();
+    build_audio_driver();
     tauri_build::build()
 }
 
@@ -95,4 +96,24 @@ fn build_cli_sidecar() {
             }
         }
     }
+}
+
+/// The Termic Audio HAL plug-in (macos-audio/, docs/remote.md "Voice"),
+/// compiled into OUT_DIR for `voice_audio.rs` to embed and install. Both
+/// arches in one file: the plug-in is loaded by coreaudiod, whose arch is
+/// the Mac's, not the app's.
+fn build_audio_driver() {
+    println!("cargo:rerun-if-changed=macos-audio");
+    if !std::env::var("TARGET").unwrap_or_default().ends_with("-apple-darwin") {
+        return;
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("TermicAudio");
+    let status = Command::new("clang")
+        .args(["-arch", "arm64", "-arch", "x86_64", "-O2", "-Wall", "-Wno-unused-parameter", "-bundle", "-mmacosx-version-min=12.0", "-o"])
+        .arg(&out)
+        .arg("macos-audio/TermicAudio.c")
+        .args(["-framework", "CoreAudio", "-framework", "CoreFoundation"])
+        .status()
+        .expect("failed to spawn clang for the Termic Audio plug-in");
+    assert!(status.success(), "building the Termic Audio plug-in failed");
 }

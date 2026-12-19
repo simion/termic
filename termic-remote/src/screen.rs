@@ -18,9 +18,37 @@ use crate::wire::{Question, QuestionOption, Quiz, QuizItem};
 /// mid-stream is fine: TUIs redraw their whole frame, and a garbled first
 /// line scrolls away or is overwritten.
 pub fn render(bytes: &[u8], rows: u16, cols: u16) -> Vec<String> {
-    let mut p = vt100::Parser::new(rows.max(2), cols.max(10), 0);
-    p.process(bytes);
-    p.screen().rows(0, cols.max(10)).map(|r| r.trim_end().to_string()).collect()
+    let mut s = Screen::new(rows, cols);
+    s.feed(bytes);
+    s.lines()
+}
+
+/// A screen kept live from every byte of a PTY's output. Claude Code draws
+/// only the cells that changed, so once its last full frame has left the
+/// retained output, a replayed tail shows little more than its level meter.
+pub struct Screen(vt100::Parser);
+
+impl Screen {
+    pub fn new(rows: u16, cols: u16) -> Screen {
+        Screen(vt100::Parser::new(rows.max(2), cols.max(10), 0))
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.0.process(bytes);
+    }
+
+    pub fn resize(&mut self, rows: u16, cols: u16) {
+        let size = (rows.max(2), cols.max(10));
+        if self.0.screen().size() != size {
+            self.0.set_size(size.0, size.1);
+        }
+    }
+
+    /// One string per row, right-trimmed.
+    pub fn lines(&self) -> Vec<String> {
+        let cols = self.0.screen().size().1;
+        self.0.screen().rows(0, cols).map(|r| r.trim_end().to_string()).collect()
+    }
 }
 
 // '⟩': Muse. '→': cursor-agent's approval menu ("→ Run (once) (y)").
@@ -610,6 +638,36 @@ pub fn elapsed_ms(lines: &[String]) -> Option<i64> {
     })
 }
 
+/// Claude Code's voice, as its screen shows it (docs/remote.md, Voice).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClaudeVoice {
+    /// The input box's text, wrapped rows joined, without the level meter
+    /// it draws while listening. None: no input box on screen.
+    pub input: Option<String>,
+    /// It is still listening or transcribing (the status above the box).
+    pub busy: bool,
+    /// A `/voice call` is up (its footer offers to hang up).
+    pub in_call: bool,
+}
+
+pub fn claude_voice(lines: &[String]) -> ClaudeVoice {
+    let mut v = ClaudeVoice { in_call: lines.iter().rev().take(6).any(|l| l.contains("ctrl+x h to hang up")), ..Default::default() };
+    // The box is the last `❯ ` row with a rule right above it (which may
+    // carry the session's name: `──── claude-2 ─`), up to the rule under it.
+    let ruled = |l: &str| is_rule(l) || l.trim_start().starts_with("────");
+    let Some(top) = (1..lines.len()).rev().find(|&i| lines[i].starts_with('❯') && ruled(&lines[i - 1])) else { return v };
+    let mut rows = vec![lines[top].trim_start_matches('❯').trim().to_string()];
+    rows.extend(lines[top + 1..].iter().take_while(|l| !is_rule(l)).map(|l| l.trim().to_string()));
+    let text = rows.iter().filter(|r| !r.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+    let text = text.trim_end_matches(|c| ('▁'..='█').contains(&c)).trim_end();
+    v.input = Some(text.to_string());
+    v.busy = lines[top.saturating_sub(3)..top].iter().any(|l| {
+        let t = l.trim();
+        t.ends_with("listening…") || t.ends_with("Transcribing…")
+    });
+    v
+}
+
 /// FNV-1a, hex: a stable id for a question's text within one host.
 fn fnv(s: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -1174,5 +1232,47 @@ to settings.json)
         assert_eq!(q.kind, "menu");
         assert_eq!(q.options[1].label, "Skip");
     }
-}
 
+    #[test]
+    fn claude_voice_reads_the_box() {
+        let rule = "─".repeat(40);
+        let screen = |above: &str, input: &[&str], footer: &str| {
+            let mut l = vec!["⏺ earlier".to_string(), format!("{:>40}", above), rule.clone()];
+            l.extend(input.iter().map(|s| s.to_string()));
+            l.extend([rule.clone(), footer.to_string()]);
+            l
+        };
+        let v = claude_voice(&screen("listening…", &["❯ What is the capital of▄"], "  ⏵⏵ auto mode on"));
+        assert_eq!(v, ClaudeVoice { input: Some("What is the capital of".into()), busy: true, in_call: false });
+        let v = claude_voice(&screen("Transcribing…", &["❯ a long sentence that", "  wraps onto a second row"], ""));
+        assert_eq!(v.input.as_deref(), Some("a long sentence that wraps onto a second row"));
+        assert!(v.busy);
+        let v = claude_voice(&screen("", &["❯ "], "  ✔ Call · listening · ctrl+x m to mute · ctrl+x h to hang up"));
+        assert_eq!(v, ClaudeVoice { input: Some("".into()), busy: false, in_call: true });
+        // "listening…" in the conversation is not the status.
+        let mut l = screen("", &["❯ done"], "");
+        l.insert(0, "the model said listening…".into());
+        assert!(!claude_voice(&l).busy);
+        assert_eq!(claude_voice(&["no box".into()]).input, None);
+        // The rule above can carry the session's name.
+        let named = vec!["──────────────── claude-2 ─".to_string(), "❯ hello".into(), rule.clone()];
+        assert_eq!(claude_voice(&named).input.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn a_live_screen_keeps_what_a_tail_loses() {
+        // A whole frame, then the cell-by-cell updates Claude Code sends
+        // while its meter moves: the tail alone has no box.
+        let frame = "\x1b[H\x1b[2J\x1b[3;1H────────────\x1b[4;1H❯ hello\x1b[5;1H────────────";
+        let meter = "\x1b[H\r\x1b[2C\x1b[1B\u{2585}".repeat(50);
+        let mut live = Screen::new(6, 20);
+        live.feed(frame.as_bytes());
+        live.feed(meter.as_bytes());
+        assert_eq!(claude_voice(&live.lines()).input.as_deref(), Some("hello"));
+        assert_eq!(claude_voice(&render(meter.as_bytes(), 6, 20)).input, None);
+        // Following the PTY's size keeps it.
+        live.resize(8, 30);
+        assert_eq!(live.lines().len(), 8);
+        assert_eq!(claude_voice(&live.lines()).input.as_deref(), Some("hello"));
+    }
+}

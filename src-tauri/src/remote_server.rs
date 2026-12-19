@@ -35,6 +35,9 @@ use termic_remote::wire::{self, caps, ClientKind, ClientMsg, Diff, HostKind, Ser
 use termic_remote::ws;
 use termic_remote::{FrameRead, FrameWrite};
 
+#[path = "remote_voice.rs"]
+mod voice;
+
 use crate::cli_server::CliHost;
 use crate::dlog;
 use crate::peers::{Grant, Node};
@@ -108,6 +111,8 @@ struct Session {
     live: u64,
     /// Its notices registration while the app is in front (`away` drops it).
     notices: Mutex<Option<u64>>,
+    /// Its voice session's stop (remote_voice.rs), while it talks.
+    voice: Mutex<Option<mpsc::Sender<voice::Stop>>>,
 }
 
 /// Serve one upgraded connection until it ends. Called on the listener's
@@ -170,6 +175,9 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         caps_list.push(caps::PLAN.to_string());
         caps_list.push(caps::ACCOUNTS.to_string());
         caps_list.push(caps::USAGE.to_string());
+        if cfg!(target_os = "macos") && client.drives() {
+            caps_list.push(caps::VOICE.to_string());
+        }
     }
     let welcome = ServerMsg::Welcome {
         v: wire::VERSION,
@@ -209,6 +217,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         chat: AtomicU64::new(0),
         live,
         notices: Mutex::new(None),
+        voice: Mutex::new(None),
     });
 
     let writer_thread = {
@@ -242,6 +251,8 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         node.unregister_notices(seq);
     }
     s.done.store(true, Ordering::SeqCst);
+    // Its going ends a voice session: dropping the stop's sender does.
+    s.voice.lock().unwrap().take();
     close_term(&s);
     s.out.stop();
     drop(s);
@@ -551,6 +562,14 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
         }
         // A raw device token from an older phone: useless without the push
         // service's keys, so it is no push (docs/remote.md, Push).
+        ClientMsg::VoiceStart { task, tab, mode } => {
+            if !s.client.drives() {
+                return error(s, "this computer only lets yours reply to its tasks");
+            }
+            voice::start(s, &task, tab.as_deref(), &mode);
+        }
+        ClientMsg::VoiceAudio { data } => voice::audio(s, &data),
+        ClientMsg::VoiceStop { action } => voice::stop(s, &action),
         ClientMsg::PushToken { .. } | ClientMsg::Hello { .. } | ClientMsg::Unknown => {}
     }
 }

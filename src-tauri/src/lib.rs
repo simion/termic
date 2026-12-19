@@ -66,6 +66,7 @@ mod push;
 mod remote_client;
 mod relay;
 mod remote_server;
+mod voice_audio;
 mod server_projects;
 mod task_host;
 // Config sync through a git repo the user owns (docs/ideas/config-sync.md).

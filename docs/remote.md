@@ -920,6 +920,56 @@ sealed handshake runs end to end, exactly as on the LAN.
   relay logs `[remote] <phone> (Phone) connected from the relay`.
 - All of this is the Rust side: the webview's CSP is unchanged.
 
+## Voice
+
+A phone talks to a task's Claude Code through Claude Code's OWN voice
+(`/voice`): the phone never recognises speech. macOS only for now; the
+capability `voice` is advertised to a driving phone only by a Mac, and
+the phone shows its mic and call button only then, on a Claude task.
+
+- **Termic Audio** (`src-tauri/macos-audio/`) is a HAL plug-in: a virtual
+  48 kHz device whose input plays what Termic feeds it (custom property
+  `tfed`) and whose output Termic drains (`tdrn`). `build.rs` compiles it
+  into the app; the first voice request installs it into
+  `/Library/Audio/Plug-Ins/HAL` with an administrator prompt on the Mac
+  (`voice_audio::install`) and the phone is told to try again. While a
+  session runs it is the Mac's default input (and, on a call, output);
+  the old defaults come back at the end unless the user picked another
+  device meanwhile.
+- **Wire**: the phone sends `voice_start {task, tab?, mode: "dictate" |
+  "call"}`, then `voice_audio {data}` (16 kHz mono s16le, base64) and
+  `voice_stop {action: "keep" | "cancel"}`; the host answers
+  `voice_state {state: "live" | "ended" | "error", message?}`,
+  `voice_text {text, done?}` and, on a call, `voice_audio`. One session
+  per Mac: there is one default input.
+- **Dictation** (`remote_voice.rs`) turns on `/voice hold` if Claude
+  Code's settings do not already have it, then holds the push-to-talk key
+  by typing a space every 40 ms (a held key's repeat). The input box
+  fills as Claude Code hears; changes go to the phone every 200 ms. On
+  `keep` it waits for the box to settle, empties it and sends the text
+  with `done`. The phone sends it (hold to talk: release sends, sliding
+  left past 90 pt cancels) or puts it in its composer (tap, tap again:
+  the user sends).
+- **A call** types `/voice call` (Claude Code's echo-cancelled two-way
+  mode), streams Termic Audio's output back to the phone, and hangs up
+  with ctrl+x h when the phone does. The phone runs iOS voice processing,
+  so Claude's voice from its speaker is not heard back.
+- **Reading Claude Code's screen**: Claude Code repaints only the cells
+  that change, so a replay of the retained output tail (`screen_of`)
+  shows little more than the level meter once the last full frame has
+  left the 256 KB ring, which a few minutes of the meter does. A voice
+  session subscribes to the PTY and keeps one live `screen::Screen` for
+  its whole length, and sends ctrl-L (a full repaint) if the box is not
+  on it at the start.
+- Log lines, under `[voice]`: `<phone> dictates|calls in <task>`, then
+  `ended: X s of microphone, peak N; Y s of Claude, peak M`. A peak of 0
+  means the phone sent silence.
+- Testing on the iOS simulator: its microphone needs macOS's permission
+  for `SimulatorTrampoline.xpc` (until it is answered, the app's audio
+  engine hangs in `inputNode`), and picks its input under Device > Sound;
+  "Use System Settings" follows the Mac's default input, which is Termic
+  Audio during a session, so pick BlackHole by name and play into it.
+
 ## Not done / known limits
 
 - termic-server builds: `scripts/build-termic-server.mjs` builds static
@@ -946,6 +996,11 @@ sealed handshake runs end to end, exactly as on the LAN.
   it reaches the computer directly.
 - A paired computer's tasks have no file tree, editor or diff in the
   desktop view (a server's do: see "Servers").
+- Voice is macOS only. On Windows and Linux there is no Termic Audio
+  yet, and the phone hides its mic and call button.
+- The other screen readers here (questions on a phone) still replay the
+  output tail, and can miss Claude Code's screen the same way after a
+  long stretch of small repaints (see "Voice").
 - On the phone, the screen reader understands Claude's, Codex's and
   Antigravity's prompts; other agents' fall back to Approve (Enter) /
   Deny (Esc) with the terminal in view.

@@ -55,6 +55,10 @@ pub mod caps {
     pub const ACCOUNTS: &str = "accounts";
     /// Task rows carry their agent's plan usage (`usage`).
     pub const USAGE: &str = "usage";
+    /// `voice_start`: talk to a task's Claude through Claude Code's own
+    /// voice (dictation and `/voice call`), the phone's microphone routed
+    /// into this computer's Termic Audio device. A Mac only.
+    pub const VOICE: &str = "voice";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that
@@ -246,6 +250,24 @@ pub enum ClientMsg {
     Away {},
     /// The app is in front again.
     Back {},
+    /// Talk to a task's Claude through Claude Code's own voice
+    /// (docs/remote.md, Voice). `mode` "dictate" holds its push-to-talk
+    /// key while the phone records; "call" starts `/voice call`. The
+    /// phone's microphone follows as `voice_audio`. One at a time on a
+    /// computer; answered with `voice_state`.
+    VoiceStart {
+        task: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<String>,
+        mode: String,
+    },
+    /// The phone's microphone: 16 kHz mono signed 16-bit little-endian
+    /// PCM, base64.
+    VoiceAudio { data: String },
+    /// End it. Dictation: "keep" hands the words to the phone (a last
+    /// `voice_text` with `done`) and empties the agent's input box;
+    /// "cancel" drops them. A call hangs up on either.
+    VoiceStop { action: String },
     #[serde(other)]
     Unknown,
 }
@@ -368,6 +390,23 @@ pub enum ServerMsg {
     /// This computer's phone-notification delays, after the welcome and in
     /// answer to `ClientMsg::NotifyPrefs`.
     NotifyPrefs { attention_s: i32, done_s: i32 },
+    /// The voice session: "live" (listening, or the call is up), "ended",
+    /// or "error" with `message`.
+    VoiceState {
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    /// What Claude Code has heard so far, as its input box shows it.
+    /// `done` on the last one, after a `voice_stop` "keep": the words are
+    /// the phone's now (the box was emptied).
+    VoiceText {
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        done: bool,
+    },
+    /// A call's other side, Claude's voice, as the phone's `voice_audio`.
+    VoiceAudio { data: String },
     #[serde(other)]
     Unknown,
 }
@@ -772,6 +811,9 @@ mod tests {
             (ClientMsg::Transcript { id: "2".into(), task: "x".into(), tab: None }, json!({"t":"transcript","id":"2","task":"x"})),
             (ClientMsg::Transcript { id: "2".into(), task: "x".into(), tab: Some("t2".into()) }, json!({"t":"transcript","id":"2","task":"x","tab":"t2"})),
             (ClientMsg::ChatOpen { task: "x".into(), tab: Some("t2".into()) }, json!({"t":"chat_open","task":"x","tab":"t2"})),
+            (ClientMsg::VoiceStart { task: "x".into(), tab: None, mode: "dictate".into() }, json!({"t":"voice_start","task":"x","mode":"dictate"})),
+            (ClientMsg::VoiceAudio { data: "AAA=".into() }, json!({"t":"voice_audio","data":"AAA="})),
+            (ClientMsg::VoiceStop { action: "keep".into() }, json!({"t":"voice_stop","action":"keep"})),
             (ClientMsg::Ping {}, json!({"t":"ping"})),
             (
                 ClientMsg::PushReg { handle: "aGFuZGxl".into(), key: "a2V5".into(), ent: "e.s".into(), state: String::new() },
@@ -811,6 +853,10 @@ mod tests {
             (ServerMsg::TermResize { cols: 100, rows: 30 }, json!({"t":"term_resize","cols":100,"rows":30})),
             (ServerMsg::TermClosed { reason: "exited".into() }, json!({"t":"term_closed","reason":"exited"})),
             (ServerMsg::Pong {}, json!({"t":"pong"})),
+            (ServerMsg::VoiceState { state: "error".into(), message: Some("busy".into()) }, json!({"t":"voice_state","state":"error","message":"busy"})),
+            (ServerMsg::VoiceText { text: "hi".into(), done: false }, json!({"t":"voice_text","text":"hi"})),
+            (ServerMsg::VoiceText { text: "hi".into(), done: true }, json!({"t":"voice_text","text":"hi","done":true})),
+            (ServerMsg::VoiceAudio { data: "AAA=".into() }, json!({"t":"voice_audio","data":"AAA="})),
             (ServerMsg::PtyData { pid: "p1".into(), data: "eA==".into(), at: None }, json!({"t":"pty_data","pid":"p1","data":"eA=="})),
             (ServerMsg::PtyExit { pid: "p1".into(), reason: "exited".into() }, json!({"t":"pty_exit","pid":"p1","reason":"exited"})),
             (ServerMsg::Ack { id: "k1".into(), ok: false, message: Some("stale".into()) }, json!({"t":"ack","id":"k1","ok":false,"message":"stale"})),
