@@ -26,12 +26,12 @@ import { ShortcutsSection } from "./ShortcutsSection";
 import { AgentsSection } from "./AgentsSection";
 import { PromptLibrarySection } from "./PromptLibrarySection";
 import { DockerSection } from "./DockerSection";
-import { RemoteSection, ServersSection } from "./RemoteSection";
+import { MobileSection, RemoteSection, ServersSection } from "./RemoteSection";
 import { SettingsSearchInput, SettingsSearchResults, useSearchHighlight, useSettingsIndex, type SearchTarget } from "./SettingsSearch";
 import { search, type SearchEntry, type SettingsTab } from "./searchIndex";
 
 // Rail order, which is also the order search hits are listed in.
-const ORDER: SettingsTab[] = ["general", "appearance", "agents", "cli", "mcp", "remote", "servers", "tasks", "notifications", "prompts", "shortcuts", "profiles", "sync", "sandbox", "secrets", "docker", "repositories"];
+const ORDER: SettingsTab[] = ["general", "appearance", "agents", "cli", "mcp", "mobile", "remote", "servers", "tasks", "notifications", "prompts", "shortcuts", "profiles", "sync", "sandbox", "secrets", "docker", "repositories"];
 
 // Lazy: it pulls in the prefs registry and the sync module, neither of which
 // belongs on the app-start path (Settings itself is imported by App).
@@ -69,7 +69,7 @@ export function Settings() {
   const labels = useMemo(() => {
     const l: Partial<Record<SettingsTab, string>> = {
       general: t("rail.general"), appearance: t("rail.appearance"), agents: t("rail.agents"), cli: t("rail.cli"),
-      remote: tr("rail.label"), servers: tr("rail.servers"), tasks: t("rail.tasks"), notifications: t("rail.notifications"),
+      mobile: tr("rail.mobile"), remote: tr("rail.label"), servers: tr("rail.servers"), tasks: t("rail.tasks"), notifications: t("rail.notifications"),
       prompts: t("rail.prompts"), shortcuts: t("rail.shortcuts"), profiles: t("rail.profiles"), sync: t("rail.sync"),
       sandbox: t("rail.sandbox"), secrets: t("rail.secrets"), docker: t("rail.docker"),
       updates: t("rail.updates"),
@@ -163,8 +163,12 @@ export function Settings() {
             Servers: where a project's tasks run when not here. */}
         <RailItem icon={<Bot className="h-4 w-4" />} label={t("rail.cli")} tabId="cli"
           active={tab === "cli" || tab === "mcp"} onClick={() => openSettings("mcp")} />
-        {/* "peers" is an old tab id that lands on Remote control. */}
-        <RailItem icon={<Smartphone className="h-4 w-4" />} label={tr("rail.label")} badge={t("rail.badgeExp")} tabId="remote"
+        {/* Mobile: the phone app, its voice and its pushes. Remote control:
+            other computers. Two pages, one listener (Share on this network
+            sits on both). "peers" is an old tab id that lands on Remote control. */}
+        <RailItem icon={<Smartphone className="h-4 w-4" />} label={tr("rail.mobile")} badge={t("rail.badgeExp")} tabId="mobile"
+          active={tab === "mobile"} onClick={() => openSettings("mobile")} />
+        <RailItem icon={<Monitor className="h-4 w-4" />} label={tr("rail.label")} badge={t("rail.badgeExp")} tabId="remote"
           active={tab === "remote" || tab === "peers"} onClick={() => openSettings("remote")} />
         <RailItem icon={<Server className="h-4 w-4" />} label={tr("rail.servers")} badge={t("rail.badgeExp")} tabId="servers"
           active={tab === "servers"} onClick={() => openSettings("servers")} />
@@ -256,6 +260,7 @@ export function Settings() {
           {tab === "sandbox"     && <SandboxSection />}
           {tab === "secrets"     && <Suspense fallback={null}><SecretsSection /></Suspense>}
           {tab === "docker"      && <DockerSection />}
+          {tab === "mobile" && <MobileSection />}
           {(tab === "remote" || tab === "peers") && <RemoteSection />}
           {tab === "servers" && <ServersSection />}
           {/* MCP & CLI: the CLI and MCP are two presentations of the
@@ -327,7 +332,7 @@ function RailFooterVersion({ active }: { active: boolean }) {
           active ? "bg-[var(--color-sel)] text-[var(--color-fg)]" : "text-[var(--color-fg-faint)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg-dim)]",
         )}
       >
-        Termic {version}
+        {version}
       </button>
       <ChannelLabel />
       {/* Icon only: the row is the version line, and a labelled button here

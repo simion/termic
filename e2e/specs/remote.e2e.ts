@@ -124,7 +124,7 @@ describe("Phones and servers", () => {
     for (const p of s?.phones ?? []) {
       await browser.execute((id) => window.__termic!.invoke("phone_unpair", { id }), p.id).catch(() => {});
     }
-    await browser.execute(() => window.__termic!.useApp.getState().openSettings("remote"));
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
   });
 
   after(async () => {
@@ -141,20 +141,18 @@ describe("Phones and servers", () => {
     }).catch(() => {});
   });
 
-  it("opens with no phone and no server, servers in a section of their own", async () => {
-    await waitVisible('[data-testid="remote-section"]');
+  it("opens with no phone and no server: phones, computers and servers on pages of their own", async () => {
+    await waitVisible('[data-testid="mobile-section"]');
     expect(await browser.execute(() => !!document.querySelector('[data-testid="remote-phones"]'))).toBe(false);
-    // Remote control is what drives this computer over the network: phones,
-    // then paired computers. Servers (where projects run) are not on it.
-    expect(await browser.execute(() => {
-      const top = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().top;
-      return top("remote-connect-phone") < top("settings-peers");
-    })).toBe(true);
+    // Mobile is the phone app alone: no paired computers, no servers.
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="settings-peers"]'))).toBe(false);
     expect(await browser.execute(() => !!document.querySelector('[data-testid="remote-add-server"]'))).toBe(false);
-    // The rail: MCP & CLI, Remote control, Servers, in that order.
+    // Phone voice is offered before any phone is paired (macOS only).
+    if (process.platform === "darwin") await waitVisible('[data-testid="remote-phone-voice"]');
+    // The rail: MCP & CLI, Mobile, Remote control, Servers, in that order.
     expect(await browser.execute(() => {
-      const t = ["cli", "remote", "servers"].map(id => document.querySelector(`[data-rail-item="${id}"]`)?.getBoundingClientRect().top ?? -1);
-      return t.every(x => x >= 0) && t[0] < t[1] && t[1] < t[2];
+      const t = ["cli", "mobile", "remote", "servers"].map(id => document.querySelector(`[data-rail-item="${id}"]`)?.getBoundingClientRect().top ?? -1);
+      return t.every(x => x >= 0) && t[0] < t[1] && t[1] < t[2] && t[2] < t[3];
     })).toBe(true);
     await clickPresent('[data-rail-item="servers"]');
     await waitVisible('[data-testid="servers-section"]');
@@ -162,12 +160,17 @@ describe("Phones and servers", () => {
     // Servers say what they are and how they work, in three steps.
     expect(await browser.execute(() => document.querySelectorAll('[data-testid="servers-how"] li').length)).toBe(3);
     await snap("settings-servers-empty.png");
+    // Remote control is the other computers alone: no phone card.
     await clickPresent('[data-rail-item="remote"]');
     await waitVisible('[data-testid="remote-section"]');
+    await waitVisible('[data-testid="settings-peers"]');
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="remote-connect-phone"]'))).toBe(false);
     await snap("settings-remote-control.png");
-    // The phone card is open, with where to get the app on each platform.
+    await clickPresent('[data-rail-item="mobile"]');
+    await waitVisible('[data-testid="mobile-section"]');
+    // The phone card, with where to get the app on each platform.
     await waitVisible('[data-testid="remote-connect-phone"]');
-    expect(await browser.execute(() => document.querySelector('[data-testid="phone-get-ios"]')?.getAttribute("data-url"))).toBe("https://testflight.apple.com/join/SqxhPr6a");
+    expect(await browser.execute(() => document.querySelector('[data-testid="phone-get-ios"]')?.getAttribute("data-url"))).toBe("https://apps.apple.com/app/termic-remote/id6837626779");
     expect(await browser.execute(() => document.querySelector('[data-testid="phone-get-android"]')?.getAttribute("data-url"))).toBe("https://play.google.com/store/apps/details?id=dev.termic.remote");
     await snap("remote-settings-empty.png");
   });
@@ -190,8 +193,8 @@ describe("Phones and servers", () => {
     await snap("remote-sidebar-phone.png");
     await browser.keys("Escape");
     await waitGone('[data-testid="phone-qr"]');
-    await browser.execute(() => window.__termic!.useApp.getState().openSettings("remote"));
-    await waitVisible('[data-testid="remote-section"]');
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
+    await waitVisible('[data-testid="mobile-section"]');
   });
 
   it("shows a QR code with a countdown, turning sharing on to do it", async () => {
@@ -274,10 +277,10 @@ describe("Phones and servers", () => {
       (window.__termic!.useApp.getState().tabs[t] ?? []).some((x: any) => x.ptyId), task)).toBe(true);
     p.close();
     // Leave things as the cases after this expect: no extra task, and the
-    // Remote control page open.
+    // Mobile page open.
     await cliRpc({ cmd: "archive", task: "phone-wake", force: true });
-    await browser.execute(() => window.__termic!.useApp.getState().openSettings("remote"));
-    await waitVisible('[data-testid="remote-section"]');
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
+    await waitVisible('[data-testid="mobile-section"]');
   });
 
   it("hides a terminal another screen took, behind Continue here; only that takes it back", async () => {
@@ -319,8 +322,8 @@ describe("Phones and servers", () => {
       { timeout: 10_000, timeoutMsg: "Continue here did not take the size back" });
     p.close();
     await cliRpc({ cmd: "archive", task: "size-owner", force: true });
-    await browser.execute(() => window.__termic!.useApp.getState().openSettings("remote"));
-    await waitVisible('[data-testid="remote-section"]');
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
+    await waitVisible('[data-testid="mobile-section"]');
   });
 
   it("a stop from outside (a phone, another computer, the CLI) stops the task here too", async () => {
@@ -334,8 +337,8 @@ describe("Phones and servers", () => {
       return !s.mountedTasks.has(t) && s.activeTaskId !== t && !(s.tabs[t] ?? []).some((x: any) => x.ptyId);
     }, task), { timeout: 10_000, timeoutMsg: "the task was not stopped here" });
     await cliRpc({ cmd: "archive", task: "outside-stop", force: true });
-    await browser.execute(() => window.__termic!.useApp.getState().openSettings("remote"));
-    await waitVisible('[data-testid="remote-section"]');
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
+    await waitVisible('[data-testid="mobile-section"]');
   });
 
   it("unpairs a phone after a confirmation, cutting its live connection", async () => {

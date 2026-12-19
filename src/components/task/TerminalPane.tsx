@@ -76,6 +76,7 @@ import { usePrefs, useResolvedThemeFull, currentTerminalStack, currentTerminalTh
 import { spawnArgsForCli, lastSessionName, rememberSessionName, sessionNameFor, spawnCommandForCli, tryToggleYoloLive, envForCli, agentDisplayName, cliSupportsIdSession, cliSupportsCaptureResume, postLaunchCaptureForCli, decideResume, spawnResumeShape, resumeIdArgsForCli, resumePickerArgsForCli, workDoneCapable, terminalLaunchCommand, isTerminalCli, classifyAgentTitle, compileSignals, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, STICKY_DONE_MS, ATTENTION_ECHO_MS, workingClearsBell, PERMISSION_PROMPT_TAIL_ROWS, builtinBaseId, BUILTIN_OUTPUT_SIGNALS, resolveAgent } from "@/lib/agents";
 import { recordTitle, recordHook, noteSubmit, noteDone } from "@/lib/agentSignalLog";
 import { MessageQueueButton } from "./MessageQueueButton";
+import { VoiceButtons, voiceTerms } from "./VoiceButtons";
 import { PlanButton } from "@/components/task/PlanButton";
 import { ReviewCommentsBar } from "./ReviewCommentsBar";
 import { IS_WINDOWS } from "@/lib/platform";
@@ -293,6 +294,11 @@ export function TerminalPane({ task, tab, active }: Props) {
   const unlistenExitRef = useRef<(() => void) | null>(null);
   const unlistenSudoRef = useRef<(() => void) | null>(null);
   const ptyRef = useRef<string | null>(null);
+  // The footer's voice buttons read this tab's screen (VoiceButtons.tsx).
+  useEffect(() => {
+    voiceTerms.set(tab.id, () => termRef.current);
+    return () => { voiceTerms.delete(tab.id); };
+  }, [tab.id]);
   // The account the CURRENT process was spawned with (GH #278). A ref rather
   // than state: it is read on the OSC path, which runs on every turn, and it
   // never needs to paint anything by itself.
@@ -4286,6 +4292,19 @@ export function FooterBar({ task, sandboxWarning }: {
   // Null when the task runs one agent: nothing can ever be hidden, so the
   // marker is not in the DOM at all rather than permanently hidden by CSS.
   const moreClass = moreMarkerClass(agentIds, activeAgent);
+  // The tab on screen, when it is Claude Code's: the voice buttons drive it.
+  // A string selector (its id), so typing elsewhere does not re-render this.
+  const voiceTabId = useApp(s => {
+    const id = s.activeTab[task.id];
+    const tab = (s.tabs[task.id] ?? EMPTY_TABS).find(x => x.id === id);
+    return tab?.type === "terminal" && builtinBaseId(tab.cli, s.agents) === "claude" ? tab.id : null;
+  });
+  const voiceTab = voiceTabId ? { id: voiceTabId } : null;
+  const voicePty = useCallback(() => {
+    const tab = (useApp.getState().tabs[task.id] ?? EMPTY_TABS).find(x => x.id === voiceTabId);
+    return tab?.type === "terminal" ? tab.ptyId ?? null : null;
+  }, [task.id, voiceTabId]);
+  const voiceTerm = useCallback(() => (voiceTabId ? voiceTerms.get(voiceTabId)?.() ?? null : null), [voiceTabId]);
 
   // no right-split agent queue state needed; split panes show their own queue via SplitView
 
@@ -4411,6 +4430,8 @@ export function FooterBar({ task, sandboxWarning }: {
       <ReviewCommentsBar taskId={task.id} />
       {/* The agent's plan (`termic plan`): progress, and the list on hover. */}
       <PlanButton taskId={task.id} />
+      {/* Claude Code's own voice: dictate and call (VoiceButtons.tsx). */}
+      {IS_MAC && voiceTab && <VoiceButtons key={voiceTab.id} pty={voicePty} term={voiceTerm} />}
       {/* +Terminal opens the bottom split. Hidden when the split is already
           open — no point offering to add what's there. Goes through
           toggleBottomTerminal (the ⌘J action) so the new shell also takes

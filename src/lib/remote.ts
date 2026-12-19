@@ -207,6 +207,15 @@ export const serverInstall = (ssh: string) => invoke<string>("server_install", {
 export const phonePairStart = () => invoke<PhonePairingView>("phone_pair_start");
 export const phonePairCancel = () => invoke<void>("phone_pair_cancel");
 export const phoneUnpair = (id: string) => invoke<void>("phone_unpair", { id });
+/** This Mac's microphone permission, which a phone's voice records through:
+ *  "granted" | "denied" | "ask" | "unsupported". `ask` puts up macOS's prompt. */
+export const voiceMicPermission = (ask: boolean) => invoke<string>("voice_mic_permission", { ask });
+/** Claude Code dictates on its held key yet (`/voice hold` is set). */
+/** Phone voice on this Mac: "on", "update", "off" or "unsupported". */
+export const voiceDeviceStatus = () => invoke<string>("voice_device_status");
+/** Installs or removes Termic Remote Voice (macOS asks for the password). */
+export const voiceDeviceSet = (on: boolean) => invoke<void>("voice_device_set", { on });
+export const claudeVoiceHoldOn = () => invoke<boolean>("claude_voice_hold_on");
 export const phoneRename = (id: string, name: string) => invoke<void>("phone_rename", { id, name });
 
 // ───────────────────────── helpers ────────────────────────────────────

@@ -8,27 +8,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { Check, ChevronDown, ChevronRight, RefreshCw, Wifi, Globe, Network, ShieldAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Mic, RefreshCw, Wifi, Globe, Network, ShieldAlert } from "lucide-react";
 import { AppDialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { PhonePushSetting } from "@/components/settings/NotificationsSection";
-import { openExternalUrl, settingsLoad, settingsSave } from "@/lib/ipc";
+import { Toggle } from "@/components/settings/Controls";
+import { openExternalUrl, openPath, settingsLoad, settingsSave } from "@/lib/ipc";
 import { writeClipboardText } from "@/lib/clipboard";
 import { useUI } from "@/store/ui";
 import { cn } from "@/lib/utils";
+import { IS_MAC } from "@/lib/platform";
 import {
-  PHONE_PAIRED_EVENT, addressKind, countdown, phonePairCancel, phonePairStart, phoneRename, useRemote, type PhonePairingView,
+  PHONE_PAIRED_EVENT, addressKind, countdown, phonePairCancel, phonePairStart, phoneRename, useRemote, voiceDeviceSet, voiceDeviceStatus, voiceMicPermission, type PhonePairingView,
 } from "@/lib/remote";
 
 type Paired = { id: string; name: string };
 
-// Where the phone app is: TestFlight is open to anyone, so iPhone users
-// need no invite.
-export const IOS_APP_URL = "https://testflight.apple.com/join/SqxhPr6a";
+// Where the phone app is.
+export const IOS_APP_URL = "https://apps.apple.com/app/termic-remote/id6837626779";
 export const ANDROID_APP_URL = "https://play.google.com/store/apps/details?id=dev.termic.remote";
 
-/** "Get the app: iPhone (TestFlight) · Android", opened in the browser. */
+/** "Get the app: iPhone · Android", opened in the browser. */
 // Simple Icons (CC0), the same glyphs as termic.dev.
 const APPLE = "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701";
 const ANDROID = "M17.523 15.341c-.551 0-.999-.448-.999-1s.448-.999.999-.999c.551 0 .999.448.999.999 0 .552-.448 1-.999 1m-11.046 0c-.551 0-.999-.448-.999-1s.448-.999.999-.999c.551 0 .999.448.999.999 0 .552-.448 1-.999 1m11.405-6.02l1.997-3.459a.416.416 0 0 0-.152-.568.416.416 0 0 0-.568.152l-2.022 3.503C15.59 8.244 13.853 7.851 12 7.851s-3.59.393-5.137 1.099L4.841 5.447a.416.416 0 0 0-.568-.152.416.416 0 0 0-.152.568l1.997 3.459C2.689 11.187.343 14.659 0 18.761h24c-.344-4.102-2.689-7.574-6.118-9.44";
@@ -53,6 +54,72 @@ export function PhoneAppLinks({ className }: { className?: string }) {
       {link(IOS_APP_URL, t("phones.ios"), "phone-app-ios", APPLE)}
       {link(ANDROID_APP_URL, t("phones.android"), "phone-app-android", ANDROID)}
     </span>
+  );
+}
+
+const MIC_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+
+/** The phone talks to Claude Code through this Mac's microphone permission
+ *  (docs/remote.md, "Voice"). Asked here, while someone is at the Mac: left
+ *  to the first dictation, macOS's prompt waits on a screen nobody sees and
+ *  Claude Code hears silence. */
+/** Phone voice: dictate to Claude Code and call it from a paired phone.
+ *  On means the Termic Remote Voice microphone and speaker are installed
+ *  on this Mac; the switch installs or removes them (macOS asks for the
+ *  password either way). */
+export function PhoneVoiceSetting() {
+  const { t } = useTranslation("remote");
+  const [state, setState] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void voiceDeviceStatus().then(setState).catch(() => {}); }, []);
+  if (!state || state === "unsupported") return null;
+  const set = (on: boolean) => {
+    setBusy(true);
+    void voiceDeviceSet(on)
+      .catch(e => useUI.getState().pushToast(t("phones.voiceFailed", { error: String(e) }), "error"))
+      .finally(() => { setBusy(false); void voiceDeviceStatus().then(setState).catch(() => {}); });
+  };
+  return (
+    <div data-testid="remote-phone-voice" data-state={state} className="flex flex-col gap-3">
+      <Toggle label={t("phones.voiceTitle")} hint={t("phones.voiceHint")} value={state !== "off"} disabled={busy} onChange={set} />
+      {state === "update" && <div className="text-[12.5px] text-[var(--color-warn)]">{t("phones.voiceUpdate")}</div>}
+      {state !== "off" && <PhoneMicSetting />}
+    </div>
+  );
+}
+
+function PhoneMicSetting() {
+  const { t } = useTranslation("remote");
+  const [state, setState] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => { void voiceMicPermission(false).then(setState).catch(() => {}); }, []);
+  if (!state || state === "unsupported") return null;
+  const ask = () => {
+    setAsking(true);
+    void voiceMicPermission(true).then(setState).catch(e => useUI.getState().pushToast(String(e), "error")).finally(() => setAsking(false));
+  };
+  return (
+    <div data-testid="phone-paired-mic" data-state={state} className="flex items-start gap-3 rounded-lg border border-[var(--color-border)] p-4">
+      <Mic className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="text-[13px] font-medium text-[var(--color-fg)]">{t("qr.micTitle")}</div>
+        <div className="text-[12.5px] text-[var(--color-fg-dim)]">
+          {state === "granted" ? t("qr.micGranted") : state === "denied" ? t("qr.micDenied") : t("qr.micAsk")}
+        </div>
+      </div>
+      {state === "granted" ? (
+        <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-ok)]" strokeWidth={2.5} />
+      ) : state === "denied" ? (
+        <Button variant="secondary" size="sm" data-testid="phone-paired-mic-settings"
+          onClick={() => void openPath(MIC_SETTINGS).catch(e => useUI.getState().pushToast(String(e), "error"))}>
+          {t("qr.micOpenSettings")}
+        </Button>
+      ) : (
+        <Button variant="secondary" size="sm" data-testid="phone-paired-mic-allow" disabled={asking} onClick={ask}>
+          {t("qr.micAllow")}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -154,6 +221,7 @@ function ConnectPhoneBody({ onClose }: { onClose: () => void }) {
           <div className="rounded-lg border border-[var(--color-border)] p-4">
             <PhonePushSetting testId="phone-paired-push" />
           </div>
+          {IS_MAC && <PhoneVoiceSetting />}
           <div className="flex justify-end">
             <Button variant="primary" data-testid="phone-paired-done" onClick={() => void finish()}>{t("qr.done")}</Button>
           </div>

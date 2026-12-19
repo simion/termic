@@ -656,10 +656,16 @@ pub fn claude_voice(lines: &[String]) -> ClaudeVoice {
     // carry the session's name: `──── claude-2 ─`), up to the rule under it.
     let ruled = |l: &str| is_rule(l) || l.trim_start().starts_with("────");
     let Some(top) = (1..lines.len()).rev().find(|&i| lines[i].starts_with('❯') && ruled(&lines[i - 1])) else { return v };
+    // Wrapped rows count only up to the rule closing the box: with no rule
+    // below (a frame mid-redraw), the rows under it are the footer, whose
+    // mode text Claude swaps for its level meter (`▆ · ← 3 agents`).
     let mut rows = vec![lines[top].trim_start_matches('❯').trim().to_string()];
-    rows.extend(lines[top + 1..].iter().take_while(|l| !is_rule(l)).map(|l| l.trim().to_string()));
+    if let Some(end) = lines[top + 1..].iter().position(|l| is_rule(l)) {
+        rows.extend(lines[top + 1..top + 1 + end].iter().map(|l| l.trim().to_string()));
+    }
     let text = rows.iter().filter(|r| !r.is_empty()).cloned().collect::<Vec<_>>().join(" ");
-    let text = text.trim_end_matches(|c| ('▁'..='█').contains(&c)).trim_end();
+    let meter = |c: char| ('▁'..='█').contains(&c);
+    let text = text.trim_matches(meter).trim();
     v.input = Some(text.to_string());
     v.busy = lines[top.saturating_sub(3)..top].iter().any(|l| {
         let t = l.trim();
@@ -1257,6 +1263,11 @@ to settings.json)
         // The rule above can carry the session's name.
         let named = vec!["──────────────── claude-2 ─".to_string(), "❯ hello".into(), rule.clone()];
         assert_eq!(claude_voice(&named).input.as_deref(), Some("hello"));
+        // No closing rule yet: the footer under the box is not its text.
+        let open = vec![rule.clone(), "❯ ".into(), "".into(), "  █ · ← 3 agents".into()];
+        assert_eq!(claude_voice(&open).input.as_deref(), Some(""));
+        // The meter drawn at the start of an empty box.
+        assert_eq!(claude_voice(&screen("listening…", &["❯ ▆"], "")).input.as_deref(), Some(""));
     }
 
     #[test]
@@ -1276,3 +1287,4 @@ to settings.json)
         assert_eq!(claude_voice(&live.lines()).input.as_deref(), Some("hello"));
     }
 }
+

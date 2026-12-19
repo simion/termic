@@ -1,7 +1,8 @@
-// Termic Audio: a CoreAudio HAL plug-in with one device, "Termic Audio".
+// Termic Audio: a CoreAudio HAL plug-in with one device, "Termic Remote Voice".
 // Its microphone plays samples Termic hands it through a custom property
-// ('tfed', CFData of mono float32 at 48 kHz); what apps play into its
-// speaker is buffered for Termic to take ('tdrn', CFData of the same).
+// ('tfed', CFData of mono float32 at 48 kHz). A microphone only: Claude's
+// voice on a call is taken from Claude Code's own process (a process tap,
+// src/voice_audio.rs), so this is never a speaker.
 // Nothing is ever played to an output device on the way in, so a voice
 // processing unit (Claude Code's /voice call) has no echo reference for it:
 // the same speech played into a loopback device (BlackHole) is cancelled
@@ -13,18 +14,17 @@
 #include <os/lock.h>
 #include <string.h>
 
-enum { kPlugIn = kAudioObjectPlugInObject, kDevice = 2, kStreamIn = 3, kStreamOut = 4 };
+enum { kPlugIn = kAudioObjectPlugInObject, kDevice = 2, kStreamIn = 3 };
 #define kRate 48000.0
 #define kChans 2
 #define kPeriod 16384
 #define kRingCap (48000 * 4)
 #define kInMax 14400 /* at most 0.3 s queued for the mic: a call stays that close behind */
 #define kSelFeed 'tfed'
-#define kSelDrain 'tdrn'
 #define kUID CFSTR("TermicAudio_UID")
 
 typedef struct { float d[kRingCap]; UInt32 r, w, n; } Ring;
-static Ring gIn, gOut;
+static Ring gIn;
 static os_unfair_lock gLock = OS_UNFAIR_LOCK_INIT;
 static AudioServerPlugInHostRef gHost;
 static UInt32 gRefs;
@@ -71,12 +71,12 @@ static OSStatus prop(AudioObjectID obj, const AudioObjectPropertyAddress *a, UIn
       RET(AudioObjectID, (qsz == sizeof(CFStringRef) && q && CFEqual(*(CFStringRef *)q, kUID)) ? kDevice : kAudioObjectUnknown);
   }
   if (obj == kDevice) {
-    Boolean in = a->mScope == kAudioObjectPropertyScopeInput, outS = a->mScope == kAudioObjectPropertyScopeOutput;
+    Boolean outS = a->mScope == kAudioObjectPropertyScopeOutput;
     switch (s) {
     case kAudioObjectPropertyBaseClass: RET(AudioClassID, kAudioObjectClassID);
     case kAudioObjectPropertyClass: RET(AudioClassID, kAudioDeviceClassID);
     case kAudioObjectPropertyOwner: RET(AudioObjectID, kPlugIn);
-    case kAudioObjectPropertyName: RET(CFStringRef, CFSTR("Termic Audio"));
+    case kAudioObjectPropertyName: RET(CFStringRef, CFSTR("Termic Remote Voice"));
     case kAudioObjectPropertyManufacturer: RET(CFStringRef, CFSTR("Termic"));
     case kAudioDevicePropertyDeviceUID: RET(CFStringRef, kUID);
     case kAudioDevicePropertyModelUID: RET(CFStringRef, CFSTR("TermicAudio_ModelUID"));
@@ -101,43 +101,28 @@ static OSStatus prop(AudioObjectID obj, const AudioObjectPropertyAddress *a, UIn
       if (out) { if (cap < *size) return kAudioHardwareBadPropertySizeError; ((UInt32 *)out)[0] = 1; ((UInt32 *)out)[1] = 2; }
       return 0;
     case kAudioObjectPropertyOwnedObjects:
-    case kAudioDevicePropertyStreams: {
-      AudioObjectID ids[2]; UInt32 n = 0;
-      if (!outS) ids[n++] = kStreamIn;
-      if (!in) ids[n++] = kStreamOut;
-      *size = n * sizeof(AudioObjectID);
-      if (out) { if (cap < *size) return kAudioHardwareBadPropertySizeError; memcpy(out, ids, *size); }
-      return 0;
-    }
+    case kAudioDevicePropertyStreams:
+      if (outS) { *size = 0; return 0; }
+      RET(AudioObjectID, kStreamIn);
     case kAudioObjectPropertyCustomPropertyInfoList: {
-      AudioServerPlugInCustomPropertyInfo info[2] = {
-        {kSelFeed, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList, kAudioServerPlugInCustomPropertyDataTypeNone},
-        {kSelDrain, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList, kAudioServerPlugInCustomPropertyDataTypeNone}};
+      AudioServerPlugInCustomPropertyInfo info[1] = {
+        {kSelFeed, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList, kAudioServerPlugInCustomPropertyDataTypeNone}};
       *size = sizeof info;
       if (out) { if (cap < *size) return kAudioHardwareBadPropertySizeError; memcpy(out, info, *size); }
       return 0;
     }
     case kSelFeed: RET(CFPropertyListRef, NULL);
-    case kSelDrain: {
-      if (!out) { *size = sizeof(CFPropertyListRef); return 0; }
-      static float tmp[kRingCap];
-      os_unfair_lock_lock(&gLock);
-      UInt32 k = pop(&gOut, tmp, kRingCap);
-      os_unfair_lock_unlock(&gLock);
-      RET(CFPropertyListRef, CFDataCreate(NULL, (const UInt8 *)tmp, k * sizeof(float)));
-    }
     }
   }
-  if (obj == kStreamIn || obj == kStreamOut) {
-    Boolean input = obj == kStreamIn;
+  if (obj == kStreamIn) {
     switch (s) {
     case kAudioObjectPropertyBaseClass: RET(AudioClassID, kAudioObjectClassID);
     case kAudioObjectPropertyClass: RET(AudioClassID, kAudioStreamClassID);
     case kAudioObjectPropertyOwner: RET(AudioObjectID, kDevice);
     case kAudioObjectPropertyOwnedObjects: *size = 0; return 0;
     case kAudioStreamPropertyIsActive: RET(UInt32, 1);
-    case kAudioStreamPropertyDirection: RET(UInt32, input ? 1 : 0);
-    case kAudioStreamPropertyTerminalType: RET(UInt32, input ? kAudioStreamTerminalTypeMicrophone : kAudioStreamTerminalTypeSpeaker);
+    case kAudioStreamPropertyDirection: RET(UInt32, 1);
+    case kAudioStreamPropertyTerminalType: RET(UInt32, kAudioStreamTerminalTypeMicrophone);
     case kAudioStreamPropertyStartingChannel: RET(UInt32, 1);
     case kAudioStreamPropertyLatency: RET(UInt32, 0);
     case kAudioStreamPropertyVirtualFormat:
@@ -209,7 +194,7 @@ static OSStatus ZeroTimeStamp(AudioServerPlugInDriverRef d, AudioObjectID o, UIn
   return 0;
 }
 static OSStatus WillDo(AudioServerPlugInDriverRef d, AudioObjectID o, UInt32 c, UInt32 op, Boolean *will, Boolean *inPlace) {
-  *will = op == kAudioServerPlugInIOOperationReadInput || op == kAudioServerPlugInIOOperationWriteMix;
+  *will = op == kAudioServerPlugInIOOperationReadInput;
   *inPlace = true;
   return 0;
 }
@@ -224,11 +209,6 @@ static OSStatus DoIO(AudioServerPlugInDriverRef d, AudioObjectID dev, AudioObjec
     UInt32 k = pop(&gIn, mono, n);
     os_unfair_lock_unlock(&gLock);
     for (UInt32 j = 0; j < n; j++) { float v = j < k ? mono[j] : 0; f[2 * j] = f[2 * j + 1] = v; }
-  } else if (op == kAudioServerPlugInIOOperationWriteMix && stream == kStreamOut) {
-    for (UInt32 j = 0; j < n; j++) mono[j] = 0.5f * (f[2 * j] + f[2 * j + 1]);
-    os_unfair_lock_lock(&gLock);
-    push(&gOut, mono, n, kRingCap);
-    os_unfair_lock_unlock(&gLock);
   }
   return 0;
 }

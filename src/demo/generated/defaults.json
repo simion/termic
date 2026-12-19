@@ -224,6 +224,7 @@
   "revision": 0
  },
  "caged_spawn_answer": null,
+ "claude_voice_hold_on": false,
  "cli_add_to_path": "",
  "cli_agent_states": null,
  "cli_install_status": {
@@ -1134,6 +1135,9 @@
   "path": "",
   "command": ""
  },
+ "voice_device_set": null,
+ "voice_device_status": "",
+ "voice_mic_permission": "",
  "window_close_choice": null,
  "window_close_if_not_last": false,
  "window_is_windowless": false

@@ -6,8 +6,8 @@
 <key>CFBundleIdentifier</key><string>dev.termic.audio</string>
 <key>CFBundleName</key><string>TermicAudio</string>
 <key>CFBundlePackageType</key><string>BNDL</string>
-<key>CFBundleShortVersionString</key><string>0.1</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.3</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFPlugInFactories</key><dict><key>7E1C2F4A-9B6D-4E3A-8C21-5D7F0A9B3E61</key><string>TermicAudio_Create</string></dict>
 <key>CFPlugInTypes</key><dict><key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key><array><string>7E1C2F4A-9B6D-4E3A-8C21-5D7F0A9B3E61</string></array></dict>
 </dict></plist>

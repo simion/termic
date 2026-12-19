@@ -1,4 +1,4 @@
-// Settings > Remote control (docs/remote.md): what drives this Termic over
+// Settings > Mobile and Settings > Remote control (docs/remote.md): what drives this Termic over
 // the network. Phones paired with it (with where to get the app), then
 // other Termic computers (PeersSection, docs/peers.md). Both come in on one
 // listener, so its switch ("Share on this network") lives once, at the top.
@@ -24,6 +24,8 @@ import { Button } from "@/components/ui/Button";
 import { ANDROID_APP_URL, IOS_APP_URL } from "@/components/remote/ConnectPhoneDialog";
 import { openExternalUrl } from "@/lib/ipc";
 import { SectionTitle } from "./Controls";
+import { IS_MAC } from "@/lib/platform";
+import { PhoneVoiceSetting } from "@/components/remote/ConnectPhoneDialog";
 import { PeersSection, ShareToggle } from "./PeersSection";
 import { Card, DeviceRow, Empty } from "./RemoteCard";
 import {
@@ -78,7 +80,24 @@ async function confirmed(title: string, message: string, label: string): Promise
   return typeof ok === "boolean" ? ok : ok.confirmed;
 }
 
+/** Settings > Remote control: other computers on this network. */
 export function RemoteSection() {
+  const { t } = useTranslation("remote");
+  const { t: ts } = useTranslation("settings");
+  return (
+    <div className="flex flex-col gap-6" data-testid="remote-section">
+      <div className="flex flex-col gap-1.5">
+        <SectionTitle title={t("section.title")} badge={ts("shared.experimental")} />
+        <p className="text-[13px] text-[var(--color-fg-dim)]">{t("section.lead")}</p>
+      </div>
+      <ShareToggle />
+      <div data-testid="settings-peers"><PeersSection /></div>
+    </div>
+  );
+}
+
+/** Settings > Mobile: the phone app, voice from it, and its pushes. */
+export function MobileSection() {
   const { t } = useTranslation("remote");
   const { t: ts } = useTranslation("settings");
   const [status, refresh] = usePhones();
@@ -86,10 +105,10 @@ export function RemoteSection() {
   const phones = status?.phones ?? [];
 
   return (
-    <div className="flex flex-col gap-6" data-testid="remote-section">
+    <div className="flex flex-col gap-6" data-testid="mobile-section">
       <div className="flex flex-col gap-1.5">
-        <SectionTitle title={t("section.title")} badge={ts("shared.experimental")} />
-        <p className="text-[13px] text-[var(--color-fg-dim)]">{t("section.lead")}</p>
+        <SectionTitle title={t("mobile.title")} badge={ts("shared.experimental")} />
+        <p className="text-[13px] text-[var(--color-fg-dim)]">{t("mobile.lead")}</p>
       </div>
 
       <ShareToggle />
@@ -120,16 +139,21 @@ export function RemoteSection() {
         {phones.length > 0 ? (
           <>
             <div data-testid="remote-phones">{phones.map(p => <PhoneRow key={p.id} phone={p} onChanged={refresh} />)}</div>
-            <div className="mt-4 border-t border-[var(--color-border)] pt-4">
+            {/* px-2 on top of the card's px-2: the same 16px inset the phone rows get. */}
+            <div className="mt-4 border-t border-[var(--color-border)] px-2 pt-4">
               <PhonePushSetting testId="remote-phone-push-after" />
             </div>
           </>
         ) : (
           <Empty>{t("phones.empty")}</Empty>
         )}
+        {/* Shown before any phone is paired too: it is a reason to pair one. */}
+        {IS_MAC && (
+          <div className="mx-2 mt-4 border-t border-[var(--color-border)] px-2 pt-4 pb-2">
+            <PhoneVoiceSetting />
+          </div>
+        )}
       </Card>
-
-      <div data-testid="settings-peers"><PeersSection /></div>
     </div>
   );
 }

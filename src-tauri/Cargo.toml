@@ -167,6 +167,9 @@ windows-core = "0.61"
 # them here doesn't change resolution.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", features = ["exception"] }
+# The completion block of AVCaptureDevice requestAccessForMediaType (voice_audio.rs,
+# voice_mic_permission). Already in the tree via objc2.
+block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSProcessInfo", "NSData", "NSArray", "NSDictionary", "NSString", "NSValue"] }
 # NSApplication.setApplicationIconImage, used ONLY by set_dev_dock_icon (debug
 # builds): `tauri dev` runs an unbundled binary, so the dock icon can't come

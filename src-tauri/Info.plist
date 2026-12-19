@@ -4,6 +4,8 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Termic uses your microphone for Claude Code voice input.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Termic sends Claude Code's voice to your phone during a call from Termic Remote.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Termic uses your local network so terminal processes can connect to development services and devices on your network, and, when you turn on sharing, to find and pair with Termic on your other computers.</string>
   <key>NSBonjourServices</key>

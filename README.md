@@ -308,9 +308,8 @@ Keys are the macOS ones; every shortcut can be rebound.
 - **Termic Remote, on your phone.** Answer a waiting agent, send a
   prompt, watch its terminal, or stop and start it from your iPhone or
   Android phone. Pair it once with a QR code in Settings > Remote control; the
-  phone runs nothing, every action happens on your computer. iPhone:
-  [TestFlight](https://testflight.apple.com/join/SqxhPr6a), open to
-  anyone. Android:
+  phone runs nothing, every action happens on your computer. iPhone and iPad:
+  [App Store](https://apps.apple.com/app/termic-remote/id6837626779). Android:
   [Google Play](https://play.google.com/store/apps/details?id=dev.termic.remote).
 - **Activity.** A process monitor scoped to Termic: every agent, shell and
   run script by project and task, with CPU, memory, output rate and uptime.

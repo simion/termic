@@ -5586,6 +5586,11 @@ fn pty_children(state: State<'_, PtyManager>, id: String) -> Vec<String> {
     descendant_names(root)
 }
 
+/// The process a PTY started.
+pub(crate) fn pty_root_pid(state: &PtyManager, id: &str) -> Option<u32> {
+    state.inner.lock().get(id).and_then(|s| s.child_pid)
+}
+
 #[cfg(target_os = "macos")]
 fn descendant_names(root: u32) -> Vec<String> {
     let (mut out, mut queue) = (Vec::new(), procmon::child_pids(root));
@@ -6241,7 +6246,7 @@ fn pty_spawn(
     // `env` overlay then takes precedence for known keys like TERMIC_*.
     //
     // MINUS another agent session's runtime markers. Termic is routinely
-    // launched FROM an agent (a `make local-beta` typed into a termic tab), and it
+    // launched FROM an agent (a `make local` typed into a termic tab), and it
     // then copied that session's identity into every agent it spawned:
     //
     //   CLAUDE_CODE_CHILD_SESSION   the spawned agent believes it is a child,
@@ -13696,6 +13701,8 @@ fn build_profile_window(app: &AppHandle, id: &ProfileId) -> tauri::Result<tauri:
         if let Err(e) = position_on_cursor_monitor(&win) {
             dlog(&format!("[window] could not fit {label} on a monitor: {e}"));
         }
+    } else if let Err(e) = fit_maximized_to_work_area(&win) {
+        dlog(&format!("[window] could not fit maximized {label}: {e}"));
     }
 
     #[cfg(target_os = "macos")]
@@ -30588,7 +30595,7 @@ mod compositor_tests {
     #[test]
     fn the_no_bar_rules_match_every_name_termic_runs_under() {
         let re = regex::Regex::new(super::HYPR_CLASS).unwrap();
-        for class in ["Termic", "termic", "Termic Beta", "com.simion.termic", "com.simion.termic.beta"] {
+        for class in ["Termic", "termic", "Termic Local", "Termic Beta", "com.simion.termic", "com.simion.termic.local", "com.simion.termic.beta"] {
             assert!(re.is_match(class), "{class}");
         }
         for class in ["kitty", "comXsimionXtermic", "my-termic"] {
@@ -31852,7 +31859,7 @@ fn drain_deep_links_for(label: &str) -> Vec<String> {
 }
 
 /// macOS handoff for a `termic://` link that LaunchServices routed to the
-/// WRONG bundle. Both the shipped app and `make local-beta` register the scheme
+/// WRONG bundle. Both the shipped app and `make local` register the scheme
 /// (deliberately: one link should reach whichever of them is open), so LS
 /// picks one, and when the one it picks is not the one holding the data
 /// dir's socket, that process is us. The owner has ALREADY been raised by
@@ -32581,6 +32588,7 @@ pub fn run() {
             peers::phone_pair_cancel,
             peers::phone_unpair,
             peers::phone_rename,
+            voice_audio::voice_mic_permission, voice_audio::claude_voice_hold_on, voice_audio::voice_device_status, voice_audio::voice_device_set,
             remote_client::remote_machines,
             remote_client::remote_call,
             remote_client::remote_term_open,
@@ -32615,7 +32623,7 @@ pub fn run() {
             // Flow and Raycast turned it on and typed text was sent twice.
             // Amber-T dock icon for `make dev`, matching the DEV pill in the
             // unified bar. Three Termics can be running at once (shipped,
-            // `make local-beta`, dev); the dock is the only place you see all three,
+            // `make local`, dev); the dock is the only place you see all three,
             // and the other two get their icon from their bundle. A dev run has
             // no bundle at all (tauri dev execs the bare binary), so this is
             // the only way to set it.
@@ -33316,6 +33324,28 @@ fn point_on_monitor(x: i64, y: i64, monitor: &tauri::Monitor) -> bool {
         && x < i64::from(pos.x) + i64::from(size.width)
         && y >= i64::from(pos.y)
         && y < i64::from(pos.y) + i64::from(size.height)
+}
+
+/// A window saved maximized comes back at its PRE-maximize origin (the
+/// plugin's prev_x/prev_y) with the zoomed size, then `maximize()`. macOS
+/// sees a frame already the zoomed size and leaves it there, so a pre-zoom
+/// origin under a left Dock opened the window under the Dock every launch.
+/// Snap it onto its own monitor's work area when it hangs outside it.
+fn fit_maximized_to_work_area(win: &tauri::WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(monitor) = win.current_monitor()? else { return Ok(()) };
+    let area = monitor.work_area();
+    let pos = win.outer_position()?;
+    let size = win.outer_size()?;
+    if window_fits_monitor(pos, size, area.position, area.size) {
+        return Ok(());
+    }
+    dlog(&format!(
+        "[window] maximized frame {}x{} at {},{} outside the work area; snapping to it",
+        size.width, size.height, pos.x, pos.y,
+    ));
+    win.set_size(area.size)?;
+    win.set_position(area.position)?;
+    Ok(())
 }
 
 /// Center on the cursor's monitor, falling back to the saved window's monitor.

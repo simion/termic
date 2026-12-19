@@ -737,6 +737,11 @@ pub(crate) trait CliHost: Send + Sync {
     fn pty_subscribe(&self, pty_id: &str) -> Result<crate::PtyAttachment, String>;
     /// Type bytes into a PTY (the attach `in` path).
     fn pty_input(&self, pty_id: &str, data: &[u8]) -> Result<(), String>;
+    /// The process a PTY started (its root), for a phone's call to take
+    /// Claude Code's voice from it. None where there is none to name.
+    fn pty_pid(&self, _pty_id: &str) -> Option<u32> {
+        None
+    }
     /// A remote client (phone, other computer) interrupted this PTY. Its
     /// key bypassed the window's keyboard, so the window is told, and ends
     /// the turn as it would for a watched Escape (lib/remoteInterrupt.ts).
@@ -6348,6 +6353,9 @@ impl CliHost for TauriHost {
     fn pty_input(&self, pty_id: &str, data: &[u8]) -> Result<(), String> {
         crate::pty_write_inner(&self.app.state::<crate::PtyManager>(), pty_id, data)
     }
+    fn pty_pid(&self, pty_id: &str) -> Option<u32> {
+        crate::pty_root_pid(&self.app.state::<crate::PtyManager>(), pty_id)
+    }
     fn note_remote_interrupt(&self, task_id: &str, pty_id: &str) {
         crate::emit_scoped_by_id(&self.app, task_id, "remote://interrupt", serde_json::json!({ "pty": pty_id }));
     }
@@ -7419,7 +7427,7 @@ fn copy_if_changed(src: &Path, dst: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// The command name to install on PATH. There is ONE release command,
-/// `termic`, for BOTH the shipped app and `make local-beta`:
+/// `termic`, for BOTH the shipped app and `make local`:
 ///   - debug build -> `termic-dev` (its own termic_dev data dir + socket)
 ///   - release     -> `termic`     (shipped app AND beta bundle)
 ///
@@ -11499,7 +11507,7 @@ mod tests {
         // socket, never colliding with a release `termic`).
         assert_eq!(install_name(), "termic-dev");
         // The release arm is unreachable here. What it must NOT do is
-        // vary by bundle: the shipped app and `make local-beta` share one data
+        // vary by bundle: the shipped app and `make local` share one data
         // dir, one socket and one running instance, so they must also
         // share one command name.
         assert!(!LEGACY_NAMES.contains(&install_name()));

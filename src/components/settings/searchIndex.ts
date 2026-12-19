@@ -23,7 +23,7 @@ const BLOCKS: Record<string, Record<string, SettingsTab>> = {
     sync: "sync", prompts: "prompts", agents: "agents", docker: "docker",
     repo: "repositories", runCommands: "repositories",
   },
-  remote: { section: "remote", phones: "remote", qr: "remote", display: "remote", servers: "servers", addServer: "servers" },
+  remote: { section: "remote", mobile: "mobile", phones: "mobile", qr: "mobile", display: "remote", servers: "servers", addServer: "servers" },
   secrets: { manage: "secrets" },
 };
 

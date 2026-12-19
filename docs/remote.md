@@ -316,7 +316,7 @@ Settings > Remote control (phones, then other computers) >
 **Mobile remote control** > **Connect a phone**, or Connect a phone in the sidebar's
 remote add menu (the footer's globe, or REMOTE's + once it has rows), shows a QR code.
 The card and the dialog's first step link the app: iPhone through the
-public TestFlight link (open to anyone, no invite), Android through
+App Store, Android through
 Google Play (`PhoneAppLinks` in `ConnectPhoneDialog.tsx`).
 
 ```
@@ -927,15 +927,35 @@ A phone talks to a task's Claude Code through Claude Code's OWN voice
 capability `voice` is advertised to a driving phone only by a Mac, and
 the phone shows its mic and call button only then, on a Claude task.
 
-- **Termic Audio** (`src-tauri/macos-audio/`) is a HAL plug-in: a virtual
-  48 kHz device whose input plays what Termic feeds it (custom property
-  `tfed`) and whose output Termic drains (`tdrn`). `build.rs` compiles it
-  into the app; the first voice request installs it into
-  `/Library/Audio/Plug-Ins/HAL` with an administrator prompt on the Mac
-  (`voice_audio::install`) and the phone is told to try again. While a
-  session runs it is the Mac's default input (and, on a call, output);
-  the old defaults come back at the end unless the user picked another
-  device meanwhile.
+- **Termic Remote Voice** (`src-tauri/macos-audio/`) is a HAL plug-in: a virtual
+  48 kHz microphone that plays what Termic feeds it (custom property
+  `tfed`). No speaker. `build.rs` compiles it into the app; Settings >
+  Mobile's "Talk to Claude Code from your phone" switch installs or
+  removes it in `/Library/Audio/Plug-Ins/HAL` behind an administrator
+  prompt (`voice_device_set`); a phone's request on a Mac with it off is
+  refused with a pointer there, and an outdated copy is updated (password
+  on the Mac) and the phone told to try again. While a session runs it
+  is the Mac's default input; the old default comes back at the end
+  unless the user picked another device meanwhile.
+- **Claude's voice on a call** comes from Claude Code's own processes
+  (`voice_audio::ClaudeVoice`): a Core Audio process tap of the PTY's
+  process tree (refreshed every 250 ms, as a helper that plays may start
+  later), muted on the Mac while tapped, read through a private aggregate
+  device clocked by the Mac's speakers. The Mac's default output and
+  every other app's sound are left alone. Taps need macOS 14.2: an older
+  Mac adds `voice_no_call` to `voice` and the phone hides its call
+  button (dictation still works). The first tap asks for macOS's
+  "record system audio" permission (`NSAudioCaptureUsageDescription`).
+  A tap takes about a second to start; it opens when Claude Code starts
+  listening, before Claude first speaks. `a_tap_hears_one_process_and_only_it`
+  (ignored; plays a sound) checks it end to end against `say`.
+- **The microphone permission** is Termic's own: Claude Code runs under
+  Termic, so macOS asks about Termic the first time it records. Left to
+  the first dictation, that prompt sits on a Mac nobody is at and Claude
+  Code records silence ("Claude Code heard nothing" on the phone). So the
+  pairing dialog's success state asks for it (`voice_mic_permission`,
+  AVCaptureDevice) with an Allow button, or links to System Settings once
+  it was denied.
 - **Wire**: the phone sends `voice_start {task, tab?, mode: "dictate" |
   "call"}`, then `voice_audio {data}` (16 kHz mono s16le, base64) and
   `voice_stop {action: "keep" | "cancel"}`; the host answers
@@ -951,7 +971,7 @@ the phone shows its mic and call button only then, on a Claude task.
   left past 90 pt cancels) or puts it in its composer (tap, tap again:
   the user sends).
 - **A call** types `/voice call` (Claude Code's echo-cancelled two-way
-  mode), streams Termic Audio's output back to the phone, and hangs up
+  mode), streams Claude's voice (the tap, above) back to the phone, and hangs up
   with ctrl+x h when the phone does. The phone runs iOS voice processing,
   so Claude's voice from its speaker is not heard back.
 - **Reading Claude Code's screen**: Claude Code repaints only the cells
@@ -996,7 +1016,7 @@ the phone shows its mic and call button only then, on a Claude task.
   it reaches the computer directly.
 - A paired computer's tasks have no file tree, editor or diff in the
   desktop view (a server's do: see "Servers").
-- Voice is macOS only. On Windows and Linux there is no Termic Audio
+- Voice is macOS only. On Windows and Linux there is no Termic Remote Voice
   yet, and the phone hides its mic and call button.
 - The other screen readers here (questions on a phone) still replay the
   output tail, and can miss Claude Code's screen the same way after a

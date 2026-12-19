@@ -59,6 +59,10 @@ pub mod caps {
     /// voice (dictation and `/voice call`), the phone's microphone routed
     /// into this computer's Termic Audio device. A Mac only.
     pub const VOICE: &str = "voice";
+    /// With `voice`: dictation only, no `/voice call` (a Mac before 14.2,
+    /// which cannot take Claude's voice from its process). A phone hides
+    /// its call button.
+    pub const VOICE_NO_CALL: &str = "voice_no_call";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that

@@ -1,9 +1,11 @@
 //! Termic Audio, the Mac's end of a phone talking to Claude Code's own voice
 //! (docs/remote.md, "Voice"). A CoreAudio device (macos-audio/, a HAL
-//! plug-in) whose microphone plays what the phone hears and whose speaker
-//! keeps what Claude says. Claude Code records the DEFAULT input (and a call
-//! plays to the default output), so while a phone talks the defaults point
-//! here, and are put back when it stops.
+//! plug-in) whose microphone plays what the phone hears. Claude Code records
+//! the DEFAULT input, so while a phone talks the default input points here,
+//! and is put back when it stops. What Claude says on a call is taken from
+//! Claude Code's own process (a process tap, macOS 14.2 and later), muted
+//! on the Mac meanwhile: the Mac's speakers and every other app's sound
+//! stay as they were.
 //!
 //! Why a device of our own and not a loopback (BlackHole): a call runs
 //! through macOS voice processing, which cancels anything some app is
@@ -40,7 +42,6 @@ mod mac {
     const UID: &str = "TermicAudio_UID";
     /// The plug-in's custom properties: mic samples in, speaker samples out.
     const FEED: u32 = cc(b"tfed");
-    const DRAIN: u32 = cc(b"tdrn");
     const DEFAULT_IN: u32 = cc(b"dIn ");
     const DEFAULT_OUT: u32 = cc(b"dOut");
 
@@ -76,22 +77,21 @@ mod mac {
         unsafe { AudioObjectSetPropertyData(SYSTEM, &addr(sel), 0, std::ptr::null(), 4, &id as *const _ as *const c_void) == 0 }
     }
 
-    /// The Mac's default input (and output) pointed at Termic Audio, put
-    /// back on drop. Only what this changed is put back, and only if the
+    /// The Mac's default input pointed at Termic Audio, put back on drop. Only what this changed is put back, and only if the
     /// user has not picked another device meanwhile.
     pub struct Defaults {
         dev: u32,
         was: Vec<(u32, u32)>,
     }
     impl Defaults {
-        pub fn take(output: bool) -> Result<Defaults, String> {
-            let dev = device().ok_or("Termic Audio is not installed")?;
+        pub fn take() -> Result<Defaults, String> {
+            let dev = device().ok_or("Termic Remote Voice is not installed")?;
             let mut d = Defaults { dev, was: Vec::new() };
-            for sel in [DEFAULT_IN].into_iter().chain(output.then_some(DEFAULT_OUT)) {
+            for sel in [DEFAULT_IN] {
                 let was = get_default(sel).ok_or("could not read the Mac's sound settings")?;
                 if was != dev {
                     if !set_default(sel, dev) {
-                        return Err("could not switch the Mac's sound to Termic Audio".into());
+                        return Err("could not switch the Mac's microphone to Termic Remote Voice".into());
                     }
                     d.was.push((sel, was));
                 }
@@ -112,7 +112,6 @@ mod mac {
     /// The last 16 kHz sample fed, for the next chunk's interpolation, and
     /// the drained 48 kHz samples not yet a whole group of three.
     static FEED_LAST: Mutex<f32> = Mutex::new(0.0);
-    static DRAIN_REST: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 
     /// The phone's microphone into Termic Audio's: 16 kHz i16 to the
     /// device's 48 kHz float, linearly.
@@ -127,18 +126,231 @@ mod mac {
         }
     }
 
-    /// What was played into Termic Audio since the last call, at 16 kHz.
-    pub fn drain() -> Vec<i16> {
-        let Some(dev) = device() else { return Vec::new() };
-        let mut r: CFDataRef = std::ptr::null();
-        let mut size = std::mem::size_of::<CFDataRef>() as u32;
-        let e = unsafe { AudioObjectGetPropertyData(dev, &addr(DRAIN), 0, std::ptr::null(), &mut size, &mut r as *mut _ as *mut c_void) };
-        if e != 0 || r.is_null() {
-            return Vec::new();
+    /// Process taps exist (macOS 14.2 and later): a phone can call.
+    pub fn calls_supported() -> bool {
+        objc2::runtime::AnyClass::get(c"CATapDescription").is_some()
+    }
+
+    /// The audio objects of these processes, for those that have one (a
+    /// process gets one once it opens audio).
+    pub fn audio_processes(pids: &[u32]) -> Vec<u32> {
+        let a = addr(cc(b"id2p"));
+        let mut out: Vec<u32> = pids
+            .iter()
+            .filter_map(|&pid| {
+                let pid = pid as i32;
+                let (mut id, mut size) = (0u32, 4u32);
+                let e = unsafe { AudioObjectGetPropertyData(SYSTEM, &a, 4, &pid as *const _ as *const c_void, &mut size, &mut id as *mut _ as *mut c_void) };
+                (e == 0 && id != 0).then_some(id)
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[repr(C)]
+    struct Buffer {
+        channels: u32,
+        size: u32,
+        data: *const f32,
+    }
+    #[repr(C)]
+    struct BufferList {
+        count: u32,
+        first: Buffer,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct Asbd {
+        rate: f64,
+        format: u32,
+        flags: u32,
+        bytes_per_packet: u32,
+        frames_per_packet: u32,
+        bytes_per_frame: u32,
+        channels: u32,
+        bits: u32,
+        reserved: u32,
+    }
+    type IoProc = extern "C" fn(u32, *const c_void, *const BufferList, *const c_void, *mut c_void, *const c_void, *mut c_void) -> i32;
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioHardwareCreateProcessTap(desc: *mut objc2::runtime::AnyObject, out: *mut u32) -> i32;
+        fn AudioHardwareDestroyProcessTap(tap: u32) -> i32;
+        fn AudioHardwareCreateAggregateDevice(desc: core_foundation::dictionary::CFDictionaryRef, out: *mut u32) -> i32;
+        fn AudioHardwareDestroyAggregateDevice(dev: u32) -> i32;
+        fn AudioDeviceCreateIOProcID(dev: u32, p: IoProc, data: *mut c_void, id: *mut *mut c_void) -> i32;
+        fn AudioDeviceDestroyIOProcID(dev: u32, id: *mut c_void) -> i32;
+        fn AudioDeviceStart(dev: u32, id: *mut c_void) -> i32;
+        fn AudioDeviceStop(dev: u32, id: *mut c_void) -> i32;
+    }
+
+    /// What the tap heard, mono at the tap's rate. The IO thread never
+    /// waits: a held lock drops that buffer.
+    struct Heard(Mutex<Vec<f32>>);
+
+    extern "C" fn heard(_: u32, _: *const c_void, input: *const BufferList, _: *const c_void, _: *mut c_void, _: *const c_void, me: *mut c_void) -> i32 {
+        let (Some(list), Some(me)) = (unsafe { input.as_ref() }, unsafe { (me as *const Heard).as_ref() }) else { return 0 };
+
+        let bufs = unsafe { std::slice::from_raw_parts(&list.first as *const Buffer, list.count as usize) };
+        let Some(first) = bufs.first().filter(|b| !b.data.is_null() && b.channels > 0) else { return 0 };
+        let Ok(mut out) = me.0.try_lock() else { return 0 };
+        if bufs.len() == 1 {
+            // Interleaved: each frame's channels, averaged.
+            let ch = first.channels as usize;
+            let s = unsafe { std::slice::from_raw_parts(first.data, first.size as usize / 4) };
+            out.extend(s.chunks_exact(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
+        } else {
+            // One buffer a channel.
+            let n = first.size as usize / 4;
+            let chans: Vec<&[f32]> = bufs.iter().filter(|b| !b.data.is_null()).map(|b| unsafe { std::slice::from_raw_parts(b.data, (b.size as usize / 4).min(n)) }).collect();
+            out.extend((0..n).map(|i| chans.iter().map(|c| c.get(i).copied().unwrap_or(0.0)).sum::<f32>() / chans.len() as f32));
         }
-        let data = unsafe { CFData::wrap_under_create_rule(r) };
-        let samples: Vec<f32> = data.bytes().chunks_exact(4).map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])).collect();
-        super::downsample(&samples, &mut DRAIN_REST.lock().unwrap())
+        0
+    }
+
+    /// Claude Code's voice, taken from its processes and muted on the Mac
+    /// while this lives (a private tap through a private aggregate device).
+    pub struct ClaudeVoice {
+        pub procs: Vec<u32>,
+        tap: u32,
+        agg: u32,
+        io: *mut c_void,
+        heard: *const Heard,
+        rate: f64,
+        rest: Vec<f32>,
+        pos: f64,
+    }
+    // The raw pointers are CoreAudio handles and our own Arc, used from one thread.
+    unsafe impl Send for ClaudeVoice {}
+
+    impl ClaudeVoice {
+        pub fn open(procs: Vec<u32>) -> Result<ClaudeVoice, String> {
+            use core_foundation::array::CFArray;
+            use core_foundation::base::CFType;
+            use core_foundation::boolean::CFBoolean;
+            use core_foundation::dictionary::CFDictionary;
+            use objc2::msg_send;
+            use objc2::runtime::{AnyClass, AnyObject, Bool};
+            use objc2_foundation::{NSArray, NSNumber, NSString};
+
+            let cls = AnyClass::get(c"CATapDescription").ok_or("calls from the phone need macOS 14.2 or later")?;
+            // The HAL's notifications on its own thread, not a run loop
+            // this thread may never spin (kAudioHardwarePropertyRunLoop).
+            let none: *const c_void = std::ptr::null();
+            unsafe { AudioObjectSetPropertyData(SYSTEM, &addr(cc(b"rnlp")), 0, std::ptr::null(), std::mem::size_of::<*const c_void>() as u32, &none as *const _ as *const c_void) };
+            let nums: Vec<_> = procs.iter().map(|&p| NSNumber::new_u32(p)).collect();
+            let list = NSArray::from_retained_slice(&nums);
+            let (tap, uuid) = unsafe {
+                let desc: *mut AnyObject = msg_send![cls, alloc];
+                let desc: *mut AnyObject = msg_send![desc, initStereoMixdownOfProcesses: &*list];
+                if desc.is_null() {
+                    return Err("could not describe the tap".into());
+                }
+                // CATapMutedWhenTapped: silent on the Mac while we read it.
+                let () = msg_send![desc, setMuteBehavior: 2isize];
+                let () = msg_send![desc, setPrivate: Bool::YES];
+                let id: *mut AnyObject = msg_send![desc, UUID];
+                let s: *mut NSString = msg_send![id, UUIDString];
+                let uuid = (*s).to_string();
+                let mut tap = 0u32;
+                let e = AudioHardwareCreateProcessTap(desc, &mut tap);
+                let () = msg_send![desc, release];
+                if e != 0 {
+                    return Err(format!("could not tap Claude Code's sound ({e}): allow Termic to record system audio in System Settings > Privacy & Security"));
+                }
+                (tap, uuid)
+            };
+            let mut me = ClaudeVoice { procs, tap, agg: 0, io: std::ptr::null_mut(), heard: std::ptr::null(), rate: 48000.0, rest: Vec::new(), pos: 0.0 };
+            let mut f = Asbd::default();
+            let mut size = std::mem::size_of::<Asbd>() as u32;
+            if unsafe { AudioObjectGetPropertyData(tap, &addr(cc(b"tfmt")), 0, std::ptr::null(), &mut size, &mut f as *mut _ as *mut c_void) } == 0 && f.rate > 0.0 {
+                me.rate = f.rate;
+            }
+            // The aggregate is clocked by the Mac's speakers, the tap's
+            // sound's own destination.
+            let out_uid = get_default(DEFAULT_OUT).and_then(device_uid).ok_or("could not read the Mac's speakers")?;
+            let s = |v: &str| CFString::new(v).as_CFType();
+            let sub = CFDictionary::from_CFType_pairs(&[(CFString::new("uid"), s(&out_uid))]);
+            let tapd = CFDictionary::from_CFType_pairs(&[(CFString::new("uid"), s(&uuid)), (CFString::new("drift"), CFBoolean::true_value().as_CFType())]);
+            let pairs: Vec<(CFString, CFType)> = vec![
+                (CFString::new("name"), s("Termic call")),
+                (CFString::new("uid"), s(&format!("dev.termic.call.{uuid}"))),
+                (CFString::new("master"), s(&out_uid)),
+                (CFString::new("private"), CFBoolean::true_value().as_CFType()),
+                (CFString::new("stacked"), CFBoolean::false_value().as_CFType()),
+                (CFString::new("tapautostart"), CFBoolean::true_value().as_CFType()),
+                (CFString::new("subdevices"), CFArray::from_CFTypes(&[sub]).as_CFType()),
+                (CFString::new("taps"), CFArray::from_CFTypes(&[tapd]).as_CFType()),
+            ];
+            let desc = CFDictionary::from_CFType_pairs(&pairs);
+            if unsafe { AudioHardwareCreateAggregateDevice(desc.as_concrete_TypeRef(), &mut me.agg) } != 0 {
+                return Err("could not set up the call's sound".into());
+            }
+            let heard = std::sync::Arc::into_raw(std::sync::Arc::new(Heard(Mutex::new(Vec::new()))));
+            me.heard = heard;
+            unsafe {
+                let a = AudioDeviceCreateIOProcID(me.agg, heard_proc(), heard as *mut c_void, &mut me.io);
+                let b = if a == 0 { AudioDeviceStart(me.agg, me.io) } else { 0 };
+                if a != 0 || b != 0 {
+                    return Err(format!("could not start the call's sound ({a}, {b})"));
+                }
+            }
+            Ok(me)
+        }
+
+        /// What Claude said since the last call, at 16 kHz.
+        pub fn take(&mut self) -> Vec<i16> {
+            let Some(h) = (unsafe { self.heard.as_ref() }) else { return Vec::new() };
+            let got = std::mem::take(&mut *h.0.lock().unwrap());
+            if self.rate == 48000.0 {
+                return super::downsample(&got, &mut self.rest);
+            }
+            // Another rate: linear, with the position carried over.
+            self.rest.extend(got);
+            let step = self.rate / 16000.0;
+            let mut out = Vec::new();
+            while self.pos + 1.0 < self.rest.len() as f64 {
+                let i = self.pos as usize;
+                let t = (self.pos - i as f64) as f32;
+                let v = self.rest[i] + (self.rest[i + 1] - self.rest[i]) * t;
+                out.push((v.clamp(-1.0, 1.0) * 32767.0) as i16);
+                self.pos += step;
+            }
+            let used = (self.pos as usize).min(self.rest.len());
+            self.rest.drain(..used);
+            self.pos -= used as f64;
+            out
+        }
+    }
+
+    fn heard_proc() -> IoProc {
+        heard
+    }
+
+    impl Drop for ClaudeVoice {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.io.is_null() {
+                    AudioDeviceStop(self.agg, self.io);
+                    AudioDeviceDestroyIOProcID(self.agg, self.io);
+                }
+                if self.agg != 0 {
+                    AudioHardwareDestroyAggregateDevice(self.agg);
+                }
+                AudioHardwareDestroyProcessTap(self.tap);
+                if !self.heard.is_null() {
+                    drop(std::sync::Arc::from_raw(self.heard));
+                }
+            }
+        }
+    }
+
+    fn device_uid(dev: u32) -> Option<String> {
+        let mut r: CFStringRef = std::ptr::null();
+        let mut size = std::mem::size_of::<CFStringRef>() as u32;
+        let e = unsafe { AudioObjectGetPropertyData(dev, &addr(cc(b"uid ")), 0, std::ptr::null(), &mut size, &mut r as *mut _ as *mut c_void) };
+        (e == 0 && !r.is_null()).then(|| unsafe { CFString::wrap_under_create_rule(r) }.to_string())
     }
 
     fn bytemuck_f32(v: &[f32]) -> &[u8] {
@@ -160,16 +372,9 @@ mod mac {
         let script = format!(
             "set -e; d='{INSTALLED}'; rm -rf \"$d\"; /usr/bin/ditto '{src}' \"$d\"; /usr/bin/codesign -f -s - \"$d\"; /usr/sbin/chown -R root:wheel \"$d\"; /usr/bin/killall coreaudiod"
         );
-        let apple = format!(
-            "do shell script \"{}\" with prompt \"Termic wants to install Termic Audio, so your phone can talk to Claude Code on this Mac.\" with administrator privileges",
-            script.replace('\\', "\\\\").replace('"', "\\\"")
-        );
-        let out = std::process::Command::new("/usr/bin/osascript").args(["-e", &apple]).output().map_err(|e| e.to_string())?;
+        let r = admin(&script, "Termic wants to install Termic Remote Voice, so your phone can talk to Claude Code on this Mac.");
         let _ = std::fs::remove_dir_all(&tmp);
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(if err.contains("-128") { "the install was cancelled on the Mac".into() } else { format!("the install failed: {}", err.trim()) });
-        }
+        r?;
         // coreaudiod comes back by itself; the device appears with it.
         for _ in 0..40 {
             if device().is_some() {
@@ -177,12 +382,153 @@ mod mac {
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
-        Err("Termic Audio did not appear after installing it".into())
+        Err("Termic Remote Voice did not appear after installing it".into())
+    }
+
+    /// Takes the device off this Mac (Settings > Mobile turns phone voice
+    /// off). macOS asks for an administrator's password, as to install it.
+    pub fn uninstall() -> Result<(), String> {
+        admin(&format!("rm -rf '{INSTALLED}'; /usr/bin/killall coreaudiod"), "Termic wants to remove Termic Remote Voice from this Mac.")
+    }
+
+    /// A shell script run as root, behind macOS's own password dialog.
+    fn admin(script: &str, prompt: &str) -> Result<(), String> {
+        let apple = format!(
+            "do shell script \"{}\" with prompt \"{prompt}\" with administrator privileges",
+            script.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let out = std::process::Command::new("/usr/bin/osascript").args(["-e", &apple]).output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(if err.contains("-128") { "cancelled on the Mac".into() } else { format!("failed: {}", err.trim()) })
     }
 }
 
 #[cfg(target_os = "macos")]
 pub use mac::*;
+
+/// This app's own microphone permission: Claude Code runs under Termic, so a
+/// voice session records through Termic's grant. Unasked, macOS puts up its
+/// prompt on the first recording, which is usually a phone's dictation with
+/// nobody at the Mac to answer it, and Claude Code records silence.
+#[cfg(target_os = "macos")]
+mod mic {
+    use block2::RcBlock;
+    use objc2::runtime::{AnyClass, Bool};
+    use objc2::msg_send;
+    use objc2_foundation::NSString;
+
+    #[link(name = "AVFoundation", kind = "framework")]
+    extern "C" {}
+
+    fn device() -> Option<&'static AnyClass> {
+        AnyClass::get(c"AVCaptureDevice")
+    }
+
+    /// "granted", "denied" (or restricted) or "ask" (never asked).
+    pub fn status() -> &'static str {
+        let Some(cls) = device() else { return "ask" };
+        // AVMediaTypeAudio.
+        let audio = NSString::from_str("soun");
+        let s: isize = unsafe { msg_send![cls, authorizationStatusForMediaType: &*audio] };
+        match s {
+            3 => "granted",
+            0 => "ask",
+            _ => "denied",
+        }
+    }
+
+    /// Puts up macOS's prompt when it was never answered; the answer, or the
+    /// standing one.
+    pub fn request() -> &'static str {
+        let Some(cls) = device() else { return "ask" };
+        if status() != "ask" {
+            return status();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let done = RcBlock::new(move |ok: Bool| {
+            let _ = tx.send(ok.as_bool());
+        });
+        let audio = NSString::from_str("soun");
+        let () = unsafe { msg_send![cls, requestAccessForMediaType: &*audio, completionHandler: &*done] };
+        // The prompt waits for a person; past this, report what stands.
+        match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+            Ok(true) => "granted",
+            Ok(false) => "denied",
+            Err(_) => status(),
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn the_mic_status_is_one_of_three_answers() {
+    // Status only: `request` would put up a prompt.
+    assert!(["granted", "denied", "ask"].contains(&mic::status()));
+}
+
+/// Claude Code's voice is on in hold mode (its settings.json): pressing
+/// its push-to-talk key dictates. `/voice hold` sets it, and it stays.
+pub(crate) fn hold_mode_on() -> bool {
+    let Some(home) = dirs::home_dir() else { return false };
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".claude"));
+    std::fs::read_to_string(dir.join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .is_some_and(|v| v["voice"]["enabled"] == true && v["voice"]["mode"] == "hold")
+}
+
+/// Whether Claude Code dictates on its held key yet (the desktop's voice
+/// buttons type `/voice hold` first when not).
+#[tauri::command]
+pub fn claude_voice_hold_on() -> bool {
+    hold_mode_on()
+}
+
+/// Phone voice on this Mac (Settings > Mobile): "on" (Termic Remote Voice
+/// installed and current), "update" (an older one installed), "off", or
+/// "unsupported" off macOS. The device being there IS the setting.
+#[tauri::command]
+pub fn voice_device_status() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        return if installed_current() { "on" } else if device().is_some() { "update" } else { "off" };
+    }
+    #[allow(unreachable_code)]
+    "unsupported"
+}
+
+/// Turns phone voice on (installs or updates the device) or off (removes
+/// it). Blocks on macOS's password dialog, so off the main thread.
+#[tauri::command]
+pub async fn voice_device_set(on: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || if on { install() } else { uninstall() }).await.map_err(|e| e.to_string())?;
+    }
+    #[allow(unreachable_code)]
+    { let _ = on; Err("phone voice needs a Mac".into()) }
+}
+
+/// The microphone permission a phone's voice needs on this Mac (docs/remote.md,
+/// "Voice"): "granted", "denied", "ask", or "unsupported" off macOS. `ask`
+/// puts up macOS's prompt if it was never answered.
+#[tauri::command]
+pub async fn voice_mic_permission(ask: bool) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return tauri::async_runtime::spawn_blocking(move || if ask { mic::request() } else { mic::status() }.to_string())
+            .await
+            .map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ask;
+        Ok("unsupported".into())
+    }
+}
 
 /// 16 kHz to 48 kHz, linear between samples; `last` carries the previous
 /// chunk's final sample so chunk edges do not click.
@@ -229,4 +575,32 @@ mod tests {
             assert!((*a as i32 - *b as i32).abs() < 1200, "{a} vs {b}");
         }
     }
+}
+
+/// The tap end to end against a real player: `say` speaking, only that
+/// process tapped. Ignored: it plays a sound, and macOS
+/// asks the test binary for system-audio recording the first time.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore]
+fn a_tap_hears_one_process_and_only_it() {
+    assert!(calls_supported(), "macOS 14.2 or later");
+    let mut player = std::process::Command::new("/usr/bin/say").arg("Testing the call tap. One, two, three, four, five, six, seven, eight.").spawn().unwrap();
+    let mut procs = Vec::new();
+    for _ in 0..40 {
+        procs = audio_processes(&[player.id()]);
+        if !procs.is_empty() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(!procs.is_empty(), "say never got an audio object");
+    let mut voice = ClaudeVoice::open(procs).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let pcm = voice.take();
+    let peak = pcm.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+    let _ = player.kill();
+    eprintln!("tap: {} samples at 16 kHz, peak {peak}", pcm.len());
+    // The tap takes about a second to start: on a call it opens when Claude
+    // Code starts listening, well before Claude first speaks.
+    assert!(pcm.len() > 4000, "some speech, past the tap's start");
+    assert!(peak > 1000, "the sound, not silence");
 }

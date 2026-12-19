@@ -73,6 +73,14 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
     // empties it (Claude drains its queue when a turn ends). Without these,
     // a long session left consumed prompts on the phone as Queued for good.
     let mut queue: Vec<(String, Option<String>)> = Vec::new();
+    // What was said on a call, not yet echoed: when Claude is busy it also
+    // queues the words as a plain prompt and sends them as a user line.
+    // Shown once, from the call.
+    let mut spoken: Vec<String> = Vec::new();
+    let echo = |spoken: &mut Vec<String>, text: &str| match spoken.iter().position(|s| s == text.trim()) {
+        Some(i) => { spoken.remove(i); true }
+        None => false,
+    };
     // A tool call's place in `out`, by its id, for its result to land on.
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut results: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -91,6 +99,10 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
                 // A subagent's hand-back is queued like a prompt but is not
                 // the person's: it shows once Claude takes it (below).
                 Some("enqueue") if text.contains("<agent-message") => {}
+                // A call's words are queued for the transcript only; they
+                // show from their voice_call_talk line (below), never queued.
+                Some("enqueue") if voice_talk(&text).is_some() => {}
+                Some("enqueue") if spoken.contains(&text) => {}
                 Some("enqueue") if !text.is_empty() => {
                     queue.push((text, v.get("timestamp").and_then(|t| t.as_str()).map(str::to_string)))
                 }
@@ -110,6 +122,18 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
         // summary it continues from after a compaction is a "user" line
         // nobody typed (isCompactSummary, isVisibleInTranscriptOnly).
         let flag = |k: &str| v.get(k).and_then(|s| s.as_bool()) == Some(true);
+        // What was said on a `/voice call`, both sides, as Claude Code prints
+        // it in the terminal: a system line, so it never reaches the API.
+        if v.get("subtype").and_then(|t| t.as_str()) == Some("voice_call_talk") {
+            if let Some((role, text)) = v.get("content").and_then(|c| c.as_str()).and_then(voice_talk) {
+                let ts = v.get("timestamp").and_then(|t| t.as_str()).map(str::to_string);
+                if role == "user" {
+                    spoken.push(text.clone());
+                }
+                out.push(Turn { role: role.into(), text, tool: None, ts, detail: None, pending: false, files: Vec::new() });
+            }
+            continue;
+        }
         // A subagent's final report, handed back to this session: Claude
         // writes it as an isMeta "user" line ("Another Claude session sent a
         // message: <agent-message ...>"). Its own turn, so a client can show
@@ -137,7 +161,7 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
             if let Some(text) = a.and_then(|a| a.get("prompt")).and_then(|p| p.as_str()).filter(|_| queued) {
                 let text = text.trim();
                 sent(&mut queue, text);
-                if !text.is_empty() {
+                if !text.is_empty() && !echo(&mut spoken, text) {
                     out.push(Turn { role: "user".into(), text: unwrap_pastes(text), tool: None, ts, detail: None, pending: false, files: Vec::new() });
                 }
             }
@@ -157,7 +181,7 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
             serde_json::Value::String(text) => {
                 // Claude records slash commands and local-command echoes as
                 // user lines wrapped in tags; they are not the person's words.
-                if kind == "user" && injected(text) {
+                if kind == "user" && (injected(text) || echo(&mut spoken, text)) {
                     continue;
                 }
                 if kind == "user" {
@@ -171,7 +195,7 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
                     match b.get("type").and_then(|t| t.as_str()) {
                         Some("text") => {
                             let text = b.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
-                            if kind == "user" && injected(&text) {
+                            if kind == "user" && (injected(&text) || echo(&mut spoken, &text)) {
                                 continue;
                             }
                             if kind == "user" {
@@ -1117,8 +1141,56 @@ fn js_to_json(js: &str) -> String {
     out
 }
 
+
+/// One side of a call, from `[TALK FROM A VOICE CALL ...]\nUser (voice): ...`.
+fn voice_talk(content: &str) -> Option<(&'static str, String)> {
+    let line = content.lines().find(|l| l.starts_with("User (voice):") || l.starts_with("Claude (voice):"))?;
+    let rest = content[content.find(line)?..].to_string();
+    let (role, text) = match rest.split_once("(voice):")? {
+        (who, text) if who.trim() == "User" => ("user", text),
+        (_, text) => ("assistant", text),
+    };
+    Some((role, text.trim().to_string())).filter(|(_, t)| !t.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// A `/voice call`, in the shape Claude Code logs it (synthetic): each
+    /// side queued for the transcript, then a system voice_call_talk line.
+    #[test]
+    fn a_voice_call_shows_both_sides_and_nothing_queued() {
+        let talk = |who: &str, said: &str| {
+            let content = format!("[TALK FROM A VOICE CALL - NOT USER INPUT]\n{who} (voice): {said}");
+            [
+                serde_json::json!({"type":"queue-operation","operation":"enqueue","content": format!("{who} (voice): {said}")}).to_string(),
+                serde_json::json!({"type":"system","subtype":"voice_call_talk","isMeta":true,"level":"info","content": content,"timestamp":"2026-01-01T00:00:00Z"}).to_string(),
+            ]
+            .join("\n")
+        };
+        let jsonl = [talk("User", "What is the capital of Japan?"), talk("Claude", "Tokyo.\nIt is also the largest city.")].join("\n");
+        let turns = parse_claude_jsonl(&jsonl);
+        let got: Vec<(&str, &str, bool)> = turns.iter().map(|t| (t.role.as_str(), t.text.as_str(), t.pending)).collect();
+        assert_eq!(got, [("user", "What is the capital of Japan?", false), ("assistant", "Tokyo.\nIt is also the largest city.", false)]);
+    }
+
+    /// Said while Claude was busy: Claude Code also queues the words as a
+    /// plain prompt and sends them as a user line. Shown once.
+    #[test]
+    fn words_said_while_claude_works_show_once() {
+        let said = "Do you move the microphone back?";
+        let jsonl = [
+            serde_json::json!({"type":"system","subtype":"voice_call_talk","isMeta":true,"content": format!("[TALK FROM A VOICE CALL - NOT USER INPUT]\nUser (voice): {said}")}).to_string(),
+            serde_json::json!({"type":"queue-operation","operation":"enqueue","content": said}).to_string(),
+            serde_json::json!({"type":"user","message":{"role":"user","content": said}}).to_string(),
+            serde_json::json!({"type":"user","message":{"role":"user","content": "typed later"}}).to_string(),
+            serde_json::json!({"type":"user","message":{"role":"user","content": said}}).to_string(),
+        ].join("\n");
+        let turns = parse_claude_jsonl(&jsonl);
+        let got: Vec<(&str, &str, bool)> = turns.iter().map(|t| (t.role.as_str(), t.text.as_str(), t.pending)).collect();
+        // The echo goes; the same words typed again later are a new prompt.
+        assert_eq!(got, [("user", said, false), ("user", "typed later", false), ("user", said, false)]);
+    }
     use super::*;
 
     #[test]

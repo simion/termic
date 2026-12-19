@@ -60,15 +60,21 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
     if tasks.iter().find(|t| t.id == task_id).is_some_and(|t| t.cli != "claude") {
         return state("error", Some("only Claude Code has a voice mode".into()));
     }
+    // Off until turned on in Settings > Mobile, which installs Termic Remote
+    // Voice; an older copy already there is brought up to date here.
     #[cfg(target_os = "macos")]
-    if !crate::voice_audio::installed_current() {
-        // macOS asks for the password on the Mac, in its own dialog.
-        std::thread::spawn(|| {
-            if let Err(e) = crate::voice_audio::install() {
-                dlog(&format!("[voice] install: {e}"));
-            }
-        });
-        return state("error", Some("Termic Audio needs installing on this Mac first: approve it there, then try again".into()));
+    match crate::voice_audio::voice_device_status() {
+        "off" => return state("error", Some("Voice is off on this Mac: turn it on in Termic, Settings > Mobile".into())),
+        "update" => {
+            // macOS asks for the password on the Mac, in its own dialog.
+            std::thread::spawn(|| {
+                if let Err(e) = crate::voice_audio::install() {
+                    dlog(&format!("[voice] update: {e}"));
+                }
+            });
+            return state("error", Some("Termic Remote Voice needs updating on this Mac: approve it there, then try again".into()));
+        }
+        _ => {}
     }
     if ACTIVE.swap(true, Ordering::SeqCst) {
         return state("error", Some("someone is already talking to Claude on this Mac".into()));
@@ -176,8 +182,35 @@ fn spoken(now: &str, before: &str) -> String {
     now.strip_prefix(before).unwrap_or(now).trim().to_string()
 }
 
-/// Empty Claude Code's input box (end of line, then delete to its start).
+/// Clear one row of Claude Code's input box (end of line, then delete to
+/// its start). One row only: a wrapped transcript keeps its earlier rows.
 const CLEAR: &[u8] = b"\x05\x15";
+
+/// Empty Claude Code's input box, every row of it. One CLEAR left the first
+/// rows of a long transcript behind, and the phone's send then landed
+/// after them: the message arrived with its start twice. Stops when the
+/// box is empty or a CLEAR changes nothing (only the placeholder is left).
+fn empty_box(s: &Session, pty: &str, live: &mut Live) -> Result<(), String> {
+    let mut seen = live.look(s).input;
+    for _ in 0..40 {
+        if seen.as_deref().is_none_or(str::is_empty) {
+            break;
+        }
+        s.host.pty_input(pty, CLEAR)?;
+        // Up to 400 ms for the redraw to show the row gone.
+        let until = Instant::now() + Duration::from_millis(400);
+        let mut now = live.look(s).input;
+        while now == seen && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(40));
+            now = live.look(s).input;
+        }
+        if now == seen {
+            break;
+        }
+        seen = now;
+    }
+    Ok(())
+}
 
 fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -> Result<(), String> {
     let first = live.look(s);
@@ -185,13 +218,13 @@ fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Sto
     if first.in_call {
         return Err("Claude Code is on a call".into());
     }
-    if !hold_mode_on() {
+    if !crate::voice_audio::hold_mode_on() {
         // Idempotent: turns voice on in hold mode, or says it already is.
         s.host.pty_input(pty, b"/voice hold\r")?;
         std::thread::sleep(Duration::from_millis(1200));
     }
     #[cfg(target_os = "macos")]
-    let _defaults = crate::voice_audio::Defaults::take(false)?;
+    let _defaults = crate::voice_audio::Defaults::take()?;
     send(s, ServerMsg::VoiceState { state: "live".into(), message: None });
     let mut shown = String::new();
     let mut last_look = Instant::now();
@@ -232,9 +265,7 @@ fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Sto
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    if live.look(s).input.is_some_and(|i| !i.is_empty()) {
-        s.host.pty_input(pty, CLEAR)?;
-    }
+    empty_box(s, pty, live)?;
     if matches!(stop, Stop::Keep) {
         send(s, ServerMsg::VoiceText { text, done: true });
     }
@@ -247,11 +278,19 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
         return Err("Claude Code is not at its prompt".into());
     }
     #[cfg(target_os = "macos")]
-    let _defaults = crate::voice_audio::Defaults::take(true)?;
+    if !crate::voice_audio::calls_supported() {
+        return Err("calls from the phone need macOS 14.2 or later on the computer".into());
+    }
     #[cfg(target_os = "macos")]
-    crate::voice_audio::drain();
+    let _defaults = crate::voice_audio::Defaults::take()?;
+    // Claude's voice, from Claude Code's processes: opened once one of them
+    // has audio, and again when that set changes (a helper that plays).
+    #[cfg(target_os = "macos")]
+    let mut claude: Option<crate::voice_audio::ClaudeVoice> = None;
+    #[cfg(target_os = "macos")]
+    let mut last_procs = Instant::now() - Duration::from_secs(1);
     if !first.in_call {
-        s.host.pty_input(pty, CLEAR)?;
+        empty_box(s, pty, live)?;
         s.host.pty_input(pty, b"/voice call\r")?;
         let deadline = Instant::now() + Duration::from_secs(12);
         while !live.look(s).in_call {
@@ -270,7 +309,22 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
         }
         #[cfg(target_os = "macos")]
         {
-            let pcm = crate::voice_audio::drain();
+            if last_procs.elapsed() >= Duration::from_millis(250) {
+                last_procs = Instant::now();
+                let procs = crate::voice_audio::audio_processes(&tree(s.host.pty_pid(pty)));
+                if !procs.is_empty() && claude.as_ref().map(|c| &c.procs) != Some(&procs) {
+                    // The old tap goes first: one tap of a process at a time.
+                    drop(claude.take());
+                    match crate::voice_audio::ClaudeVoice::open(procs) {
+                        Ok(c) => claude = Some(c),
+                        Err(e) => {
+                            dlog(&format!("[voice] tap: {e}"));
+                            return Err(e);
+                        }
+                    }
+                }
+            }
+            let pcm = claude.as_mut().map(|c| c.take()).unwrap_or_default();
             if !pcm.is_empty() {
                 SAID.fetch_add(pcm.len() as u64, Ordering::Relaxed);
                 SAID_PEAK.fetch_max(pcm.iter().map(|v| v.unsigned_abs() as u64).max().unwrap_or(0), Ordering::Relaxed);
@@ -295,15 +349,21 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
     Ok(())
 }
 
-/// Claude Code's own setting already says voice is on in hold mode.
-fn hold_mode_on() -> bool {
-    let Some(home) = dirs::home_dir() else { return false };
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".claude"));
-    std::fs::read_to_string(dir.join("settings.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .is_some_and(|v| v["voice"]["enabled"] == true && v["voice"]["mode"] == "hold")
+/// A PTY's root and everything under it: where Claude Code's sound plays.
+#[cfg(target_os = "macos")]
+fn tree(root: Option<u32>) -> Vec<u32> {
+    let Some(root) = root else { return Vec::new() };
+    let (mut out, mut queue) = (vec![root], crate::procmon::child_pids(root));
+    while let Some(pid) = queue.pop() {
+        if out.len() >= 64 {
+            break;
+        }
+        out.push(pid);
+        queue.extend(crate::procmon::child_pids(pid));
+    }
+    out
 }
+
 
 #[cfg(test)]
 mod tests {
