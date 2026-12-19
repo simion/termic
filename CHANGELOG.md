@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.44] - 2026-12-19
+
+Calling or dictating from the phone starts a stopped agent first.
+
+### Improvements
+- Remote: calling or dictating to a task from the phone app while its agent is not running starts the agent in its last conversation, waits until Claude Code is ready, then goes live. Before, the phone said "no agent is running in this task".
+
 ## [2.5.43] - 2026-12-19
 
 Talk to Claude Code from your phone, and find any open PR in Todos.

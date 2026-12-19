@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.44",
+      "date": "2026-12-19",
+      "summary": "Calling or dictating from the phone starts a stopped agent first."
+    },
+    {
       "version": "2.5.43",
       "date": "2026-12-19",
       "summary": "Talk to Claude Code from your phone, and find any open PR in Todos."
