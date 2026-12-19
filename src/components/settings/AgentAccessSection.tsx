@@ -1,6 +1,6 @@
 // MCP & CLI: how agents on this computer drive Termic, one tab at a time.
-// Tab ids are settings tabs ("mcp", "cli"). Phones and other computers are
-// Settings > Remote control; servers, Settings > Servers.
+// Tab ids are settings tabs ("mcp", "cli"). Phones are Settings > Mobile, other
+// computers Settings > Pair computers; servers, Settings > Servers.
 
 import { useTranslation } from "react-i18next";
 import { Plug, SquareTerminal } from "lucide-react";

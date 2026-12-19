@@ -29,7 +29,7 @@ the inheritance override. See [customizations.md](customizations.md).
 
 Left rail + one content pane (`components/settings/Settings.tsx`). Three bands, hairline-separated, then the per-project list:
 
-1. **Opened by choice** (General, Appearance, Agents & Terminals, then MCP & CLI, Remote control, Servers: how agents here drive Termic, what drives it over the network, and where a project's tasks run when not here)
+1. **Opened by choice** (General, Appearance, Agents & Terminals, then MCP & CLI, Mobile, Pair computers, Servers: how agents here drive Termic, what drives it over the network, and where a project's tasks run when not here)
 2. **Set once** (Tasks, Notifications, Prompts, Shortcuts, Profiles, Sync)
 3. **The perimeter**, what the app is allowed to do (Sandbox, Secrets, Docker Sandbox)
 4. `PROJECTS`, the only band with a label, because it is a dynamic list needing an empty state

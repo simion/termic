@@ -307,7 +307,7 @@ Keys are the macOS ones; every shortcut can be rebound.
   on REMOTE in the sidebar.
 - **Termic Remote, on your phone.** Answer a waiting agent, send a
   prompt, watch its terminal, or stop and start it from your iPhone or
-  Android phone. Pair it once with a QR code in Settings > Remote control; the
+  Android phone. Pair it once with a QR code in Settings > Mobile; the
   phone runs nothing, every action happens on your computer. iPhone and iPad:
   [App Store](https://apps.apple.com/app/termic-remote/id6837626779). Android:
   [Google Play](https://play.google.com/store/apps/details?id=dev.termic.remote).

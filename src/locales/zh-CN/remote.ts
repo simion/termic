@@ -1,12 +1,14 @@
 // 远程控制:与这台电脑配对的手机、通过 SSH 连接的服务器,以及侧边栏中其他机器的任务(docs/remote.md)。
 export default {
   rail: {
-    label: "远程控制",
+    label: "配对电脑",
+    labelSub: "同一网络中",
     mobile: "手机",
+    mobileSub: "远程控制",
     servers: "服务器",
   },
   section: {
-    title: "远程控制",
+    title: "配对电脑",
     lead: "将这台电脑与同一网络中的其他电脑配对,让它们的代理可以跨两台电脑工作。",
   },
   mobile: {

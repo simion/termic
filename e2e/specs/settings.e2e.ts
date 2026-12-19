@@ -340,8 +340,10 @@ describe("settings rail", () => {
     // Termic, one page. Its marker is the MCP master toggle, the tab it
     // opens on.
     ["cli", "MCP & CLI", "Enable MCP endpoint"],
-    // Remote control (docs/remote.md): phones and other computers.
-    ["remote", "Remote control", "Mobile remote control"],
+    // Mobile (docs/remote.md): the phone app. Pair computers: other
+    // computers on this network.
+    ["mobile", "Mobile", "Mobile remote control"],
+    ["remote", "Pair computers", "Share on this network"],
     // Servers: where a project's tasks run over SSH, its own page.
     ["servers", "Servers", "Add a server"],
     ["tasks", "Tasks", "Branch prefix"],

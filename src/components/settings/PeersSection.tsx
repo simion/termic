@@ -1,4 +1,4 @@
-// Pair computers, in Settings > Remote control (LAN pairing, docs/peers.md), and
+// Pair computers, in Settings > Pair computers (LAN pairing, docs/peers.md), and
 // the "Share on this network" switch above all three cards. Off by
 // default: turning it on runs a second listener on the network and
 // advertises this Termic over mDNS, so another Termic can ask to pair.
@@ -132,7 +132,7 @@ function useSharing(status: PeerStatus | null, refresh: () => void, onSaved?: ()
   return { enabled, drawn, save };
 }
 
-/** "Share on this network", on top of Settings > Remote control: it governs phones
+/** "Share on this network", on top of Settings > Pair computers: it governs phones
  *  and computers alike, so it belongs to neither card. */
 export function ShareToggle() {
   const { t } = useTranslation("settings");
@@ -151,7 +151,7 @@ export function ShareToggle() {
   );
 }
 
-/** Pair computers, the second card of Settings > Remote control: the paired list
+/** Pair computers, the second card of Settings > Pair computers: the paired list
  *  and nothing else on the page. Pairing (nearby computers, by address) is
  *  a dialog, opened when the person wants to pair; this computer's name
  *  and the agent setup are one quiet footer line. */

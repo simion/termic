@@ -312,8 +312,7 @@ forwarded from a viewer (the agent already has a terminal answering).
 
 ## Pairing a phone
 
-Settings > Remote control (phones, then other computers) >
-**Mobile remote control** > **Connect a phone**, or Connect a phone in the sidebar's
+Settings > Mobile > **Mobile remote control** > **Connect a phone**, or Connect a phone in the sidebar's
 remote add menu (the footer's globe, or REMOTE's + once it has rows), shows a QR code.
 The card and the dialog's first step link the app: iPhone through the
 App Store, Android through
@@ -600,12 +599,12 @@ the server's dialog with the project picked; archive goes to the box.
 Server projects are not config-synced (another machine has its own
 servers). The sidebar has two top-level sections, each a filled header with a
 fold: PROJECTS (this computer's) and REMOTE (`RemoteSidebarSection` in
-`RemoteMachines.tsx`), the sidebar's half of Settings > Remote control and
+`RemoteMachines.tsx`), the sidebar's half of Settings > Mobile and Pair computers and
 Servers. REMOTE
 is drawn only once it has a row (a server or a paired computer; phones
 have none), since most people never add one and an empty header was
 noise. Its + menu, Add a server, Connect a phone, Pair a computer (which
-opens Settings > Remote control), is on a globe in the sidebar footer
+opens Settings > Mobile), is on a globe in the sidebar footer
 while the section is hidden (`RemoteFooterButton`). Under it, servers first (one row per
 server with its state, its switch and a menu, right-click too, for Add
 project, Server settings and Remove, and its projects drawn under it by
@@ -780,7 +779,7 @@ Google carry ciphertext they cannot read.
   and one for a finished turn (default 2 min); 0 is right away, -1 never.
   The two values live in `peers.json` (`notify_attention_s`,
   `notify_done_s`), are set in Settings > Notifications "Notify paired
-  phones" (also under the paired phones in Settings > Remote control), and
+  phones" (also under the paired phones in Settings > Mobile), and
   a phone reads them as `{"t":"notify_prefs","attention_s","done_s"}` after
   its welcome and sets them by sending the same shape back. The idle time is
   the whole system's (macOS `CGEventSourceSecondsSinceLastEventType`,

@@ -1,4 +1,4 @@
-// Settings > Mobile and Settings > Remote control (docs/remote.md): what drives this Termic over
+// Settings > Mobile and Settings > Pair computers (docs/remote.md): what drives this Termic over
 // the network. Phones paired with it (with where to get the app), then
 // other Termic computers (PeersSection, docs/peers.md). Both come in on one
 // listener, so its switch ("Share on this network") lives once, at the top.
@@ -80,7 +80,7 @@ async function confirmed(title: string, message: string, label: string): Promise
   return typeof ok === "boolean" ? ok : ok.confirmed;
 }
 
-/** Settings > Remote control: other computers on this network. */
+/** Settings > Pair computers: other computers on this network. */
 export function RemoteSection() {
   const { t } = useTranslation("remote");
   const { t: ts } = useTranslation("settings");

@@ -163,12 +163,12 @@ export function Settings() {
             Servers: where a project's tasks run when not here. */}
         <RailItem icon={<Bot className="h-4 w-4" />} label={t("rail.cli")} tabId="cli"
           active={tab === "cli" || tab === "mcp"} onClick={() => openSettings("mcp")} />
-        {/* Mobile: the phone app, its voice and its pushes. Remote control:
+        {/* Mobile: the phone app, its voice and its pushes. Pair computers:
             other computers. Two pages, one listener (Share on this network
-            sits on both). "peers" is an old tab id that lands on Remote control. */}
-        <RailItem icon={<Smartphone className="h-4 w-4" />} label={tr("rail.mobile")} badge={t("rail.badgeExp")} tabId="mobile"
+            sits on both). "peers" is an old tab id that lands on Pair computers. */}
+        <RailItem icon={<Smartphone className="h-4 w-4" />} label={tr("rail.mobile")} subtitle={tr("rail.mobileSub")} badge={t("rail.badgeExp")} tabId="mobile"
           active={tab === "mobile"} onClick={() => openSettings("mobile")} />
-        <RailItem icon={<Monitor className="h-4 w-4" />} label={tr("rail.label")} badge={t("rail.badgeExp")} tabId="remote"
+        <RailItem icon={<Monitor className="h-4 w-4" />} label={tr("rail.label")} subtitle={tr("rail.labelSub")} badge={t("rail.badgeExp")} tabId="remote"
           active={tab === "remote" || tab === "peers"} onClick={() => openSettings("remote")} />
         <RailItem icon={<Server className="h-4 w-4" />} label={tr("rail.servers")} badge={t("rail.badgeExp")} tabId="servers"
           active={tab === "servers"} onClick={() => openSettings("servers")} />
@@ -373,8 +373,8 @@ function RailDivider() {
   return <div className="mx-2.5 my-2 h-px bg-[var(--color-border-soft)]" />;
 }
 
-function RailItem({ icon, label, badge, tabId, active, onClick }: {
-  icon?: React.ReactNode; label: string; badge?: string; tabId?: string; active: boolean; onClick: () => void;
+function RailItem({ icon, label, subtitle, badge, tabId, active, onClick }: {
+  icon?: React.ReactNode; label: string; subtitle?: string; badge?: string; tabId?: string; active: boolean; onClick: () => void;
 }) {
   return (
     <button
@@ -390,7 +390,15 @@ function RailItem({ icon, label, badge, tabId, active, onClick }: {
     >
       <FolderGit2 className="hidden" /> {/* keep lucide tree-shake happy when we later add per-section icons */}
       {icon}
-      <span className="truncate">{label}</span>
+      {subtitle ? (
+        // A div, so the label stays the row's first span (e2e clickRail reads it).
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate">{label}</span>
+          <span className="truncate text-[11px] font-normal text-[var(--color-fg-faint)]">{subtitle}</span>
+        </div>
+      ) : (
+        <span className="truncate">{label}</span>
+      )}
       {badge && (
         <span className="ml-auto shrink-0 rounded bg-[var(--color-bg-3)] px-1 py-px text-[10px] uppercase tracking-wider text-[var(--color-fg-faint)]">
           {badge}

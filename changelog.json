@@ -1,7 +1,7 @@
 {
   "versions": [
     {
-      "version": "2.5.42",
+      "version": "2.5.43",
       "date": "2026-12-19",
       "summary": "Talk to Claude Code from your phone, and find any open PR in Todos."
     },

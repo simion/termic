@@ -14,7 +14,7 @@ stream: [remote.md](remote.md). This page covers discovery, pairing two
 computers, the credential and the grants.
 
 **Off by default.** Nothing listens, nothing is advertised, until the
-user turns on Settings > Remote control > "Share on this network"
+user turns on Settings > Pair computers > "Share on this network"
 (`lan_sharing_enabled`). Turning it off unbinds the listener, sends an
 mDNS goodbye, and cancels any pairing in progress.
 
@@ -347,10 +347,10 @@ in `termic --help`, `TERMIC_CLI_HELP`, the MCP instructions and
 
 ## UI
 
-Settings > Remote control, under Mobile remote control: the page for what
-drives this computer over the network (docs/remote.md). Settings has three
-neighbouring sections for three questions: MCP & CLI (how agents on this
-computer drive Termic), Remote control (phones and other computers) and
+Settings > Pair computers, next to Mobile: the page for what other
+computers may do here (docs/remote.md). Settings has neighbouring
+sections for separate questions: MCP & CLI (how agents on this
+computer drive Termic), Mobile (phones), Pair computers (other computers) and
 Servers (where a project's tasks run over SSH). Pair computers used to sit
 at the top of the MCP tab, because agents reach another machine through
 this Termic's tools; it moved because phones come in on the same listener.

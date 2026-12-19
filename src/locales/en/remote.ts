@@ -2,12 +2,14 @@
 // other machines' tasks in the sidebar (docs/remote.md).
 export default {
   rail: {
-    label: "Remote control",
+    label: "Pair computers",
+    labelSub: "On your network",
     mobile: "Mobile",
+    mobileSub: "Remote control",
     servers: "Servers",
   },
   section: {
-    title: "Remote control",
+    title: "Pair computers",
     lead: "Pair this computer with your other computers on the same network, so their agents can work across both.",
   },
   mobile: {
