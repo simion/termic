@@ -92,7 +92,7 @@ describe("settings search", () => {
   });
 
   it("finds a page by its own name and by text from another namespace", async () => {
-    await type("remote control");
+    await type("pair computers");
     await browser.waitUntil(async () => (await hits()).some(h => h.tab === "remote"), { timeout: 5000 });
     await type("zzqx no such setting");
     await waitVisible('[data-testid="settings-search-empty"]');

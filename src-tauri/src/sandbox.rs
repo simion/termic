@@ -4004,6 +4004,9 @@ mod tests {
     /// Start `nc -lU sock` inside `profile` and connect to it from outside.
     /// Ok once the caged listener accepts a connect, so the bind (and
     /// listen) went through; Err with nc's stderr if the cage refused it.
+    /// Unix only: std::os::unix does not exist on Windows, where the test
+    /// suite builds too.
+    #[cfg(unix)]
     fn caged_listen(profile: &Path, sock: &str) -> Result<(), String> {
         use std::os::unix::net::UnixStream;
         use std::process::Stdio;
@@ -4040,6 +4043,7 @@ mod tests {
     /// The fixture's task dir: always writable (it is the task), never
     /// bindable (it is not an Allowed paths entry), so a bind under it is
     /// decided by the bind rule alone.
+    #[cfg(unix)]
     fn socket_task_dir(fx: &Fixture) -> String {
         // Hyphenated on purpose: `$WORKSPACE` and listed dirs must match
         // with `-` left unescaped (GH #508 review).
@@ -4050,6 +4054,7 @@ mod tests {
 
     /// `hostile_profile` with `rw` as the task's Allowed paths and `agent`
     /// as the agent's.
+    #[cfg(unix)]
     fn socket_profile(fx: &Fixture, rw: Vec<String>, agent: &[String]) -> PathBuf {
         let task = Task {
             cli: "claude".into(),
@@ -4069,6 +4074,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn caged_agent_binds_unix_sockets_only_under_its_allowed_paths() {
         // GH #508: go-plugin servers (OpenTofu/Terraform providers) bind a
         // unix socket and Enforce denied every bind but loopback TCP.

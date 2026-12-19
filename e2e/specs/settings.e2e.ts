@@ -675,11 +675,11 @@ describe("settings rail", () => {
   it("prints the running version at the foot of the rail", async () => {
     await waitForAppShell();
     // The store resolves it asynchronously, so wait for the text rather than
-    // reading once. The regex is the assertion: "Termic " on its own is the
-    // bug, and it is what an unresolved read renders.
+    // reading once. The regex is the assertion: the line is the bare number,
+    // and an unresolved read renders nothing.
     await browser.waitUntil(
       async () =>
-        /^Termic \d+\.\d+\.\d+/.test(
+        /^\d+\.\d+\.\d+/.test(
           await browser.execute(
             () => document.querySelector('[data-testid="settings-version"]')?.textContent ?? "",
           ),
