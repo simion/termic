@@ -53,8 +53,9 @@ static WAKE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 /// wanted. Called when sharing is switched and when a phone's
 /// registration changes.
 pub(crate) fn kick(node: &Arc<Node>) {
-    // Unit tests pair phones by the dozen: none of them dials the real relay.
-    if node.relay_wanted() && !cfg!(test) {
+    // Unit tests and the e2e build (CI) pair phones by the dozen: none of
+    // them dials the real relay.
+    if node.relay_wanted() && !cfg!(test) && !cfg!(feature = "e2e") {
         if RUNNING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
             let node = node.clone();
             std::thread::spawn(move || supervise(node));
