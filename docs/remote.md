@@ -885,14 +885,13 @@ behind a carrier NAT), the phone reaches the computer through termic.dev's
 relay, which splices two WebSockets and copies bytes it cannot read: the
 sealed handshake runs end to end, exactly as on the LAN.
 
-- **When**: while sharing is on AND at least one paired phone's last
-  `push_reg` carries a valid entitlement with `relay`, or one it sent ran
-  out less than 30 days ago (`relay_until`, `Node::relay_wanted`): a phone
-  renewed after a lapse must reach the computer through the relay to hand
-  over its new token, and the relay checks the phone's token anyway.
-  Re-checked when sharing is switched, when a phone registers, and on
-  every 25 s ping (so the grace ending or the last entitled phone being
-  unpaired closes it within a ping).
+- **When**: while sharing is on AND a phone is paired, Pro or not
+  (`Node::relay_wanted`). Every paired phone is told the relay address
+  after its welcome, so a phone that buys Pro while away from home already
+  knows where to dial and gets through at once, with no trip home first.
+  A free phone gets nothing through the relay: it checks each phone's
+  token as it connects. Re-checked when sharing is switched, when a phone
+  pairs or is unpaired, when a phone registers, and on every 25 s ping.
 - **What the desktop does** (src-tauri/src/relay.rs): keeps one control
   socket open to `wss://relay-eu-central.termic.dev/v1/host?addr=A`,
   where A is 16 random bytes (base64url) made once and saved in
