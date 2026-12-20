@@ -161,7 +161,7 @@ fn accept(node: Arc<Node>, cfg: Arc<rustls::ClientConfig>, conn: &str) {
     match dial(cfg, HOST, 443, &format!("/v1/accept/{conn}")) {
         Ok((r, w, tcp)) => {
             let _ = tcp.set_read_timeout(Some(crate::remote_server::IDLE_TIMEOUT));
-            crate::remote_server::serve_conn(Box::new(r), Box::new(w), tcp, node, None);
+            crate::remote_server::serve_conn(Box::new(r), Box::new(w), crate::remote_server::Kill::Tcp(tcp), node, crate::remote_server::Via::Relay);
         }
         Err(e) => dlog(&format!("[relay] accept {conn}: {e}")),
     }

@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Bell, Globe, Mic, Plus, Smartphone, Wifi } from "lucide-react";
+import { Bell, Globe, Mic, Plus, Smartphone, Wifi, Zap } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { PhonePushSetting } from "@/components/settings/NotificationsSection";
 import { ANDROID_APP_URL, IOS_APP_URL, PhoneVoiceSetting } from "@/components/remote/ConnectPhoneDialog";
@@ -141,7 +141,7 @@ function PhoneCard({ phone, enabled, onChanged }: { phone: PhoneView; enabled: b
   }
 
   const status = phone.connected
-    ? (phone.via_relay ? t("mobile.onRelay") : t("mobile.onLan"))
+    ? (phone.via_direct ? t("mobile.onDirect") : phone.via_relay ? t("mobile.onRelay") : t("mobile.onLan"))
     : phone.last_seen_ms ? t("phones.lastSeen", { when: relative(phone.last_seen_ms) }) : t("phones.neverSeen");
   const platform = phone.os === "ios" ? "iPhone" : phone.os === "android" ? "Android" : "";
   const notifyWarn = phone.notify_state === "denied" ? t("mobile.notifyDenied") : phone.notify_state === "off" ? t("mobile.notifyOff") : "";
@@ -171,7 +171,7 @@ function PhoneCard({ phone, enabled, onChanged }: { phone: PhoneView; enabled: b
           />
           <div className="flex flex-wrap items-center gap-1.5 px-1.5">
             <span data-testid={`phone-status-${phone.id}`} className="flex items-center gap-1 text-[12px] text-[var(--color-fg-dim)]">
-              {phone.connected && (phone.via_relay ? <Globe className="h-3 w-3" /> : <Wifi className="h-3 w-3" />)}
+              {phone.connected && (phone.via_direct ? <Zap className="h-3 w-3" /> : phone.via_relay ? <Globe className="h-3 w-3" /> : <Wifi className="h-3 w-3" />)}
               {status}
             </span>
             <Chip testId={`phone-plan-${phone.id}`} accent={phone.pro}>{phone.pro ? t("mobile.pro") : t("mobile.free")}</Chip>

@@ -155,6 +155,9 @@ export interface PhoneView {
   app_version: string;
   /** Its last connection came through the Termic relay. */
   via_relay: boolean;
+  /** Its last connection took the direct path: away from home, phone to
+   *  computer, set up through the relay. */
+  via_direct: boolean;
   /** Holds Termic Remote Pro. */
   pro: boolean;
   /** What the phone said about notifications: "on", "off", "denied" or "". */

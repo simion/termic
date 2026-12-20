@@ -357,6 +357,9 @@ struct PhoneRecord {
     app_version: String,
     /// Its last connection came through the relay (away from home).
     via_relay: bool,
+    /// Its last connection took the direct path (direct.rs): away from
+    /// home, set up through the relay, then phone to computer.
+    via_direct: bool,
     /// This phone's notification delays (push.rs), set from Settings here
     /// or from the phone. None: the machine-wide ones from before they were
     /// per phone, then the defaults.
@@ -565,6 +568,8 @@ pub(crate) struct PhoneView {
     pub app_version: String,
     /// Its last connection came through the relay.
     pub via_relay: bool,
+    /// Its last connection took the direct path.
+    pub via_direct: bool,
     /// Holds Termic Remote Pro (a valid relay or push entitlement).
     pub pro: bool,
     /// What the phone said about notifications ("on", "off", "denied", "").
@@ -780,7 +785,7 @@ type NoticeSend = Box<dyn Fn(termic_remote::wire::ServerMsg) -> bool + Send>;
 struct LiveConn {
     seq: u64,
     client_id: String,
-    stream: TcpStream,
+    kill: crate::remote_server::Kill,
 }
 
 struct Runtime {
@@ -2004,6 +2009,7 @@ impl Node {
             os: phone_os(p),
             app_version: p.app_version.clone(),
             via_relay: p.via_relay,
+            via_direct: p.via_direct,
             pro: p.push_reg.as_ref().is_some_and(|r| {
                 crate::entitlement::valid(&r.ent, crate::entitlement::RELAY) || crate::entitlement::valid(&r.ent, crate::entitlement::PUSH)
             }),
@@ -2211,9 +2217,9 @@ impl Node {
     pub(crate) fn relay_message(&self) -> Option<termic_remote::wire::ServerMsg> {
         use termic_remote::wire::ServerMsg;
         if !self.relay_allowed() {
-            return Some(ServerMsg::Relay { addr: String::new(), servers: Vec::new() });
+            return Some(ServerMsg::Relay { addr: String::new(), servers: Vec::new(), stun: Vec::new() });
         }
-        self.relay_wanted().then(|| ServerMsg::Relay { addr: self.relay_addr(), servers: vec![crate::relay::SERVER.to_string()] })
+        self.relay_wanted().then(|| ServerMsg::Relay { addr: self.relay_addr(), servers: vec![crate::relay::SERVER.to_string()], stun: crate::direct::stun_urls() })
     }
 
     /// Whether the user allows the relay (Settings > Mobile). On by default.
@@ -2320,11 +2326,20 @@ impl Node {
         client_id: &str,
         key_index: usize,
         hello: &termic_remote::wire::ClientMsg,
-        // None over the relay: the relay's address says nothing about the phone.
-        src: Option<IpAddr>,
+        via: crate::remote_server::Via,
     ) -> Option<crate::remote_server::StreamClient> {
+        use crate::remote_server::Via;
         use termic_remote::wire::{ClientKind, ClientMsg};
         let ClientMsg::Hello { name, kind, grant, port, caps, app_version, os, .. } = hello else { return None };
+        // The relay's address, or a direct path's, says nothing about the client.
+        let src = match via {
+            Via::Lan(ip) => Some(ip),
+            Via::Relay | Via::Direct => None,
+        };
+        // A direct path is a paired phone's, set up over its relayed connection.
+        if via == Via::Direct && (*kind != ClientKind::Phone || self.by_id(client_id).is_some()) {
+            return None;
+        }
         let wants_tasks = caps.iter().any(|c| c == termic_remote::wire::caps::TASKS);
         let wants_notices = *kind == ClientKind::Phone && caps.iter().any(|c| c == termic_remote::wire::caps::NOTICE);
         self.backoff_reset();
@@ -2333,7 +2348,7 @@ impl Node {
                 return None;
             }
             self.touch(&rec.id, src, *port, grant.as_deref().and_then(Grant::parse));
-            return Some(crate::remote_server::StreamClient { id: rec.id.clone(), name: rec.display_name(), kind: ClientKind::Computer, grant: rec.grant, wants_tasks, wants_notices, version: app_version.clone() });
+            return Some(crate::remote_server::StreamClient { id: rec.id.clone(), name: rec.display_name(), kind: ClientKind::Computer, grant: rec.grant, wants_tasks, wants_notices, version: app_version.clone(), via });
         }
         let known_phone = {
             let mut s = self.store.lock().unwrap();
@@ -2342,7 +2357,8 @@ impl Node {
                 if let Some(src) = src {
                     p.addr = Some(src.to_string());
                 }
-                p.via_relay = src.is_none();
+                p.via_relay = via == Via::Relay;
+                p.via_direct = via == Via::Direct;
                 if let Some(o) = os {
                     p.os = clean_name(o);
                 }
@@ -2361,7 +2377,7 @@ impl Node {
                 return None;
             }
             self.ui.changed();
-            return Some(crate::remote_server::StreamClient { id: client_id.into(), name, kind: ClientKind::Phone, grant: Grant::Drive, wants_tasks, wants_notices, version: None });
+            return Some(crate::remote_server::StreamClient { id: client_id.into(), name, kind: ClientKind::Phone, grant: Grant::Drive, wants_tasks, wants_notices, version: None, via });
         }
         // A new phone, which can only have opened under the pending key.
         if *kind != ClientKind::Phone {
@@ -2387,7 +2403,8 @@ impl Node {
                 push_reg: None,
                 os: os.as_deref().map(clean_name).unwrap_or_default(),
                 app_version: app_version.as_deref().map(clean_name).unwrap_or_default(),
-                via_relay: src.is_none(),
+                via_relay: via == Via::Relay,
+                via_direct: via == Via::Direct,
                 notify_attention_s: None,
                 notify_done_s: None,
             });
@@ -2400,7 +2417,7 @@ impl Node {
             me.debug_offer_phone_pairing();
             crate::relay::kick(&me);
         }
-        Some(crate::remote_server::StreamClient { id: client_id.into(), name, kind: ClientKind::Phone, grant: Grant::Drive, wants_tasks, wants_notices, version: None })
+        Some(crate::remote_server::StreamClient { id: client_id.into(), name, kind: ClientKind::Phone, grant: Grant::Drive, wants_tasks, wants_notices, version: None, via })
     }
 
     /// A handshake failed: the same growing delay as a refused call.
@@ -2408,9 +2425,9 @@ impl Node {
         let _ = self.refuse();
     }
 
-    pub(crate) fn register_live(&self, client_id: &str, stream: TcpStream) -> u64 {
+    pub(crate) fn register_live(&self, client_id: &str, kill: crate::remote_server::Kill) -> u64 {
         let seq = self.live_seq.fetch_add(1, Ordering::SeqCst);
-        self.live.lock().unwrap().push(LiveConn { seq, client_id: client_id.into(), stream });
+        self.live.lock().unwrap().push(LiveConn { seq, client_id: client_id.into(), kill });
         self.ui.changed();
         seq
     }
@@ -2425,13 +2442,13 @@ impl Node {
     /// close and the session winds down (taps released, threads joined).
     fn cut(&self, client_id: &str) {
         for l in self.live.lock().unwrap().iter().filter(|l| l.client_id == client_id) {
-            let _ = l.stream.shutdown(std::net::Shutdown::Both);
+            l.kill.cut();
         }
     }
 
     fn cut_all(&self) {
         for l in self.live.lock().unwrap().iter() {
-            let _ = l.stream.shutdown(std::net::Shutdown::Both);
+            l.kill.cut();
         }
     }
 
@@ -4056,12 +4073,35 @@ mod tests {
         assert!(m.node.relay_wanted(), "a Pro phone");
         m.node.set_relay_allowed(false);
         assert!(!m.node.relay_wanted(), "turned off in Settings, Pro or not");
-        assert_eq!(m.node.relay_message(), Some(ServerMsg::Relay { addr: String::new(), servers: vec![] }), "a phone is told it is off");
+        assert_eq!(m.node.relay_message(), Some(ServerMsg::Relay { addr: String::new(), servers: vec![], stun: vec![] }), "a phone is told it is off");
         assert!(!m.node.relay_allowed());
         m.node.set_relay_allowed(true);
         assert!(m.node.relay_wanted());
         m.node.stop();
         assert!(!m.node.relay_wanted(), "sharing off");
+    }
+
+    /// A direct path is set up over the relay (Pro), so a phone on this
+    /// network is neither offered one nor answered when it offers anyway;
+    /// and a direct path never carries a computer.
+    #[test]
+    fn only_a_phone_on_the_relay_may_open_a_direct_path() {
+        let m = machine("Mac");
+        let (phone, key) = paired_phone(&m, "e6");
+        let mut c = stream_as(&m, &phone, &key, ClientKind::Phone, &["tasks"]).unwrap();
+        let ServerMsg::Welcome { caps, .. } = c.welcome.clone() else { panic!() };
+        assert!(!caps.iter().any(|x| x == "p2p"), "not offered on the LAN: {caps:?}");
+        c.writer.send(&ClientMsg::P2pOffer { id: "o1".into(), sdp: "v=0".into() }).unwrap();
+        let ServerMsg::P2pAnswer { id, sdp, error } = next_non_tasks(&mut c) else { panic!("no answer") };
+        assert_eq!((id.as_str(), sdp), ("o1", None));
+        assert!(error.is_some_and(|e| e.contains("relay")));
+
+        use crate::remote_server::Via;
+        let hello = |kind| ClientMsg::Hello { v: rwire::VERSION, name: "x".into(), kind, caps: vec![], app_version: None, grant: None, port: None, os: None };
+        let ok = m.node.stream_authorized(&phone, 0, &hello(ClientKind::Phone), Via::Direct).expect("a paired phone on a direct path");
+        assert_eq!(ok.via, Via::Direct);
+        assert!(m.node.status().phones.iter().any(|p| p.id == phone && p.via_direct && !p.via_relay), "shown as direct");
+        assert!(m.node.stream_authorized(&phone, 0, &hello(ClientKind::Computer), Via::Direct).is_none(), "never a computer");
     }
 
     /// A connected phone is not pushed to (it sees the app), until it says
@@ -4124,7 +4164,7 @@ mod tests {
     fn a_phone_is_told_the_relay_address() {
         let m = machine("Mac");
         let (phone, key) = paired_phone(&m, "e5");
-        let want = ServerMsg::Relay { addr: m.node.relay_addr(), servers: vec![crate::relay::SERVER.into()] };
+        let want = ServerMsg::Relay { addr: m.node.relay_addr(), servers: vec![crate::relay::SERVER.into()], stun: crate::direct::stun_urls() };
         let mut c = stream_as(&m, &phone, &key, ClientKind::Phone, &[]).unwrap();
         assert_eq!(next_relay(&mut c), want, "a free phone");
         // Notifications switched off on a Pro phone: no push, relay stays on.

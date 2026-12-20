@@ -29,6 +29,7 @@ export default {
     step2Off: "启用手机遥控，然后连接手机并用它扫描二维码。",
     onLan: "已连接，在这个网络上",
     onRelay: "已连接，通过 Termic 中继",
+    onDirect: "已连接，直连（不在家中网络）",
     pro: "Pro",
     free: "免费",
     version: "应用 {{version}}",

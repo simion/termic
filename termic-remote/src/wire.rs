@@ -68,6 +68,10 @@ pub mod caps {
     /// desktop's PTY is sized by its own window, so a client follows that
     /// size instead. Its presence is how a client tells the two apart.
     pub const RESIZE: &str = "resize";
+    /// `p2p_offer`: over a relayed connection, the phone may open a direct
+    /// path (WebRTC, docs/remote.md "Direct path") and move to it. Only on a
+    /// connection that came through the relay, so only for Pro phones.
+    pub const P2P: &str = "p2p";
     /// `pty_open` and friends: extra terminals (a shell, a script) in a
     /// project's folder, several at once, apart from the agent's.
     pub const PTY: &str = "pty";
@@ -257,6 +261,10 @@ pub enum ClientMsg {
     Away {},
     /// The app is in front again.
     Back {},
+    /// A WebRTC offer (SDP, gathering complete) for a direct path to this
+    /// host. Answered with `ServerMsg::P2pAnswer` carrying the same `id`.
+    /// Only where the welcome offered `caps::P2P`.
+    P2pOffer { id: String, sdp: String },
     /// Talk to a task's Claude through Claude Code's own voice
     /// (docs/remote.md, Voice). `mode` "dictate" holds its push-to-talk
     /// key while the phone records; "call" starts `/voice call`. The
@@ -389,7 +397,21 @@ pub enum ServerMsg {
     /// Relay): its random relay address and the relay servers to dial with
     /// it when the direct addresses fail. Sent to a phone after the welcome
     /// while the relay is on.
-    Relay { addr: String, servers: Vec<String> },
+    Relay {
+        addr: String,
+        servers: Vec<String>,
+        /// STUN servers (`stun:host:port`) for a direct path (`caps::P2P`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stun: Vec<String>,
+    },
+    /// The answer to `ClientMsg::P2pOffer`: the host's SDP, or why not.
+    P2pAnswer {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sdp: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// An agent's message to the user (`termic notify`), for a phone that has
     /// the app open and said it shows these (`caps::NOTICE` in its hello).
     Notice {
@@ -872,9 +894,15 @@ mod tests {
             (ServerMsg::PtyExit { pid: "p1".into(), reason: "exited".into() }, json!({"t":"pty_exit","pid":"p1","reason":"exited"})),
             (ServerMsg::Ack { id: "k1".into(), ok: false, message: Some("stale".into()) }, json!({"t":"ack","id":"k1","ok":false,"message":"stale"})),
             (
-                ServerMsg::Relay { addr: "AAECAwQFBgcICQoLDA0ODw".into(), servers: vec!["wss://relay-eu-central.termic.dev".into()] },
+                ServerMsg::Relay { addr: "AAECAwQFBgcICQoLDA0ODw".into(), servers: vec!["wss://relay-eu-central.termic.dev".into()], stun: vec![] },
                 json!({"t":"relay","addr":"AAECAwQFBgcICQoLDA0ODw","servers":["wss://relay-eu-central.termic.dev"]}),
             ),
+            (
+                ServerMsg::Relay { addr: "A".into(), servers: vec![], stun: vec!["stun:203.0.113.1:3478".into()] },
+                json!({"t":"relay","addr":"A","servers":[],"stun":["stun:203.0.113.1:3478"]}),
+            ),
+            (ServerMsg::P2pAnswer { id: "o1".into(), sdp: Some("v=0".into()), error: None }, json!({"t":"p2p_answer","id":"o1","sdp":"v=0"})),
+            (ServerMsg::P2pAnswer { id: "o2".into(), sdp: None, error: Some("no".into()) }, json!({"t":"p2p_answer","id":"o2","error":"no"})),
         ];
         for (msg, want) in cases {
             assert_eq!(serde_json::to_value(&msg).unwrap(), want);

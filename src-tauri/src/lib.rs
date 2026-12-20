@@ -71,6 +71,7 @@ mod server_projects;
 mod task_host;
 // Config sync through a git repo the user owns (docs/ideas/config-sync.md).
 mod config_sync;
+mod direct;
 pub mod customizations;
 // Row shapes + OS-agnostic logic (subtree walk, cpu_ratio, label_for,
 // signal_from_name) shared by every `procmon` variant below.

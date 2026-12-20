@@ -41,6 +41,7 @@ To run it on real machines and check it by hand: [remote-testing.md](remote-test
 | Phones and the QR pairing, live-connection registry, `--peer` over the stream | `src-tauri/src/peers.rs` |
 | The desktop as client: links to paired computers and servers, server setup (probe, trust, install) | `src-tauri/src/remote_client.rs` |
 | Encrypted push to away phones, entitlement check, the relay client | `src-tauri/src/push.rs`, `entitlement.rs`, `relay.rs` |
+| The direct path (WebRTC over the relay's setup) | `src-tauri/src/direct.rs` |
 | Desktop UI | `src/components/remote/*`, `src/components/settings/RemoteSection.tsx`, `src/lib/remote.ts` |
 | Headless host | `termic-server/` |
 
@@ -925,6 +926,42 @@ sealed handshake runs end to end, exactly as on the LAN.
   closing`, `off`, `accept <conn>: <error>`. A phone that came through the
   relay logs `[remote] <phone> (Phone) connected from the relay`.
 - All of this is the Rust side: the webview's CSP is unchanged.
+
+## Direct path
+
+A phone that came through the relay moves, when it can, to a path straight
+to this computer: WebRTC, with ICE punching both NATs. No VPN and no port
+forwarding; the same round trip as a VPN (43 ms against the relay's 180 ms
+from a phone on LTE in one measurement). Where punching fails, the phone
+stays on the relay.
+
+- **Who**: only a phone whose connection came through the relay
+  (`Via::Relay`), so only a Pro phone. Its welcome carries the `p2p` cap and
+  its `relay` message `stun` (`stun:<ip>:3478`, termic.dev's STUN, by
+  address: UDP, which the proxied names cannot carry; none in the e2e
+  build). A phone on the LAN is neither offered it nor answered, and a
+  computer never uses it (`Node::stream_authorized` refuses `Via::Direct`
+  for anything but a paired phone).
+- **Setup**: the phone sends `{"t":"p2p_offer","id":I,"sdp":S}` over the
+  sealed connection (every candidate gathered, no trickle); the desktop
+  answers `{"t":"p2p_answer","id":I,"sdp":A}` or `{..."error":E}`
+  (src-tauri/src/direct.rs, str0m). Its one UDP socket offers a host
+  candidate and a server-reflexive one from STUN.
+- **The path**: when the data channel opens, the desktop serves it with
+  `remote_server::serve_conn` like any connection (`Via::Direct`): the
+  sealed handshake runs over it from the start, so the channel is only a
+  pipe. The phone moves onto it, then closes the relayed one. A frame can be
+  bigger than a data channel message, so frames travel as chunks of at most
+  16 KiB, byte 0 being 1 on the last (`direct::chunks` / `Joiner`).
+- **Threads**: one per path. It blocks on its UDP socket with str0m's own
+  deadline; a frame to send wakes it with a one-byte datagram from a second
+  socket, so nothing polls. Unpairing or sharing off cuts it like the others
+  (`Kill::Direct`), with an SCTP shutdown so the phone sees it at once.
+- **Shown** in Settings > Mobile as "Connected now, directly (away from
+  home)" (`PhoneView.via_direct`).
+- Log lines: `[direct] <phone>: path open`, `[direct] ended: <why>`,
+  `[direct] no answer from STUN: host candidate only`. The phone's
+  connection logs `[remote] <phone> (Phone) connected from a direct path`.
 
 ## Voice
 

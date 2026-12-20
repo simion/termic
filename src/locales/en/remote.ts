@@ -30,6 +30,7 @@ export default {
     step2Off: "Turn on mobile remote control, then connect a phone and scan the code with it.",
     onLan: "Connected now, on this network",
     onRelay: "Connected now, through the Termic relay",
+    onDirect: "Connected now, directly (away from home)",
     pro: "Pro",
     free: "Free",
     version: "app {{version}}",

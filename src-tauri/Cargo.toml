@@ -119,6 +119,9 @@ ring = "0.17"
 httparse = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
+# WebRTC for the direct path (direct.rs): sans-IO, its crypto from aws-lc-rs
+# like rustls above.
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 # Mints the per-spawn CA (name-constrained to the bound hosts) and its leaves
 # for the git MITM. New, and the only crate the broker adds.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

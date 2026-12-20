@@ -59,6 +59,36 @@ const DIFF_REFRESH: Duration = Duration::from_secs(60);
 /// the forwarder; never shown to anyone.
 const CLOSE_TAP: &str = "\u{0}remote-close";
 
+/// Where a connection came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Via {
+    /// A WebSocket to this machine's listener, from this address.
+    Lan(IpAddr),
+    /// Spliced by the relay (relay.rs).
+    Relay,
+    /// A phone's direct path, set up over its relayed connection (direct.rs).
+    Direct,
+}
+
+/// What cuts a live connection (unpairing, sharing off).
+pub(crate) enum Kill {
+    /// The TCP under a WebSocket.
+    Tcp(TcpStream),
+    /// A direct path's data channel.
+    Direct(crate::direct::Writer),
+}
+
+impl Kill {
+    pub(crate) fn cut(&self) {
+        match self {
+            Kill::Tcp(t) => {
+                let _ = t.shutdown(std::net::Shutdown::Both);
+            }
+            Kill::Direct(w) => w.kill(),
+        }
+    }
+}
+
 /// Who is on the other end, as the node authorised it.
 #[derive(Debug, Clone)]
 pub(crate) struct StreamClient {
@@ -76,6 +106,8 @@ pub(crate) struct StreamClient {
     /// A computer's app version from its hello (None from a phone, or a
     /// Termic too old to send one): peers::peer_compatible reads it.
     pub version: Option<String>,
+    /// How it got here: only a phone on the relay may open a direct path.
+    pub via: Via,
 }
 
 impl StreamClient {
@@ -129,15 +161,19 @@ pub(crate) fn serve(mut stream: TcpStream, ws_key: &str, node: Arc<Node>, src: I
         Err(_) => return,
     };
     let Ok((r, w)) = ws::split_tcp(stream, ws::End::Server) else { return };
-    serve_conn(Box::new(r), Box::new(w), kill, node, Some(src));
+    serve_conn(Box::new(r), Box::new(w), Kill::Tcp(kill), node, Via::Lan(src));
 }
 
 /// The handshake and the session over any connection: a LAN WebSocket
-/// (`serve`), or one the relay spliced to a phone (relay.rs, `src` None).
-/// `kill` is the TCP under it, shut down to cut the connection (unpairing,
-/// sharing off). Its read timeout is `IDLE_TIMEOUT`.
-pub(crate) fn serve_conn(r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, kill: TcpStream, node: Arc<Node>, src: Option<IpAddr>) {
-    let from = src.map_or_else(|| "the relay".to_string(), |a| a.to_string());
+/// (`serve`), one the relay spliced to a phone (relay.rs), or a phone's
+/// direct path (direct.rs). `kill` cuts it (unpairing, sharing off). Its
+/// reads time out after `IDLE_TIMEOUT`.
+pub(crate) fn serve_conn(r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, kill: Kill, node: Arc<Node>, via: Via) {
+    let from = match via {
+        Via::Lan(a) => a.to_string(),
+        Via::Relay => "the relay".to_string(),
+        Via::Direct => "a direct path".to_string(),
+    };
     let host_id = node.self_id();
     let accepted = match conn::host_handshake(r, w, &host_id, |cid| node.stream_keys(cid)) {
         Ok(a) => a,
@@ -147,7 +183,7 @@ pub(crate) fn serve_conn(r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, kill: Tc
             return;
         }
     };
-    let Some(client) = node.stream_authorized(&accepted.client_id, accepted.key_index, &accepted.hello, src) else {
+    let Some(client) = node.stream_authorized(&accepted.client_id, accepted.key_index, &accepted.hello, via) else {
         let mut w = accepted.writer;
         w.close(conn::CLOSE_UNAUTHENTICATED, "unauthenticated");
         return;
@@ -171,6 +207,10 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         caps_list.push(caps::RESIZE.to_string());
     }
     if client.kind == ClientKind::Phone {
+        // A phone that came through the relay may move to a direct path.
+        if client.via == Via::Relay {
+            caps_list.push(caps::P2P.to_string());
+        }
         caps_list.push(caps::AWAY.to_string());
         caps_list.push(caps::PLAN.to_string());
         caps_list.push(caps::ACCOUNTS.to_string());
@@ -392,6 +432,24 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             dlog(&format!("[remote] {} is back", s.client.name));
             s.node.set_away(s.live, false);
             register_notices(s);
+        }
+        ClientMsg::P2pOffer { id, sdp } => {
+            if s.client.kind != ClientKind::Phone || s.client.via != Via::Relay {
+                return send(s, ServerMsg::P2pAnswer { id, sdp: None, error: Some("a direct path is set up over the relay".into()) });
+            }
+            let node = s.node.clone();
+            let name = s.client.name.clone();
+            let reply = crate::direct::answer(&sdp, move |r, w| {
+                dlog(&format!("[direct] {name}: path open"));
+                serve_conn(Box::new(r), Box::new(w.clone()), Kill::Direct(w), node, Via::Direct);
+            });
+            match reply {
+                Ok(sdp) => send(s, ServerMsg::P2pAnswer { id, sdp: Some(sdp), error: None }),
+                Err(e) => {
+                    dlog(&format!("[direct] {}: {e}", s.client.name));
+                    send(s, ServerMsg::P2pAnswer { id, sdp: None, error: Some(e) });
+                }
+            }
         }
         ClientMsg::Call { id, req, proto } => {
             // Calls can block for minutes (wait, archive scripts): each
