@@ -1,10 +1,12 @@
 //! The relay client (docs/remote.md, Relay): how a phone reaches this
 //! computer when no direct address works (another network, a carrier NAT).
 //!
-//! While sharing is on AND a paired phone holds a valid entitlement with
-//! "relay" (`Node::relay_wanted`), one control socket stays open to
-//! `wss://relay-eu-central.termic.dev/v1/host?addr=A`, where A is this
-//! machine's random relay address (peers.json, never the instance id). For
+//! While sharing is on AND a phone is paired, Pro or not
+//! (`Node::relay_wanted`), one control socket stays open to
+//! `wss://relay-eu-central.termic.dev/v1/host?addr=A&v=V&phones=N`, where A
+//! is this machine's random relay address (peers.json, never the instance
+//! id), V Termic's version and N how many phones are paired (both only
+//! for the relay's admin page; N is as of the socket opening). For
 //! each phone that dials A the relay sends `{"t":"incoming","conn":C}`;
 //! this side opens `/v1/accept/C` and serves it exactly like a LAN
 //! connection (`remote_server::serve_conn`): the sealed handshake runs end
@@ -102,7 +104,7 @@ fn supervise(node: Arc<Node>) {
 /// One control socket, until it ends or the relay is no longer wanted.
 fn control(node: &Arc<Node>, cfg: Arc<rustls::ClientConfig>) -> io::Result<()> {
     let addr = node.relay_addr();
-    let (mut r, w, tcp) = dial(cfg.clone(), HOST, 443, &format!("/v1/host?addr={addr}"))?;
+    let (mut r, w, tcp) = dial(cfg.clone(), HOST, 443, &format!("/v1/host?addr={addr}&v={}&phones={}", env!("CARGO_PKG_VERSION"), node.phone_count()))?;
     tcp.set_read_timeout(Some(CONTROL_IDLE))?;
     *CONTROL.lock().unwrap() = Some(tcp.try_clone()?);
     dlog("[relay] control socket open");

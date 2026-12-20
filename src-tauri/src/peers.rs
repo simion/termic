@@ -2097,6 +2097,11 @@ impl Node {
         self.sharing_on() && !self.store.lock().unwrap().phones.is_empty()
     }
 
+    /// How many phones are paired (the relay's admin page counts them).
+    pub(crate) fn phone_count(&self) -> usize {
+        self.store.lock().unwrap().phones.len()
+    }
+
     /// This machine's relay address, made and saved on first use.
     pub(crate) fn relay_addr(&self) -> String {
         let mut s = self.store.lock().unwrap();
