@@ -149,22 +149,28 @@ impl FrameWrite for Writer {
 /// opens, `on_open` runs on a thread of its own with the connection (it
 /// serves it; returning ends nothing, the phone or `Writer::kill` does).
 pub(crate) fn answer(offer: &str, on_open: impl FnOnce(Reader, Writer) + Send + 'static) -> Result<String, String> {
+    // Which kinds of address the phone offered: with no srflx it never
+    // reached STUN, and a host-only offer from a carrier network cannot work.
+    dlog(&format!("[direct] offer: {}", candidate_kinds(offer)));
     let offer = SdpOffer::from_sdp_string(offer).map_err(|e| format!("bad offer: {e}"))?;
     let ip = local_ip();
     let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| e.to_string())?;
     let base = socket.local_addr().map_err(|e| e.to_string())?;
     let mut rtc = config().build(Instant::now());
     rtc.add_local_candidate(Candidate::host(base, "udp").map_err(|e| e.to_string())?);
+    let mut srflx = false;
     if !cfg!(feature = "e2e") && !ip.is_loopback() {
         match stun(&socket) {
             Some(outside) => {
                 if let Ok(c) = Candidate::server_reflexive(outside, base, "udp") {
                     rtc.add_local_candidate(c);
+                    srflx = true;
                 }
             }
             None => dlog("[direct] no answer from STUN: host candidate only"),
         }
     }
+    dlog(&format!("[direct] ours: host{}", if srflx { ", srflx" } else { "" }));
     let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| format!("offer refused: {e}"))?;
     let kick_sock = UdpSocket::bind(SocketAddr::new(ip, 0)).map_err(|e| e.to_string())?;
     let kick = Arc::new(Kick { to: base, sock: kick_sock });
@@ -276,6 +282,7 @@ fn pump(rtc: &mut Rtc, socket: &UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> 
     let mut channel = None;
     let mut out: VecDeque<Vec<u8>> = VecDeque::new();
     let started = Instant::now();
+    let (mut sent, mut got) = (0u32, 0u32);
     let mut buf = vec![0u8; 2048];
     loop {
         // Whatever the channel takes now; the rest waits for room.
@@ -293,10 +300,14 @@ fn pump(rtc: &mut Rtc, socket: &UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> 
         let deadline = match rtc.poll_output().map_err(|e| e.to_string())? {
             Output::Timeout(t) => t,
             Output::Transmit(t) => {
+                sent += 1;
                 let _ = socket.send_to(&t.contents, t.destination);
                 continue;
             }
             Output::Event(e) => {
+                if let Event::IceConnectionStateChange(st) = &e {
+                    dlog(&format!("[direct] ice {st:?}"));
+                }
                 match e {
                     Event::IceConnectionStateChange(IceConnectionState::Disconnected) => return Ok(()),
                     Event::ChannelOpen(id, _) if channel.is_none() => {
@@ -329,7 +340,9 @@ fn pump(rtc: &mut Rtc, socket: &UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> 
             }
         };
         if channel.is_none() && started.elapsed() > OPEN_WITHIN {
-            return Err("no direct path".into());
+            // How far it got: nothing back from the phone means its packets
+            // never reached this socket (a NAT that did not open).
+            return Err(format!("no direct path (sent {sent}, got {got} from the phone)"));
         }
         let wait = deadline.saturating_duration_since(Instant::now());
         if wait.is_zero() {
@@ -349,7 +362,7 @@ fn pump(rtc: &mut Rtc, socket: &UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> 
                 }
                 continue;
             }
-            Ok((n, source)) => match buf[..n].try_into() {
+            Ok((n, source)) => match { got += 1; buf[..n].try_into() } {
                 Ok(contents) => Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: local, contents }),
                 Err(_) => continue,
             },
@@ -394,6 +407,13 @@ mod tests {
             }
         }
         assert!(refused, "a frame that never ends is refused at MAX_FRAME");
+    }
+
+    #[test]
+    fn counts_the_kinds_of_candidate_in_an_offer_never_the_addresses() {
+        let sdp = "v=0\r\na=candidate:1 1 udp 2122 10.0.0.5 50000 typ host\r\na=candidate:2 1 udp 1686 203.0.113.9 41234 typ srflx raddr 10.0.0.5 rport 50000\r\na=candidate:3 1 udp 2122 10.0.0.6 50001 typ host\r\n";
+        assert_eq!(candidate_kinds(sdp), "2 host, 1 srflx");
+        assert_eq!(candidate_kinds("v=0\r\n"), "no candidates");
     }
 
     #[test]
@@ -521,4 +541,20 @@ mod tests {
         let e = answer("not sdp", |_, _| {}).unwrap_err();
         assert!(e.starts_with("bad offer"), "{e}");
     }
+}
+
+/// "2 host, 1 srflx": the kinds of candidate in an SDP, never the addresses.
+fn candidate_kinds(sdp: &str) -> String {
+    let mut kinds: Vec<(String, usize)> = Vec::new();
+    for line in sdp.lines().filter(|l| l.starts_with("a=candidate:")) {
+        let kind = line.split_whitespace().skip_while(|w| *w != "typ").nth(1).unwrap_or("?").to_string();
+        match kinds.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => kinds.push((kind, 1)),
+        }
+    }
+    if kinds.is_empty() {
+        return "no candidates".into();
+    }
+    kinds.iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", ")
 }
