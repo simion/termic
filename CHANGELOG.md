@@ -4,31 +4,17 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.5.45] - 2026-12-20
+## [2.6.0] - 2026-12-20
 
-A clearer Mobile page, with settings for each phone and its own switch.
-
-### Improvements
-- Settings > Mobile is redone: one switch turns mobile remote control on or off, and each paired phone gets a card showing iPhone or Android, its app version, whether it is connected on this network or through the relay, and Pro or Free.
-- Notification timing is set per phone, on its card, the same settings the phone itself shows and changes.
-- Phones and other computers now have separate switches: "Enable mobile remote control" in Mobile, "Share on this network" in Pair computers. With phones alone, this computer is not announced on the network.
-- A computer with a paired phone stays reachable through the Termic relay, so a phone that gets Termic Remote Pro away from home connects at once. Without Pro nothing passes through. Turn off "Reach this computer away from home" in Settings > Mobile to keep this computer off the relay altogether; paired phones are told.
-
-## [2.5.44] - 2026-12-19
-
-Calling or dictating from the phone starts a stopped agent first.
-
-### Improvements
-- Remote: calling or dictating to a task from the phone app while its agent is not running starts the agent in its last conversation, waits until Claude Code is ready, then goes live. Before, the phone said "no agent is running in this task".
-
-## [2.5.43] - 2026-12-19
-
-Talk to Claude Code from your phone, and find any open PR in Todos.
+Talk to Claude Code from your phone, at VPN speed from anywhere.
 
 ### Features
-- Remote: talk to Claude Code from the phone app. Dictate into a task's Claude (hold or tap the mic), or call it and talk out loud through Claude Code's own `/voice`. Turn it on in the new Settings › Mobile page: it adds a microphone named Termic Remote Voice that Claude Code hears while you talk, and your usual microphone comes back when you stop. During a call the phone hears only Claude Code, so the Mac keeps its own speakers. Calls need macOS 14.2 or later and the phone app's latest update.
+- Remote: talk to Claude Code from the phone app. Dictate into a task's Claude (hold or tap the mic), or call it and talk out loud through Claude Code's own `/voice`. Turn it on in Settings > Mobile: it adds a microphone named Termic Remote Voice that Claude Code hears while you talk, and your usual microphone comes back when you stop. During a call the phone hears only Claude Code, so the Mac keeps its own speakers. If the task's agent is not running, calling or dictating starts it in its last conversation first. Calls need macOS 14.2 or later and the phone app's latest update.
+- Direct path for Termic Remote Pro: away from home, a phone that connects through the Termic relay now tries to reach this computer directly, with no VPN and no port forwarding, and moves to that path when it opens. In our test from a phone on LTE, a round trip fell from about 180 ms through the relay to 43 ms, the same as a VPN, and calls and dictation ride it too. Where a network does not allow it, the phone stays on the relay.
+- Settings > Mobile is new: one switch turns mobile remote control on or off, and each paired phone gets a card showing iPhone or Android, its app version, Pro or Free, and how it is connected right now (on this network, through the relay, or directly) with the round trip it measures. Notification timing is set per phone, on its card, the same settings the phone itself shows and changes.
 - A task's footer has buttons for Claude Code's `/voice`: dictate by holding or tapping, start a call, hang up.
-- Settings has a Mobile page for pairing a phone, the phone apps and voice. Pairing other computers has its own page, Pair computers.
+- Phones and other computers have separate switches: "Enable mobile remote control" in Mobile, "Share on this network" in the new Pair computers page. With phones alone, this computer is not announced on the network.
+- A computer with a paired phone stays reachable through the Termic relay, so a phone that gets Termic Remote Pro away from home connects at once. Without Pro nothing passes through. Turn off "Reach this computer away from home" in Settings > Mobile to keep this computer off the relay altogether; paired phones are told.
 - Todos: the filter bar searches each repo's open pull requests and issues on GitHub, not just the first page, and lists are ordered by last activity, so an older PR with recent comments shows up. The bar is the board's, with `is:`, `role:`, `project:`, `author:` and `label:` filters. Thanks to [wagoodman](https://github.com/wagoodman) ([#515](https://github.com/simion/termic/pull/515)).
 - Sandbox: an Enforce-caged agent may now bind unix sockets inside the folders in its Allowed paths, so tools that run a local plugin server (OpenTofu and Terraform providers) start inside the cage. Thanks to [brkane](https://github.com/brkane) ([#514](https://github.com/simion/termic/pull/514), #508).
 
