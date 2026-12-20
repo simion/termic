@@ -105,7 +105,7 @@ struct Client {
 
 impl Client {
     fn start(mut r: MsgReader, mut w: MsgWriter) -> Client {
-        w.send(&ClientMsg::Hello { v: 1, name: "e2e".into(), kind: ClientKind::Computer, caps: vec!["tasks".into()], app_version: None, grant: None, port: None }).unwrap();
+        w.send(&ClientMsg::Hello { v: 1, name: "e2e".into(), kind: ClientKind::Computer, caps: vec!["tasks".into()], app_version: None, grant: None, port: None, os: None }).unwrap();
         let welcome = r.recv::<ServerMsg>().unwrap().expect("welcome");
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {

@@ -41,7 +41,7 @@ impl Client {
             .expect("ssh");
         let mut w = MsgWriter::plain(Box::new(FramedWriter(child.stdin.take().unwrap())));
         let mut r = MsgReader::plain(Box::new(FramedReader(child.stdout.take().unwrap())));
-        w.send(&ClientMsg::Hello { v: 1, name: "remote example".into(), kind: ClientKind::Computer, caps: vec!["tasks".into()], app_version: None, grant: None, port: None }).unwrap();
+        w.send(&ClientMsg::Hello { v: 1, name: "remote example".into(), kind: ClientKind::Computer, caps: vec!["tasks".into()], app_version: None, grant: None, port: None, os: None }).unwrap();
         let welcome = r.recv::<ServerMsg>().unwrap().expect("no welcome");
         println!("< {}", serde_json::to_string(&welcome).unwrap());
         let (tx, rx) = mpsc::channel();
