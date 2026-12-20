@@ -1633,3 +1633,36 @@ when that menu closes, or after 2 s if it never opens. Traps:
   keeps the old behaviour rather than risk the window.
 - **Only profile windows count as "here".** The "needs you" panel joins
   every Space; counting it would skip the hold exactly while agents wait.
+
+## Two `lock()`s in one struct literal deadlock
+
+A temporary lives until the end of the statement that made it, and a
+struct literal is one statement. So in
+
+```rust
+PhoneView {
+    connected: self.live.lock().unwrap().iter().any(..),
+    rtt_ms: self.live.lock().unwrap().iter().find(..).and_then(..),
+    ..
+}
+```
+
+the first guard is still held when the second `lock()` runs, and a
+`std::sync::Mutex` does not re-enter: `Node::status()` hung forever, and
+Settings > Mobile with it. It only showed because a new test called
+`status()` with a phone connected (`peers.rs`,
+`a_phone_card_shows_the_round_trip_the_phone_measured`); the hung test is
+the symptom to recognise, since cargo has no per-test timeout and it just
+sits there. Take the lock once into a `let` block above the literal, as
+`phone_view` does now. Same for `match m.lock().unwrap().x { .. }`: the
+guard lives through the whole match.
+
+## A new message to an older host ends the connection
+
+`remote_server` reads `ClientMsg` with serde, and an unknown `t` is an
+error that ends the session loop. A phone or computer that sends a new
+message to an older desktop cuts its own connection. So every new
+`ClientMsg` a client sends unprompted is gated on a capability the host's
+welcome lists (`caps::RTT` for `rtt`, `caps::P2P` for `p2p_offer`), and
+the client checks it before sending. A reply to a request the host made
+needs no cap: an older host never asks.
