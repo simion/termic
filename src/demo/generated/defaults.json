@@ -419,7 +419,9 @@
   0
  ],
  "phones_push": null,
+ "phones_relay_allowed": false,
  "phones_set_notify_prefs": null,
+ "phones_set_relay_allowed": null,
  "plans_all": {},
  "plans_clear": [],
  "plans_clear_done": [],

@@ -885,8 +885,10 @@ behind a carrier NAT), the phone reaches the computer through termic.dev's
 relay, which splices two WebSockets and copies bytes it cannot read: the
 sealed handshake runs end to end, exactly as on the LAN.
 
-- **When**: while sharing is on AND a phone is paired, Pro or not
-  (`Node::relay_wanted`). Every paired phone is told the relay address
+- **When**: while sharing is on AND a phone is paired, Pro or not,
+  unless the user turned the relay off in Settings > Mobile ("Reachable
+  through the Termic relay", on by default; `peers.json` `relay_off`):
+  off is off for every phone, Pro included (`Node::relay_wanted`). Every paired phone is told the relay address
   after its welcome, so a phone that buys Pro while away from home already
   knows where to dial and gets through at once, with no trip home first.
   A free phone gets nothing through the relay: it checks each phone's

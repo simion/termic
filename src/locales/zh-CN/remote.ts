@@ -14,6 +14,8 @@ export default {
   mobile: {
     title: "手机",
     lead: "手机上的 Termic Remote:回答代理、发送提示词、查看终端,还能与 Claude Code 语音对话。",
+    relay: "可通过 Termic 中继访问",
+    relayHint: "配对了手机时,与 relay-eu-central.termic.dev 保持一个连接,手机一旦拥有 Termic Remote Pro,在外也能立刻连上这台电脑。没有 Pro 时不会有任何数据经过,经过的数据中继也无法读取。关闭后,无论有没有 Pro 都不会连接。",
   },
   phones: {
     title: "手机遥控",

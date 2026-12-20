@@ -213,6 +213,20 @@ pub(crate) fn phones_set_notify_prefs(attention_s: i32, done_s: i32) {
     }
 }
 
+/// Whether this computer may wait on the Termic relay (Settings > Mobile).
+#[tauri::command]
+pub(crate) fn phones_relay_allowed() -> bool {
+    crate::peers::node().map(|n| n.relay_allowed()).unwrap_or(true)
+}
+
+/// Allows the relay or turns it off, Pro phone or not.
+#[tauri::command]
+pub(crate) fn phones_set_relay_allowed(on: bool) {
+    if let Some(n) = crate::peers::node() {
+        n.set_relay_allowed(on);
+    }
+}
+
 /// Milliseconds since the last keyboard, mouse or trackpad input anywhere on
 /// this machine. None where the OS has no cheap answer.
 #[cfg(target_os = "macos")]

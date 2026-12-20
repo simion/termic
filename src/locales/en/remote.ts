@@ -15,6 +15,8 @@ export default {
   mobile: {
     title: "Mobile",
     lead: "Termic Remote on your phone: answer agents, send prompts, watch their terminals, and talk to Claude Code out loud.",
+    relay: "Reachable through the Termic relay",
+    relayHint: "Keeps one connection open to relay-eu-central.termic.dev while a phone is paired, so the phone reaches this computer away from home the moment it has Termic Remote Pro. Without Pro nothing passes through, and the relay cannot read what does. Off: never, Pro or not.",
   },
   phones: {
     title: "Mobile remote control",

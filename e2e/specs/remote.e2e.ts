@@ -175,6 +175,22 @@ describe("Phones and servers", () => {
     await snap("remote-settings-empty.png");
   });
 
+  it("lets the relay be turned off and on again, on by default", async () => {
+    const allowed = async () => (await browser.execute(() => window.__termic!.invoke("phones_relay_allowed"))) as unknown as boolean;
+    const sw = '[data-testid="relay-toggle"] [role="switch"]';
+    await waitVisible(sw);
+    expect(await allowed()).toBe(true);
+    expect(await browser.execute((s) => document.querySelector(s)?.getAttribute("aria-checked"), sw)).toBe("true");
+    await clickPresent(sw);
+    await browser.waitUntil(async () => (await allowed()) === false, { timeout: 5000, timeoutMsg: "the relay stayed allowed" });
+    expect(await browser.execute((s) => document.querySelector(s)?.getAttribute("aria-checked"), sw)).toBe("false");
+    // The knob, not just the attribute: it sits left when off.
+    await browser.waitUntil(async () => (await browser.execute((s) => getComputedStyle(document.querySelector(`${s} span`)!).left, sw)) === "2px", { timeout: 3000, timeoutMsg: "the knob stayed on the right" });
+    await snap("mobile-relay-off.png");
+    await clickPresent(sw);
+    await browser.waitUntil(async () => (await allowed()) === true, { timeout: 5000, timeoutMsg: "the relay stayed off" });
+  });
+
   it("connects a phone from the footer's globe while REMOTE has nothing to show", async () => {
     await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
     // No server or paired computer: no empty REMOTE section, a globe in the

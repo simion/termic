@@ -22,8 +22,8 @@ import type { PeerStatus } from "@/lib/types";
 import { useUI } from "@/store/ui";
 import { Button } from "@/components/ui/Button";
 import { ANDROID_APP_URL, IOS_APP_URL } from "@/components/remote/ConnectPhoneDialog";
-import { openExternalUrl } from "@/lib/ipc";
-import { SectionTitle } from "./Controls";
+import { openExternalUrl, phonesRelayAllowed, phonesSetRelayAllowed } from "@/lib/ipc";
+import { SectionTitle, Toggle } from "./Controls";
 import { IS_MAC } from "@/lib/platform";
 import { PhoneVoiceSetting } from "@/components/remote/ConnectPhoneDialog";
 import { PeersSection, ShareToggle } from "./PeersSection";
@@ -96,6 +96,25 @@ export function RemoteSection() {
   );
 }
 
+/** Whether this computer waits on the Termic relay for a phone away from
+ *  home. On by default; off is off for every phone, Pro or not. */
+function RelayToggle() {
+  const { t } = useTranslation("remote");
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void phonesRelayAllowed().then(v => { if (live) setOn(v); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (on === null) return null;
+  return (
+    <div data-testid="relay-toggle">
+      <Toggle label={t("mobile.relay")} hint={t("mobile.relayHint")} value={on}
+        onChange={v => { setOn(v); void phonesSetRelayAllowed(v).catch(() => setOn(!v)); }} />
+    </div>
+  );
+}
+
 /** Settings > Mobile: the phone app, voice from it, and its pushes. */
 export function MobileSection() {
   const { t } = useTranslation("remote");
@@ -112,6 +131,7 @@ export function MobileSection() {
       </div>
 
       <ShareToggle />
+      <RelayToggle />
 
       <Card
         icon={<Smartphone className="h-4 w-4" />}

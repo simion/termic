@@ -320,6 +320,9 @@ struct Store {
     /// This machine's relay address (relay.rs): 16 random bytes, base64url,
     /// made on first use. Never the instance id.
     relay_addr: String,
+    /// The user turned the relay off (Settings > Mobile): this machine never
+    /// connects to it, Pro phone or not. Off by default, so the relay is on.
+    relay_off: bool,
     /// Seconds this machine must go without input before paired phones are
     /// told an agent needs them / that one finished (push.rs). None: the
     /// defaults. Set from Settings here or from a phone.
@@ -2094,7 +2097,31 @@ impl Node {
     /// trip back to this computer first. The relay checks each phone's token
     /// as it connects, so a free phone gets nothing through it.
     pub(crate) fn relay_wanted(&self) -> bool {
-        self.sharing_on() && !self.store.lock().unwrap().phones.is_empty()
+        let s = self.store.lock().unwrap();
+        !s.relay_off && !s.phones.is_empty() && { drop(s); self.sharing_on() }
+    }
+
+    /// Whether the user allows the relay (Settings > Mobile). On by default.
+    pub(crate) fn relay_allowed(&self) -> bool {
+        !self.store.lock().unwrap().relay_off
+    }
+
+    /// Allow the relay or turn it off for good, Pro phone or not. Off cuts
+    /// the open connection now.
+    pub(crate) fn set_relay_allowed(&self, on: bool) {
+        {
+            let mut s = self.store.lock().unwrap();
+            if s.relay_off == !on {
+                return;
+            }
+            s.relay_off = !on;
+            self.save(&s);
+        }
+        dlog(&format!("[relay] {} in Settings", if on { "allowed" } else { "turned off" }));
+        if let Some(me) = self.arc() {
+            crate::relay::kick(&me);
+        }
+        self.ui.changed();
     }
 
     /// How many phones are paired (the relay's admin page counts them).
@@ -3873,6 +3900,11 @@ mod tests {
         assert!(m.node.relay_wanted(), "a free phone");
         m.node.set_phone_push(&phone, Some(reg(&["relay", "push"])));
         assert!(m.node.relay_wanted(), "a Pro phone");
+        m.node.set_relay_allowed(false);
+        assert!(!m.node.relay_wanted(), "turned off in Settings, Pro or not");
+        assert!(!m.node.relay_allowed());
+        m.node.set_relay_allowed(true);
+        assert!(m.node.relay_wanted());
         m.node.stop();
         assert!(!m.node.relay_wanted(), "sharing off");
     }

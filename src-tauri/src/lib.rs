@@ -32575,6 +32575,8 @@ pub fn run() {
             push::phones_push,
             push::phones_notify_prefs,
             push::phones_set_notify_prefs,
+            push::phones_relay_allowed,
+            push::phones_set_relay_allowed,
             peers::peer_set_name,
             peers::peer_pair,
             peers::peer_pair_mode,

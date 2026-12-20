@@ -1563,6 +1563,9 @@ export function pushPhones(title: string, body: string, task: string | null, att
  *  away, -1 never). One pair per computer, shared with paired phones. */
 export const phonesNotifyPrefs = () => invoke<[number, number]>("phones_notify_prefs");
 export const phonesSetNotifyPrefs = (attentionS: number, doneS: number) => invoke<void>("phones_set_notify_prefs", { attentionS, doneS });
+/** Whether this computer may wait on the Termic relay (on by default). */
+export const phonesRelayAllowed = () => invoke<boolean>("phones_relay_allowed");
+export const phonesSetRelayAllowed = (on: boolean) => invoke<void>("phones_set_relay_allowed", { on });
 
 /** Fire a sample notification with the given sound. Mirrors the shape of a
  *  real agent-finished notification (title "project · task", body
