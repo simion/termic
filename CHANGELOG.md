@@ -4,6 +4,16 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.5.45] - 2026-12-20
+
+A clearer Mobile page, with settings for each phone and its own switch.
+
+### Improvements
+- Settings > Mobile is redone: one switch turns mobile remote control on or off, and each paired phone gets a card showing iPhone or Android, its app version, whether it is connected on this network or through the relay, and Pro or Free.
+- Notification timing is set per phone, on its card, the same settings the phone itself shows and changes.
+- Phones and other computers now have separate switches: "Enable mobile remote control" in Mobile, "Share on this network" in Pair computers. With phones alone, this computer is not announced on the network.
+- A computer with a paired phone stays reachable through the Termic relay, so a phone that gets Termic Remote Pro away from home connects at once. Without Pro nothing passes through. Turn off "Reach this computer away from home" in Settings > Mobile to keep this computer off the relay altogether; paired phones are told.
+
 ## [2.5.44] - 2026-12-19
 
 Calling or dictating from the phone starts a stopped agent first.

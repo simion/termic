@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.5.45",
+      "date": "2026-12-20",
+      "summary": "A clearer Mobile page, with settings for each phone and its own switch."
+    },
+    {
       "version": "2.5.44",
       "date": "2026-12-19",
       "summary": "Calling or dictating from the phone starts a stopped agent first."
