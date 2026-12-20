@@ -4106,6 +4106,36 @@ mod tests {
         assert!(!m.node.relay_wanted(), "sharing off");
     }
 
+    /// A phone that came through the relay is offered the direct path in its
+    /// welcome, and an offer it sends is answered (here refused, the offer
+    /// being junk), over the same serve_conn the relay uses.
+    #[test]
+    fn a_phone_on_the_relay_is_offered_and_answered_a_direct_path() {
+        let m = machine("Mac");
+        let (phone, key) = paired_phone(&m, "e8");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let node = m.node.clone();
+        std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let kill = tcp.try_clone().unwrap();
+            let (r, w) = termic_remote::ws::split_tcp(tcp, termic_remote::ws::End::Server).unwrap();
+            crate::remote_server::serve_conn(Box::new(r), Box::new(w), crate::remote_server::Kill::Tcp(kill), node, crate::remote_server::Via::Relay);
+        });
+        let s = TcpStream::connect(at).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let (r, w) = termic_remote::ws::split_tcp(s, termic_remote::ws::End::Client).unwrap();
+        let hello = ClientMsg::Hello { v: rwire::VERSION, name: "client".into(), kind: ClientKind::Phone, caps: vec![], app_version: None, grant: None, port: None, os: None };
+        let mut c = rconn::client_handshake(Box::new(r), Box::new(w), &m.node.self_id(), &phone, &key, &hello, true).unwrap();
+        let ServerMsg::Welcome { caps, .. } = &c.welcome else { panic!("{:?}", c.welcome) };
+        assert!(caps.iter().any(|x| x == rwire::caps::P2P), "{caps:?}");
+        c.writer.send(&ClientMsg::P2pOffer { id: "o1".into(), sdp: "v=0 junk".into() }).unwrap();
+        match next_non_tasks(&mut c) {
+            ServerMsg::P2pAnswer { id, sdp: None, error: Some(_) } => assert_eq!(id, "o1"),
+            other => panic!("{other:?}"),
+        }
+    }
+
     /// The round trip a phone measured shows on its card while it is
     /// connected, and goes with the connection.
     #[test]
