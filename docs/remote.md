@@ -937,9 +937,9 @@ stays on the relay.
 
 - **Who**: only a phone whose connection came through the relay
   (`Via::Relay`), so only a Pro phone. Its welcome carries the `p2p` cap and
-  its `relay` message `stun` (`stun:<ip>:3478`, termic.dev's STUN, by
-  address: UDP, which the proxied names cannot carry; none in the e2e
-  build). A phone on the LAN is neither offered it nor answered, and a
+  its `relay` message `stun` (`stun:stun.termic.dev:3478`, termic.dev's
+  STUN; a DNS-only name, since the proxied ones cannot carry UDP; none in
+  the e2e build). A phone on the LAN is neither offered it nor answered, and a
   computer never uses it (`Node::stream_authorized` refuses `Via::Direct`
   for anything but a paired phone).
 - **Setup**: the phone sends `{"t":"p2p_offer","id":I,"sdp":S}` over the

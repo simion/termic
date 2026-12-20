@@ -29,9 +29,16 @@ use termic_remote::{FrameRead, FrameWrite, MAX_FRAME};
 
 use crate::dlog;
 
-/// termic-backend's STUN (`src/stun.rs`): straight on the relay's node,
-/// UDP, never through Cloudflare. By address: the name is proxied.
-const STUN: &str = "65.21.65.95:3478";
+/// termic-backend's STUN (`src/stun.rs`), UDP. Its own name, DNS only (grey
+/// cloud): the relay's name is proxied by Cloudflare, which carries no UDP.
+/// A name, not the address, so the server can move without a release.
+const STUN: &str = "stun.termic.dev:3478";
+
+/// STUN's IPv4 address, looked up now (our sockets are IPv4). None offline.
+fn stun_addr() -> Option<SocketAddr> {
+    use std::net::ToSocketAddrs;
+    STUN.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)
+}
 
 /// The largest piece of a frame in one data channel message, header
 /// included. Well under the 64 KiB browsers and react-native-webrtc take.
@@ -197,7 +204,7 @@ fn config() -> RtcConfig {
 fn local_ip() -> IpAddr {
     let route = || -> Option<IpAddr> {
         let s = UdpSocket::bind("0.0.0.0:0").ok()?;
-        s.connect(STUN).ok()?;
+        s.connect(stun_addr()?).ok()?;
         Some(s.local_addr().ok()?.ip())
     };
     if cfg!(feature = "e2e") {
@@ -215,8 +222,9 @@ fn stun(socket: &UdpSocket) -> Option<SocketAddr> {
     socket.set_read_timeout(Some(Duration::from_millis(700))).ok()?;
     let mut buf = [0u8; 1500];
     let mut found = None;
+    let to = stun_addr()?;
     for _ in 0..3 {
-        if socket.send_to(&req, STUN).is_err() {
+        if socket.send_to(&req, to).is_err() {
             break;
         }
         if let Ok((n, _)) = socket.recv_from(&mut buf) {
@@ -432,6 +440,16 @@ mod tests {
         }
         // 4 with the first tick (retries back off), 0 without it.
         assert!(n >= 3, "only {n} checks in 3 s");
+    }
+
+    /// The live server, by its name (needs the network, so ignored):
+    /// `cargo test --lib stun_answers_by_name -- --ignored`.
+    #[test]
+    #[ignore]
+    fn stun_answers_by_name() {
+        let sock = UdpSocket::bind(SocketAddr::new(local_ip(), 0)).unwrap();
+        let outside = stun(&sock).expect("no answer from stun.termic.dev");
+        assert!(!outside.ip().is_unspecified() && !outside.ip().is_loopback(), "{outside}");
     }
 
     #[test]
