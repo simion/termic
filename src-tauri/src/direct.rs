@@ -255,6 +255,11 @@ type OnOpen = Box<dyn FnOnce(Reader, Writer) + Send>;
 /// One path, then a polite end: SCTP shutdown and DTLS close_notify, so
 /// the other side sees it at once rather than when ICE times out.
 fn run(mut rtc: Rtc, socket: UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> Result<(), String> {
+    // str0m's clock starts on its first Timeout input: until then
+    // poll_output says nothing is due, and the loop slept 20 s having sent
+    // one packet. Behind a NAT that is fatal, since this side's checks are
+    // what open it for the phone's (a phone on 4G: "sent 1, got 0").
+    rtc.handle_input(Input::Timeout(Instant::now())).map_err(|e| e.to_string())?;
     let r = pump(&mut rtc, &socket, kick, on_open);
     if rtc.close().is_ok() {
         for _ in 0..64 {
@@ -407,6 +412,26 @@ mod tests {
             }
         }
         assert!(refused, "a frame that never ends is refused at MAX_FRAME");
+    }
+
+    /// Behind a NAT the phone's packets only get in once this side has sent
+    /// its own: a phone that never answers must still get a steady stream of
+    /// checks. Without a first tick it got one packet in 20 s.
+    #[test]
+    fn this_side_sends_its_checks_without_waiting_for_the_phone() {
+        let (phone, offer, _pending, _) = Phone::new();
+        answer(&offer, |_, _| {}).unwrap();
+        // The phone never answers: count what arrives in 3 s.
+        phone.sock.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let mut buf = [0u8; 2000];
+        let (t0, mut n) = (Instant::now(), 0);
+        while t0.elapsed() < Duration::from_secs(3) {
+            if phone.sock.recv_from(&mut buf).is_ok() {
+                n += 1;
+            }
+        }
+        // 4 with the first tick (retries back off), 0 without it.
+        assert!(n >= 3, "only {n} checks in 3 s");
     }
 
     #[test]

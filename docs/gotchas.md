@@ -1666,3 +1666,15 @@ message to an older desktop cuts its own connection. So every new
 welcome lists (`caps::RTT` for `rtt`, `caps::P2P` for `p2p_offer`), and
 the client checks it before sending. A reply to a request the host made
 needs no cap: an older host never asks.
+
+## str0m does nothing until its first `Input::Timeout`
+
+A fresh `Rtc` (after `accept_offer`) answers `poll_output` with a far
+deadline until it has been handed one `Input::Timeout(now)`: its clock has
+not started. A loop that sleeps until that deadline sends one packet and
+waits. On a LAN the phone's checks get in anyway, so tests pass; behind a
+NAT this side's checks are what open it for the phone's, and a phone on 4G
+logged `sent 1, got 0` for 20 s. `direct::run` ticks it once before the
+loop. The throwaway test program hid this by capping every wait at 1 s for
+an unrelated reason. Test: `this_side_sends_its_checks_without_waiting_for_the_phone`
+(0 checks in 3 s without the tick, 4 with it).
