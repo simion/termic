@@ -147,9 +147,20 @@ struct Session {
     voice: Mutex<Option<mpsc::Sender<voice::Stop>>>,
 }
 
+/// Testing only: with TERMIC_REFUSE_CABLE=1, a phone plugged into this Mac
+/// is refused on the link a USB cable makes (169.254.x.x), so it goes
+/// through the relay while staying plugged in for devicectl and its log
+/// (docs/remote-testing.md, "The direct path, on 4G").
+fn refuses_cable(src: IpAddr) -> bool {
+    matches!(src, IpAddr::V4(a) if a.is_link_local()) && std::env::var_os("TERMIC_REFUSE_CABLE").is_some()
+}
+
 /// Serve one upgraded connection until it ends. Called on the listener's
 /// connection thread after it read a `GET .../stream` with an upgrade.
 pub(crate) fn serve(mut stream: TcpStream, ws_key: &str, node: Arc<Node>, src: IpAddr) {
+    if refuses_cable(src) {
+        return;
+    }
     if ws::write_upgrade_response(&mut stream, ws_key).is_err() {
         return;
     }

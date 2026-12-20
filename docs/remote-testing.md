@@ -138,6 +138,26 @@ Check:
   without re-pairing. Unpair it on the desktop: the app says it was
   removed.
 
+### The direct path, on 4G
+
+The direct path is only tried over the relay, so the phone has to be off
+your network: Wi-Fi off, on cellular. Keep it plugged into the Mac anyway,
+for `xcrun devicectl device process launch --terminate-existing` (a new
+try each relaunch) and `idevicesyslog`. Plugged in, though, the phone
+reaches the Mac over the cable's own link (169.254.x.x) and never touches
+the relay. Quit Termic and relaunch it with that link refused:
+
+```sh
+open --env TERMIC_REFUSE_CABLE=1 -a "Termic Local"
+```
+
+The Mac logs each try under `[direct]`: the kinds of candidate the phone
+offered, ours, each ICE state, and on failure the packets sent and
+received. The phone shows its side in Settings > This computer >
+Connection. Keep the phone unlocked (Auto-Lock: Never): devicectl cannot
+launch an app on a locked phone, and iOS pauses a backgrounded app's
+network, which kills a path that is still checking.
+
 ## Automated checks for the same features
 
 ```sh
