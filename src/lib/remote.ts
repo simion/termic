@@ -158,6 +158,8 @@ export interface PhoneView {
   /** Its last connection took the direct path: away from home, phone to
    *  computer, set up through the relay. */
   via_direct: boolean;
+  /** The round trip the phone measured on its live connection, ms. */
+  rtt_ms?: number | null;
   /** Holds Termic Remote Pro. */
   pro: boolean;
   /** What the phone said about notifications: "on", "off", "denied" or "". */

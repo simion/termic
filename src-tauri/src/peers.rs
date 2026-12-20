@@ -570,6 +570,8 @@ pub(crate) struct PhoneView {
     pub via_relay: bool,
     /// Its last connection took the direct path.
     pub via_direct: bool,
+    /// The round trip the phone measured on its newest live connection, ms.
+    pub rtt_ms: Option<u32>,
     /// Holds Termic Remote Pro (a valid relay or push entitlement).
     pub pro: bool,
     /// What the phone said about notifications ("on", "off", "denied", "").
@@ -786,6 +788,8 @@ struct LiveConn {
     seq: u64,
     client_id: String,
     kill: crate::remote_server::Kill,
+    /// The round trip the phone last measured on it (`ClientMsg::Rtt`).
+    rtt_ms: Option<u32>,
 }
 
 struct Runtime {
@@ -2000,12 +2004,19 @@ impl Node {
     }
 
     fn phone_view(&self, p: &PhoneRecord) -> PhoneView {
+        // One lock: two in the literal below would be held together, and deadlock.
+        let (connected, rtt_ms) = {
+            let live = self.live.lock().unwrap();
+            let newest = live.iter().filter(|l| l.client_id == p.id).max_by_key(|l| l.seq);
+            (newest.is_some(), newest.and_then(|l| l.rtt_ms))
+        };
         PhoneView {
             id: p.id.clone(),
             name: p.name.clone(),
             paired_at_ms: p.paired_at_ms,
             last_seen_ms: p.last_seen_ms,
-            connected: self.live.lock().unwrap().iter().any(|l| l.client_id == p.id),
+            connected,
+            rtt_ms,
             os: phone_os(p),
             app_version: p.app_version.clone(),
             via_relay: p.via_relay,
@@ -2020,6 +2031,20 @@ impl Node {
 
     /// A connection whose phone went to the background (`away`): still
     /// connected, but pushed to as if it were not.
+    /// A phone's measured round trip on connection `seq`. Settings redraws
+    /// only for a change worth seeing (5 ms), not every ping.
+    pub(crate) fn set_rtt(&self, seq: u64, ms: u32) {
+        let changed = {
+            let mut live = self.live.lock().unwrap();
+            let Some(l) = live.iter_mut().find(|l| l.seq == seq) else { return };
+            let old = l.rtt_ms.replace(ms);
+            old.is_none_or(|o| o.abs_diff(ms) >= 5)
+        };
+        if changed {
+            self.ui.changed();
+        }
+    }
+
     pub(crate) fn set_away(&self, seq: u64, on: bool) {
         let mut a = self.away.lock().unwrap();
         if on { a.insert(seq); } else { a.remove(&seq); }
@@ -2427,7 +2452,7 @@ impl Node {
 
     pub(crate) fn register_live(&self, client_id: &str, kill: crate::remote_server::Kill) -> u64 {
         let seq = self.live_seq.fetch_add(1, Ordering::SeqCst);
-        self.live.lock().unwrap().push(LiveConn { seq, client_id: client_id.into(), kill });
+        self.live.lock().unwrap().push(LiveConn { seq, client_id: client_id.into(), kill, rtt_ms: None });
         self.ui.changed();
         seq
     }
@@ -4079,6 +4104,28 @@ mod tests {
         assert!(m.node.relay_wanted());
         m.node.stop();
         assert!(!m.node.relay_wanted(), "sharing off");
+    }
+
+    /// The round trip a phone measured shows on its card while it is
+    /// connected, and goes with the connection.
+    #[test]
+    fn a_phone_card_shows_the_round_trip_the_phone_measured() {
+        let m = machine("Mac");
+        let (phone, key) = paired_phone(&m, "e7");
+        let mut c = stream_as(&m, &phone, &key, ClientKind::Phone, &["tasks"]).unwrap();
+        let rtt = |m: &Machine| m.node.status().phones.iter().find(|p| p.id == phone).unwrap().rtt_ms;
+        assert_eq!(rtt(&m), None, "nothing measured yet");
+        c.writer.send(&ClientMsg::Rtt { ms: 41 }).unwrap();
+        // Handled in order: once the pong is back, so is the rtt.
+        c.writer.send(&ClientMsg::Ping {}).unwrap();
+        assert_eq!(next_non_tasks(&mut c), ServerMsg::Pong {});
+        assert_eq!(rtt(&m), Some(41));
+        drop(c);
+        let t0 = Instant::now();
+        while rtt(&m).is_some() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(rtt(&m), None, "gone with the connection");
     }
 
     /// A direct path is set up over the relay (Pro), so a phone on this

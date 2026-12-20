@@ -173,6 +173,11 @@ function PhoneCard({ phone, enabled, onChanged }: { phone: PhoneView; enabled: b
             <span data-testid={`phone-status-${phone.id}`} className="flex items-center gap-1 text-[12px] text-[var(--color-fg-dim)]">
               {phone.connected && (phone.via_direct ? <Zap className="h-3 w-3" /> : phone.via_relay ? <Globe className="h-3 w-3" /> : <Wifi className="h-3 w-3" />)}
               {status}
+              {phone.connected && phone.rtt_ms != null && (
+                <span data-testid={`phone-rtt-${phone.id}`} title={t("mobile.rttTitle")} className="tabular-nums text-[var(--color-fg-faint)]">
+                  · {t("mobile.rtt", { ms: phone.rtt_ms })}
+                </span>
+              )}
             </span>
             <Chip testId={`phone-plan-${phone.id}`} accent={phone.pro}>{phone.pro ? t("mobile.pro") : t("mobile.free")}</Chip>
             {(platform || phone.app_version) && (

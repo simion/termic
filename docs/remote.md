@@ -959,6 +959,12 @@ stays on the relay.
   (`Kill::Direct`), with an SCTP shutdown so the phone sees it at once.
 - **Shown** in Settings > Mobile as "Connected now, directly (away from
   home)" (`PhoneView.via_direct`).
+- **Round trip**: on any connection to a host whose welcome has the `rtt`
+  cap, the phone reports what its last `ping` to `pong` took,
+  `{"t":"rtt","ms":N}`, after each pong. Its card in Settings > Mobile shows
+  it (`PhoneView.rtt_ms`, the newest live connection's; redrawn only on a
+  change of 5 ms or more). A host without the cap is never sent it: an
+  unknown message ends the connection there.
 - Log lines: `[direct] <phone>: path open`, `[direct] ended: <why>`,
   `[direct] no answer from STUN: host candidate only`. The phone's
   connection logs `[remote] <phone> (Phone) connected from a direct path`.

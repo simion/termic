@@ -212,6 +212,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
             caps_list.push(caps::P2P.to_string());
         }
         caps_list.push(caps::AWAY.to_string());
+        caps_list.push(caps::RTT.to_string());
         caps_list.push(caps::PLAN.to_string());
         caps_list.push(caps::ACCOUNTS.to_string());
         caps_list.push(caps::USAGE.to_string());
@@ -421,6 +422,7 @@ fn error(s: &Session, message: impl Into<String>) {
 fn handle(s: &Arc<Session>, msg: ClientMsg) {
     match msg {
         ClientMsg::Ping {} => send(s, ServerMsg::Pong {}),
+        ClientMsg::Rtt { ms } => s.node.set_rtt(s.live, ms.min(60_000)),
         ClientMsg::Away {} => {
             dlog(&format!("[remote] {} went to the background (kept, push on)", s.client.name));
             s.node.set_away(s.live, true);

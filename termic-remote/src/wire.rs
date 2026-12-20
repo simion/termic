@@ -72,6 +72,9 @@ pub mod caps {
     /// path (WebRTC, docs/remote.md "Direct path") and move to it. Only on a
     /// connection that came through the relay, so only for Pro phones.
     pub const P2P: &str = "p2p";
+    /// The phone may report its measured round trip (`ClientMsg::Rtt`);
+    /// an older host would drop the connection on it.
+    pub const RTT: &str = "rtt";
     /// `pty_open` and friends: extra terminals (a shell, a script) in a
     /// project's folder, several at once, apart from the agent's.
     pub const PTY: &str = "pty";
@@ -265,6 +268,9 @@ pub enum ClientMsg {
     /// host. Answered with `ServerMsg::P2pAnswer` carrying the same `id`.
     /// Only where the welcome offered `caps::P2P`.
     P2pOffer { id: String, sdp: String },
+    /// The phone's last measured round trip to this host (its `ping` to the
+    /// `pong`), in ms, for Settings > Mobile. Sent after each pong.
+    Rtt { ms: u32 },
     /// Talk to a task's Claude through Claude Code's own voice
     /// (docs/remote.md, Voice). `mode` "dictate" holds its push-to-talk
     /// key while the phone records; "call" starts `/voice call`. The
@@ -848,6 +854,7 @@ mod tests {
             (ClientMsg::VoiceAudio { data: "AAA=".into() }, json!({"t":"voice_audio","data":"AAA="})),
             (ClientMsg::VoiceStop { action: "keep".into() }, json!({"t":"voice_stop","action":"keep"})),
             (ClientMsg::Ping {}, json!({"t":"ping"})),
+            (ClientMsg::Rtt { ms: 43 }, json!({"t":"rtt","ms":43})),
             (
                 ClientMsg::PushReg { handle: "aGFuZGxl".into(), key: "a2V5".into(), ent: "e.s".into(), state: String::new() },
                 json!({"t":"push_reg","handle":"aGFuZGxl","key":"a2V5","ent":"e.s"}),
