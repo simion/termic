@@ -15,8 +15,17 @@ computers, the credential and the grants.
 
 **Off by default.** Nothing listens, nothing is advertised, until the
 user turns on Settings > Pair computers > "Share on this network"
-(`lan_sharing_enabled`). Turning it off unbinds the listener, sends an
-mDNS goodbye, and cancels any pairing in progress.
+(`lan_sharing_enabled`). Turning it off sends an mDNS goodbye, cancels any
+pairing in progress, and refuses every paired computer.
+
+Phones have a switch of their own, Settings > Mobile > "Enable mobile
+remote control" (`phones_enabled`; unset follows `lan_sharing_enabled`, so
+phones paired before the split keep working). Both come in on one
+listener, which runs while either is on (`peers::Sharing`,
+`apply_enabled`); phones alone announce nothing on the network (a phone
+finds the computer from the code it scanned), and the computer pairing
+routes answer 404. Any change of either switch restarts the listener,
+which cuts every live connection, so the one turned off is cut at once.
 
 Code: `src-tauri/src/peers.rs` (store, listener, pairing, forwarding),
 `src-tauri/src/peer_crypto.rs` (every cryptographic step, pure and
@@ -353,9 +362,8 @@ sections for separate questions: MCP & CLI (how agents on this
 computer drive Termic), Mobile (phones), Pair computers (other computers) and
 Servers (where a project's tasks run over SSH). Pair computers used to sit
 at the top of the MCP tab, because agents reach another machine through
-this Termic's tools; it moved because phones come in on the same listener.
-"Share on this network" is therefore a page-level row above both cards
-(`ShareToggle`), not part of Pair computers.
+this Termic's tools. "Share on this network" (`ShareToggle`) is on this page
+alone and covers computers only; phones have their own switch in Mobile.
 
 Pair a computer is enabled once an agent can reach a paired computer at
 all: Claude Code or Codex has Termic's MCP server, or the termic CLI is

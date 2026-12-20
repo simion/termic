@@ -19,9 +19,12 @@ Three directories, different owners:
   `note` (what the user says it is for, read by agents). Written
   0600 via a temp file and rename; unreadable = moved to
   `peers.json.unreadable`. Global, not per profile, like the CLI socket.
-  The switch is the setting `lan_sharing_enabled` (default false), which
-  is machine-local: `config_sync` never syncs it, because a synced `true`
-  would open a machine to its network that nobody chose to open.
+  The switches are the settings `lan_sharing_enabled` (computers, default
+  false) and `phones_enabled` (phones; unset follows the first), both
+  machine-local: `config_sync` never syncs them, because a synced `true`
+  would open a machine to its network that nobody chose to open. Each
+  phone record also keeps its platform, app version, last path (relay or
+  not) and its own notification delays.
 - `~/Library/Application Support/termic/` — app-owned: `projects.json`, `tasks/`, `scratch/`, `settings.json`. With PROFILES (GH #280) those four are the ROOT profile's; every other profile keeps its own copy under `profiles/<slug>/`, and `profiles.json` (the registry) sits alongside them and is ABSENT until the first profile is created. `lib.rs#global_dir()` is the machine-wide root (tokens, docker, `servers/`, `backups/`, and the sandbox deny rule, which must cover every profile); `lib.rs#profile_dir(id)` is one profile's. See [profiles.md](profiles.md). Docker mode adds three more here: `docker/` (the editable Dockerfile + build metadata), `docker-agents/<agent>/` (one container config dir per agent, so a login survives `--rm`) and `docker-forge/config/{gh,glab-cli}` + `docker-forge/azure/` (the gh / glab / az logins — the host layout mirrors each container path minus the leading dot, SHARED by every agent and task, see [sandbox.md](sandbox.md)). Path via `dirs::data_local_dir().join("termic")` in `lib.rs#global_dir()` (renamed from `data_dir()` when profiles landed, so a caller that wants machine-wide state has to say so).
 - `<global_dir>/git-config-baselines.json`: the git config tripwire's
   baselines (`git_tripwire.rs`, sandbox.md "Caged agents creating

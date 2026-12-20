@@ -150,6 +150,17 @@ export interface PhoneView {
   paired_at_ms: number;
   last_seen_ms: number | null;
   connected: boolean;
+  /** "ios", "android", or "" when the phone never said. */
+  os: string;
+  app_version: string;
+  /** Its last connection came through the Termic relay. */
+  via_relay: boolean;
+  /** Holds Termic Remote Pro. */
+  pro: boolean;
+  /** What the phone said about notifications: "on", "off", "denied" or "". */
+  notify_state: string;
+  /** Its notification delays (needs you, done), seconds, -1 never. */
+  notify: [number, number];
 }
 
 /** The QR code on offer (peer_status.phone_pairing). */

@@ -390,6 +390,7 @@
  "peer_set_note": null,
  "peer_status": {
   "enabled": false,
+  "phones_enabled": false,
   "self_id": "",
   "self_name": "",
   "default_name": "",

@@ -80,55 +80,6 @@ describe("settings", () => {
     await snap("settings-work-marks.png");
   });
 
-  // Phones are told only once this computer has gone a while without
-  // input, with separate delays for a needs-you and a finished turn. Rust
-  // keeps them (a paired phone can change them too), separate from desktop
-  // banners (push.rs).
-  it("sets when paired phones are told, 30 s for needs-you and 2 min for done", async () => {
-    await waitForAppShell();
-    await requireTermicApi();
-    await browser.execute(() => window.__termic!.useApp.getState().openSettings("notifications"));
-    await waitForText("Notify paired phones");
-    const read = () => browser.execute(() => ["attention", "done"].map(k => document.querySelector(`[data-testid="phone-push-after-${k}"]`)?.getAttribute("data-value")));
-    await browser.waitUntil(async () => (await read())[0] !== "", { timeout: 5_000, timeoutMsg: "the delays never loaded" });
-    expect(await read()).toEqual(["30", "120"]);
-    const click = (sel: string) => browser.execute((q) => (document.querySelector(q) as HTMLElement).click(), sel);
-    // Each delay is a selector: Radix opens it on pointerdown, so a bare .click() isn't enough.
-    const choose = async (kind: string, s: number) => {
-      await browser.execute((q) => {
-        const el = document.querySelector(q) as HTMLElement;
-        const opts = { bubbles: true, pointerType: "mouse", button: 0 } as PointerEventInit;
-        el.dispatchEvent(new PointerEvent("pointerdown", opts));
-        el.dispatchEvent(new PointerEvent("pointerup", opts));
-        el.click();
-      }, `[data-testid="phone-push-after-${kind}-when"]`);
-      await waitVisible(`[data-testid="phone-push-after-${kind}-${s}"]`);
-      await click(`[data-testid="phone-push-after-${kind}-${s}"]`);
-      await browser.waitUntil(() => browser.execute(() => !document.querySelector('[role="menu"]')), { timeout: 3_000, timeoutMsg: "the delay menu stayed open" });
-    };
-    expect(await browser.execute(() => document.querySelector('[data-testid="phone-push-after-done-when"]')?.textContent)).toBe("2m away");
-    await browser.execute(() => {
-      const el = document.querySelector('[data-testid="phone-push-after-done-when"]') as HTMLElement;
-      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0 }));
-    });
-    await waitVisible('[role="menu"]');
-    const labels = await browser.execute(() => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(e => (e as HTMLElement).innerText.trim()));
-    expect(labels).toEqual(["Right away", "30s away", "1m away", "2m away", "5m away", "15m away"]);
-    await snap("settings-phone-push.png");
-    await browser.keys("Escape");
-    await browser.waitUntil(() => browser.execute(() => !document.querySelector('[role="menu"]')), { timeout: 3_000, timeoutMsg: "the delay menu stayed open" });
-    const rust = () => browser.execute(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("phones_notify_prefs")).then(v => JSON.stringify(v));
-    await choose("attention", 0);
-    // Off is the switch: the delay selector goes with it, and Rust keeps -1.
-    await click('[data-testid="phone-push-after-done-switch"] [role="switch"]');
-    await browser.waitUntil(async () => await rust() === "[0,-1]", { timeout: 5_000, timeoutMsg: "the delays never reached Rust" });
-    expect(await browser.execute(() => !!document.querySelector('[data-testid="phone-push-after-done-when"]'))).toBe(false);
-    // Back on: the default delay, not the last one.
-    await click('[data-testid="phone-push-after-done-switch"] [role="switch"]');
-    await choose("attention", 30);
-    await browser.waitUntil(async () => await rust() === "[30,120]", { timeout: 5_000, timeoutMsg: "the delays were not put back" });
-  });
-
   it("toggles a preference and it lands in the prefs store", async () => {
     await waitForAppShell();
     await requireTermicApi();
@@ -342,7 +293,7 @@ describe("settings rail", () => {
     ["cli", "MCP & CLI", "Enable MCP endpoint"],
     // Mobile (docs/remote.md): the phone app. Pair computers: other
     // computers on this network.
-    ["mobile", "Mobile", "Mobile remote control"],
+    ["mobile", "Mobile", "Enable mobile remote control"],
     ["remote", "Pair computers", "Share on this network"],
     // Servers: where a project's tasks run over SSH, its own page.
     ["servers", "Servers", "Add a server"],

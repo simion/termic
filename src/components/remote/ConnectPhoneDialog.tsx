@@ -144,10 +144,10 @@ function ConnectPhoneBody({ onClose }: { onClose: () => void }) {
     setError(null);
     setView(null);
     try {
-      // A phone reaches this computer through the peer listener: turn
-      // sharing on if it is off. MCP is not needed for a phone.
+      // Connecting a phone is asking for mobile remote control: turn it on
+      // if it is off. It needs neither computer sharing nor MCP.
       const s = await settingsLoad();
-      if (!s.lan_sharing_enabled) await settingsSave({ ...s, lan_sharing_enabled: true });
+      if (s.phones_enabled !== true && !(s.phones_enabled == null && s.lan_sharing_enabled)) await settingsSave({ ...s, phones_enabled: true });
       setView(await phonePairStart());
     } catch (e) {
       setError(String(e));
@@ -219,7 +219,7 @@ function ConnectPhoneBody({ onClose }: { onClose: () => void }) {
           </label>
           {/* Right after pairing is when people decide what the phone should hear. */}
           <div className="rounded-lg border border-[var(--color-border)] p-4">
-            <PhonePushSetting testId="phone-paired-push" />
+            <PhonePushSetting testId="phone-paired-push" phone={paired.id} />
           </div>
           {IS_MAC && <PhoneVoiceSetting />}
           <div className="flex justify-end">

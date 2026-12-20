@@ -257,7 +257,7 @@ mod tests {
     const PHONE: &str = "22222222222222222222222222222222";
 
     fn hello() -> ClientMsg {
-        ClientMsg::Hello { v: 1, name: "Phone".into(), kind: ClientKind::Phone, caps: vec![], app_version: None, grant: None, port: None }
+        ClientMsg::Hello { v: 1, name: "Phone".into(), kind: ClientKind::Phone, caps: vec![], app_version: None, grant: None, port: None, os: None }
     }
 
     fn welcome() -> ServerMsg {

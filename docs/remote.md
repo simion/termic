@@ -777,11 +777,14 @@ Google carry ciphertext they cannot read.
   It is held back while the person is at this computer: the machine must
   go without input for a delay first, one for a needs-you (default 30 s)
   and one for a finished turn (default 2 min); 0 is right away, -1 never.
-  The two values live in `peers.json` (`notify_attention_s`,
-  `notify_done_s`), are set in Settings > Notifications "Notify paired
-  phones" (also under the paired phones in Settings > Mobile), and
-  a phone reads them as `{"t":"notify_prefs","attention_s","done_s"}` after
-  its welcome and sets them by sending the same shape back. The idle time is
+  The two values are per phone: each `PhoneRecord` in `peers.json`
+  (`notify_attention_s`, `notify_done_s`), falling back to the machine-wide
+  pair of the same names from before they were per phone, then the
+  defaults (`Node::notify_prefs_for`). They are set on the phone's own card
+  in Settings > Mobile (Settings > Notifications only points there), and
+  a phone reads its own as `{"t":"notify_prefs","attention_s","done_s"}`
+  after its welcome and sets them by sending the same shape back; a change
+  made on the desktop is sent to the phone if it is open. The idle time is
   the whole system's (macOS `CGEventSourceSecondsSinceLastEventType`,
   Windows `GetLastInputInfo`), so typing in a browser beside Termic counts
   as being here; Linux falls back to Termic's own last input
@@ -885,10 +888,13 @@ behind a carrier NAT), the phone reaches the computer through termic.dev's
 relay, which splices two WebSockets and copies bytes it cannot read: the
 sealed handshake runs end to end, exactly as on the LAN.
 
-- **When**: while sharing is on AND a phone is paired, Pro or not,
-  unless the user turned the relay off in Settings > Mobile ("Reachable
-  through the Termic relay", on by default; `peers.json` `relay_off`):
-  off is off for every phone, Pro included (`Node::relay_wanted`). Every paired phone is told the relay address
+- **When**: while mobile remote control is on AND a phone is paired, Pro or not,
+  unless the user turned the relay off in Settings > Mobile ("Reach this
+  computer away from home", on by default; `peers.json` `relay_off`):
+  off is off for every phone, Pro included (`Node::relay_wanted`). A
+  phone is then told so with an empty `relay` message (no address, no
+  servers; `Node::relay_message`), sent at once to open phones too, and
+  says "Relay turned off on this computer" instead of offering Pro. Every paired phone is told the relay address
   after its welcome, so a phone that buys Pro while away from home already
   knows where to dial and gets through at once, with no trip home first.
   A free phone gets nothing through the relay: it checks each phone's

@@ -122,7 +122,7 @@ pub(crate) const SETTINGS_LOCAL: &[&str] = &[
     // Opening this machine to its network is a decision about THIS machine
     // and THIS network; a synced `true` would switch sharing on somewhere
     // nobody chose to.
-    "lan_sharing_enabled",
+    "lan_sharing_enabled", "phones_enabled",
     "welcomed", "brand_v5_seen", "schema_version",
     // This module's own per-profile state.
     "sync",
@@ -3741,6 +3741,7 @@ mod tests {
             mcp_bind_address: "0.0.0.0".into(),
             mcp_port: 8123,
             lan_sharing_enabled: true,
+            phones_enabled: Some(true),
             close_action: Some("ask".into()),
             tray_enabled: Some(true),
             forge_budget: None,

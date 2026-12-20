@@ -1030,6 +1030,8 @@ export interface Settings {
    *  Termic over mDNS and run the peer listener so another Termic on the
    *  LAN can pair with it. Default off. See docs/peers.md. */
   lan_sharing_enabled?: boolean;
+  /** Mobile remote control. Unset: follows lan_sharing_enabled. */
+  phones_enabled?: boolean | null;
   /** What the window's close button does. Absent/"ask" = show the close
    *  prompt (whose "Show this every time" checkbox writes the choice back here);
    *  "menubar" = close to the menu bar, agents keep running; "quit" = quit
@@ -1200,7 +1202,10 @@ export interface PairModeView {
 
 /** Live LAN-sharing state (peer_status). */
 export interface PeerStatus {
+  /** Paired computers may reach this one ("Share on this network"). */
   enabled: boolean;
+  /** Paired phones may ("Enable mobile remote control"). */
+  phones_enabled: boolean;
   self_id: string;
   self_name: string;
   default_name: string;

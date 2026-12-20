@@ -57,7 +57,7 @@ function phone(link: string, id: string, name: string) {
         tx = key(l.key, s, "c2s", l.id, id);
         rx = key(l.key, s, "s2c", l.id, id);
         ws.send(Buffer.concat([salt, Buffer.from(id, "hex")]));
-        ws.send(seal(tx, 0, { t: "hello", v: 1, name, kind: "phone", caps: [] }));
+        ws.send(seal(tx, 0, { t: "hello", v: 1, name, kind: "phone", caps: [], os: "ios", app_version: "9.9.9" }));
         return;
       }
       const m = open(rx!, rn++, f);
@@ -124,6 +124,12 @@ describe("Phones and servers", () => {
     for (const p of s?.phones ?? []) {
       await browser.execute((id) => window.__termic!.invoke("phone_unpair", { id }), p.id).catch(() => {});
     }
+    // Both switches off, the way a fresh install starts.
+    await browser.execute(async () => {
+      const t = window.__termic!;
+      const s = await t.ipc.settingsLoad();
+      await t.ipc.settingsSave({ ...s, lan_sharing_enabled: false, phones_enabled: false });
+    });
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
   });
 
@@ -136,7 +142,7 @@ describe("Phones and servers", () => {
     await browser.execute(async () => {
       const t = window.__termic!;
       const s = await t.ipc.settingsLoad();
-      await t.ipc.settingsSave({ ...s, lan_sharing_enabled: false });
+      await t.ipc.settingsSave({ ...s, lan_sharing_enabled: false, phones_enabled: false });
       t.useApp.getState().closeSettings();
     }).catch(() => {});
   });
@@ -168,11 +174,35 @@ describe("Phones and servers", () => {
     await snap("settings-remote-control.png");
     await clickPresent('[data-rail-item="mobile"]');
     await waitVisible('[data-testid="mobile-section"]');
-    // The phone card, with where to get the app on each platform.
+    // Where to get the app on each platform, right under the switch.
     await waitVisible('[data-testid="remote-connect-phone"]');
     expect(await browser.execute(() => document.querySelector('[data-testid="phone-get-ios"]')?.getAttribute("data-url"))).toBe("https://apps.apple.com/app/termic-remote/id6837626779");
     expect(await browser.execute(() => document.querySelector('[data-testid="phone-get-android"]')?.getAttribute("data-url"))).toBe("https://play.google.com/store/apps/details?id=dev.termic.remote");
+    await waitVisible('[data-testid="mobile-phones-empty"]');
     await snap("remote-settings-empty.png");
+  });
+
+  it("keeps pairing and the relay locked until mobile remote control is on", async () => {
+    await waitForAttr('[data-testid="mobile-section"]', "data-enabled", "false");
+    const disabled = (sel: string) => browser.execute((q) => (document.querySelector(q) as HTMLButtonElement | null)?.disabled ?? null, sel);
+    expect(await disabled('[data-testid="remote-connect-phone"]')).toBe(true);
+    expect(await disabled('[data-testid="relay-toggle"] [role="switch"]')).toBe(true);
+    // Nothing listens for phones, and the computers' switch is not touched.
+    let s = await status();
+    expect([s.enabled, s.phones_enabled, s.port]).toEqual([false, false, null]);
+    await snap("mobile-off.png");
+    await clickPresent('[data-testid="mobile-enable"] [role="switch"]');
+    await waitForAttr('[data-testid="mobile-section"]', "data-enabled", "true");
+    await browser.waitUntil(async () => (await status()).port != null, { timeout: 5000, timeoutMsg: "the listener never started for phones" });
+    s = await status();
+    // Phones only: computers still cannot reach or find this one.
+    expect([s.enabled, s.phones_enabled]).toEqual([false, true]);
+    expect(await disabled('[data-testid="remote-connect-phone"]')).toBe(false);
+    expect(await disabled('[data-testid="relay-toggle"] [role="switch"]')).toBe(false);
+    // The switch DRAWS on, not just its attribute.
+    await browser.waitUntil(async () => (await browser.execute(() => getComputedStyle(document.querySelector('[data-testid="mobile-enable"] [role="switch"] span')!).left)) === "18px",
+      { timeout: 3000, timeoutMsg: "the mobile switch is not drawn on" });
+    await snap("mobile-on.png");
   });
 
   it("lets the relay be turned off and on again, on by default", async () => {
@@ -213,7 +243,7 @@ describe("Phones and servers", () => {
     await waitVisible('[data-testid="mobile-section"]');
   });
 
-  it("shows a QR code with a countdown, turning sharing on to do it", async () => {
+  it("shows a QR code with a countdown, with phones on and computers left off", async () => {
     await clickPresent('[data-testid="remote-connect-phone"]');
     await waitVisible('[data-testid="phone-qr"]');
     await waitVisible('[data-testid="phone-qr-countdown"]');
@@ -221,16 +251,8 @@ describe("Phones and servers", () => {
     // A web link (a phone camera opens it); on loopback no .local name rides.
     expect(link).toMatch(/^https:\/\/termic\.dev\/remote\/pair\?v=1&h=127%2E0%2E0%2E1%3A\d+&id=[0-9a-f]{32}&m=.+&k=[A-Za-z0-9_-]{43}$/);
     const s = await status();
-    expect(s.enabled).toBe(true);
+    expect([s.enabled, s.phones_enabled]).toEqual([false, true]);
     expect(s.phone_pairing).not.toBeNull();
-    // The page behind the dialog says so too (it read a stale copy once).
-    await waitForAttr('[data-testid="peers-toggle"]', "data-enabled", "true");
-    // And the switch DRAWS on: the attribute alone once said true while the
-    // knob sat at off.
-    await browser.waitUntil(async () => (await browser.execute(() => {
-      const b = document.querySelector('[data-testid="peers-toggle"] [role="switch"]') as HTMLElement;
-      return b.getAttribute("aria-checked") === "true" && getComputedStyle(b.firstElementChild!).left === "18px";
-    })), { timeout: 3000, timeoutMsg: "the sharing switch is not drawn on" });
     await snap("remote-qr.png");
   });
 
@@ -249,26 +271,56 @@ describe("Phones and servers", () => {
     const s = await status();
     expect(s.phones.map((x: any) => x.name)).toEqual(["My iPhone"]);
     expect(s.phone_pairing).toBeNull();
+    // What it is and how it is connected, from its hello.
+    await waitForAttr(`[data-testid="phone-row-${phoneId}"]`, "data-os", "ios");
+    expect(await browser.execute((id) => document.querySelector(`[data-testid="phone-status-${id}"]`)?.textContent, phoneId)).toBe("Connected now, on this network");
+    expect(await browser.execute((id) => document.querySelector(`[data-testid="phone-plan-${id}"]`)?.textContent, phoneId)).toBe("Free");
     await snap("remote-phone-listed.png");
     p.close();
     await waitForAttr(`[data-testid="phone-row-${phoneId}"]`, "data-connected", "false");
   });
 
-  // With a phone paired, the notification delays are set right under it
-  // too: the same values as Settings > Notifications, kept by Rust.
-  it("offers when paired phones are told under the phones", async () => {
-    await waitVisible('[data-testid="remote-phone-push-after-attention"]');
-    await browser.waitUntil(() => browser.execute(() => document.querySelector('[data-testid="remote-phone-push-after-done"]')?.getAttribute("data-value") === "120"),
-      { timeout: 5_000, timeoutMsg: "the Remote placement never showed the default" });
+  // Each phone has its own notification delays, on its card: the values
+  // the phone itself shows and changes, kept by Rust per phone.
+  it("sets when this phone is told, on its own card", async () => {
+    const id = `phone-push-${phoneId}`;
+    const invoke = (c: string, a?: unknown) => browser.execute((cmd, args) => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke(cmd, args), c, a as never);
+    const rust = async () => JSON.stringify(await invoke("phones_notify_prefs", { phone: phoneId }));
+    const click = (sel: string) => browser.execute((q) => (document.querySelector(q) as HTMLElement).click(), sel);
     // Radix opens the selector on pointerdown.
-    await browser.execute(() => (document.querySelector('[data-testid="remote-phone-push-after-done-when"]') as HTMLElement)
-      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0 })));
-    await waitVisible('[data-testid="remote-phone-push-after-done-900"]');
-    await browser.execute(() => (document.querySelector('[data-testid="remote-phone-push-after-done-900"]') as HTMLElement).click());
-    await browser.waitUntil(async () => JSON.stringify(await browser.execute(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("phones_notify_prefs"))) === "[30,900]",
-      { timeout: 5_000, timeoutMsg: "the Remote placement did not reach Rust" });
+    const choose = async (kind: string, sec: number) => {
+      await browser.execute((q) => (document.querySelector(q) as HTMLElement)
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0 })), `[data-testid="${id}-${kind}-when"]`);
+      await waitVisible(`[data-testid="${id}-${kind}-${sec}"]`);
+      await click(`[data-testid="${id}-${kind}-${sec}"]`);
+      await browser.waitUntil(() => browser.execute(() => !document.querySelector('[role="menu"]')), { timeout: 3_000, timeoutMsg: "the delay menu stayed open" });
+    };
+    await waitVisible(`[data-testid="${id}-attention"]`);
+    await browser.waitUntil(() => browser.execute((q) => document.querySelector(q)?.getAttribute("data-value") === "120", `[data-testid="${id}-done"]`),
+      { timeout: 5_000, timeoutMsg: "the card never showed the default" });
+    expect(await browser.execute((q) => document.querySelector(q)?.textContent, `[data-testid="${id}-done-when"]`)).toBe("2m away");
+    await browser.execute((q) => (document.querySelector(q) as HTMLElement)
+      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse", button: 0 })), `[data-testid="${id}-done-when"]`);
+    await waitVisible('[role="menu"]');
+    const labels = await browser.execute(() => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(e => (e as HTMLElement).innerText.trim()));
+    expect(labels).toEqual(["Right away", "30s away", "1m away", "2m away", "5m away", "15m away"]);
+    await browser.keys("Escape");
+    await browser.waitUntil(() => browser.execute(() => !document.querySelector('[role="menu"]')), { timeout: 3_000, timeoutMsg: "the delay menu stayed open" });
+    await choose("done", 900);
+    await browser.waitUntil(async () => await rust() === "[30,900]", { timeout: 5_000, timeoutMsg: "the card did not reach Rust" });
     await snap("remote-phone-push.png");
-    await browser.execute(() => (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("phones_set_notify_prefs", { attentionS: 30, doneS: 120 }));
+    // Off is the switch: the selector goes with it, and Rust keeps -1.
+    await click(`[data-testid="${id}-done-switch"] [role="switch"]`);
+    await browser.waitUntil(async () => await rust() === "[30,-1]", { timeout: 5_000, timeoutMsg: "off never reached Rust" });
+    expect(await browser.execute((q) => !!document.querySelector(q), `[data-testid="${id}-done-when"]`)).toBe(false);
+    // Back on: the default delay, not the last one.
+    await click(`[data-testid="${id}-done-switch"] [role="switch"]`);
+    await browser.waitUntil(async () => await rust() === "[30,120]", { timeout: 5_000, timeoutMsg: "the default was not put back" });
+    // Settings > Notifications sends people here now.
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("notifications"));
+    await waitVisible('[data-testid="phone-push-moved"]');
+    await clickPresent('[data-testid="phone-push-open-mobile"]');
+    await waitVisible(`[data-testid="${id}-attention"]`);
   });
 
   it("lets no second phone in with a code already used", async () => {

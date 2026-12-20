@@ -256,6 +256,8 @@ export default {
     },
     phones: {
       label: "Notify paired phones",
+      perPhone: "Each phone has its own: when it hears that an agent needs you, and when one finished. Set them on the phone's card in Settings > Mobile, or on the phone.",
+      openMobile: "Open Mobile",
       hint: "Pushes to phones with Termic Remote Pro and notifications on. Away means this computer has had no typing or mouse for that long. Right away pushes even while you are here. The phone shows and changes the same settings.",
       attention: "Needs you",
       attentionHint: "A question, a permission, or an agent that says it is blocked on you.",
@@ -495,8 +497,8 @@ export default {
     },
     enable: {
       label: "Share on this network",
-      hintOff: "Off: no phone or computer can reach this one.",
-      hint: "On: paired phones and computers can reach this one, and computers on this network can find it. Use a network you trust.",
+      hintOff: "Off: no other computer can reach this one or find it. Phones have their own switch, in Settings > Mobile.",
+      hint: "On: paired computers can reach this one, and computers on this network can find it. Use a network you trust. Phones have their own switch, in Settings > Mobile.",
     },
     self: {
       title: "This computer",

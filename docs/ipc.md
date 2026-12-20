@@ -148,8 +148,14 @@ explicit project overrides. See [customizations.md](customizations.md).
   now). Events: `peer://changed` (no payload; re-read `peer_status`) and
   `peer://pairing` (a `PairingView` once per completed pairing, on both
   machines; the global dialog asks what the other machine is for). The setting itself,
-  `lan_sharing_enabled`, rides `settings_save`, which binds or unbinds
-  before it resolves (`peers::apply_enabled`).
+  `lan_sharing_enabled` (computers) and `phones_enabled` (phones), ride
+  `settings_save`, which binds, rebinds or unbinds before it resolves
+  (`peers::apply_enabled`). `peer_status` carries both (`enabled`,
+  `phones_enabled`) and, per phone, its platform, app version, whether it
+  last came through the relay, Pro, notification state and delays.
+  `phones_notify_prefs(phone)` / `phones_set_notify_prefs(phone, ...)` are
+  one phone's delays; `phones_relay_allowed` / `phones_set_relay_allowed`
+  the relay switch.
 
 ## `termic://` deep links (GH #192)
 

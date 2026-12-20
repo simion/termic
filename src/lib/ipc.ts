@@ -1561,8 +1561,9 @@ export function pushPhones(title: string, body: string, task: string | null, att
 
 /** The phone-notification delays, [needs you, finished] in seconds (0 right
  *  away, -1 never). One pair per computer, shared with paired phones. */
-export const phonesNotifyPrefs = () => invoke<[number, number]>("phones_notify_prefs");
-export const phonesSetNotifyPrefs = (attentionS: number, doneS: number) => invoke<void>("phones_set_notify_prefs", { attentionS, doneS });
+/** One phone's notification delays (needs you, done), seconds, -1 never. */
+export const phonesNotifyPrefs = (phone: string) => invoke<[number, number]>("phones_notify_prefs", { phone });
+export const phonesSetNotifyPrefs = (phone: string, attentionS: number, doneS: number) => invoke<void>("phones_set_notify_prefs", { phone, attentionS, doneS });
 /** Whether this computer may wait on the Termic relay (on by default). */
 export const phonesRelayAllowed = () => invoke<boolean>("phones_relay_allowed");
 export const phonesSetRelayAllowed = (on: boolean) => invoke<void>("phones_set_relay_allowed", { on });

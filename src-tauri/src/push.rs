@@ -81,18 +81,22 @@ pub(crate) fn phones_push(title: String, body: String, task: Option<String>, att
     let attention = attention.unwrap_or(false);
     let idle = system_idle_ms().or(app_idle_ms).unwrap_or(u64::MAX);
     let Some(node) = crate::peers::node() else { return };
-    let (a, d) = node.notify_prefs();
     if !attention && task.as_deref().is_some_and(|t| agent_spoke(t, std::time::Instant::now())) {
         crate::dlog("[push] finished turn held: its agent already notified");
         return;
     }
-    if !due(if attention { a } else { d }, idle) {
-        crate::dlog(&format!("[push] not yet: input {}s ago", idle / 1000));
-        return;
-    }
-    let targets = node.away_push_targets();
+    let mut targets = node.away_push_targets();
     if targets.is_empty() {
         crate::dlog("[push] no phone is away");
+        return;
+    }
+    // Each phone by its own delay for this kind.
+    targets.retain(|(id, _)| {
+        let (a, d) = node.notify_prefs_for(id);
+        due(if attention { a } else { d }, idle)
+    });
+    if targets.is_empty() {
+        crate::dlog(&format!("[push] not yet: input {}s ago", idle / 1000));
         return;
     }
     crate::dlog(&format!("[push] {} for task {}", if attention { "needs you" } else { "finished" }, task.as_deref().unwrap_or("-")));
@@ -160,13 +164,12 @@ fn agent_spoke(task: &str, now: std::time::Instant) -> bool {
 
 /// `termic notify`'s phones: what reached each, or (no `message`) what would.
 pub(crate) fn agent_notify(node: &std::sync::Arc<crate::peers::Node>, message: Option<(&str, &str)>, task: &str, asked: bool, idle: Option<u64>) -> Vec<termic_proto::NotifyPhone> {
-    let after = node.notify_prefs().0;
     let phones: Vec<termic_proto::NotifyPhone> = node.notify_phones()
         .into_iter()
         .map(|p| {
             let mut reach = p.reach;
             let result = message.map(|(title, body)| {
-                let v = verdict(&reach, asked, after, idle.unwrap_or(u64::MAX));
+                let v = verdict(&reach, asked, node.notify_prefs_for(&p.id).0, idle.unwrap_or(u64::MAX));
                 if v != "sent" {
                     return v;
                 }
@@ -201,15 +204,15 @@ fn due(after_s: i32, idle_ms: u64) -> bool {
 
 /// Settings > Notifications reads the two delays.
 #[tauri::command]
-pub(crate) fn phones_notify_prefs() -> (i32, i32) {
-    crate::peers::node().map(|n| n.notify_prefs()).unwrap_or(crate::peers::NOTIFY_DEFAULTS)
+pub(crate) fn phones_notify_prefs(phone: String) -> (i32, i32) {
+    crate::peers::node().map(|n| n.notify_prefs_for(&phone)).unwrap_or(crate::peers::NOTIFY_DEFAULTS)
 }
 
 /// And sets them (phones read them on their next connect).
 #[tauri::command]
-pub(crate) fn phones_set_notify_prefs(attention_s: i32, done_s: i32) {
+pub(crate) fn phones_set_notify_prefs(phone: String, attention_s: i32, done_s: i32) {
     if let Some(n) = crate::peers::node() {
-        n.set_notify_prefs(attention_s, done_s);
+        n.set_notify_prefs_for(&phone, attention_s, done_s);
     }
 }
 

@@ -75,7 +75,16 @@ export function NotificationsSection() {
       </Block>
 
       <Block>
-        <PhonePushSetting testId="phone-push-after" />
+        {/* Per phone now: each phone's card in Settings > Mobile. */}
+        <div data-testid="phone-push-moved" className="flex items-start justify-between gap-6">
+          <div className="min-w-0 flex-1">
+            <div className="text-[14px] font-medium">{t("notifications.phones.label")}</div>
+            <div className="mt-0.5 text-[12.5px] text-[var(--color-fg-dim)]">{t("notifications.phones.perPhone")}</div>
+          </div>
+          <Button variant="secondary" size="sm" data-testid="phone-push-open-mobile" onClick={() => useApp.getState().openSettings("mobile")}>
+            {t("notifications.phones.openMobile")}
+          </Button>
+        </div>
       </Block>
 
       {/* macOS-only: the sound catalog is macOS system-sound names (plus a
@@ -283,23 +292,23 @@ const PHONE_DEFAULTS: [number, number] = [30, 120];
  *  (termic-mobile NotifyControls). Shown here, under the phones in Settings >
  *  Remote control, and right after pairing; each placement passes its own
  *  test id prefix. */
-export function PhonePushSetting({ testId }: { testId: string }) {
+export function PhonePushSetting({ testId, phone, bare }: { testId: string; phone: string; bare?: boolean }) {
   const { t } = useTranslation("settings");
   const [prefs, setPrefs] = useState<[number, number] | null>(null);
   useEffect(() => {
     let live = true;
-    const load = () => void phonesNotifyPrefs().then(p => { if (live) setPrefs(p); }).catch(() => {});
+    const load = () => void phonesNotifyPrefs(phone).then(p => { if (live) setPrefs(p); }).catch(() => {});
     load();
     // A phone can change them: Rust says so with the peers change event.
     const off = listen("peer://changed", load);
     return () => { live = false; void off.then(f => f()); };
-  }, []);
+  }, [phone]);
   const label = (s: number) => s === 0 ? t("notifications.phones.now") : s < 60 ? t("notifications.phones.seconds", { count: s }) : t("notifications.phones.minutes", { count: s / 60 });
   const pick = (which: 0 | 1, v: number) => {
     if (!prefs) return;
     const next: [number, number] = which === 0 ? [v, prefs[1]] : [prefs[0], v];
     setPrefs(next);
-    void phonesSetNotifyPrefs(next[0], next[1]).catch(() => {});
+    void phonesSetNotifyPrefs(phone, next[0], next[1]).catch(() => {});
   };
   const row = (which: 0 | 1, kind: "attention" | "done") => {
     const v = prefs?.[which] ?? -1;
@@ -338,9 +347,11 @@ export function PhonePushSetting({ testId }: { testId: string }) {
   };
   return (
     <div>
-      <div className="text-[14px] font-medium">{t("notifications.phones.label")}</div>
-      <div className="mt-0.5 text-[12.5px] text-[var(--color-fg-dim)]">{t("notifications.phones.hint")}</div>
-      <div className="mt-4 flex flex-col gap-5">
+      {!bare && <>
+        <div className="text-[14px] font-medium">{t("notifications.phones.label")}</div>
+        <div className="mt-0.5 text-[12.5px] text-[var(--color-fg-dim)]">{t("notifications.phones.hint")}</div>
+      </>}
+      <div className={cn("flex flex-col gap-5", !bare && "mt-4")}>
         {row(0, "attention")}
         {row(1, "done")}
       </div>

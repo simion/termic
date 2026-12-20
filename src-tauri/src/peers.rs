@@ -351,6 +351,17 @@ struct PhoneRecord {
     push_reg: Option<PushReg>,
     /// What the phone last said about being notified (wire `PushReg.state`).
     notify_state: String,
+    /// "ios" / "android" from its hello; empty from a phone too old to say.
+    os: String,
+    /// Its app version, from its hello.
+    app_version: String,
+    /// Its last connection came through the relay (away from home).
+    via_relay: bool,
+    /// This phone's notification delays (push.rs), set from Settings here
+    /// or from the phone. None: the machine-wide ones from before they were
+    /// per phone, then the defaults.
+    notify_attention_s: Option<i32>,
+    notify_done_s: Option<i32>,
 }
 
 /// A phone's push registration, as its `push_reg` sent it.
@@ -549,6 +560,17 @@ pub(crate) struct PhoneView {
     pub last_seen_ms: Option<i64>,
     /// Has a live connection right now.
     pub connected: bool,
+    /// "ios", "android", or "" when the phone never said.
+    pub os: String,
+    pub app_version: String,
+    /// Its last connection came through the relay.
+    pub via_relay: bool,
+    /// Holds Termic Remote Pro (a valid relay or push entitlement).
+    pub pro: bool,
+    /// What the phone said about notifications ("on", "off", "denied", "").
+    pub notify_state: String,
+    /// Its notification delays, (needs you, done), seconds, -1 never.
+    pub notify: (i32, i32),
 }
 
 /// The QR code this machine shows while a phone may pair: one key, used
@@ -567,7 +589,10 @@ pub(crate) struct PhonePairingView {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct PeerStatus {
+    /// Paired computers may reach this one ("Share on this network").
     pub enabled: bool,
+    /// Paired phones may ("Enable mobile remote control").
+    pub phones_enabled: bool,
     pub self_id: String,
     pub self_name: String,
     pub default_name: String,
@@ -641,7 +666,41 @@ struct Incoming {
     until: Instant,
 }
 
+/// What a phone runs on: what it said, else a guess from its name for a
+/// phone paired before it said ("Alice's iPhone").
+fn phone_os(p: &PhoneRecord) -> String {
+    if !p.os.is_empty() {
+        return p.os.clone();
+    }
+    let n = p.name.to_lowercase();
+    if n.contains("iphone") || n.contains("ipad") { "ios".into() } else if n.contains("android") || n.contains("pixel") || n.contains("galaxy") { "android".into() } else { String::new() }
+}
+
 // ───────────────────────────── node ──────────────────────────────────
+
+/// Who may reach this machine through its listener. Two switches: paired
+/// computers ("Share on this network", Settings > Pair computers, which also
+/// announces the machine on the network) and paired phones ("Enable mobile
+/// remote control", Settings > Mobile, which announces nothing: a phone
+/// knows the address from the QR code). The listener runs while either is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Sharing {
+    pub computers: bool,
+    pub phones: bool,
+}
+
+impl Sharing {
+    pub(crate) fn any(self) -> bool {
+        self.computers || self.phones
+    }
+}
+
+/// The two switches from settings. `phones_enabled` unset (settings from
+/// before the split) follows the old single switch, so phones paired then
+/// keep working.
+pub(crate) fn sharing_of(s: &crate::Settings) -> Sharing {
+    Sharing { computers: s.lan_sharing_enabled, phones: s.phones_enabled.unwrap_or(s.lan_sharing_enabled) }
+}
 
 /// One machine's pairing state: the store, the live pairings, and (while
 /// LAN sharing is on) the listener and discovery. One per app; tests build
@@ -650,9 +709,9 @@ pub(crate) struct Node {
     dir: PathBuf,
     host: Arc<dyn CliHost>,
     ui: Arc<dyn PeerUi>,
-    /// The LAN sharing setting, re-read per request (the mcp discipline: a
+    /// The sharing settings, re-read per request (the mcp discipline: a
     /// switch-off applies to connections racing the unbind).
-    enabled: Box<dyn Fn() -> bool + Send + Sync>,
+    enabled: Box<dyn Fn() -> Sharing + Send + Sync>,
     version: String,
     store: Mutex<Store>,
     pair_mode: Mutex<Option<PairMode>>,
@@ -730,6 +789,8 @@ struct Runtime {
     addr: IpAddr,
     shutdown: Arc<AtomicBool>,
     discovery: Option<mdns::Discovery>,
+    /// The switches it was started for: a change restarts it.
+    sharing: Sharing,
 }
 
 impl Node {
@@ -737,7 +798,7 @@ impl Node {
         dir: PathBuf,
         host: Arc<dyn CliHost>,
         ui: Arc<dyn PeerUi>,
-        enabled: Box<dyn Fn() -> bool + Send + Sync>,
+        enabled: Box<dyn Fn() -> Sharing + Send + Sync>,
         version: String,
     ) -> Arc<Node> {
         let store = load_store(&dir);
@@ -830,7 +891,14 @@ impl Node {
         if cfg!(debug_assertions) && std::env::var("TERMIC_PEER_LOOPBACK").is_ok_and(|v| v == "1") {
             return self.start_on(IpAddr::from([127, 0, 0, 1]), false);
         }
-        self.start_on(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), true);
+        // Phones alone: listen, but announce nothing on the network.
+        let discover = (self.enabled)().computers;
+        self.start_on(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), discover);
+    }
+
+    /// What the running listener was started for. None: not running.
+    pub(crate) fn running_for(&self) -> Option<Sharing> {
+        self.runtime.lock().unwrap().as_ref().map(|r| r.sharing)
     }
 
     fn start_on(self: &Arc<Self>, addr: IpAddr, discover: bool) {
@@ -879,7 +947,7 @@ impl Node {
             None
         };
         dlog(&format!("[peers] listening on port {port}"));
-        *rt = Some(Runtime { port, addr, shutdown, discovery });
+        *rt = Some(Runtime { port, addr, shutdown, discovery, sharing: (self.enabled)() });
         drop(rt);
         self.ui.changed();
         self.debug_offer_phone_pairing();
@@ -988,7 +1056,8 @@ impl Node {
             None => Vec::new(),
         };
         PeerStatus {
-            enabled: (self.enabled)(),
+            enabled: (self.enabled)().computers,
+            phones_enabled: (self.enabled)().phones,
             self_id: s.id.clone(),
             self_name: if s.name.trim().is_empty() { default_name() } else { s.name.clone() },
             default_name: default_name(),
@@ -1187,7 +1256,7 @@ impl Node {
     }
 
     fn open_pair_mode_for(self: &Arc<Self>, requested_by: Option<String>) -> Result<PairModeView, String> {
-        if self.port().is_none() {
+        if !self.sharing_on() {
             return Err("Turn on sharing on this network first (Settings > Remote control).".into());
         }
         let code = pc::new_code();
@@ -1683,7 +1752,7 @@ impl Node {
                 return forward_to_server(&server, req, sink);
             }
         }
-        if !(self.enabled)() || self.port().is_none() {
+        if !self.sharing_on() {
             return Reply::err(
                 &req.id,
                 ErrorCode::Unsupported,
@@ -1777,9 +1846,15 @@ impl Node {
 
     // ── the stream (remote_server.rs) and phones ─────────────────────
 
-    /// Sharing is on and the listener is bound: pairs are reachable.
+    /// Sharing with computers is on and the listener is bound: paired
+    /// computers are reachable.
     pub(crate) fn sharing_on(&self) -> bool {
-        (self.enabled)() && self.port().is_some()
+        (self.enabled)().computers && self.port().is_some()
+    }
+
+    /// Mobile remote control is on and the listener is bound.
+    pub(crate) fn phones_on(&self) -> bool {
+        (self.enabled)().phones && self.port().is_some()
     }
 
     /// Every paired computer: (id, the name it has here).
@@ -1874,8 +1949,9 @@ impl Node {
     }
 
     pub(crate) fn start_phone_pairing(self: &Arc<Self>) -> Result<PhonePairingView, String> {
-        let Some(addresses) = self.phone_addresses() else {
-            return Err("Turn on sharing on this network first (Settings > Remote control).".into());
+        let addresses = self.phone_addresses().filter(|_| (self.enabled)().phones);
+        let Some(addresses) = addresses else {
+            return Err("Turn on mobile remote control first (Settings > Mobile).".into());
         };
         if addresses.is_empty() {
             return Err("This computer has no network address a phone could reach. Connect it to Wi-Fi or a VPN first.".into());
@@ -1925,6 +2001,14 @@ impl Node {
             paired_at_ms: p.paired_at_ms,
             last_seen_ms: p.last_seen_ms,
             connected: self.live.lock().unwrap().iter().any(|l| l.client_id == p.id),
+            os: phone_os(p),
+            app_version: p.app_version.clone(),
+            via_relay: p.via_relay,
+            pro: p.push_reg.as_ref().is_some_and(|r| {
+                crate::entitlement::valid(&r.ent, crate::entitlement::RELAY) || crate::entitlement::valid(&r.ent, crate::entitlement::PUSH)
+            }),
+            notify_state: p.notify_state.clone(),
+            notify: self.notify_prefs_of(&self.store.lock().unwrap(), &p.id),
         }
     }
 
@@ -2010,11 +2094,11 @@ impl Node {
     /// Every paired phone, and how an agent's message would reach it.
     pub(crate) fn notify_phones(&self) -> Vec<PhoneReach> {
         let open: Vec<String> = self.notices.lock().unwrap().iter().map(|n| n.1.clone()).collect();
-        let never = self.notify_prefs().0 < 0;
         let s = self.store.lock().unwrap();
         s.phones
             .iter()
             .map(|p| {
+                let never = self.notify_prefs_of(&s, &p.id).0 < 0;
                 let reg = p.push_reg.clone();
                 let has = |f| reg.as_ref().is_some_and(|r| crate::entitlement::valid(&r.ent, f));
                 let pushable = reg.as_ref().is_some_and(|r| !r.handle.is_empty()) && has(crate::entitlement::PUSH);
@@ -2036,26 +2120,45 @@ impl Node {
             .collect()
     }
 
-    /// The phone-notification delays, (needs you, done) in seconds.
+    /// One phone's delays: its own, else the machine-wide ones.
+    fn notify_prefs_of(&self, s: &Store, phone: &str) -> (i32, i32) {
+        let p = s.phones.iter().find(|p| p.id == phone);
+        (
+            p.and_then(|p| p.notify_attention_s).or(s.notify_attention_s).unwrap_or(NOTIFY_DEFAULTS.0),
+            p.and_then(|p| p.notify_done_s).or(s.notify_done_s).unwrap_or(NOTIFY_DEFAULTS.1),
+        )
+    }
+
+    /// One phone's notification delays, (needs you, done) in seconds.
+    pub(crate) fn notify_prefs_for(&self, phone: &str) -> (i32, i32) {
+        self.notify_prefs_of(&self.store.lock().unwrap(), phone)
+    }
+
+    /// Change one phone's (from Settings or from that phone), and tell the
+    /// phone if it is open. Clamped like `set_notify_prefs`.
+    pub(crate) fn set_notify_prefs_for(&self, phone: &str, attention_s: i32, done_s: i32) -> bool {
+        let clamp = |v: i32| v.clamp(-1, 86_400);
+        let next = (Some(clamp(attention_s)), Some(clamp(done_s)));
+        {
+            let mut s = self.store.lock().unwrap();
+            let Some(p) = s.phones.iter_mut().find(|p| p.id == phone) else { return false };
+            if (p.notify_attention_s, p.notify_done_s) == next {
+                return true;
+            }
+            (p.notify_attention_s, p.notify_done_s) = next;
+            self.save(&s);
+        }
+        let (a, d) = self.notify_prefs_for(phone);
+        self.send_notice(phone, &termic_remote::wire::ServerMsg::NotifyPrefs { attention_s: a, done_s: d });
+        self.ui.changed();
+        true
+    }
+
+    /// The machine-wide delays from before they were per phone: what a
+    /// phone without its own falls back to.
     pub(crate) fn notify_prefs(&self) -> (i32, i32) {
         let s = self.store.lock().unwrap();
         (s.notify_attention_s.unwrap_or(NOTIFY_DEFAULTS.0), s.notify_done_s.unwrap_or(NOTIFY_DEFAULTS.1))
-    }
-
-    /// Change them (from Settings or a phone). Anything below -1 is never,
-    /// anything above a day is a day.
-    pub(crate) fn set_notify_prefs(&self, attention_s: i32, done_s: i32) {
-        let clamp = |v: i32| v.clamp(-1, 86_400);
-        {
-            let mut s = self.store.lock().unwrap();
-            let next = (Some(clamp(attention_s)), Some(clamp(done_s)));
-            if (s.notify_attention_s, s.notify_done_s) == next {
-                return;
-            }
-            (s.notify_attention_s, s.notify_done_s) = next;
-            self.save(&s);
-        }
-        self.ui.changed();
     }
 
     /// termic.dev said the device behind `handle` is gone (410): forget it,
@@ -2098,7 +2201,19 @@ impl Node {
     /// as it connects, so a free phone gets nothing through it.
     pub(crate) fn relay_wanted(&self) -> bool {
         let s = self.store.lock().unwrap();
-        !s.relay_off && !s.phones.is_empty() && { drop(s); self.sharing_on() }
+        !s.relay_off && !s.phones.is_empty() && { drop(s); self.phones_on() }
+    }
+
+    /// What a phone is told about the relay: where this computer waits on
+    /// it, or (empty, no servers) that the user turned it off, so the phone
+    /// stops offering it. Nothing while it is merely not needed. A phone too
+    /// old to know the empty form ignores it: it dials no server.
+    pub(crate) fn relay_message(&self) -> Option<termic_remote::wire::ServerMsg> {
+        use termic_remote::wire::ServerMsg;
+        if !self.relay_allowed() {
+            return Some(ServerMsg::Relay { addr: String::new(), servers: Vec::new() });
+        }
+        self.relay_wanted().then(|| ServerMsg::Relay { addr: self.relay_addr(), servers: vec![crate::relay::SERVER.to_string()] })
     }
 
     /// Whether the user allows the relay (Settings > Mobile). On by default.
@@ -2120,6 +2235,13 @@ impl Node {
         dlog(&format!("[relay] {} in Settings", if on { "allowed" } else { "turned off" }));
         if let Some(me) = self.arc() {
             crate::relay::kick(&me);
+        }
+        // Open phones hear it now rather than on their next connect.
+        if let Some(m) = self.relay_message() {
+            let ids: Vec<String> = self.store.lock().unwrap().phones.iter().map(|p| p.id.clone()).collect();
+            for id in ids {
+                self.send_notice(&id, &m);
+            }
         }
         self.ui.changed();
     }
@@ -2155,13 +2277,17 @@ impl Node {
     /// key of the phone pairing on offer. Never both: a known id cannot
     /// use the pending key.
     pub(crate) fn stream_keys(&self, client_id: &str) -> Vec<[u8; 32]> {
-        if !(self.enabled)() {
+        let on = (self.enabled)();
+        if !on.any() {
             return Vec::new();
         }
         {
             let s = self.store.lock().unwrap();
             if let Some(p) = s.peers.iter().find(|p| p.id == client_id) {
-                return p.key().into_iter().collect();
+                return if on.computers { p.key().into_iter().collect() } else { Vec::new() };
+            }
+            if !on.phones {
+                return Vec::new();
             }
             if let Some(p) = s.phones.iter().find(|p| p.id == client_id) {
                 // A known phone may also be re-pairing with a fresh code
@@ -2198,7 +2324,7 @@ impl Node {
         src: Option<IpAddr>,
     ) -> Option<crate::remote_server::StreamClient> {
         use termic_remote::wire::{ClientKind, ClientMsg};
-        let ClientMsg::Hello { name, kind, grant, port, caps, app_version, .. } = hello else { return None };
+        let ClientMsg::Hello { name, kind, grant, port, caps, app_version, os, .. } = hello else { return None };
         let wants_tasks = caps.iter().any(|c| c == termic_remote::wire::caps::TASKS);
         let wants_notices = *kind == ClientKind::Phone && caps.iter().any(|c| c == termic_remote::wire::caps::NOTICE);
         self.backoff_reset();
@@ -2215,6 +2341,13 @@ impl Node {
                 p.last_seen_ms = Some(now_ms());
                 if let Some(src) = src {
                     p.addr = Some(src.to_string());
+                }
+                p.via_relay = src.is_none();
+                if let Some(o) = os {
+                    p.os = clean_name(o);
+                }
+                if let Some(v) = app_version {
+                    p.app_version = clean_name(v);
                 }
                 p.name.clone()
             });
@@ -2252,6 +2385,11 @@ impl Node {
                 addr: src.map(|a| a.to_string()),
                 // A fresh pairing: the phone registers again on connect.
                 push_reg: None,
+                os: os.as_deref().map(clean_name).unwrap_or_default(),
+                app_version: app_version.as_deref().map(clean_name).unwrap_or_default(),
+                via_relay: src.is_none(),
+                notify_attention_s: None,
+                notify_done_s: None,
             });
             self.save(&s);
         }
@@ -2843,7 +2981,7 @@ fn handle_conn(stream: TcpStream, node: &Arc<Node>, shutdown: &AtomicBool) -> st
     // gate this one path; nothing on it is reachable without the sealed
     // handshake, which a web page cannot complete without a pair key.
     if req.path == STREAM_PATH {
-        if shutdown.load(Ordering::SeqCst) || !(node.enabled)() {
+        if shutdown.load(Ordering::SeqCst) || !(node.enabled)().any() {
             return respond(stream, 403, b"");
         }
         let Some(key) = req.ws_key.clone().filter(|_| req.method == "GET") else {
@@ -2859,7 +2997,7 @@ fn handle_conn(stream: TcpStream, node: &Arc<Node>, shutdown: &AtomicBool) -> st
         return respond(stream, 403, b"");
     }
     // Off means off for connections already open, not only for new ones.
-    if shutdown.load(Ordering::SeqCst) || !(node.enabled)() {
+    if shutdown.load(Ordering::SeqCst) || !(node.enabled)().any() {
         return respond(stream, 403, b"");
     }
     let (status, body) = route(node, &req, src);
@@ -2877,6 +3015,10 @@ fn canonical_ip(ip: IpAddr) -> IpAddr {
 
 fn route(node: &Arc<Node>, req: &HttpReq, src: IpAddr) -> (u16, Vec<u8>) {
     let Some(rest) = req.path.strip_prefix(PREFIX) else { return (404, Vec::new()) };
+    // Listening for phones only: computers cannot pair or unpair here.
+    if rest != "/hello" && !(node.enabled)().computers {
+        return (404, Vec::new());
+    }
     match (req.method.as_str(), rest) {
         ("GET", "/hello") => json(200, &node.who()),
         ("POST", "/pair/request") => node.on_pair_request(&req.body, src),
@@ -3120,28 +3262,35 @@ fn ensure_node(app: &tauri::AppHandle) -> Option<Arc<Node>> {
             dir,
             host,
             Arc::new(TauriUi(app.clone())),
-            Box::new(|| crate::load_settings_inner().lan_sharing_enabled),
+            Box::new(|| sharing_of(&crate::load_settings_inner())),
             app.package_info().version.to_string(),
         ));
     }
     slot.clone()
 }
 
-/// Setup hook: create the node, and bind if the setting is on.
+/// Setup hook: create the node, and bind if either switch is on.
 pub(crate) fn start_if_enabled(app: tauri::AppHandle) {
-    let on = crate::load_settings_inner().lan_sharing_enabled;
+    let on = sharing_of(&crate::load_settings_inner());
     // Off the main thread: binding is quick, but discovery joins multicast
     // groups on every interface, and a slow network stack is not a reason
     // for the window to wait.
     std::thread::spawn(move || apply_enabled(app, on));
 }
 
-/// The one switch, idempotent both ways (settings_save calls it on every save).
-pub(crate) fn apply_enabled(app: tauri::AppHandle, on: bool) {
+/// The two switches, idempotent both ways (settings_save calls it on every
+/// save). A change while listening restarts the listener, which drops every
+/// live connection, so one turned off is cut at once and discovery follows
+/// the computers switch.
+pub(crate) fn apply_enabled(app: tauri::AppHandle, on: Sharing) {
     let Some(node) = ensure_node(&app) else { return };
-    match (on, node.port().is_some()) {
-        (true, false) => node.start(),
-        (false, true) => node.stop(),
+    match (on.any(), node.running_for()) {
+        (true, None) => node.start(),
+        (true, Some(was)) if was != on => {
+            node.stop();
+            node.start();
+        }
+        (false, Some(_)) => node.stop(),
         _ => {}
     }
     crate::relay::kick(&node);
@@ -3272,6 +3421,8 @@ mod tests {
         ui: Arc<RecUi>,
         host: Arc<StubHost>,
         _dir: tempfile::TempDir,
+        /// The two switches, as settings would answer them.
+        sharing: Arc<Mutex<Sharing>>,
     }
 
     fn machine(name: &str) -> Machine {
@@ -3281,11 +3432,13 @@ mod tests {
     fn machine_with(name: &str, host: Arc<StubHost>) -> Machine {
         let dir = tempfile::tempdir().unwrap();
         let ui = Arc::new(RecUi::default());
-        let node = Node::new(dir.path().to_path_buf(), host.clone(), ui.clone(), Box::new(|| true), "9.9.9".into());
+        let sharing = Arc::new(Mutex::new(Sharing { computers: true, phones: true }));
+        let on = sharing.clone();
+        let node = Node::new(dir.path().to_path_buf(), host.clone(), ui.clone(), Box::new(move || *on.lock().unwrap()), "9.9.9".into());
         node.set_name(name);
         node.start_on(IpAddr::from([127, 0, 0, 1]), false);
         assert!(node.port().is_some(), "{:?}", node.bind_error.lock().unwrap());
-        Machine { node, ui, host, _dir: dir }
+        Machine { node, ui, host, _dir: dir, sharing }
     }
 
     fn addr(m: &Machine) -> String {
@@ -3637,6 +3790,7 @@ mod tests {
             app_version: app_version.map(String::from),
             grant: None,
             port: None,
+            os: None,
         };
         rconn::client_handshake(Box::new(r), Box::new(w), &m.node.self_id(), client_id, key, &hello, true)
     }
@@ -3647,7 +3801,7 @@ mod tests {
             match c.reader.recv::<ServerMsg>().unwrap().expect("connection closed") {
                 // Every phone hears the notification delays and the relay
                 // address after its welcome.
-                ServerMsg::Tasks { .. } | ServerMsg::NotifyPrefs { .. } | ServerMsg::Relay { .. } => continue,
+                ServerMsg::Tasks { .. } | ServerMsg::NotifyPrefs { .. } | ServerMsg::Relay { .. } | ServerMsg::Machines { .. } => continue,
                 m => return m,
             }
         }
@@ -3711,7 +3865,7 @@ mod tests {
         let client_salt = [7u8; 16];
         let mut first = client_salt.to_vec();
         first.extend_from_slice(&termic_remote::id_to_bytes(&me).unwrap());
-        let hello = ClientMsg::Hello { v: 1, name: "A".into(), kind: ClientKind::Computer, caps: vec![], app_version: None, grant: None, port: None };
+        let hello = ClientMsg::Hello { v: 1, name: "A".into(), kind: ClientKind::Computer, caps: vec![], app_version: None, grant: None, port: None, os: None };
         let mut recorded: Option<Vec<u8>> = None;
         for round in 0..2 {
             let target = addr(&b);
@@ -3902,6 +4056,7 @@ mod tests {
         assert!(m.node.relay_wanted(), "a Pro phone");
         m.node.set_relay_allowed(false);
         assert!(!m.node.relay_wanted(), "turned off in Settings, Pro or not");
+        assert_eq!(m.node.relay_message(), Some(ServerMsg::Relay { addr: String::new(), servers: vec![] }), "a phone is told it is off");
         assert!(!m.node.relay_allowed());
         m.node.set_relay_allowed(true);
         assert!(m.node.relay_wanted());
@@ -4034,19 +4189,39 @@ mod tests {
         assert_eq!(crate::push::agent_notify(&m.node, Some(("t", "b")), "", false, Some(0))[0].result.as_deref(), Some("held"));
         // "Work done" turned off on the phone stops finished-turn pushes only:
         // an agent's own message still goes, on the needs-you setting.
-        m.node.set_notify_prefs(30, -1);
+        m.node.set_notify_prefs_for(&phone, 30, -1);
         let r = crate::push::agent_notify(&m.node, Some(("t", "b")), "", false, Some(u64::MAX));
         assert_eq!((r[0].reach.as_str(), r[0].result.as_deref()), ("open", Some("sent")));
         assert_eq!(next_non_tasks(&mut c), ServerMsg::Notice { title: "t".into(), body: "b".into(), task: None });
-        m.node.set_notify_prefs(-1, 120);
+        m.node.set_notify_prefs_for(&phone, -1, 120);
         let r = crate::push::agent_notify(&m.node, Some(("t", "b")), "", true, Some(u64::MAX));
         assert_eq!((r[0].reach.as_str(), r[0].result.as_deref()), ("never", Some("skipped")));
         // A phone that does not say it shows notices is never sent one.
         drop(c);
-        m.node.set_notify_prefs(30, 120);
+        m.node.set_notify_prefs_for(&phone, 30, 120);
         let _old = stream_as(&m, &phone, &key, ClientKind::Phone, &["tasks"]).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(reach(), "push");
+    }
+
+    #[test]
+    fn computers_and_phones_have_switches_of_their_own() {
+        let (a, b) = (machine("A"), machine("B"));
+        pair(&a, &b, Grant::Drive, Grant::Drive);
+        let (phone, key) = paired_phone(&b, "e1");
+        // Phones only on B: its phone gets in, A does not, and no new
+        // computer can pair with it.
+        *b.sharing.lock().unwrap() = Sharing { computers: false, phones: true };
+        assert!(stream_as(&b, &phone, &key, ClientKind::Phone, &[]).is_ok());
+        assert!(b.node.stream_keys(&a.node.self_id()).is_empty(), "a paired computer is refused");
+        assert!(b.node.open_pair_mode().is_err());
+        assert!(b.node.phones_on() && !b.node.sharing_on());
+        // Computers only: the phone is refused and cannot pair anew.
+        *b.sharing.lock().unwrap() = Sharing { computers: true, phones: false };
+        assert!(b.node.stream_keys(&phone).is_empty(), "a paired phone is refused");
+        assert!(!b.node.stream_keys(&a.node.self_id()).is_empty());
+        assert!(b.node.start_phone_pairing().is_err());
+        assert!(!b.node.relay_wanted(), "no relay without mobile remote control");
     }
 
     #[test]
@@ -4057,9 +4232,12 @@ mod tests {
         assert_eq!(next_prefs(&mut c), ServerMsg::NotifyPrefs { attention_s: 30, done_s: 120 }, "told after the welcome");
         c.writer.send(&ClientMsg::NotifyPrefs { attention_s: 60, done_s: -1 }).unwrap();
         assert_eq!(next_prefs(&mut c), ServerMsg::NotifyPrefs { attention_s: 60, done_s: -1 });
-        assert_eq!(m.node.notify_prefs(), (60, -1));
-        m.node.set_notify_prefs(-5, 999_999);
-        assert_eq!(m.node.notify_prefs(), (-1, 86_400), "clamped");
+        assert_eq!(m.node.notify_prefs_for(&phone), (60, -1));
+        // Per phone: another phone keeps its own (the defaults).
+        let (other, _) = paired_phone(&m, "f8");
+        assert_eq!(m.node.notify_prefs_for(&other), NOTIFY_DEFAULTS);
+        m.node.set_notify_prefs_for(&phone, -5, 999_999);
+        assert_eq!(m.node.notify_prefs_for(&phone), (-1, 86_400), "clamped");
         let on_disk = std::fs::read_to_string(m._dir.path().join(PEERS_FILE)).unwrap();
         assert!(on_disk.contains("\"notify_done_s\": 86400") || on_disk.contains("\"notify_done_s\":86400"), "{on_disk}");
     }
@@ -4234,7 +4412,7 @@ mod tests {
 
         let off = {
             let dir = tempfile::tempdir().unwrap();
-            let node = Node::new(dir.path().into(), Arc::new(StubHost::default()), Arc::new(RecUi::default()), Box::new(|| false), "1".into());
+            let node = Node::new(dir.path().into(), Arc::new(StubHost::default()), Arc::new(RecUi::default()), Box::new(Sharing::default), "1".into());
             node.start_on(IpAddr::from([127, 0, 0, 1]), false);
             (node, dir)
         };

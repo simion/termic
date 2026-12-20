@@ -200,7 +200,7 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         return;
     }
     if client.kind == ClientKind::Phone {
-        let (attention_s, done_s) = node.notify_prefs();
+        let (attention_s, done_s) = node.notify_prefs_for(&client.id);
         if writer.send(&ServerMsg::NotifyPrefs { attention_s, done_s }).is_err() {
             return;
         }
@@ -279,7 +279,7 @@ fn register_notices(s: &Arc<Session>) {
 
 /// What tells a phone this computer is on the relay, while it is.
 fn relay_msg(node: &Node) -> Option<ServerMsg> {
-    node.relay_wanted().then(|| ServerMsg::Relay { addr: node.relay_addr(), servers: vec![crate::relay::SERVER.to_string()] })
+    node.relay_message()
 }
 
 /// A task of a server project (docs/remote.md, Servers): the server
@@ -559,8 +559,8 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
         }
         ClientMsg::NotifyPrefs { attention_s, done_s } => {
             if s.client.kind == ClientKind::Phone {
-                s.node.set_notify_prefs(attention_s, done_s);
-                let (attention_s, done_s) = s.node.notify_prefs();
+                s.node.set_notify_prefs_for(&s.client.id, attention_s, done_s);
+                let (attention_s, done_s) = s.node.notify_prefs_for(&s.client.id);
                 send(s, ServerMsg::NotifyPrefs { attention_s, done_s });
             }
         }
@@ -912,6 +912,7 @@ fn state_loop(s: &Session) {
     let cache = s.host.agent_cache();
     let mut seq = 0u64;
     let mut last: Option<Vec<TaskRow>> = None;
+    let mut last_machines: Option<Vec<serde_json::Value>> = None;
     let mut diffs: HashMap<String, Diff> = HashMap::new();
     let mut diffs_at: Option<Instant> = None;
     let mut last_states: HashMap<String, String> = HashMap::new();
@@ -1115,6 +1116,14 @@ fn state_loop(s: &Session) {
         if last.as_ref() != Some(&rows) {
             last = Some(rows.clone());
             send(s, ServerMsg::Tasks { tasks: rows });
+        }
+        // The machines, pushed as they change: the phone shows them live.
+        if s.client.kind == termic_remote::wire::ClientKind::Phone {
+            let m: Vec<serde_json::Value> = crate::remote_client::machine_infos().into_iter().filter_map(|m| serde_json::to_value(m).ok()).collect();
+            if last_machines.as_ref() != Some(&m) {
+                last_machines = Some(m.clone());
+                send(s, ServerMsg::Machines { machines: m });
+            }
         }
         // Diffs: all of them on the cadence, and any task whose state moved
         // (an agent that just finished has new changes to show) or that has

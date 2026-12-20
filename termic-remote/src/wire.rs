@@ -121,6 +121,9 @@ pub enum ClientMsg {
         /// learned in-band.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         port: Option<u16>,
+        /// A phone: "ios" or "android", for its row in Settings > Mobile.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        os: Option<String>,
     },
     /// Run one CLI verb. `req` is a termic-proto `Request`, unchanged.
     Call {
@@ -305,6 +308,10 @@ pub enum ServerMsg {
     /// Every task and its state. A full snapshot on connect and on every
     /// change, never a delta: a client that misses one gets the next.
     Tasks { tasks: Vec<TaskRow> },
+    /// The machines this computer drives (termic-proto `MachineInfo`, as
+    /// `peer_connect` answers), sent to phones when the list or a state
+    /// changes. An older phone ignores the type.
+    Machines { machines: Vec<Value> },
     Reply { id: String, reply: Value },
     /// Output while call `id` runs: today the creation log and setup
     /// script of a `new`, the lines the desktop shows while it creates.
@@ -795,7 +802,7 @@ mod tests {
     fn client_shapes_are_frozen() {
         let cases: Vec<(ClientMsg, Value)> = vec![
             (
-                ClientMsg::Hello { v: 1, name: "Phone".into(), kind: ClientKind::Phone, caps: vec![], app_version: None, grant: None, port: None },
+                ClientMsg::Hello { v: 1, name: "Phone".into(), kind: ClientKind::Phone, caps: vec![], app_version: None, grant: None, port: None, os: None },
                 json!({"t":"hello","v":1,"name":"Phone","kind":"phone","caps":[]}),
             ),
             (ClientMsg::Call { id: "1".into(), req: json!({"cmd":"list"}), proto: None }, json!({"t":"call","id":"1","req":{"cmd":"list"}})),

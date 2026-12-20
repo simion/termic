@@ -226,18 +226,22 @@ pub(crate) fn connect_verb(target: Option<&str>, off: bool) -> Result<termic_pro
     } else if off {
         return Err("name the machine to switch off".into());
     }
-    Ok(termic_proto::MachinesData {
-        machines: machines()
-            .into_iter()
-            .map(|m| termic_proto::MachineInfo {
-                kind: match m.kind { MachineKind::Server => "server", _ => "computer" }.into(),
-                id: m.id,
-                name: m.name,
-                state: m.state,
-                error: m.error,
-            })
-            .collect(),
-    })
+    Ok(termic_proto::MachinesData { machines: machine_infos() })
+}
+
+/// What `peer_connect` answers and phones are sent as it changes: every
+/// machine this computer drives and its state, the sidebar's own list.
+pub(crate) fn machine_infos() -> Vec<termic_proto::MachineInfo> {
+    machines()
+        .into_iter()
+        .map(|m| termic_proto::MachineInfo {
+            kind: match m.kind { MachineKind::Server => "server", _ => "computer" }.into(),
+            id: m.id,
+            name: m.name,
+            state: m.state,
+            error: m.error,
+        })
+        .collect()
 }
 
 /// A server's name for display, by its id (the id itself if unknown).
@@ -746,6 +750,7 @@ fn connect_addr_with(addr: SocketAddr, ep: &crate::peers::PeerEndpoint, wants_ta
         app_version: Some(env!("CARGO_PKG_VERSION").into()),
         grant: Some(ep.grant.clone()),
         port: ep.port,
+        os: None,
     };
     let c = conn::client_handshake(Box::new(r), Box::new(w), &ep.peer_id, &ep.self_id, &ep.key, &hello, noise).map_err(|e| {
         if e.kind() == io::ErrorKind::PermissionDenied {
@@ -781,6 +786,7 @@ fn connect_server(rec: &ServerRecord) -> Result<(Connection, Child), String> {
         app_version: Some(env!("CARGO_PKG_VERSION").into()),
         grant: None,
         port: None,
+        os: None,
     };
     let fail = |child: &mut Child, stderr: Option<std::process::ChildStderr>| -> String {
         let _ = child.kill();

@@ -27819,6 +27819,11 @@ pub struct Settings {
     /// like `mcp_enabled`.
     #[serde(default)]
     pub lan_sharing_enabled: bool,
+    /// "Enable mobile remote control" (Settings > Mobile): paired phones may
+    /// reach this machine. Unset (settings from before it was its own
+    /// switch) follows `lan_sharing_enabled`; see `peers::sharing_of`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phones_enabled: Option<bool>,
     /// What the window's close button does: "ask" (default) | "menubar" |
     /// "quit". "ask" shows the close prompt whose "Don't ask again" checkbox
     /// writes the chosen one back here. Stored rather than inferred so the
@@ -29297,6 +29302,7 @@ fn copy_machine_wide(from: &Settings, to: &mut Settings) {
     to.mcp_bind_address = from.mcp_bind_address.clone();
     to.mcp_port = from.mcp_port;
     to.lan_sharing_enabled = from.lan_sharing_enabled;
+    to.phones_enabled = from.phones_enabled;
     to.brand_v5_seen = from.brand_v5_seen;
     to.forge_budget = from.forge_budget;
 }
@@ -29764,9 +29770,9 @@ fn settings_save(app: AppHandle, window: tauri::Window, s: Settings) -> Result<(
     save_settings_in(&profile, &s)?;
     if profile != ProfileId::Root {
         let mut root = load_settings_inner();
-        let before = (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen, root.forge_budget);
+        let before = (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.phones_enabled, root.brand_v5_seen, root.forge_budget);
         copy_machine_wide(&s, &mut root);
-        if before != (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.brand_v5_seen, root.forge_budget) {
+        if before != (root.cli_enabled, root.mcp_enabled, root.mcp_bind_address.clone(), root.mcp_port, root.lan_sharing_enabled, root.phones_enabled, root.brand_v5_seen, root.forge_budget) {
             save_settings_in(&ProfileId::Root, &root)?;
         }
     }
@@ -29786,7 +29792,7 @@ fn settings_save(app: AppHandle, window: tauri::Window, s: Settings) -> Result<(
     // Same discipline for the MCP listener (bind-on-enable, both ways).
     // Idempotent, so no need to diff against the previous settings.
     mcp_server::apply_enabled(app.clone(), s.mcp_enabled);
-    peers::apply_enabled(app, s.lan_sharing_enabled);
+    peers::apply_enabled(app, peers::sharing_of(&s));
     forge_rate::configure(s.forge_budget);
     Ok(())
 }

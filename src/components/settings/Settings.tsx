@@ -26,7 +26,8 @@ import { ShortcutsSection } from "./ShortcutsSection";
 import { AgentsSection } from "./AgentsSection";
 import { PromptLibrarySection } from "./PromptLibrarySection";
 import { DockerSection } from "./DockerSection";
-import { MobileSection, RemoteSection, ServersSection } from "./RemoteSection";
+import { RemoteSection, ServersSection } from "./RemoteSection";
+import { MobileSection } from "./MobileSection";
 import { SettingsSearchInput, SettingsSearchResults, useSearchHighlight, useSettingsIndex, type SearchTarget } from "./SettingsSearch";
 import { search, type SearchEntry, type SettingsTab } from "./searchIndex";
 
