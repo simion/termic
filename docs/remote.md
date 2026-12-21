@@ -1022,7 +1022,10 @@ the phone shows its mic and call button only then, on a Claude task.
 - **A call** types `/voice call` (Claude Code's echo-cancelled two-way
   mode), streams Claude's voice (the tap, above) back to the phone, and hangs up
   with ctrl+x h when the phone does. The phone runs iOS voice processing,
-  so Claude's voice from its speaker is not heard back.
+  so Claude's voice from its speaker is not heard back. A call already
+  running at the desk is hung up and started again: Claude Code keeps the
+  devices it opened, so taken over as is it went on listening to the Mac's
+  microphone while its voice played there too, and heard itself.
 - **Reading Claude Code's screen**: Claude Code repaints only the cells
   that change, so a replay of the retained output tail (`screen_of`)
   shows little more than the level meter once the last full frame has

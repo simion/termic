@@ -325,7 +325,22 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
     let mut claude: Option<crate::voice_audio::ClaudeVoice> = None;
     #[cfg(target_os = "macos")]
     let mut last_procs = Instant::now() - Duration::from_secs(1);
-    if !first.in_call {
+    // A call already running at the desk opened the Mac's own microphone and
+    // speakers when it started, and Claude Code does not follow a change of
+    // default device: taken over as is, it kept the Mac's mic, played its
+    // voice out of the Mac and heard itself. Hang it up and start it again,
+    // now that Termic Audio is the default both ways.
+    if first.in_call {
+        s.host.pty_input(pty, b"\x18h")?;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while live.look(s).in_call {
+            if Instant::now() > deadline {
+                return Err("Claude Code did not hang up the call at the computer".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    {
         empty_box(s, pty, live)?;
         s.host.pty_input(pty, b"/voice call\r")?;
         let deadline = Instant::now() + Duration::from_secs(12);
