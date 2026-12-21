@@ -535,6 +535,13 @@ describe("LAN pairing", () => {
   });
 
   it("shows a code when the other machine clicks Pair, and pairs when it types it", async () => {
+    // MCP and the CLI switched off since sharing came on: pairing turns
+    // them back on, since a pairing is for agents (checked below).
+    await browser.execute(async () => {
+      const t = window.__termic!;
+      const s = await t.ipc.settingsLoad();
+      await t.ipc.settingsSave({ ...s, mcp_enabled: false, cli_enabled: false });
+    });
     // The other machine's person clicked Pair on this one: nothing was
     // opened here first, and the code pops up wherever the app is.
     expect((await fakeAsks(appPort, incoming)).status).toBe(200);
@@ -565,6 +572,16 @@ describe("LAN pairing", () => {
     // The after-pairing dialog: who, what pairing means, what it is for.
     await waitVisible(dialog("incoming"));
     await waitVisible('[data-testid="peer-pair-together"]');
+    await waitFor("pairing turned MCP and the CLI back on",
+      async () => browser.execute(async () => { const s = await window.__termic!.ipc.settingsLoad(); return [s.mcp_enabled, s.cli_enabled]; }),
+      v => v[0] === true && v[1] === true, 5_000);
+    // No agent has Termic here: the warning adds it right in the dialog,
+    // rather than sending the person to Settings.
+    if (await browser.execute(() => !!document.querySelector('[data-testid="peer-pair-no-agent"]'))) {
+      await waitVisible('[data-testid="peer-pair-no-agent"] [data-testid="peers-agent-add-claude"]');
+      await waitVisible('[data-testid="peer-pair-no-agent"] [data-testid="peers-agent-add-codex"]');
+      await snap("peers-paired-no-agent.png");
+    }
     // It asks what to call the other computer HERE, starting from its own
     // name; a role fills that in too, without renaming the machine itself.
     expect(await browser.execute(() => (document.querySelector('[data-testid="peer-pair-alias"]') as HTMLInputElement).value)).toBe(incoming.name);

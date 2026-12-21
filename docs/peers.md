@@ -399,7 +399,11 @@ and the agent setup as a popover on the right.
 The after-pairing dialog is global, on both machines, since the one that
 showed the code may be on any screen: the one line on working together,
 then "What is X for?" with Just a pair / Orchestrator / Worker presets that
-fill the note, Done / Skip. Everything is read from
+fill the note, Done / Skip. A pairing is for agents, so the dialog also
+turns this Termic's MCP endpoint and CLI back on if either was switched
+off, and when neither Claude Code nor Codex has Termic yet it shows the
+Add to Claude Code / Add to Codex buttons inline. Registering stays a
+click: it writes that agent's own config. Everything is read from
 `peer_status` and refreshed on `peer://changed`, never polled
 ([ipc.md](ipc.md)).
 

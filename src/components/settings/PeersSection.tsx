@@ -506,7 +506,7 @@ function PairComputerDialog({ status, mcp, ready, onMcpChanged, onOther, onClose
 
 /** The step pairing cannot skip: Termic's MCP server in the coding agent.
  *  Loud until done, one quiet line after. */
-function AgentSetup({ mcp, ready, onChanged, onOther }: {
+export function AgentSetup({ mcp, ready, onChanged, onOther }: {
   mcp: McpStatus | null; ready: boolean; onChanged: () => void; onOther: () => void;
 }) {
   const { t } = useTranslation("settings");

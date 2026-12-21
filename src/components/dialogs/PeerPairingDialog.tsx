@@ -10,14 +10,15 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { PEER_PAIRING_EVENT, mcpStatus, peerRename, peerSetNote } from "@/lib/ipc";
-import type { PairingView } from "@/lib/types";
+import { PEER_PAIRING_EVENT, mcpStatus, peerRename, peerSetNote, settingsLoad } from "@/lib/ipc";
+import type { McpStatus, PairingView } from "@/lib/types";
 import { useUI } from "@/store/ui";
-import { useApp } from "@/store/app";
 import { AppDialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { PeerRoleChips } from "@/components/settings/PeerRoles";
+import { AgentSetup } from "@/components/settings/PeersSection";
+import { useBackendSettings } from "@/components/settings/Controls";
 
 export function PeerPairingDialog() {
   const { t } = useTranslation("dialogs");
@@ -32,7 +33,12 @@ export function PeerPairingDialog() {
   // A pairing this side's agents cannot use: no coding agent has Termic's
   // MCP server, which is the only way an agent here reaches the peer.
   const [noAgent, setNoAgent] = useState(false);
-  const openSettings = useApp(s => s.openSettings);
+  const [mcp, setMcp] = useState<McpStatus | null>(null);
+  const { patch } = useBackendSettings();
+  const readMcp = () =>
+    mcpStatus()
+      .then(s => { setMcp(s); setNoAgent(!s.claude_registered && !s.codex_registered); })
+      .catch(() => {});
 
   useEffect(() => {
     let un: (() => void) | undefined;
@@ -43,9 +49,17 @@ export function PeerPairingDialog() {
       setAlias(ev.payload.peer_name);
       setAliasTouched(false);
       setNoAgent(false);
-      mcpStatus()
-        .then(s => setNoAgent(!s.claude_registered && !s.codex_registered))
-        .catch(() => {});
+      // Pairing is for agents, so the endpoint they use comes on with it:
+      // MCP and the CLI were off here only if someone turned them off since
+      // sharing came on, and a pairing with neither reaches no agent. Read
+      // from disk, as useSharing does; adding Termic to Claude Code or
+      // Codex writes their config, so that stays a click below.
+      void settingsLoad()
+        .then(async s => {
+          if (s.mcp_enabled !== true || s.cli_enabled !== true) await patch({ mcp_enabled: true, cli_enabled: true });
+        })
+        .catch(() => {})
+        .finally(readMcp);
     })
       .then(f => { if (gone) f(); else un = f; })
       .catch(() => {});
@@ -80,11 +94,8 @@ export function PeerPairingDialog() {
           {t("peerPairing.together", { name })}
         </p>
         {noAgent && (
-          <div data-testid="peer-pair-no-agent" className="flex items-center justify-between gap-3 rounded-md border border-[var(--color-warn,var(--color-border))] px-3 py-2 text-[12.5px]">
-            <span>{t("peerPairing.noAgent", { name })}</span>
-            <Button variant="secondary" size="sm" onClick={() => { setCurrent(null); openSettings("mcp"); }}>
-              {t("peerPairing.noAgentOpen")}
-            </Button>
+          <div data-testid="peer-pair-no-agent">
+            <AgentSetup mcp={mcp} ready={false} onChanged={readMcp} onOther={() => setNoAgent(false)} />
           </div>
         )}
         {current.replaces_existing && (
