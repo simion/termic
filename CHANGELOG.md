@@ -4,11 +4,14 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.6.5] - 2026-12-22
+## [2.6.6] - 2026-12-22
 
-Archive several tasks at once, two new dark themes, and fixes for Hyprland and Omarchy.
+See and mute your calls from the sidebar, archive several tasks at once, new themes.
 
 ### Features
+- Calls on a Mac: an agent you are on a call with (Claude Code, Antigravity or Codex) shows a red phone on its sidebar row, whichever task is open. Click it to mute or unmute; the footer has a mute button too.
+- Dictating to one agent with the footer's buttons now mutes your calls with the others, and unmutes them when you stop.
+- Dictation joins what is already in the agent's input box, and a call leaves it there. Before, Termic asked you to clear the box first.
 - Archive several tasks at once: select them in the sidebar with Cmd+click or Shift+click (Ctrl+click on Linux and Windows), right-click, Archive tasks. One dialog lists them all and shows which have files you have not committed, or an open pull request.
 - Two new dark themes: Gruvbox Dark, matching COSMIC on Pop!_OS, and Tokyo Night, with Omarchy's colors.
 - Scratchpads: agents and scripts can say what a pad is, with `termic scratchpad new --syntax markdown` (also on `write`, and as `syntax` in the MCP tools). It takes a language name or a file extension. Without it, a title such as `notes.md` decides, also when you rename the tab. (#517)
@@ -17,6 +20,8 @@ Archive several tasks at once, two new dark themes, and fixes for Hyprland and O
 - The pull request card says "Commented" when a GitHub pull request has been reviewed with comments only, as review bots do. (#283)
 
 ### Bug fixes
+- Antigravity: "Clear Antigravity's input box first" no longer shows when the box is empty.
+- Phone: a call is recognized when the agent's terminal on the computer is narrow, such as in a split.
 - Linux: terminal text is no longer spread wide on Hyprland, Omarchy included.
 - Omarchy 4: Hyprland's own title bar no longer shows above Termic's, also after you switch theme.
 - Linux: the minimize, maximize and close buttons are back under niri, sway, i3 and river, which draw none of their own.

@@ -1,9 +1,9 @@
 {
   "versions": [
     {
-      "version": "2.6.5",
+      "version": "2.6.6",
       "date": "2026-12-22",
-      "summary": "Archive several tasks at once, two new dark themes, and fixes for Hyprland and Omarchy."
+      "summary": "See and mute your calls from the sidebar, archive several tasks at once, new themes."
     },
     {
       "version": "2.6.3",
