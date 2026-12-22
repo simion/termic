@@ -19,6 +19,13 @@ export default {
     worktreeMessage:
       "很容易恢复：任务会保留在历史记录中，分支也会保留在 git 里，之后可以在它上面新建工作树。此操作只删除磁盘上的工作树目录（构建产物：node_modules、.venv、未跟踪文件），并终止任何正在运行的智能体。",
     worktreeConfirm: "归档",
+    manyTitle: "归档 {{count}} 个任务？",
+    manyMessage:
+      "很容易恢复：任务会保留在历史记录中，它们的分支也会保留在 git 里。此操作会从磁盘删除它们的工作树目录，并终止正在运行的智能体。其中未提交的内容会丢失。",
+    manyDirty: "未提交：{{count}}",
+    manyMains_one: "其中一个是项目的主检出：只移除条目，磁盘上的仓库不会被改动。",
+    manyMains_other: "其中 {{count}} 个是主检出：只移除条目，磁盘上的仓库不会被改动。",
+    manyConfirm: "归档 {{count}} 个",
     deleteBranches: "删除 git 分支",
     deleteBranch: "删除 git 分支：",
     archivedToast: "已归档「{{name}}」。可在历史记录中找到。",

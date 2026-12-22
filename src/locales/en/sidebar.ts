@@ -183,6 +183,7 @@ export default {
   closeTab: "Close tab",
   multiMarkUnread: "Mark as unread ({{count}})",
   multiStopTasks: "Stop tasks ({{count}})",
+  multiArchive: "Archive tasks ({{count}})",
   taskMenuNewTaskAbove: "New task above",
   taskMenuNewTaskBelow: "New task below",
   tabMenuNewAbove: "New above",

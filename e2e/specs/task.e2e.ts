@@ -1,8 +1,9 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { archiveTask, spawnArgvLog, FILE_MANAGER_NAME, waitForAgentReady, clickByText, clickMenuItem, clickMenuItemUntil, clickWhenVisible, cliRpc, dismissOverlays, ensureActiveTask, openTask, pointerDrag, readClipboard, requireTermicApi, runCli, snap, waitForAgentPty, waitForAppShell, waitForText, waitForTextGone, waitForWorkBadge, waitGone, waitVisible, setInputValue, clickPresent, rmTree, textOf, newTaskSection, settledSnap } from "../helpers";
+import {
+  createWorktreeTask as makeWorktreeTask, archiveTask, spawnArgvLog, FILE_MANAGER_NAME, waitForAgentReady, clickByText, clickMenuItem, clickMenuItemUntil, clickWhenVisible, cliRpc, dismissOverlays, ensureActiveTask, openTask, pointerDrag, readClipboard, requireTermicApi, runCli, snap, waitForAgentPty, waitForAppShell, waitForText, waitForTextGone, waitForWorkBadge, waitGone, waitVisible, setInputValue, clickPresent, rmTree, textOf, newTaskSection, settledSnap } from "../helpers";
 import { dataDir } from "../../wdio.conf.js";
 
 // Click a button by its exact text inside the NewTaskDialog specifically
@@ -4164,6 +4165,51 @@ describe("task multi-selection", () => {
     expect(await menuText()).toBeNull();
     await browser.keys("Escape");
     await dismissOverlays();
+  });
+
+  it("archives the selection from its menu: one dialog, Cancel keeps all, and the worktrees go", async () => {
+    const w1 = await makeWorktreeTask("bulk-one", "bulk-one", false);
+    const w2 = await makeWorktreeTask("bulk-two", "bulk-two", false);
+    await waitVisible(row(w2));
+    const paths = await browser.execute((ids) => (ids as unknown as string[]).map(id =>
+      window.__termic!.useApp.getState().tasks.find((t: any) => t.id === id)!.path as string), [w1, w2]) as unknown as string[];
+    expect(paths.map(p => existsSync(p))).toEqual([true, true]);
+    writeFileSync(path.join(paths[1], "notes.txt"), "not committed\n");
+    const open = async () => {
+      await browser.execute(() => window.__termic!.useApp.getState().setActiveTask(null));
+      await click(w1, { metaKey: true });
+      await click(w2, { metaKey: true });
+      await browser.waitUntil(async () => (await selected()).sort().join() === [w1, w2].sort().join(), {
+        timeout: 5_000, timeoutMsg: "⌘-click did not select the two worktree tasks",
+      });
+      await rightClick(w2);
+      await waitVisible('[data-testid="multi-task-archive"]');
+      expect(await menuText()).toContain("Archive tasks (2)");
+      await snap("task-multi-04-archive-menu.png");
+      await clickPresent('[data-testid="multi-task-archive"]');
+      await waitVisible('[data-testid="confirm-preview"]');
+    };
+    const press = (label: string) => browser.execute((l) => {
+      const b = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button, [role="alertdialog"] button')].find(x => x.textContent?.trim() === l);
+      if (!b) throw new Error(`no ${l} button`);
+      b.click();
+    }, label);
+
+    await open();
+    expect((await browser.execute(() => document.querySelector('[data-testid="confirm-preview"]')!.textContent ?? "")).split("\n").map(x => x.trim()).filter(Boolean).sort())
+      .toEqual(["bulk-one", "bulk-two  (not committed: 1)"]);
+    await snap("task-multi-05-archive-dialog.png");
+    await press("Cancel");
+    await waitGone('[data-testid="confirm-preview"]');
+    expect(await browser.execute((sel) => !!document.querySelector(sel), row(w1))).toBe(true);
+
+    await open();
+    await press("Archive 2");
+    await waitGone(row(w1), 30_000);
+    await waitGone(row(w2), 30_000);
+    await browser.waitUntil(() => paths.every(p => !existsSync(p)), { timeout: 30_000, timeoutMsg: "a worktree is still on disk" });
+    // The others are untouched.
+    expect(await browser.execute((sel) => !!document.querySelector(sel), row(b))).toBe(true);
   });
 
   it("dragging a selected row carries the whole selection into a group, in order", async () => {

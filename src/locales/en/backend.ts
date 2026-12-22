@@ -22,6 +22,13 @@ export default {
     worktreeMessage:
       "Easy to get back: the task stays in History and the branch stays in git, so you can spin up a fresh worktree on it later. This removes only the on-disk worktree directory (build artifacts: node_modules, .venv, untracked files) and terminates any running agent.",
     worktreeConfirm: "Archive",
+    manyTitle: "Archive {{count}} tasks?",
+    manyMessage:
+      "Easy to get back: the tasks stay in History and their branches stay in git. This removes their worktree folders from disk and ends their running agents. Anything not committed in them is lost.",
+    manyDirty: "not committed: {{count}}",
+    manyMains_one: "One is the project's main checkout: only its entry goes, the repo on disk is not touched.",
+    manyMains_other: "{{count}} are main checkouts: only their entries go, the repos on disk are not touched.",
+    manyConfirm: "Archive {{count}}",
     deleteBranches: "Delete the git branches",
     deleteBranch: "Delete the git branch:",
     archivedToast: "Archived \"{{name}}\". It's in History.",

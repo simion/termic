@@ -13,10 +13,10 @@ import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { usePrefs } from "@/store/prefs";
 import { useArchivingTasks } from "@/store/archivingTasks";
-import { taskArchive } from "@/lib/ipc";
+import { taskArchive, taskGitStatus } from "@/lib/ipc";
 import { i18n } from "@/lib/i18n";
 import { openPrArchiveWarning } from "@/store/pr";
-import type { ConfirmCheckbox } from "@/store/ui";
+import type { ConfirmCheckbox, ConfirmRequest } from "@/store/ui";
 import type { Task } from "@/lib/types";
 import { taskLabel } from "@/lib/taskLabel";
 
@@ -147,6 +147,76 @@ export async function confirmAndArchive(w: Task, opts?: { quiet?: boolean }): Pr
   }
   if (!res.confirmed) return;
   await startArchive(w.id, res.checked);
+}
+
+/** How many files each task's worktrees hold that git has no commit of: what
+ *  an archive throws away. A main checkout stays on disk, and so do the live
+ *  repos a multi-repo task links to (`repo_root`), so those have none. A
+ *  status that fails or takes too long is left out rather than holding the
+ *  dialog; its message says uncommitted work goes either way. */
+async function uncommittedFiles(tasks: Task[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const all = Promise.all(tasks.filter(w => !w.is_main_checkout).map(async w => {
+    const st = await taskGitStatus(w.id).catch(() => null);
+    const n = (st?.repos ?? []).filter(r => r.kind !== "repo_root").reduce((sum, r) => sum + r.changed, 0);
+    if (n) out.set(w.id, n);
+  }));
+  await Promise.race([all, new Promise(r => setTimeout(r, 1500))]);
+  return out;
+}
+
+/** Confirm + archive several tasks, with ONE dialog for all of them (the
+ *  sidebar's multi-selection). Always asks, "confirm before archiving" off or
+ *  not: that opt-out was given for one task at a time, and this removes many
+ *  worktrees on one click.
+ *
+ *  One after the other, not at once: they are usually worktrees of one repo,
+ *  and git takes a lock on it to remove each. Every row still shows
+ *  "Archiving…" from the click. Resolves true once confirmed AND done. */
+export async function confirmAndArchiveMany(tasks: Task[]): Promise<boolean> {
+  const { ids: busy } = useArchivingTasks.getState();
+  const list = tasks.filter(w => !w.archived && !busy[w.id]);
+  if (list.length === 0) return false;
+  if (list.length === 1) { await confirmAndArchive(list[0]); return true; }
+
+  const prefs = usePrefs.getState();
+  const mains = list.filter(w => w.is_main_checkout).length;
+  const dirty = await uncommittedFiles(list);
+  const parts = [i18n.t("backend:archiveTask.manyMessage")];
+  if (mains) parts.push(i18n.t("backend:archiveTask.manyMains", { count: mains }));
+  const res = await useUI.getState().askConfirm({
+    title: i18n.t("backend:archiveTask.manyTitle", { count: list.length }),
+    message: parts.join(" "),
+    // The names, with what makes one worth a second look beside it.
+    preview: list.map(w => {
+      const notes = [
+        dirty.has(w.id) ? i18n.t("backend:archiveTask.manyDirty", { count: dirty.get(w.id) }) : "",
+        openPrArchiveWarning(w.id) ? (w.pr_number ? `PR #${w.pr_number}` : "PR") : "",
+      ].filter(Boolean).join(", ");
+      const label = taskLabel(w, prefs.useBranchAsTaskName);
+      return notes ? `${label}  (${notes})` : label;
+    }).join("\n"),
+    confirmLabel: i18n.t("backend:archiveTask.manyConfirm", { count: list.length }),
+    destructive: false,
+    // Nothing but main checkouts has no worktree branch to offer.
+    checkbox: mains < list.length
+      ? { label: i18n.t("backend:archiveTask.deleteBranches"), defaultValue: prefs.archiveDeleteBranch }
+      : undefined,
+  } as ConfirmRequest);
+  const ok = typeof res === "boolean" ? { confirmed: res, checked: false } : res;
+  if (!ok.confirmed) return false;
+
+  const archiving = useArchivingTasks.getState();
+  // Again: one may have gone, or started going, while the dialog stood.
+  const now = useApp.getState();
+  const go = list.filter(w => !archiving.ids[w.id] && now.tasks.some(t => t.id === w.id && !t.archived));
+  for (const w of go) archiving.begin(w.id);
+  if (go.some(w => w.id === now.activeTaskId)) now.setActiveTask(null);
+  for (const w of go) {
+    await archiveAndRefresh(w.id, ok.checked && !w.is_main_checkout)
+      .finally(() => useArchivingTasks.getState().end(w.id));
+  }
+  return true;
 }
 
 /** Start the archive and get out of the way (GH #246). Shared by the two

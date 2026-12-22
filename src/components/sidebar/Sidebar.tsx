@@ -44,7 +44,7 @@ import { selectionWith, useTaskSelection } from "@/store/taskSelection";
 import { liveMainAgentTaskIds } from "@/lib/broadcastTargets";
 import { placementGroupId, type TaskPlacement } from "@/lib/taskPlacement";
 import { withCreateLock } from "@/lib/createLock";
-import { confirmAndArchive } from "@/lib/archiveTask";
+import { confirmAndArchive, confirmAndArchiveMany } from "@/lib/archiveTask";
 import { startSpotlight, stopSpotlight } from "@/lib/spotlight";
 import { ResizeHandle } from "@/components/ui/ResizeHandle";
 import type { Tab, Task, TaskGroup, TerminalTab } from "@/lib/types";
@@ -78,7 +78,7 @@ import { crossProjectStrays, flattenSegments, groupColorCss as taskGroupColorCss
 import { taskNeedsAttention, taskWorkDone, taskWorking, taskDelegated, taskMarkedUnread } from "@/lib/taskWorkState";
 import { delegatedTitle } from "@/lib/delegatedWork";
 import { FILE_MANAGER } from "@/lib/openExternal";
-import { kbd } from "@/lib/platform";
+import { IS_MAC, kbd } from "@/lib/platform";
 import { useSidebarTabDrag } from "./useSidebarTabDrag";
 import { useCagedAsks } from "@/lib/cagedAsk";
 
@@ -3057,6 +3057,21 @@ function MultiTaskMenu({ onClose }: { onClose: () => void }) {
               <span>{t("multiStopTasks", { count: live.length })}</span>
             </DropdownItem>
           )}
+          <DropdownSeparator />
+          <DropdownItem
+            className="items-center [&>svg]:mt-0"
+            data-testid="multi-task-archive"
+            onSelect={() => {
+              done();
+              // After the menu has closed, as for the broadcast above.
+              setTimeout(() => {
+                void confirmAndArchiveMany(useApp.getState().tasks.filter(x => ids.includes(x.id)));
+              }, 0);
+            }}
+          >
+            <Archive className="h-4 w-4" />
+            <span>{t("multiArchive", { count: ids.length })}</span>
+          </DropdownItem>
         </div>
       </DropdownMenu>
     </DropdownRoot>
@@ -3708,10 +3723,13 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
           // range from the last ⌘-clicked row (or the task you are on). Neither
           // opens the task. A plain click ends the selection. A server task
           // stays out: what the menu does is the desktop's own.
-          if ((e.metaKey || e.shiftKey) && !serverId) {
+          // Ctrl does what ⌘ does off the Mac, where Super+click is the window
+          // manager's (on a Mac, Ctrl+click is a right-click).
+          const toggles = e.metaKey || (!IS_MAC && e.ctrlKey);
+          if ((toggles || e.shiftKey) && !serverId) {
             const st = useApp.getState();
             const seed = st.tasks.find(t => t.id === st.activeTaskId)?.project_id === w.project_id ? st.activeTaskId : null;
-            if (e.metaKey) {
+            if (toggles) {
               useTaskSelection.getState().toggle(w.project_id, w.id, seed);
             } else {
               const ordered = Array.from(document.querySelectorAll<HTMLElement>(

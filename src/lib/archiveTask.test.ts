@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Hoisted mocks so the vi.mock factories can reference them.
 const h = vi.hoisted(() => ({
   taskArchive: vi.fn(),
+  taskGitStatus: vi.fn(),
   loadAll: vi.fn(),
   setActiveTask: vi.fn(),
   askConfirm: vi.fn(),
@@ -15,7 +16,7 @@ const h = vi.hoisted(() => ({
   prefs: { confirmBeforeArchiveTask: true, archiveDeleteBranch: false },
 }));
 
-vi.mock("@/lib/ipc", () => ({ taskArchive: h.taskArchive }));
+vi.mock("@/lib/ipc", () => ({ taskArchive: h.taskArchive, taskGitStatus: h.taskGitStatus }));
 vi.mock("@/store/app", () => ({
   useApp: {
     getState: () => ({
@@ -46,7 +47,7 @@ vi.mock("@/store/prefs", () => ({
   },
 }));
 
-import { archiveAndRefresh, confirmAndArchive } from "@/lib/archiveTask";
+import { archiveAndRefresh, confirmAndArchive, confirmAndArchiveMany } from "@/lib/archiveTask";
 import { useArchivingTasks } from "@/store/archivingTasks";
 import type { Task } from "@/lib/types";
 
@@ -59,6 +60,7 @@ const task = (over: Partial<Task> = {}): Task => ({
 
 beforeEach(() => {
   h.taskArchive.mockReset().mockResolvedValue(undefined);
+  h.taskGitStatus.mockReset().mockResolvedValue({ repos: [] });
   h.loadAll.mockReset().mockResolvedValue(undefined);
   h.setActiveTask.mockReset();
   h.askConfirm.mockReset().mockResolvedValue({ confirmed: true, checked: false, dontAskAgain: false });
@@ -346,5 +348,73 @@ describe("non-blocking archive (GH #246)", () => {
 
     release!();
     await done;
+  });
+});
+
+describe("confirmAndArchiveMany", () => {
+  const three = () => [task({ id: "a", name: "one" }), task({ id: "b", name: "two" }), task({ id: "m", name: "main", is_main_checkout: true })];
+  beforeEach(() => { h.state.tasks = three(); });
+
+  it("asks once, naming every task, then archives them one after the other", async () => {
+    h.askConfirm.mockResolvedValue({ confirmed: true, checked: true, dontAskAgain: false });
+    let running = 0, most = 0;
+    h.taskArchive.mockImplementation(async () => { most = Math.max(most, ++running); await Promise.resolve(); running--; });
+    await confirmAndArchiveMany(three());
+    expect(h.askConfirm).toHaveBeenCalledTimes(1);
+    const req = h.askConfirm.mock.calls[0][0];
+    expect(req.title).toBe("Archive 3 tasks?");
+    expect(req.preview).toBe("one\ntwo\nmain");
+    // A main checkout never has its branch deleted.
+    expect(h.taskArchive.mock.calls).toEqual([["a", true], ["b", true], ["m", false]]);
+    expect(most).toBe(1);
+    expect(useArchivingTasks.getState().ids).toEqual({});
+  });
+
+  it("asks even when single archives no longer do, and Cancel archives nothing", async () => {
+    h.prefs.confirmBeforeArchiveTask = false;
+    h.askConfirm.mockResolvedValue({ confirmed: false, checked: true, dontAskAgain: false });
+    await confirmAndArchiveMany(three());
+    expect(h.askConfirm).toHaveBeenCalledTimes(1);
+    expect(h.taskArchive).not.toHaveBeenCalled();
+  });
+
+  it("marks every row at once and leaves the active one", async () => {
+    h.state.activeTaskId = "b";
+    let release!: () => void;
+    h.taskArchive.mockImplementationOnce(() => new Promise<void>(r => { release = r; }));
+    const run = confirmAndArchiveMany(three());
+    await vi.waitFor(() => expect(h.taskArchive).toHaveBeenCalledTimes(1));
+    expect(Object.keys(useArchivingTasks.getState().ids).sort()).toEqual(["a", "b", "m"]);
+    expect(h.setActiveTask).toHaveBeenCalledWith(null);
+    release();
+    await run;
+  });
+
+  it("goes on after one fails to clean up, and skips one that is already going", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    useArchivingTasks.getState().begin("a");
+    h.taskArchive.mockRejectedValueOnce(new Error("locked"));
+    await confirmAndArchiveMany(three());
+    expect(h.taskArchive.mock.calls.map(c => c[0])).toEqual(["b", "m"]);
+    expect(h.pushToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("says how many files are not committed, and never for what stays on disk", async () => {
+    h.askConfirm.mockResolvedValue({ confirmed: false, checked: false, dontAskAgain: false });
+    h.taskGitStatus.mockImplementation(async (id: string) => {
+      if (id === "b") throw new Error("gone");
+      return { repos: [{ kind: "worktree", changed: 3 }, { kind: "repo_root", changed: 9 }] };
+    });
+    await confirmAndArchiveMany(three());
+    expect(h.askConfirm.mock.calls[0][0].preview).toBe("one  (not committed: 3)\ntwo\nmain");
+    expect(h.taskGitStatus.mock.calls.map(c => c[0])).toEqual(["a", "b"]);
+  });
+
+  it("offers no branch box when they are all main checkouts", async () => {
+    h.askConfirm.mockResolvedValue(true);
+    h.state.tasks = [task({ id: "m1", is_main_checkout: true }), task({ id: "m2", is_main_checkout: true })];
+    await confirmAndArchiveMany(h.state.tasks as Task[]);
+    expect(h.askConfirm.mock.calls[0][0].checkbox).toBeUndefined();
+    expect(h.taskArchive).toHaveBeenCalledTimes(2);
   });
 });

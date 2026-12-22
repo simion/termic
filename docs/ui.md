@@ -757,7 +757,11 @@ One project at a time, since a task never leaves its project; a server
 task's row does not join. Right-click on a selected row opens the
 selection's menu: Mark as unread (each task's active terminal tab, through
 `markTaskUnread`, counting only tasks with a tab left to mark), Broadcast
-message and Stop tasks (the running ones). Grabbing a selected row drags the whole
+message, Stop tasks (the running ones) and Archive tasks
+(`confirmAndArchiveMany`: one dialog naming them all, asked even with
+"confirm before archiving" off, then one archive after the other, since
+removing worktrees of one repo locks it). Off the Mac, Ctrl+click selects as
+⌘-click does: Super+click belongs to the window manager. Grabbing a selected row drags the whole
 selection as one run, which joins or leaves a group together: the rows
 move at once and the joins land one after the other behind them. The
 selected tint has no colour transition: WKWebView left rows parked part
