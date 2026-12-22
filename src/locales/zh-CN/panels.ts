@@ -405,6 +405,7 @@ export default {
     checksRunning: "检查运行中",
     checksPassing: "检查通过",
     checksFailing: "检查失败",
+    commented: "已评论",
     approved: "已批准",
     changesRequested: "要求更改",
     reviewRequired: "需要审查",

@@ -165,7 +165,7 @@ use std::io::{self, BufRead, Read, Write};
 ///
 /// v36: `pad_new` and `pad_write` take `syntax`, the language a scratchpad
 /// opens in (GH #517). A v35 server would drop the field and guess, which
-/// reads as success.
+/// reads as success. `open` takes `tab`, the tab to land on (GH #518).
 pub const PROTOCOL_VERSION: u32 = 36;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
@@ -519,6 +519,9 @@ pub enum Command {
         task: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
+        /// Land on this tab: a tab id, 1-based strip index, or title.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<String>,
         /// The CLI's working directory, for worktree-first resolution.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
@@ -2986,8 +2989,8 @@ mod tests {
                 cwd: None,
             },
             Command::Status { task: None, project: None, cwd: Some("/tasks/web/x".into()) },
-            Command::Open { task: None, project: None, cwd: Some("/tmp/x".into()) },
-            Command::Open { task: Some("fix-auth".into()), project: None, cwd: None },
+            Command::Open { task: None, project: None, tab: None, cwd: Some("/tmp/x".into()) },
+            Command::Open { task: Some("fix-auth".into()), project: None, tab: Some("2".into()), cwd: None },
             Command::New {
                 name_from_branch: false,
                 name: "fix-auth".into(),

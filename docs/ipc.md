@@ -182,6 +182,7 @@ termic://open?project=web&task=fix-login
 | param | meaning |
 | --- | --- |
 | `task` | **required.** Live task, by id or by name (case-insensitive). Archived tasks don't match. |
+| `tab` | optional (GH #518). A tab of it to land on: tab id, 1-based strip number, or title. Unknown or ambiguous is a toast, and nothing moves. |
 | `project` | optional scope. A bare name matching in two projects is *ambiguous*, not a coin flip. |
 
 The rule that separates them, and that any future action must pick a side of:

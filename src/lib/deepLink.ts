@@ -2,7 +2,7 @@
 // tracker, an internal dashboard, a shell alias) drive Termic from a link.
 //
 //   termic://new?project=web&name=fix-login&prompt=Fix%20the%20login%20bug
-//   termic://open?project=web&task=fix-login
+//   termic://open?project=web&task=fix-login&tab=2
 //
 // The two actions sit on opposite sides of one rule:
 //
@@ -35,6 +35,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
+import { openTaskTab } from "@/lib/openTab";
 import type { Project, Task } from "@/lib/types";
 
 /** Prompt cap. Long enough for the intended use (a summarized ticket, per
@@ -65,6 +66,8 @@ export interface DeepLinkNew {
 export interface DeepLinkOpen {
   action: "open";
   taskId: string;
+  /** A tab to land on: id, strip number or title. Matched on arrival. */
+  tab?: string;
 }
 
 export type DeepLinkAction = DeepLinkNew | DeepLinkOpen;
@@ -88,7 +91,7 @@ function findProject(projects: Project[], selector: string): Project | undefined
   );
 }
 
-/** `termic://open?task=<id-or-name>[&project=<id-or-name>]`.
+/** `termic://open?task=<id-or-name>[&project=<id-or-name>][&tab=<id-number-or-title>]`.
  *
  *  Navigation only, so there is no dialog: it selects a task that already
  *  exists or it fails. `project` scopes the lookup; without it a bare name
@@ -104,6 +107,10 @@ function parseOpen(u: URL, projects: Project[], tasks: Task[]): DeepLinkResult {
   if (!selector) {
     return { ok: false, error: "termic://open needs a task: termic://open?task=<name>" };
   }
+
+  const tab = q.get("tab")?.trim();
+  const found = (taskId: string): DeepLinkResult =>
+    ({ ok: true, value: { action: "open", taskId, ...(tab ? { tab } : {}) } });
 
   // Optional project scope. Present but unknown is an error, not a silent
   // widening of the search — same gate as `new`.
@@ -122,11 +129,11 @@ function parseOpen(u: URL, projects: Project[], tasks: Task[]): DeepLinkResult {
   const live = tasks.filter(t => !t.archived && (!project || t.project_id === project.id));
   // Id first (globally unique), then name within the scope.
   const byId = live.find(t => t.id === selector);
-  if (byId) return { ok: true, value: { action: "open", taskId: byId.id } };
+  if (byId) return found(byId.id);
 
   const byName = live.filter(t => t.name.toLowerCase() === selector.toLowerCase());
   if (byName.length === 1) {
-    return { ok: true, value: { action: "open", taskId: byName[0].id } };
+    return found(byName[0].id);
   }
   if (byName.length > 1) {
     const where = byName
@@ -258,14 +265,21 @@ export function parseDeepLink(url: string, projects: Project[], tasks: Task[] = 
 }
 
 /** Apply a parsed link. `new` pre-fills the dialog and stops; `open` just
- *  selects the task, because navigation changes nothing to confirm. */
-function applyDeepLink(v: DeepLinkAction) {
+ *  selects the task, because navigation changes nothing to confirm. Returns
+ *  why it could not, if it could not. */
+function applyDeepLink(v: DeepLinkAction): string | null {
   if (v.action === "open") {
+    if (v.tab) {
+      const pick = openTaskTab(v.taskId, v.tab);
+      if (!pick.ok) return pick.error;
+      useUI.getState().closeNewTask();
+      return null;
+    }
     // Leaving whatever dialog is up would strand the user behind it on a
     // task they can't see. The window itself is raised on the Rust side.
     useUI.getState().closeNewTask();
     useApp.getState().setActiveTask(v.taskId);
-    return;
+    return null;
   }
   useUI.getState().openNewTask(v.projectId, {
     namePrefix: v.name,
@@ -274,6 +288,7 @@ function applyDeepLink(v: DeepLinkAction) {
     agent: v.agent,
     mode: v.mode,
   });
+  return null;
 }
 
 /** Handle one raw URL: parse, then either act on it or toast why not.
@@ -282,14 +297,13 @@ function applyDeepLink(v: DeepLinkAction) {
 export function handleDeepLink(url: string) {
   const s = useApp.getState();
   const res = parseDeepLink(url, s.projects, s.tasks);
-  if (!res.ok) {
+  const error = res.ok ? applyDeepLink(res.value) : res.error;
+  if (error) {
     // A longer TTL than the default: this is the only feedback the user
     // gets for a link that did nothing, and it usually names a fix
     // ("add the project first").
-    useUI.getState().pushToast(res.error, "error", { ttlMs: 10000 });
-    return;
+    useUI.getState().pushToast(error, "error", { ttlMs: 10000 });
   }
-  applyDeepLink(res.value);
 }
 
 /** Drain whatever Rust has queued. Rust's nudge event carries no payload,

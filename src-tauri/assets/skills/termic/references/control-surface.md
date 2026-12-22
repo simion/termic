@@ -26,7 +26,7 @@ discovery result is authoritative; do not invent a missing tool or flag.
 | `result` | `task_result` | Read the agent's last message |
 | `logs` | `task_log` | Read terminal output |
 | `diff` | `task_diff` | Inspect changes against the base |
-| `open` | `task_open` | Select and raise a task |
+| `open` | `task_open` | Select and raise a task, or one of its tabs (`--tab`) |
 | `rename` | `task_rename` | Retitle a task |
 | `group` | `task_group` | Name, color, join, or leave a group |
 | `apply` | `task_apply` | Apply changes to the project's main checkout |

@@ -1032,8 +1032,8 @@ pub(crate) fn dispatch_authenticated(
         Command::Status { task, project, cwd } => {
             handle_status(&req.id, host, task.as_deref(), project.as_deref(), cwd.as_deref())
         }
-        Command::Open { task, project, cwd } => {
-            handle_open(&req.id, host, task.as_deref(), project.as_deref(), cwd.as_deref())
+        Command::Open { task, project, tab, cwd } => {
+            handle_open(&req.id, host, task.as_deref(), project.as_deref(), tab.as_deref(), cwd.as_deref())
         }
         Command::New { .. } => handle_new(req, host, sink),
         Command::Wait { task, project, timeout_ms, tab, cwd } => {
@@ -2112,11 +2112,20 @@ fn handle_status(
     )
 }
 
+/// Failures of the `open_task` handler's tab pick, `cli_open_tab:<code>:
+/// <message>`. None is any other failure.
+fn parse_open_tab_error(e: &str) -> Option<(ErrorCode, String)> {
+    let (code, msg) = e.strip_prefix("cli_open_tab:")?.split_once(':')?;
+    let code = if code == "ambiguous_tab" { ErrorCode::Ambiguous } else { ErrorCode::NotFound };
+    Some((code, msg.trim().to_string()))
+}
+
 fn handle_open(
     id: &str,
     host: &dyn CliHost,
     task: Option<&str>,
     project: Option<&str>,
+    tab: Option<&str>,
     cwd: Option<&str>,
 ) -> Reply {
     let (projects, tasks) = host.projects_tasks();
@@ -2133,8 +2142,20 @@ fn handle_open(
             None => None,
         },
     };
+    if resolved.is_none() && tab.is_some() {
+        return Reply::err(id, ErrorCode::NotFound, "no task here to open a tab of; name the task");
+    }
     if let Some(t) = resolved {
-        if let Err(e) = host.open_task_in_ui(&t.id) {
+        // The webview picks the tab: only it can for a task whose strip has
+        // not been loaded this session (lib/openTab.ts).
+        let opened = match tab {
+            Some(tab) => host.rpc("open_task", serde_json::json!({ "taskId": t.id, "tab": tab }), OPEN_TIMEOUT).map(|_| ()),
+            None => host.open_task_in_ui(&t.id),
+        };
+        if let Err(e) = opened {
+            if let Some((code, msg)) = parse_open_tab_error(&e) {
+                return Reply::err(id, code, msg);
+            }
             host.raise_window();
             return Reply::err(
                 id,
@@ -9031,7 +9052,7 @@ mod tests {
         let host = StubHost::default();
         let reply = handle(
             &req(
-                Command::Open { task: Some("solo".into()), project: None, cwd: None },
+                Command::Open { task: Some("solo".into()), project: None, tab: None, cwd: None },
                 Some("tok"),
             ),
             &host,
@@ -9047,7 +9068,7 @@ mod tests {
         let host = StubHost::default();
         let reply = handle(
             &req(
-                Command::Open { task: None, project: None, cwd: Some("/elsewhere".into()) },
+                Command::Open { task: None, project: None, tab: None, cwd: Some("/elsewhere".into()) },
                 Some("tok"),
             ),
             &host,
@@ -9056,6 +9077,31 @@ mod tests {
         assert!(o.raised);
         assert!(o.task.is_none());
         assert!(host.opened.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_on_a_tab_asks_the_window_and_stays_put_when_there_is_none() {
+        let go = |host: &StubHost, task: Option<&str>| handle(
+            &req(Command::Open { task: task.map(Into::into), project: None, tab: Some("2".into()), cwd: Some("/elsewhere".into()) }, Some("tok")),
+            host,
+        );
+        let host = StubHost::default();
+        host.script_rpc("open_task", Ok(serde_json::Value::Null));
+        assert!(go(&host, Some("solo")).ok);
+        assert_eq!(*host.raised.lock().unwrap(), 1);
+
+        for (sent, code) in [("cli_open_tab:unknown_tab: No tab \"2\"", ErrorCode::NotFound), ("cli_open_tab:ambiguous_tab: twice", ErrorCode::Ambiguous)] {
+            let host = StubHost::default();
+            host.script_rpc("open_task", Err(sent.into()));
+            let e = go(&host, Some("solo")).error.unwrap();
+            assert_eq!(e.code, code);
+            assert!(!e.message.contains("cli_open_tab"), "{}", e.message);
+            assert_eq!(*host.raised.lock().unwrap(), 0, "the window must stay as it was");
+        }
+        // No task resolved: a tab of nothing.
+        let host = StubHost::default();
+        assert_eq!(go(&host, None).error.unwrap().code, ErrorCode::NotFound);
+        assert_eq!(*host.raised.lock().unwrap(), 0);
     }
 
     // ── name resolution ──────────────────────────────────────────────

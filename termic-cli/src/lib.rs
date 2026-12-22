@@ -342,7 +342,10 @@ tasks). When nothing resolves, the window is still raised. Prints what was \
 opened on stdout; with --output-format json, one object: {\"task\": {...}|null, \
 \"raised\": true}.
 
-Exit codes: 0 success, 1 unknown or ambiguous task, 4 app not running, \
+--tab lands on one tab of the task: a tab id, its number in the strip, or its \
+title. An unknown or ambiguous tab is an error, and the window stays as it was.
+
+Exit codes: 0 success, 1 unknown or ambiguous task or tab, 4 app not running, \
 5 CLI disabled, 6 refused, 8 connection lost."
     )]
     Open {
@@ -352,6 +355,9 @@ Exit codes: 0 success, 1 unknown or ambiguous task, 4 app not running, \
         /// so it requires one (it cannot select a task on its own).
         #[arg(long, requires = "task")]
         project: Option<String>,
+        /// Land on this tab: a tab id, a 1-based strip index, or its title.
+        #[arg(long, value_name = "SELECTOR")]
+        tab: Option<String>,
     },
 
     /// Create a task and start its agent; optionally inject a prompt.
@@ -4418,9 +4424,10 @@ pub fn to_wire_command(cmd: &Cmd, format: OutputFormat, cwd: Option<String>) -> 
             project: project.clone(),
             cwd,
         },
-        Cmd::Open { task, project } => proto::Command::Open {
+        Cmd::Open { task, project, tab } => proto::Command::Open {
             task: task.clone(),
             project: project.clone(),
+            tab: tab.clone(),
             cwd,
         },
         _ => unreachable!("streaming/interactive verbs build their own wire commands"),
@@ -5098,6 +5105,15 @@ mod tests {
         assert!(main);
         assert_eq!(project.as_deref(), Some("web"));
         assert!(Cli::try_parse_from(["termic", "review"]).is_err(), "the PR is required");
+    }
+
+    #[test]
+    fn open_takes_a_tab_with_or_without_a_task() {
+        for args in [&["termic", "open", "fix-auth", "--tab", "2"][..], &["termic", "open", "--tab", "2"][..]] {
+            let cli = Cli::try_parse_from(args).unwrap();
+            let proto::Command::Open { tab, .. } = to_wire_command(&cli.cmd, OutputFormat::Text, None) else { panic!("not open") };
+            assert_eq!(tab.as_deref(), Some("2"));
+        }
     }
 
     #[test]

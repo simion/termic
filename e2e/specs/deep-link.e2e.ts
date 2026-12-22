@@ -1,4 +1,4 @@
-import {
+import { cliRpc,
   archiveTask,
   requireTermicApi,
   snap,
@@ -485,6 +485,34 @@ describe("termic://open", () => {
       timeout: 10_000,
       timeoutMsg: "termic://open did not resolve a task id",
     });
+  });
+
+  // GH #518: a dashboard points at one tab, not only at the task.
+  it("lands on the tab it names, from a link and from the CLI, and stays put on an unknown one", async () => {
+    const ids = await browser.execute((id) => {
+      const s = window.__termic!.useApp.getState();
+      for (const t of ["Dev server", "Review"]) s.addTab(id, { id: crypto.randomUUID(), type: "terminal", cli: "shell", title: t, customTitle: true } as never);
+      return window.__termic!.useApp.getState().tabs[id].filter((t: any) => t.type === "terminal").map((t: any) => t.id as string);
+    }, taskId);
+    expect(ids.length).toBe(3);
+    const front = () => browser.execute((id) => window.__termic!.useApp.getState().activeTab[id], taskId);
+    const away = () => browser.execute(() => window.__termic!.useApp.getState().setActiveTask(null));
+
+    await away();
+    await browser.execute((id) => window.__termic!.deepLink.handleDeepLink(`termic://open?task=${id}&tab=Dev%20server`), taskId);
+    await browser.waitUntil(async () => (await activeTask()) === taskId, { timeout: 10_000, timeoutMsg: "the link never opened the task" });
+    expect(await front()).toBe(ids[1]);
+
+    await away();
+    expect((await cliRpc({ cmd: "open", task: taskId, tab: "3" })).ok).toBe(true);
+    expect(await activeTask()).toBe(taskId);
+    expect(await front()).toBe(ids[2]);
+
+    await away();
+    const miss = await cliRpc({ cmd: "open", task: taskId, tab: "nope" });
+    expect(miss.ok).toBe(false);
+    expect(miss.error.message).toContain("[2] Dev server");
+    expect(await activeTask()).toBe(null);
   });
 
   // A link that lands while the New Task dialog is up must not leave the user

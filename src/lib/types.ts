@@ -1549,7 +1549,7 @@ export interface PrStatus {
   title: string;
   state: "open" | "draft" | "merged" | "closed";
   checks: "none" | "pending" | "passing" | "failing";
-  review: "none" | "approved" | "changes_requested" | "review_required";
+  review: "none" | "commented" | "approved" | "changes_requested" | "review_required";
   base: string;
   head: string;
 }

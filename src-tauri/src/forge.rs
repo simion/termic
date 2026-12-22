@@ -1006,7 +1006,9 @@ pub struct PrStatus {
     pub state: String,
     /// CI rollup: "none" | "pending" | "passing" | "failing".
     pub checks: String,
-    /// "none" | "approved" | "changes_requested" | "review_required".
+    /// "none" | "commented" | "approved" | "changes_requested" |
+    /// "review_required". "commented" is GitHub only: reviewed by someone
+    /// else, no verdict given (what review bots leave, GH #283).
     /// GitHub reads it straight off `reviewDecision`; GitLab reconstructs
     /// the same four values from reviewer states + the approvals endpoint
     /// (see `gitlab_review_decision`).
@@ -1203,9 +1205,9 @@ fn pick_active_or_newest<'a>(
 }
 
 const GH_PR_STATUS_JSON_FIELDS: &str =
-    "number,url,title,state,isDraft,reviewDecision,latestReviews,statusCheckRollup,baseRefName,headRefName";
+    "number,url,title,state,isDraft,author,reviewDecision,latestReviews,statusCheckRollup,baseRefName,headRefName";
 const GH_PR_BRANCH_LIST_JSON_FIELDS: &str =
-    "number,url,title,state,isDraft,reviewDecision,latestReviews,statusCheckRollup,baseRefName,headRefName,isCrossRepository,headRepositoryOwner";
+    "number,url,title,state,isDraft,author,reviewDecision,latestReviews,statusCheckRollup,baseRefName,headRefName,isCrossRepository,headRepositoryOwner";
 
 /// `err` (lowercased) says the PR itself does not exist: no PR for the
 /// branch, or a number GitHub does not have. Deliberately not a bare
@@ -1446,9 +1448,9 @@ pub const PR_BATCH_MAX: usize = 50;
 /// `isCrossRepository` + `headRepositoryOwner` identify fork ownership so a
 /// same-branch replacement lookup never adopts a stranger's fork PR that
 /// shares a branch name.
-const PR_STATUS_SELECTION: &str = "number url title state isDraft reviewDecision baseRefName headRefName \
+const PR_STATUS_SELECTION: &str = "number url title state isDraft author { login } reviewDecision baseRefName headRefName \
 isCrossRepository headRepositoryOwner { login } \
-latestReviews(first: 20) { nodes { state } } \
+latestReviews(first: 20) { nodes { state author { login } } } \
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { \
 pageInfo { hasNextPage endCursor } nodes { CONTEXT_NODE } } } } } }";
 
@@ -2477,7 +2479,9 @@ fn gitlab_mr_status(bin: &str, cwd: &Path, number: Option<u64>, old_number: Opti
 /// `reviewDecision` is the verdict when it is there. When it is empty, the
 /// reviews themselves answer: each reviewer's latest, where one standing
 /// "changes requested" outweighs any number of approvals, the way the forge's
-/// own merge box reads them. A comment-only review is not a verdict.
+/// own merge box reads them. A comment-only review is not a verdict, but it
+/// is a review: "commented", unless it is the author replying on their own PR,
+/// which GitHub files as one too.
 fn github_review(v: &serde_json::Value) -> String {
     match v["reviewDecision"].as_str().unwrap_or("") {
         "APPROVED" => return "approved".into(),
@@ -2493,6 +2497,10 @@ fn github_review(v: &serde_json::Value) -> String {
         "changes_requested".into()
     } else if states.contains(&"APPROVED") {
         "approved".into()
+    } else if v["latestReviews"].as_array().into_iter().flatten().any(|r| {
+        r["state"] == "COMMENTED" && r["author"]["login"].is_string() && r["author"]["login"] != v["author"]["login"]
+    }) {
+        "commented".into()
     } else {
         "none".into()
     }
@@ -4964,6 +4972,10 @@ code.internal.acme.com configured to use ssh protocol.\n";
         // A comment is not a verdict, and neither is nothing at all.
         assert_eq!(github_review(&j(r#"{"reviewDecision":"","latestReviews":[{"state":"COMMENTED"}]}"#)), "none");
         assert_eq!(github_review(&j(r#"{"reviewDecision":"","latestReviews":[]}"#)), "none");
+        // A bot's or a person's comment-only review shows; the author's own replies do not.
+        assert_eq!(github_review(&j(r#"{"author":{"login":"alice"},"latestReviews":[{"state":"COMMENTED","author":{"login":"review-bot"}}]}"#)), "commented");
+        assert_eq!(github_review(&j(r#"{"author":{"login":"alice"},"latestReviews":[{"state":"COMMENTED","author":{"login":"alice"}}]}"#)), "none");
+        assert_eq!(github_review(&j(r#"{"author":{"login":"alice"},"latestReviews":[{"state":"COMMENTED","author":{"login":"bob"}},{"state":"APPROVED","author":{"login":"bob"}}]}"#)), "approved");
         assert_eq!(github_review(&j("{}")), "none");
     }
 

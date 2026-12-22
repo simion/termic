@@ -255,6 +255,11 @@ describe("parseDeepLink — field aliases and normalization", () => {
 });
 
 describe("parseDeepLink — open", () => {
+  it("carries the tab to land on, and drops a blank one", () => {
+    expect(ok("termic://open?task=t-1&tab=Dev%20server")).toEqual({ action: "open", taskId: "t-1", tab: "Dev server" });
+    expect(ok("termic://open?task=t-1&tab=%20")).toEqual({ action: "open", taskId: "t-1" });
+  });
+
   it("resolves a task by name within a project", () => {
     expect(ok("termic://open?project=web&task=fix-login"))
       .toEqual({ action: "open", taskId: "t-1" });

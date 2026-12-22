@@ -412,6 +412,7 @@ export default {
     checksRunning: "Checks running",
     checksPassing: "Checks passing",
     checksFailing: "Checks failing",
+    commented: "Commented",
     approved: "Approved",
     changesRequested: "Changes requested",
     reviewRequired: "Review required",

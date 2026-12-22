@@ -88,6 +88,7 @@ function ReviewChip({ review }: { review: PrStatus["review"] }) {
   const { t } = useTranslation("panels");
   if (review === "none") return null;
   const map = {
+    commented: { color: "var(--color-fg-dim)", label: t("pr.commented") },
     approved: { color: "#3fb950", label: t("pr.approved") },
     changes_requested: { color: "var(--color-err)", label: t("pr.changesRequested") },
     review_required: { color: "var(--color-warn)", label: t("pr.reviewRequired") },

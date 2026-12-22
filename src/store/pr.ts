@@ -103,7 +103,7 @@ export interface PrSnapshot {
 const LS_PR_SNAPSHOTS = scoped("prSnapshots");
 const STATES: readonly string[] = ["open", "draft", "merged", "closed"];
 const CHECKS: readonly string[] = ["none", "pending", "passing", "failing"];
-const REVIEWS: readonly string[] = ["none", "approved", "changes_requested", "review_required"];
+const REVIEWS: readonly string[] = ["none", "commented", "approved", "changes_requested", "review_required"];
 
 /** Stored JSON back to snapshots. Anything malformed is dropped entry by
  *  entry: a cache that cannot be read is an empty cache, never a crash. */

@@ -18,6 +18,7 @@
 // PUSHES it down to the Rust cache instead (one less moving part, and
 // `wait` works even while this webview is busy).
 
+import { openTaskTab } from "@/lib/openTab";
 import { fetchPrForReview, checkoutPrInMain, prReviewPrompt } from "@/lib/prReview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -107,8 +108,8 @@ const SETUP_PTY_DEADLINE_MS = 10_000;
 /** Select a task in the UI (window raise is done Rust-side). Loads the
  *  task set first if the store has not seen this id yet (a task created
  *  in another way since the last refresh). */
-async function openTaskHandler(params: unknown): Promise<null> {
-  const taskId = (params as { taskId?: unknown })?.taskId;
+export async function openTaskHandler(params: unknown): Promise<null> {
+  const { taskId, tab } = (params ?? {}) as { taskId?: unknown; tab?: unknown };
   if (typeof taskId !== "string" || !taskId) {
     throw new Error("open_task requires a taskId");
   }
@@ -119,6 +120,12 @@ async function openTaskHandler(params: unknown): Promise<null> {
   const fresh = useApp.getState();
   if (!fresh.tasks.some(t => t.id === taskId)) {
     throw new Error("no such task");
+  }
+  if (typeof tab === "string" && tab.trim()) {
+    const pick = openTaskTab(taskId, tab);
+    // Decoded by cli_server.rs `parse_open_tab_error`.
+    if (!pick.ok) throw new Error(`cli_open_tab:${pick.code}: ${pick.error}`);
+    return null;
   }
   fresh.setActiveTask(taskId);
   return null;

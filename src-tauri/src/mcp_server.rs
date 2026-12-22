@@ -1365,13 +1365,14 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "task_open",
         cli_verb: "open",
-        description: "Raise the Termic window and select the task.",
-        params: &[P_TASK, P_PROJECT],
+        description: "Raise the Termic window and select the task, on one of its tabs if given.",
+        params: &[P_TASK, P_PROJECT, P_TAB],
         destructive: false,
         read_only: false,
         build: |a| Ok(Command::Open {
             task: Some(need_str(a, "task")?),
             project: arg_str(a, "project")?,
+            tab: arg_str(a, "tab")?,
             cwd: None,
         }),
     },
@@ -4409,7 +4410,8 @@ mod tests {
         // Since renamed plan_write and plan_read.
         // 37669: `syntax` on scratchpad_new and scratchpad_write, parity
         // with `termic scratchpad --syntax` (GH #517).
-        const RECORDED: usize = 37669;
+        // 37827: task_open's `tab`, parity with `termic open --tab` (GH #518).
+        const RECORDED: usize = 37827;
         assert!(
             size <= RECORDED,
             "serialized tools/list grew to {size} bytes (recorded {RECORDED}); grow it consciously"
