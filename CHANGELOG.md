@@ -4,11 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.6.6] - 2026-12-22
+## [2.6.7] - 2026-12-22
 
-See and mute your calls from the sidebar, archive several tasks at once, new themes.
+See and mute your calls from the sidebar, and your window opens where you left it.
 
 ### Features
+- Settings > MCP & CLI: add Termic's MCP server to Antigravity with one click, or copy its command, as for Claude Code and Codex.
+- Connect a phone now starts with what the phone app does. A tip offers it once, if you have no phone connected: when an agent sat waiting for you while you were away, or when you keep the computer awake.
 - Calls on a Mac: an agent you are on a call with (Claude Code, Antigravity or Codex) shows a red phone on its sidebar row, whichever task is open. Click it to mute or unmute; the footer has a mute button too.
 - Dictating to one agent with the footer's buttons now mutes your calls with the others, and unmutes them when you stop.
 - Dictation joins what is already in the agent's input box, and a call leaves it there. Before, Termic asked you to clear the box first.
@@ -20,6 +22,9 @@ See and mute your calls from the sidebar, archive several tasks at once, new the
 - The pull request card says "Commented" when a GitHub pull request has been reviewed with comments only, as review bots do. (#283)
 
 ### Bug fixes
+- Mac: the window no longer opens under a Dock on the left, and on a smaller screen, such as a laptop's, it keeps the size and place you gave it.
+- Closing Connect a phone without connecting one turns phone access off again, if opening it turned it on.
+- Opening a finished task on your phone marks it read on the computer right away.
 - Antigravity: "Clear Antigravity's input box first" no longer shows when the box is empty.
 - Phone: a call is recognized when the agent's terminal on the computer is narrow, such as in a split.
 - Linux: terminal text is no longer spread wide on Hyprland, Omarchy included.

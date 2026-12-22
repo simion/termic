@@ -1,9 +1,9 @@
 {
   "versions": [
     {
-      "version": "2.6.6",
+      "version": "2.6.7",
       "date": "2026-12-22",
-      "summary": "See and mute your calls from the sidebar, archive several tasks at once, new themes."
+      "summary": "See and mute your calls from the sidebar, and your window opens where you left it."
     },
     {
       "version": "2.6.3",
