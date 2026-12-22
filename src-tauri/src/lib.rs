@@ -30530,32 +30530,66 @@ fn is_hyprland(env: impl Fn(&str) -> Option<String>) -> bool {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const HYPR_CLASS: &str = "^([Tt]ermic.*|com\\.simion\\.termic.*)$";
 
-/// The `hyprctl keyword` lines that take hyprbars off Termic's windows: the
-/// 0.53+ one-line rule and the older `windowrulev2`. A Hyprland rejects the
-/// form it does not speak, and one without hyprbars rejects both.
+/// The `hyprctl` calls that take hyprbars off Termic's windows, one per way
+/// Hyprland has been configured: a Lua config (Omarchy 4; there `keyword`
+/// answers "can't work with non-legacy parsers"), the 0.53+ one-line rule, and
+/// the older `windowrulev2`. A Hyprland refuses the ones it does not speak,
+/// and one without hyprbars refuses all three.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn hyprland_no_bar_rules() -> [[String; 2]; 2] {
+fn hyprland_no_bar_calls() -> [Vec<String>; 3] {
     [
-        ["windowrule".into(), format!("match:class {HYPR_CLASS}, hyprbars:no_bar 1")],
-        ["windowrulev2".into(), format!("plugin:hyprbars:nobar, class:{HYPR_CLASS}")],
+        // Named, so asking again replaces the rule instead of adding another.
+        vec!["eval".into(), format!("hl.window_rule({{ name = \"termic-no-bar\", match = {{ class = [[{HYPR_CLASS}]] }}, [\"hyprbars:no_bar\"] = true }})")],
+        vec!["keyword".into(), "windowrule".into(), format!("match:class {HYPR_CLASS}, hyprbars:no_bar 1")],
+        vec!["keyword".into(), "windowrulev2".into(), format!("plugin:hyprbars:nobar, class:{HYPR_CLASS}")],
     ]
 }
 
-/// Once per run, and at most half a second: a wedged compositor must not
-/// hold the first window. Only in the running session; nothing is written
-/// to the user's config.
+/// Ask once, logging what Hyprland said. "ok" ends it: no form is left to try.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn hyprland_ask_no_bar() {
+    for args in hyprland_no_bar_calls() {
+        let out = std::process::Command::new("hyprctl").args(&args).output();
+        let said = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|e| e.to_string());
+        dlog(&format!("[hyprland] {} no bar: {said}", args[..args.len() - 1].join(" ")));
+        if said == "ok" {
+            return;
+        }
+    }
+}
+
+/// Hyprland's event socket for this session (`.socket2.sock`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn hyprland_events(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let sig = env("HYPRLAND_INSTANCE_SIGNATURE").filter(|s| !s.is_empty() && !s.contains('/'))?;
+    let run = env("XDG_RUNTIME_DIR").filter(|s| !s.is_empty())?;
+    Some(Path::new(&run).join("hypr").join(sig).join(".socket2.sock"))
+}
+
+/// Before the first window maps, and at most half a second: a wedged
+/// compositor must not hold it. Then again after every config reload, which
+/// drops rules set at runtime (switching an Omarchy theme reloads). Only in
+/// the running session; nothing is written to the user's config.
 #[cfg(target_os = "linux")]
 fn hyprland_no_bar() {
     static DONE: std::sync::Once = std::sync::Once::new();
     DONE.call_once(|| {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for [key, value] in hyprland_no_bar_rules() {
-                let out = std::process::Command::new("hyprctl").args(["keyword", &key, &value]).output();
-                let said = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|e| e.to_string());
-                dlog(&format!("[hyprland] {key} no bar: {said}"));
-            }
+            hyprland_ask_no_bar();
             let _ = tx.send(());
+            let Some(path) = hyprland_events(|k| std::env::var(k).ok()) else { return };
+            let Ok(sock) = std::os::unix::net::UnixStream::connect(path) else { return };
+            // Blocks until Hyprland has something to say, and ends with it.
+            for line in std::io::BufRead::lines(std::io::BufReader::new(sock)) {
+                match line {
+                    Ok(l) if l.starts_with("configreloaded") => hyprland_ask_no_bar(),
+                    Ok(_) => {}
+                    // A window title that is not UTF-8.
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {}
+                    Err(_) => return,
+                }
+            }
         });
         let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
     });
@@ -30563,7 +30597,7 @@ fn hyprland_no_bar() {
 
 #[cfg(test)]
 mod compositor_tests {
-    use super::{hyprland_no_bar_rules, is_hyprland};
+    use super::{hyprland_events, hyprland_no_bar_calls, is_hyprland};
     fn with(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
     }
@@ -30587,9 +30621,24 @@ mod compositor_tests {
         for class in ["kitty", "comXsimionXtermic", "my-termic"] {
             assert!(!re.is_match(class), "{class}");
         }
-        let rules = hyprland_no_bar_rules();
-        assert_eq!(rules[0][1], r"match:class ^([Tt]ermic.*|com\.simion\.termic.*)$, hyprbars:no_bar 1");
-        assert_eq!(rules[1][1], r"plugin:hyprbars:nobar, class:^([Tt]ermic.*|com\.simion\.termic.*)$");
+        let calls = hyprland_no_bar_calls();
+        // Lua's [[ ]] takes the regex as is; a quoted string would eat the backslashes.
+        assert_eq!(calls[0], ["eval", r#"hl.window_rule({ name = "termic-no-bar", match = { class = [[^([Tt]ermic.*|com\.simion\.termic.*)$]] }, ["hyprbars:no_bar"] = true })"#]);
+        assert_eq!(calls[1], ["keyword", "windowrule", r"match:class ^([Tt]ermic.*|com\.simion\.termic.*)$, hyprbars:no_bar 1"]);
+        assert_eq!(calls[2], ["keyword", "windowrulev2", r"plugin:hyprbars:nobar, class:^([Tt]ermic.*|com\.simion\.termic.*)$"]);
+    }
+
+    #[test]
+    fn the_event_socket_is_this_sessions() {
+        let at = |sig: &'static str| hyprland_events(move |k| match k {
+            "HYPRLAND_INSTANCE_SIGNATURE" => Some(sig.into()),
+            "XDG_RUNTIME_DIR" => Some("/run/user/1000".into()),
+            _ => None,
+        });
+        assert_eq!(at("abc_1"), Some("/run/user/1000/hypr/abc_1/.socket2.sock".into()));
+        assert_eq!(at(""), None);
+        assert_eq!(at("../x"), None);
+        assert_eq!(hyprland_events(|_| None), None);
     }
 }
 
