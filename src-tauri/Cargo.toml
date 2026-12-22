@@ -200,6 +200,8 @@ security-framework = { version = "3", features = ["OSX_10_15"] }
 zbus = { version = "5.15", features = ["blocking-api"] }
 # Already in the tree through wry; named here only to log a dead web process.
 webkit2gtk = { version = "2.0", features = ["v2_20"] }
+# The same, only to correct one font setting (`steady_letter_widths`).
+gtk = "0.18"
 
 [dev-dependencies]
 tempfile = "3"

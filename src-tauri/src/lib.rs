@@ -13634,6 +13634,8 @@ fn build_profile_window(app: &AppHandle, id: &ProfileId) -> tauri::Result<tauri:
     {
         builder = builder.decorations(false);
     }
+    #[cfg(target_os = "linux")]
+    steady_letter_widths();
     // Hyprland's hyprbars (Omarchy turns it on) draws a bar on every window,
     // above the one this app already has: ask it to leave ours alone, and
     // keep the app's own buttons. Before the window maps, so no frame shows it.
@@ -30566,6 +30568,33 @@ fn hyprland_events(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(Path::new(&run).join("hypr").join(sig).join(".socket2.sock"))
 }
 
+/// The hinting to use instead of `style`, if it is GTK's fallback.
+///
+/// An X11 app (the AppImage is one, through XWayland) gets its font settings
+/// from an XSETTINGS daemon. GNOME and KDE run one; bare compositors such as
+/// Hyprland do not, and GTK then says "hintmedium", which no current desktop
+/// ships. At 1x WebKit rounds every letter to whole pixels for medium and
+/// full: a 13px terminal measures 8 instead of 7.8, xterm no longer rounds it
+/// down before adding our letter spacing, and the cell is 9 wide instead of 8.
+/// "slight" is what GNOME, KDE and Omarchy use. Anything else was chosen.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn hinting_instead_of(style: Option<&str>) -> Option<&'static str> {
+    (style == Some("hintmedium")).then_some("hintslight")
+}
+
+/// Same letter widths on every Linux desktop. Before the first webview, which
+/// lays its text out with these.
+#[cfg(target_os = "linux")]
+fn steady_letter_widths() {
+    use gtk::prelude::GtkSettingsExt;
+    let Some(s) = gtk::Settings::default() else { return };
+    let was = s.gtk_xft_hintstyle();
+    if let Some(now) = hinting_instead_of(was.as_deref()) {
+        s.set_gtk_xft_hintstyle(Some(now));
+        dlog(&format!("[fonts] hinting {} -> {now}", was.as_deref().unwrap_or("unset")));
+    }
+}
+
 /// Before the first window maps, and at most half a second: a wedged
 /// compositor must not hold it. Then again after every config reload, which
 /// drops rules set at runtime (switching an Omarchy theme reloads). Only in
@@ -30597,10 +30626,19 @@ fn hyprland_no_bar() {
 
 #[cfg(test)]
 mod compositor_tests {
-    use super::{hyprland_events, hyprland_no_bar_calls, is_hyprland};
+    use super::{hinting_instead_of, hyprland_events, hyprland_no_bar_calls, is_hyprland};
     fn with(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
     }
+    #[test]
+    fn only_gtks_fallback_hinting_is_replaced() {
+        assert_eq!(hinting_instead_of(Some("hintmedium")), Some("hintslight"));
+        for chosen in ["hintnone", "hintslight", "hintfull"] {
+            assert_eq!(hinting_instead_of(Some(chosen)), None);
+        }
+        assert_eq!(hinting_instead_of(None), None);
+    }
+
     #[test]
     fn hyprland_is_told_apart_from_other_compositors() {
         assert!(is_hyprland(with(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")])));

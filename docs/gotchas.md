@@ -1325,6 +1325,25 @@ another emoji font, or tofu. It is AppImage only (a host WebKitGTK is newer),
 never overrides a `FONTCONFIG_FILE` the user set, and children lose ours by
 the same rule as the rest of the AppImage's environment.
 
+## Terminal text is spread wide on a bare X11/XWayland compositor
+
+GTK takes an X11 app's font settings from an XSETTINGS daemon. GNOME and KDE
+run one, Hyprland (Omarchy) and similar do not, whatever `gsettings` says, and
+GTK then falls back to `hintmedium`. At device scale 1 WebKitGTK rounds letter
+advances to whole pixels under `hintmedium` and `hintfull`. Measured on
+Omarchy 4 with WebKitGTK 2.54.3, JetBrains Mono at 13px:
+
+| `gtk-xft-hintstyle` | letter | cell at the default letter spacing (1) |
+|---|---|---|
+| `hintmedium` (the fallback), `hintfull` | 8 | 9 |
+| `hintslight`, `hintnone` | 7.8 | 8 |
+
+xterm's cell is `floor(letter * dpr) + spacing`, so the default spacing only
+makes up for the floor when the letter still has its fraction.
+`steady_letter_widths` (lib.rs) turns the fallback into `hintslight` before
+the first webview and logs `[fonts] hinting`. A user on `hintfull` chose it
+and still gets the wide cell; Compact letter spacing is right for them.
+
 ## WebKitGTK refuses `navigator.clipboard.readText()`, gesture or not
 
 Ctrl+Shift+V pasted nothing into a terminal on Linux. The handler was

@@ -6174,6 +6174,7 @@ dependencies = [
  "flate2",
  "font-kit",
  "glob",
+ "gtk",
  "httparse",
  "libc",
  "objc2",
