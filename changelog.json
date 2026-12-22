@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.6.3",
+      "date": "2026-12-22",
+      "summary": "A cleaner phone chat when you call Antigravity."
+    },
+    {
       "version": "2.6.2",
       "date": "2026-12-22",
       "summary": "Talk to Antigravity and Codex from your phone, not just Claude Code."

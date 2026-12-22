@@ -4,6 +4,14 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.3] - 2026-12-22
+
+A cleaner phone chat when you call Antigravity.
+
+### Bug fixes
+- Calling Antigravity from the phone no longer shows its internal voice instructions as a message you sent. The chat now opens with what you said.
+- Settings > Mobile and the phone pairing dialog name every agent you can talk to, not Claude Code alone.
+
 ## [2.6.2] - 2026-12-22
 
 Talk to Antigravity and Codex from your phone, not just Claude Code.
