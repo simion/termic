@@ -458,6 +458,19 @@ pub fn parse_codex_jsonl(jsonl: &str) -> Vec<Turn> {
     let mut results: std::collections::HashSet<String> = std::collections::HashSet::new();
     for line in jsonl.lines() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        // A voice call (`/voice`, 0.179): each side's words as it says them.
+        // What Codex then hands its main thread is a `<realtime_delegation>`
+        // user message, which `codex_injected` leaves out.
+        if v.get("type").and_then(|t| t.as_str()) == Some("realtime_item") {
+            let p = &v["payload"];
+            if p["type"] == "transcript_segment" {
+                if let (Some(role @ ("user" | "assistant")), Some(text)) = (p["role"].as_str(), p["text"].as_str()) {
+                    let ts = v.get("timestamp").and_then(|t| t.as_str()).map(str::to_string);
+                    push_turn(&mut out, role, text.trim().to_string(), None, ts, None);
+                }
+            }
+            continue;
+        }
         if v.get("type").and_then(|t| t.as_str()) != Some("response_item") {
             continue;
         }
@@ -647,9 +660,23 @@ pub fn parse_antigravity_steps<'a>(steps: impl IntoIterator<Item = (i64, &'a [u8
     // A call's place in `out`, by its id, for its result step to land on.
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut results: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut heard: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (kind, payload) in steps {
         match kind {
-            AGY_USER => push_turn(&mut out, "user", pb::text(payload, &[19, 2]).unwrap_or_default(), None, None, None),
+            AGY_USER => {
+                let text = pb::text(payload, &[19, 2]).unwrap_or_default();
+                match agy_talk(&text) {
+                    // A call (`/voice live`): its lines, each once.
+                    Some(lines) => {
+                        for (key, role, said) in lines {
+                            if heard.insert(key) {
+                                push_turn(&mut out, role, said, None, None, None);
+                            }
+                        }
+                    }
+                    None => push_turn(&mut out, "user", text, None, None, None),
+                }
+            }
             AGY_AGENT => {
                 push_turn(&mut out, "assistant", pb::text(payload, &[20, 1]).unwrap_or_default(), None, None, None);
                 for call in pb::get(payload, &[20, 7]) {
@@ -679,6 +706,38 @@ pub fn parse_antigravity_steps<'a>(steps: impl IntoIterator<Item = (i64, &'a [u8
     let skip = out.len().saturating_sub(TRANSCRIPT_TURNS);
     out.drain(..skip);
     out
+}
+
+/// What agy's voice call hands its agent, as a person's prompt:
+/// `<talker_agent_context>` around lines `[<time>] user: "..."` (the
+/// person) and `[<time>] talker: "..."` (the voice). Each block repeats
+/// some lines of the last, so a line is keyed by its time and speaker.
+fn agy_talk(text: &str) -> Option<Vec<(String, &'static str, String)>> {
+    let body = text.trim().strip_prefix("<talker_agent_context>")?;
+    let body = body.trim_end().strip_suffix("</talker_agent_context>").unwrap_or(body);
+    let mut out: Vec<(String, &'static str, String)> = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        let parsed = line.strip_prefix('[').and_then(|r| r.split_once("] ")).and_then(|(at, rest)| {
+            let (who, said) = rest.split_once(": ")?;
+            let role = match who {
+                "user" => "user",
+                "talker" => "assistant",
+                _ => return None,
+            };
+            Some((format!("{at} {who}"), role, said.trim().trim_matches('"').to_string()))
+        });
+        match parsed {
+            Some(l) => out.push(l),
+            // A quote that runs over lines continues the last one.
+            None => {
+                if let Some(last) = out.last_mut() {
+                    last.2 = format!("{}\n{}", last.2, line.trim_end_matches('"'));
+                }
+            }
+        }
+    }
+    Some(out)
 }
 
 /// What an agy editing call changes, as `-`/`+` lines: edit_file's
@@ -1474,6 +1533,26 @@ text(result);"#;
 
     /// The shape of a Codex rollout (retyped, synthetic): what Codex adds
     /// to the person's message is dropped, the rest reads like Claude's.
+    #[test]
+    fn voice_calls_read_as_turns() {
+        // Codex 0.179's call, retyped: both sides, the handoff left out.
+        let codex = [
+            r#"{"type":"realtime_item","payload":{"type":"realtime_session_started"}}"#,
+            r#"{"type":"realtime_item","payload":{"type":"transcript_segment","role":"user","text":" What's your name"}}"#,
+            r#"{"type":"realtime_item","payload":{"type":"transcript_segment","role":"assistant","text":"Codex."}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<realtime_delegation>
+  <source>transcript_tail_flush</source>
+</realtime_delegation>"}]}}"#,
+        ]
+        .join("\n");
+        let t = parse_codex_jsonl(&codex);
+        assert_eq!(t.iter().map(|t| (t.role.as_str(), t.text.as_str())).collect::<Vec<_>>(), [("user", "What's your name"), ("assistant", "Codex.")]);
+        // agy's context block, and a second one repeating its last line.
+        let a = agy_talk("<talker_agent_context>\n[2026-12-21T16:53:07-08:00] user: \"what time is it?\"\n[2026-12-21T16:53:09-08:00] talker: \"It is\nlate.\"\n</talker_agent_context>").unwrap();
+        assert_eq!(a.iter().map(|l| (l.1, l.2.as_str())).collect::<Vec<_>>(), [("user", "what time is it?"), ("assistant", "It is\nlate.")]);
+        assert!(agy_talk("plain prompt").is_none());
+    }
+
     #[test]
     fn codex_rollouts_read_as_turns() {
         let jsonl = [

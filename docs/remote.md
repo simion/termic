@@ -981,6 +981,11 @@ keys (`remote_voice.rs` `Agent`, screens read by `screen::voice_of`):
 | Antigravity (`agy`, 1.6.1) | `/voice dictate`; Enter inserts, Esc discards | `/voice live` | F7 |
 | Codex (0.179) | none | F8 (its `/voice` conversation) | F8 |
 
+**Termic never recognises speech itself, anywhere: no Apple or Android
+speech recognizer on the Mac or the phone, no Whisper.** Voice only drives
+the agent's own voice mode. An agent without dictation (Codex) gets no
+dictation from Termic; that is a decision, not a gap to fill.
+
 macOS only for now; the capability `voice` is advertised to a driving
 phone only by a Mac, and the phone shows its mic and call button only
 then, on a Claude task; on an Antigravity task with `voice_agy` too, and
@@ -1051,6 +1056,13 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   process only because Termic starts it with `--no-daemon`: attached to the
   shared `codex app-server` daemon, the daemon plays it, outside the tab's
   process tree, and the tap hears silence.
+- **A call in the chat**: Codex writes each side of a call to its rollout
+  as `realtime_item` / `transcript_segment` (role user or assistant), and
+  hands its main thread a `<realtime_delegation>` message that is left
+  out. agy hands its agent a person's prompt `<talker_agent_context>` of
+  `[<time>] user: "..."` and `[<time>] talker: "..."` lines, repeating
+  some of the last block's, so each line is read once by time and speaker
+  (`transcript.rs`).
 - **End to end**: `agy_voice_end_to_end` and `codex_call_end_to_end`
   (`remote_voice.rs`, ignored) run the real agent in a PTY behind the stub
   host and drive it through the same `start` / `audio` / `stop` a phone's
