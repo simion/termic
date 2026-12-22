@@ -167,6 +167,25 @@ export function languageIdForPath(path: string | null | undefined): string | nul
   return matchLanguage(path)?.name ?? null;
 }
 
+/** A language someone TYPED (`termic scratchpad new --syntax yml`): its name,
+ *  an alias or a file extension, in any case. Null when nothing has it. */
+export function languageIdFor(input: string): string | null {
+  const want = input.trim().toLowerCase().replace(/^\./, "");
+  if (!want) return null;
+  if (["plain", "plain text", "plaintext", "text", "txt", "none"].includes(want)) return PLAIN_TEXT;
+  return (UNIQUE.find(d => d.name.toLowerCase() === want)
+    ?? UNIQUE.find(d => d.alias.some(a => a.toLowerCase() === want))
+    ?? ALL.find(d => d.extensions.includes(want)))?.name ?? null;
+}
+
+/** What a scratchpad's TITLE says it is, by its extension (`notes.md`), or
+ *  null. A title is prose as often as a filename, and "Move to Next.js" is
+ *  not a script: `.js` after a space is a product name. */
+export function languageIdForTitle(title: string): string | null {
+  const t = title.trim();
+  return /\s.*\.js$/i.test(t) ? null : languageIdForPath(t);
+}
+
 export function isKnownLanguage(id: string): boolean {
   const name = normalizeLanguageId(id);
   return name === PLAIN_TEXT || UNIQUE_BY_NAME.has(name);

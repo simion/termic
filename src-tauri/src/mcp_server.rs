@@ -1508,6 +1508,7 @@ const TOOLS: &[ToolDef] = &[
             P_SCOPE,
             ParamDef { name: "title", json_type: "string", required: false, description: "A fixed tab title (else it is named after its first line).", cli_flag: Some("--title") },
             ParamDef { name: "content", json_type: "string", required: false, description: "Initial text.", cli_flag: Some("--content") },
+            ParamDef { name: "syntax", json_type: "string", required: false, description: "Language name or file extension (markdown, yaml, json, plain). Markdown gets a rendered preview. Omitted: the title's extension (notes.md), else a guess from the text.", cli_flag: Some("--syntax") },
         ],
         destructive: false,
         read_only: false,
@@ -1517,6 +1518,7 @@ const TOOLS: &[ToolDef] = &[
             scope: arg_str(a, "scope")?,
             title: arg_str(a, "title")?,
             content: arg_str(a, "content")?,
+            syntax: arg_str(a, "syntax")?,
             cwd: None,
         }),
     },
@@ -1531,6 +1533,7 @@ const TOOLS: &[ToolDef] = &[
             P_SCOPE,
             ParamDef { name: "content", json_type: "string", required: true, description: "The text.", cli_flag: Some("--content") },
             ParamDef { name: "append", json_type: "boolean", required: false, description: "Add to the end instead of replacing.", cli_flag: Some("--append") },
+            ParamDef { name: "syntax", json_type: "string", required: false, description: "As in scratchpad_new. Omitted: unchanged.", cli_flag: Some("--syntax") },
         ],
         destructive: false,
         read_only: false,
@@ -1541,6 +1544,7 @@ const TOOLS: &[ToolDef] = &[
             pad: need_str(a, "pad")?,
             content: need_str(a, "content")?,
             append: arg_bool(a, "append")?,
+            syntax: arg_str(a, "syntax")?,
             cwd: None,
         }),
     },
@@ -4403,7 +4407,9 @@ mod tests {
         // 37400: todo_write and todo_read, parity with `termic todo`: the
         // agent's to-do list, the whole list each time, with its item schema.
         // Since renamed plan_write and plan_read.
-        const RECORDED: usize = 37400;
+        // 37669: `syntax` on scratchpad_new and scratchpad_write, parity
+        // with `termic scratchpad --syntax` (GH #517).
+        const RECORDED: usize = 37669;
         assert!(
             size <= RECORDED,
             "serialized tools/list grew to {size} bytes (recorded {RECORDED}); grow it consciously"

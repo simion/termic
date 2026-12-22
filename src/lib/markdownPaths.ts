@@ -148,3 +148,7 @@ export function headingSlugger(): (text: string) => string {
     return slug;
   };
 }
+
+/** Whether a path is a Markdown document, for the tab shells and the preview's
+ *  link handler alike. Here so nobody imports the lazy MarkdownPane to ask. */
+export const isMarkdownPath = (p: string): boolean => MARKDOWN_EXT_RE.test(p);

@@ -1168,13 +1168,13 @@ pub(crate) fn dispatch_authenticated(
             &req.id, host, task.as_deref(), project.as_deref(), scope.as_deref(), cwd.as_deref(),
             serde_json::json!({ "op": "list" }),
         ),
-        Command::PadNew { task, project, scope, title, content, cwd } => handle_pad(
+        Command::PadNew { task, project, scope, title, content, syntax, cwd } => handle_pad(
             &req.id, host, task.as_deref(), project.as_deref(), scope.as_deref(), cwd.as_deref(),
-            serde_json::json!({ "op": "new", "title": title, "content": content }),
+            serde_json::json!({ "op": "new", "title": title, "content": content, "syntax": syntax }),
         ),
-        Command::PadWrite { task, project, scope, pad, content, append, cwd } => handle_pad(
+        Command::PadWrite { task, project, scope, pad, content, append, syntax, cwd } => handle_pad(
             &req.id, host, task.as_deref(), project.as_deref(), scope.as_deref(), cwd.as_deref(),
-            serde_json::json!({ "op": "write", "pad": pad, "content": content, "append": append }),
+            serde_json::json!({ "op": "write", "pad": pad, "content": content, "append": append, "syntax": syntax }),
         ),
         Command::PadRead { task, project, scope, pad, cwd } => handle_pad(
             &req.id, host, task.as_deref(), project.as_deref(), scope.as_deref(), cwd.as_deref(),
@@ -10116,6 +10116,7 @@ mod tests {
                     pad: "findings".into(),
                     content: "more".into(),
                     append: true,
+                    syntax: None,
                     cwd: None,
                 },
                 Some("tok"),

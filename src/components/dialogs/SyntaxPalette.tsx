@@ -23,7 +23,9 @@ import { Search, Check } from "lucide-react";
 import { useUI } from "@/store/ui";
 import { useApp } from "@/store/app";
 import { scratchSetMeta } from "@/lib/ipc";
-import { effectiveLanguageId } from "@/lib/languages";
+import { effectiveLanguageId, MARKDOWN } from "@/lib/languages";
+import { isMarkdownPath } from "@/lib/markdownPaths";
+import { scratchTargetId } from "@/lib/scratchTabs";
 import { fuzzyMatch, Highlighted } from "@/lib/fuzzy";
 import type { EditTab, ExternalTab, ScratchTab } from "@/lib/types";
 
@@ -101,11 +103,23 @@ export function SyntaxPalette() {
 
   function pick(lang: Row) {
     if (target && tab) {
-      useApp.getState().patchTab(target.taskId, target.tabId, { syntax: lang.name });
+      const patch: Partial<EditTab> = { syntax: lang.name };
+      if (tab.type !== "scratch") {
+        // Markdown brings the preview shell, any other pick drops it. That
+        // swap rebuilds the editor from disk, so a file with unsaved edits
+        // only changes its highlighting.
+        const md = lang.name === MARKDOWN;
+        if (md !== (tab.mdDoc ?? isMarkdownPath(tab.path))) {
+          if (!tab.dirty) patch.mdDoc = md;
+          else if (md) useUI.getState().pushToast(t("syntaxPalette.saveForPreview"), "info");
+        }
+      }
+      useApp.getState().patchTab(target.taskId, target.tabId, patch);
       // A pad's pick outlives the session: there is no extension to re-derive
       // it from, so the scratch index is the only record of it.
-      if (tab.type === "scratch") {
-        scratchSetMeta(target.taskId, tab.scratchId, { syntax: lang.name }).catch(() => {});
+      // A shared pad's record is under its scope, not this task.
+      if (tab.type === "scratch" && !tab.path) {
+        scratchSetMeta(scratchTargetId(tab, target.taskId), tab.scratchId, { syntax: lang.name }).catch(() => {});
       }
     }
     close();

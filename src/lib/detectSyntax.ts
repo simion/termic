@@ -72,9 +72,13 @@ export function detectSyntaxFromContent(text: string): string | null {
   }
 
   // 7. YAML: a document marker, or several `key: value` lines with no braces
-  //    (which would make it JSON-ish) and no tabs (illegal in YAML).
-  if (/^---\s*$/m.test(trimmed.slice(0, 8))) return "YAML";
-  if (!/^\t/m.test(head) && (head.match(/^[ ]*[\w.-]+:(\s|$)/gm)?.length ?? 0) >= 2
+  //    (which would make it JSON-ish) and no tabs (illegal in YAML). Not when
+  //    a line at the margin is prose: a Markdown note with frontmatter or a
+  //    few "Status: done" lines has both markers and is not YAML (GH #517).
+  const yamlLines = head.split("\n").slice(0, text.length > HEAD_BYTES ? -1 : undefined)
+    .every(l => !l.trim() || /^(\s|#|-(\s|$)|---|\.\.\.|%|[^\s].*?:(\s|$))/.test(l));
+  if (yamlLines && /^---\s*$/m.test(trimmed.slice(0, 8))) return "YAML";
+  if (yamlLines && !/^\t/m.test(head) && (head.match(/^[ ]*[\w.-]+:(\s|$)/gm)?.length ?? 0) >= 2
       && !/[{};]\s*$/m.test(head))
     return "YAML";
 

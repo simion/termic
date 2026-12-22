@@ -69,6 +69,19 @@ export function scratchTab(rec: {
   };
 }
 
+/** Take a pad's syntax from the title it was just given (`notes.md`), kept
+ *  in its record like a "Set syntax" pick. A pick already made wins. */
+export async function syntaxFromPadTitle(taskId: string, tabId: string): Promise<void> {
+  // Dynamic: the grammar registry must stay off app start (mainChunkGuard).
+  const { languageIdForTitle } = await import("@/lib/languageExts");
+  const tab = (useApp.getState().tabs[taskId] ?? []).find(t => t.id === tabId);
+  if (tab?.type !== "scratch" || tab.path || tab.syntax) return;
+  const syntax = languageIdForTitle(tab.title);
+  if (!syntax) return;
+  useApp.getState().patchTab(taskId, tabId, { syntax });
+  await ipc.scratchSetMeta(scratchTargetId(tab, taskId), tab.scratchId, { syntax });
+}
+
 /** Open an existing file in the multi-file scratchpad tree, or create a tab for it. */
 export function openScratchFileTab(
   taskId: string,

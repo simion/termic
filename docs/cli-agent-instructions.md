@@ -381,6 +381,9 @@ defaulting to your own task.
 
 - `"$TERMIC_CLI" scratchpad new --title "<title>" -c "<text>"` - create one
   (it opens without taking focus) and print its id. `-c -` reads stdin.
+  Title it `<name>.md`, or pass `--syntax markdown`, for a rendered preview;
+  `--syntax` takes any language name or extension (`yaml`, `json`, `plain`),
+  and `write` takes it too.
 - `"$TERMIC_CLI" scratchpad write <id> --append -c "<text>"` - add to it;
   without `--append` the text replaces it. With no `-c`, stdin, so
   `make test 2>&1 | "$TERMIC_CLI" scratchpad write <id> --append` works. An

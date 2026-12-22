@@ -29,6 +29,8 @@ interface PadParams {
   title?: string | null;
   content?: string | null;
   append?: boolean;
+  /** A language as typed: name, alias or extension (GH #517). */
+  syntax?: string | null;
 }
 
 function openPads(targetId: string): Map<string, ScratchTab> {
@@ -103,12 +105,40 @@ function markPadUnseen(taskId: string, scratchId: string) {
   }
 }
 
-async function createPad(taskId: string, title: string | null, content: string): Promise<PadInfo> {
+/** The registry name for a typed `--syntax`. Resolved before anything is
+ *  written, so a typo creates and changes nothing. */
+async function syntaxFor(input: string | null | undefined): Promise<string | null> {
+  if (!input?.trim()) return null;
+  // Dynamic: the grammar registry must stay off app start (mainChunkGuard).
+  const id = (await import("@/lib/languageExts")).languageIdFor(input);
+  if (!id) {
+    throw new Error(`unknown syntax "${input}"; use a language name or file extension, such as markdown, yaml, json, python or plain`);
+  }
+  return id;
+}
+
+/** Set a pad's syntax for good, as a "Set syntax" pick does: on every tab
+ *  showing it, and in its record. */
+async function setPadSyntax(taskId: string, info: PadInfo, syntax: string): Promise<PadInfo> {
+  const s = useApp.getState();
+  for (const [hostId, list] of Object.entries(s.tabs)) {
+    for (const tab of list) {
+      if (tab.type !== "scratch" || tab.path || tab.scratchId !== info.id || tab.syntax === syntax) continue;
+      if (scratchTargetId(tab, hostId) === taskId) s.patchTab(hostId, tab.id, { syntax });
+    }
+  }
+  await ipc.scratchSetMeta(taskId, info.id, { syntax });
+  return { ...info, syntax };
+}
+
+async function createPad(taskId: string, title: string | null, content: string, picked: string | null): Promise<PadInfo> {
   const id = crypto.randomUUID();
   const fixed = title?.trim() || "";
   const shown = fixed || deriveScratchTitle(content);
+  // Only a title someone CHOSE can name a file type: a derived one is prose.
+  const syntax = picked ?? (fixed ? (await import("@/lib/languageExts")).languageIdForTitle(fixed) : null);
   await trackPadDiskWrite(taskId, id, ipc.scratchWrite(taskId, id, content));
-  if (shown) await ipc.scratchSetMeta(taskId, id, { title: shown });
+  if (shown || syntax) await ipc.scratchSetMeta(taskId, id, { ...(shown ? { title: shown } : {}), ...(syntax ? { syntax } : {}) });
 
   const isGlobal = taskId === "global";
   const isProfile = taskId.startsWith("profile_");
@@ -132,14 +162,14 @@ async function createPad(taskId: string, title: string | null, content: string):
     useApp.getState().addTab(
       hostTaskId,
       {
-        ...scratchTab({ id, title: shown, scope, projectId, targetId: taskId }),
+        ...scratchTab({ id, title: shown, ...(syntax ? { syntax } : {}), scope, projectId, targetId: taskId }),
         ...(fixed ? { customTitle: true } : {}),
       },
       { focus: false },
     );
     markPadUnseen(hostTaskId, id);
   }
-  return { id, title: shown, open: tabsLoaded };
+  return { id, title: shown, ...(syntax ? { syntax } : {}), open: tabsLoaded };
 }
 
 async function writePad(taskId: string, info: PadInfo, content: string, append: boolean): Promise<PadInfo> {
@@ -219,13 +249,17 @@ export async function padHandler(raw: unknown): Promise<{ pads: PadInfo[]; conte
     case "list":
       return { pads: await padInfos(p.taskId) };
     case "new":
-      return { pads: [await createPad(p.taskId, p.title ?? null, p.content ?? "")] };
+      return { pads: [await createPad(p.taskId, p.title ?? null, p.content ?? "", await syntaxFor(p.syntax))] };
     case "write": {
       if (typeof p.pad !== "string" || typeof p.content !== "string") {
         throw new Error("pad write requires a pad and content");
       }
       const info = await resolvePad(p.taskId, p.pad);
-      const written = await writePad(p.taskId, info, p.content, !!p.append);
+      const syntax = await syntaxFor(p.syntax);
+      let written = await writePad(p.taskId, info, p.content, !!p.append);
+      // After the write: turning Markdown on swaps the pane, and the old
+      // editor's unmount flush carries the text across.
+      if (syntax) written = await setPadSyntax(p.taskId, written, syntax);
       markPadUnseen(p.taskId, info.id);
       return { pads: [written] };
     }

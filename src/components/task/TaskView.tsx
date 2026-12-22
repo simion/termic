@@ -42,7 +42,7 @@ import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent } from "@/compo
 import { CopyPathItems } from "./CopyPathItems";
 import { useUI } from "@/store/ui";
 import { MARKDOWN, effectiveLanguageId, languageLabel } from "@/lib/languages";
-import { dirnamePosix, MARKDOWN_EXT_RE } from "@/lib/markdownPaths";
+import { dirnamePosix, isMarkdownPath } from "@/lib/markdownPaths";
 import { isSvgPath, keepsDisplayWhenHidden, previewKindForPath } from "@/lib/previewPaths";
 import { isHtmlPath, openHtmlInBrowser } from "@/lib/htmlPreview";
 import { restoreScratchTabs } from "@/lib/scratchTabs";
@@ -58,10 +58,6 @@ const SvgPane = lazy(() => import("./SvgPane").then(m => ({ default: m.SvgPane }
 const HtmlPane = lazy(() => import("./HtmlPane").then(m => ({ default: m.HtmlPane })));
 const PreviewPane  = lazy(() => import("./PreviewPane").then(m => ({ default: m.PreviewPane })));
 const DirListingPane = lazy(() => import("./DirListingPane").then(m => ({ default: m.DirListingPane })));
-// Lightweight extension check so we don't import the (lazy) MarkdownPane
-// module just to ask whether a path is markdown. Shared with the markdown
-// preview's link handler (markdownPaths.ts) so both agree on what counts.
-const isMarkdownPath = (p: string) => MARKDOWN_EXT_RE.test(p);
 
 const DEFAULT_SPLIT_HEIGHT = 240;
 const MIN_HEIGHT = 80;
@@ -647,7 +643,7 @@ function TaskViewInner({ task }: { task: Task }) {
                           ? <HtmlPane task={task} tab={t} active={tabActive} />
                           : previewKindForPath(t.path)
                             ? <PreviewPane task={task} tab={t} />
-                            : isMarkdownPath(t.path)
+                            : (t.mdDoc ?? isMarkdownPath(t.path))
                               ? <MarkdownPane task={task} tab={t} visible={visible} ownsFind={ownsFind} active={tabActive} />
                               : <EditorPane task={task} tab={t} active={tabActive} />}
                     </Suspense>
@@ -678,7 +674,7 @@ function TaskViewInner({ task }: { task: Task }) {
                           does not load relative images (see
                           MarkdownCtx.external). The HTML preview reads nothing
                           itself, only the editor's buffer. */}
-                      {isMarkdownPath(t.path)
+                      {(t.mdDoc ?? isMarkdownPath(t.path))
                         ? <MarkdownPane task={task} tab={t} visible={visible} ownsFind={ownsFind} active={tabActive} />
                         : isHtmlPath(t.path)
                           ? <HtmlPane task={task} tab={t} active={tabActive} />

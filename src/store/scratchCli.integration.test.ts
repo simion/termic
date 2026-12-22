@@ -80,6 +80,60 @@ describe("pad new", () => {
   });
 });
 
+describe("pad syntax (GH #517)", () => {
+  it("opens in the syntax asked for, by name, alias or extension, and keeps it", async () => {
+    useApp.setState({ tabs: { [TASK]: [] } });
+    for (const [asked, got] of [["markdown", "Markdown"], ["yml", "YAML"], [".py", "Python"], ["PLAIN", "Plain Text"]]) {
+      const r = await padHandler({ taskId: TASK, op: "new", title: "n", content: "x", syntax: asked });
+      expect(r.pads[0].syntax).toBe(got);
+      expect(pads().at(-1)!.syntax).toBe(got);
+      expect(ipc.scratchSetMeta).toHaveBeenLastCalledWith(TASK, r.pads[0].id, { title: "n", syntax: got });
+    }
+  });
+
+  it("takes it from the title's extension, and an explicit one wins", async () => {
+    const make = async (title: string | null, syntax?: string, content = "") =>
+      (await padHandler({ taskId: TASK, op: "new", title, content, syntax })).pads[0].syntax;
+    expect(await make("notes.md")).toBe("Markdown");
+    expect(await make("release plan.md")).toBe("Markdown");
+    expect(await make("notes.md", "yaml")).toBe("YAML");
+    expect(await make("findings")).toBeUndefined();
+    // Prose that ends in a product name, and a title read off the text.
+    expect(await make("Move to Next.js")).toBeUndefined();
+    expect(await make(null, undefined, "see notes.md")).toBeUndefined();
+  });
+
+  it("refuses an unknown syntax before creating or writing anything", async () => {
+    vi.mocked(ipc.scratchList).mockResolvedValue([rec("p1", "notes")]);
+    await expect(padHandler({ taskId: TASK, op: "new", content: "x", syntax: "klingon" })).rejects.toThrow(/unknown syntax "klingon"/);
+    await expect(padHandler({ taskId: TASK, op: "write", pad: "p1", content: "x", syntax: "klingon" })).rejects.toThrow(/klingon/);
+    expect(ipc.scratchWrite).not.toHaveBeenCalled();
+  });
+
+  it("write changes it on the open tab and in the record, and leaves it alone when not given", async () => {
+    vi.mocked(ipc.scratchList).mockResolvedValue([rec("p1", "notes")]);
+    useApp.setState({ tabs: { [TASK]: [{ id: "t1", type: "scratch", scratchId: "p1", title: "notes", dirty: true } as ScratchTab] } });
+    const r = await padHandler({ taskId: TASK, op: "write", pad: "notes", content: "# hi", syntax: "md" });
+    expect(r.pads[0].syntax).toBe("Markdown");
+    expect(pads()[0].syntax).toBe("Markdown");
+    expect(ipc.scratchSetMeta).toHaveBeenCalledWith(TASK, "p1", { syntax: "Markdown" });
+    vi.mocked(ipc.scratchSetMeta).mockClear();
+    await padHandler({ taskId: TASK, op: "write", pad: "notes", content: "more", append: true });
+    expect(pads()[0].syntax).toBe("Markdown");
+    expect(ipc.scratchSetMeta).not.toHaveBeenCalled();
+  });
+
+  it("renaming a pad to a filename sets it, unless one was picked", async () => {
+    const tab = (id: string, syntax?: string) => ({ id, type: "scratch", scratchId: id, title: "x", dirty: true, ...(syntax ? { syntax } : {}) }) as ScratchTab;
+    useApp.setState({ tabs: { [TASK]: [tab("a"), tab("b", "JSON")] } });
+    useApp.getState().renameTab(TASK, "a", "notes.md");
+    useApp.getState().renameTab(TASK, "b", "notes.md");
+    await vi.waitFor(() => expect(pads()[0].syntax).toBe("Markdown"));
+    expect(pads()[1].syntax).toBe("JSON");
+    expect(ipc.scratchSetMeta).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("pad write / read", () => {
   it("writes INTO an open pad's buffer instead of behind it", async () => {
     vi.mocked(ipc.scratchList).mockResolvedValue([rec("p1", "notes")]);

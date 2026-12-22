@@ -162,7 +162,11 @@ use std::io::{self, BufRead, Read, Write};
 /// v34: the `account` verb shows a task's agent accounts, moves the task to
 /// another one, and turns the automatic switch on or off. A v33 server does
 /// not know it.
-pub const PROTOCOL_VERSION: u32 = 35;
+///
+/// v36: `pad_new` and `pad_write` take `syntax`, the language a scratchpad
+/// opens in (GH #517). A v35 server would drop the field and guess, which
+/// reads as success.
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -997,6 +1001,11 @@ pub enum Command {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content: Option<String>,
+        /// The language it opens in: a name, alias or file extension
+        /// ("markdown", "yml", "plain"). Absent: from the title's extension,
+        /// else from the text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        syntax: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
     },
@@ -1013,6 +1022,10 @@ pub enum Command {
         content: String,
         #[serde(default, skip_serializing_if = "is_false")]
         append: bool,
+        /// Change the language it shows in, as `PadNew::syntax`. Absent:
+        /// leave it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        syntax: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
     },
@@ -3196,6 +3209,7 @@ mod tests {
                 scope: None,
                 title: Some("findings".into()),
                 content: Some("# notes\n".into()),
+                syntax: Some("markdown".into()),
                 cwd: None,
             },
             Command::PadWrite {
@@ -3205,6 +3219,7 @@ mod tests {
                 pad: "findings".into(),
                 content: "more\n".into(),
                 append: true,
+                syntax: None,
                 cwd: None,
             },
             Command::PadRead { task: Some("t1".into()), project: None, scope: None, pad: "p1".into(), cwd: None },

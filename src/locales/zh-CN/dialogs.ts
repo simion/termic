@@ -901,6 +901,7 @@ export default {
     srDesc: "选择此文件使用哪种语言进行高亮。",
     placeholder: "设置语法…",
     noMatching: "没有匹配的语法",
+    saveForPreview: "请先保存文件，然后再次设置为 Markdown 以显示预览。",
   },
   taskSandbox: {
     dropsRole: "保存后将从此任务移除 {{role}} 密钥角色（角色需要强制模式和钥匙串阻止）。正在运行的智能体从下一个请求起失去其机密。",

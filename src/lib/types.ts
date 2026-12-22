@@ -2062,6 +2062,10 @@ export interface EditTab extends BaseTab {
    *  relaunch, and it is cleared when a preview tab slot recycles to a
    *  different file. */
   syntax?: string;
+  /** Whether it gets the Markdown source / split / preview shell, when a
+   *  "Set syntax" pick says otherwise than the path does (GH #517). Absent:
+   *  the path decides. */
+  mdDoc?: boolean;
   /** The syntax worked out AUTOMATICALLY, written by the editor pane: the
    *  language the path resolves to, or, when the path matches nothing (an
    *  extension-less file, a `.txt` that is really YAML), a guess from the
@@ -2181,6 +2185,8 @@ export interface ExternalTab extends BaseTab {
   revealAt?: { line: number; col?: number };
   /** Manual "Set syntax" pick, session-only, as on EditTab. */
   syntax?: string;
+  /** As on EditTab. */
+  mdDoc?: boolean;
   /** Syntax resolved from the path (content sniff second), as on EditTab. */
   syntaxAuto?: string;
   /** Markdown source / split / preview, as on EditTab. Session-only. */

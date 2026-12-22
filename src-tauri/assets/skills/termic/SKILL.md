@@ -147,7 +147,7 @@ To reorder a task in its project's sidebar list (within its group, when it is in
 
 A scratchpad is a tab in a task that holds text outside the worktree: nothing in it reaches git, and the user sees it update as you write. Use one for findings, a plan, logs, or a running report meant to be READ, not committed: never drop throwaway `.md` files into the repo. Every `scratchpad` verb targets your own task unless you pass `--task`.
 
-- `"$TERMIC_CLI" scratchpad new --title "<title>" -c "<text>"` - create one and print its id. `-c -` reads stdin.
+- `"$TERMIC_CLI" scratchpad new --title "<title>" -c "<text>"` - create one and print its id. `-c -` reads stdin. Title it `<name>.md`, or pass `--syntax markdown`, for a rendered preview; `--syntax` takes any language name or extension (`yaml`, `json`, `plain`), and `write` takes it too.
 - `"$TERMIC_CLI" scratchpad write <id> --append -c "<text>"` - add to it; without `--append` the text replaces it.
 - `"$TERMIC_CLI" scratchpad read <id>` - print it, including the user's edits.
 - `"$TERMIC_CLI" scratchpad list` - every pad in the task, with ids.

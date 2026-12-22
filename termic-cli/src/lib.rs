@@ -1860,6 +1860,11 @@ are editable, and an untitled pad is named after its first line.
 -c/--content seeds the text; `-c -` reads stdin. --title names the pad and \
 keeps that name however the text changes.
 
+--syntax sets the language: a name, alias or file extension, such as \
+markdown, yaml, json, python or plain. Markdown opens with a rendered \
+preview. Without it the title's extension decides (--title notes.md is \
+Markdown), then the text.
+
 With --output-format json, one object: {\"task_id\", \"pads\": [{\"id\", \
 \"title\", \"syntax\", \"open\"}]}.
 
@@ -1875,6 +1880,11 @@ running, 5 CLI disabled, 6 refused, 8 connection lost."
         /// Initial text. `-` reads stdin.
         #[arg(short, long)]
         content: Option<String>,
+        /// The language it opens in: a name, alias or file extension
+        /// (markdown, yaml, json, python, plain). Default: from the title's
+        /// extension, else guessed from the text.
+        #[arg(long)]
+        syntax: Option<String>,
     },
     /// Replace a scratchpad's text, or append to it.
     #[command(
@@ -1902,6 +1912,9 @@ too large), 4 app not running, 5 CLI disabled, 6 refused, 8 connection lost."
         /// Add to the end instead of replacing.
         #[arg(long)]
         append: bool,
+        /// Change the language the pad shows in, as in `scratchpad new`.
+        #[arg(long)]
+        syntax: Option<String>,
     },
     /// Print a scratchpad's text on stdout (pipe-friendly).
     #[command(
@@ -3612,21 +3625,23 @@ fn execute_pad(
             scope: pad_scope(target),
             cwd,
         },
-        PadCmd::New { target, title, .. } => proto::Command::PadNew {
+        PadCmd::New { target, title, syntax, .. } => proto::Command::PadNew {
             task: pad_task(target),
             project: target.project.clone(),
             scope: pad_scope(target),
             title: title.clone(),
             content,
+            syntax: syntax.clone(),
             cwd,
         },
-        PadCmd::Write { pad, target, append, .. } => proto::Command::PadWrite {
+        PadCmd::Write { pad, target, append, syntax, .. } => proto::Command::PadWrite {
             task: pad_task(target),
             project: target.project.clone(),
             scope: pad_scope(target),
             pad: pad.clone(),
             content: content.unwrap_or_default(),
             append: *append,
+            syntax: syntax.clone(),
             cwd,
         },
         PadCmd::Read { pad, target } => proto::Command::PadRead {
@@ -5087,18 +5102,20 @@ mod tests {
 
     #[test]
     fn pad_parse_rules() {
-        let new = Cli::try_parse_from(["termic", "pad", "new", "--title", "findings", "-c", "# notes"]).unwrap();
-        let Cmd::Pad(PadCmd::New { target, title, content }) = &new.cmd else { panic!("not pad new") };
+        let new = Cli::try_parse_from(["termic", "pad", "new", "--title", "findings", "-c", "# notes", "--syntax", "markdown"]).unwrap();
+        let Cmd::Pad(PadCmd::New { target, title, content, syntax }) = &new.cmd else { panic!("not pad new") };
         assert_eq!(target.task, None);
         assert_eq!(title.as_deref(), Some("findings"));
         assert_eq!(content.as_deref(), Some("# notes"));
+        assert_eq!(syntax.as_deref(), Some("markdown"));
 
         // No -c on write means stdin, resolved before the socket.
         let w = Cli::try_parse_from(["termic", "pad", "write", "findings", "--append", "--task", "t1"]).unwrap();
-        let Cmd::Pad(PadCmd::Write { pad, target, content, append }) = &w.cmd else { panic!("not pad write") };
+        let Cmd::Pad(PadCmd::Write { pad, target, content, append, syntax }) = &w.cmd else { panic!("not pad write") };
         assert_eq!(pad, "findings");
         assert_eq!(target.task.as_deref(), Some("t1"));
         assert_eq!(content, &None);
+        assert_eq!(syntax, &None);
         assert!(*append);
 
         let r = Cli::try_parse_from(["termic", "pad", "read", "p1"]).unwrap();

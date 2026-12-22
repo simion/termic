@@ -1,7 +1,7 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
-  archiveTask, cliRpc, ensureActiveTask, openTask, requireTermicApi, snap, waitForAppShell, waitVisible,
+  clickWhenVisible, archiveTask, cliRpc, ensureActiveTask, openTask, requireTermicApi, snap, waitForAppShell, waitVisible,
 } from "../helpers";
 
 /** The seeded repo every spec shares (scripts/e2e-seed.mjs). */
@@ -673,5 +673,111 @@ describe("removing scratchpads from the CLI", () => {
     const again = await cliRpc({ cmd: "pad_clear", task: taskId });
     expect(again.ok).toBe(true);
     expect(again.data.pads).toEqual([]);
+  });
+});
+
+// GH #517: say what a pad or a file is, instead of leaving it to the guess.
+describe("choosing a syntax", () => {
+  let taskId = "";
+  const NOTES = "SYNTAX-NOTES";
+
+  after(async () => {
+    if (taskId) await archiveTask(taskId);
+    rmSync(path.join(fixture, NOTES), { force: true });
+  });
+
+  const padTab = (scratchId: string) => browser.execute((id, sid) =>
+    (window.__termic!.useApp.getState().tabs[id] ?? []).find((t: any) => t.scratchId === sid) ?? null, taskId, scratchId) as Promise<any>;
+  const front = (tabId: string) => browser.execute((id, t) => window.__termic!.useApp.getState().setActiveTabId(id, t), taskId, tabId);
+  // Laid out, not merely mounted: background tabs keep theirs in the DOM.
+  const shell = () => browser.execute((id) => [...document.querySelectorAll(`[data-task-id="${id}"] [data-testid="source-preview-shell"]`)]
+    .some((e) => e.getBoundingClientRect().width > 0), taskId) as Promise<boolean>;
+  const waitShell = (on: boolean) => browser.waitUntil(async () => (await shell()) === on, {
+    timeout: 10_000, timeoutMsg: `the preview shell never went ${on ? "up" : "away"}` });
+  const pick = async (tabId: string, lang: string) => {
+    await browser.execute((id, t) => window.__termic!.useUI.getState().openSyntaxPalette(id, t), taskId, tabId);
+    await clickWhenVisible(`[data-testid="syntax-palette"] [data-lang="${lang}"]`);
+    await browser.waitUntil(() => browser.execute((id, t, l) =>
+      (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.id === t)?.syntax === l, taskId, tabId, lang),
+    { timeout: 10_000, timeoutMsg: `${lang} was never picked` });
+  };
+
+  it("opens a pad titled notes.md as Markdown, with its preview", async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    taskId = await openTask("e2e-syntax");
+    const r = await cliRpc({ cmd: "pad_new", task: taskId, title: "notes.md", content: "# Plan\n\nShip it in **two** steps.\n" });
+    expect(r.ok).toBe(true);
+    expect(r.data.pads[0].syntax).toBe("Markdown");
+    const id = r.data.pads[0].id as string;
+    await browser.waitUntil(async () => !!(await padTab(id)), { timeout: 10_000, timeoutMsg: "the pad never opened" });
+    await front((await padTab(id)).id);
+    await waitShell(true);
+    await snap("syntax-pad-markdown.png");
+    const l = await cliRpc({ cmd: "pad_list", task: taskId });
+    expect(l.data.pads.find((p: any) => p.id === id).syntax).toBe("Markdown");
+  });
+
+  it("takes an explicit syntax over the title, and write changes it without losing the text", async () => {
+    const r = await cliRpc({ cmd: "pad_new", task: taskId, title: "config.md", content: "name: ci\n", syntax: "yml" });
+    expect(r.data.pads[0].syntax).toBe("YAML");
+    const id = r.data.pads[0].id as string;
+    await browser.waitUntil(async () => !!(await padTab(id)), { timeout: 10_000, timeoutMsg: "the pad never opened" });
+    await front((await padTab(id)).id);
+    await waitShell(false);
+    await cliRpc({ cmd: "pad_write", task: taskId, pad: id, content: "# Now a note\n", syntax: "markdown" });
+    await waitShell(true);
+    await cliRpc({ cmd: "pad_write", task: taskId, pad: id, content: "last line\n", append: true, syntax: "plain" });
+    await waitShell(false);
+    const read = await cliRpc({ cmd: "pad_read", task: taskId, pad: id });
+    expect(read.data.content).toBe("# Now a note\nlast line\n");
+    expect((await padTab(id)).syntax).toBe("Plain Text");
+  });
+
+  it("refuses a syntax it does not know, and creates nothing", async () => {
+    const before = (await cliRpc({ cmd: "pad_list", task: taskId })).data.pads.length;
+    const r = await cliRpc({ cmd: "pad_new", task: taskId, title: "x", syntax: "klingon" });
+    expect(r.ok).toBe(false);
+    expect(r.error.message).toContain('unknown syntax "klingon"');
+    expect((await cliRpc({ cmd: "pad_list", task: taskId })).data.pads.length).toBe(before);
+  });
+
+  it("gives a file with no extension the preview when Markdown is picked, never at the cost of unsaved edits", async () => {
+    writeFileSync(path.join(fixture, NOTES), "# Release notes\n\n- first\n- second\n");
+    const open = () => browser.execute((id, p) => {
+      const s = window.__termic!.useApp.getState();
+      return s.openPreviewTab(id, { type: "edit", path: p, title: p } as never);
+    }, taskId, NOTES);
+    await open();
+    const fileTab = () => browser.execute((id, p) =>
+      (window.__termic!.useApp.getState().tabs[id] ?? []).find((t: any) => t.type === "edit" && t.path === p) ?? null, taskId, NOTES) as Promise<any>;
+    await browser.waitUntil(async () => !!(await fileTab()), { timeout: 10_000, timeoutMsg: "the file never opened" });
+    const id = (await fileTab()).id as string;
+    await front(id);
+    await waitShell(false);
+    await pick(id, "Markdown");
+    await waitShell(true);
+    await snap("syntax-file-markdown.png");
+    await pick(id, "YAML");
+    await waitShell(false);
+
+    // Unsaved edits: the highlighting changes, the editor and its text stay.
+    await browser.waitUntil(() => browser.execute((tid) => {
+      const ed = [...document.querySelectorAll(`[data-task-id="${tid}"] .cm-editor`)]
+        .find((e) => e.getBoundingClientRect().width > 0) as (HTMLElement & { __cmView?: any }) | undefined;
+      if (!ed?.__cmView) return false;
+      ed.__cmView.dispatch({ changes: { from: 0, insert: "unsaved words\n" } });
+      return true;
+    }, taskId), { timeout: 10_000, timeoutMsg: "no editor to type into" });
+    await browser.waitUntil(async () => (await fileTab()).dirty === true, { timeout: 10_000, timeoutMsg: "the edit never made the tab dirty" });
+    await pick(id, "Markdown");
+    expect(await shell()).toBe(false);
+    const text = await browser.execute((tid) => {
+      const ed = [...document.querySelectorAll(`[data-task-id="${tid}"] .cm-editor`)]
+        .find((e) => e.getBoundingClientRect().width > 0) as (HTMLElement & { __cmView?: any }) | undefined;
+      return ed?.__cmView?.state.doc.toString() ?? "";
+    }, taskId);
+    expect(text).toContain("unsaved words");
+    await snap("syntax-file-dirty.png");
   });
 });

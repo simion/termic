@@ -2972,7 +2972,7 @@ export const useApp = create<AppState>((set, get) => ({
         // not carry over, or a preview tab silently mislabels every file
         // that lands in it afterwards. Same for `readOnly`, which the
         // editor re-asks for the new file on load.
-        syntax: undefined, syntaxAuto: undefined, readOnly: undefined,
+        syntax: undefined, syntaxAuto: undefined, mdDoc: undefined, readOnly: undefined,
           ...revealPatch,
         } as unknown as Tab : t);
         const newTree = setLeafActiveTabId(tree, activePaneLeaf.id, previewTab.id);
@@ -3015,7 +3015,7 @@ export const useApp = create<AppState>((set, get) => ({
         // not carry over, or a preview tab silently mislabels every file
         // that lands in it afterwards. Same for `readOnly`, which the
         // editor re-asks for the new file on load.
-        syntax: undefined, syntaxAuto: undefined, readOnly: undefined,
+        syntax: undefined, syntaxAuto: undefined, mdDoc: undefined, readOnly: undefined,
         ...revealPatch,
       } as unknown as Tab : t);
       return { tabs: { ...s.tabs, [taskId]: next }, ...setActive(previewTab.id) };
@@ -3050,6 +3050,11 @@ export const useApp = create<AppState>((set, get) => ({
       return { tabs: { ...s.tabs, [taskId]: next } };
     });
     get().syncDurableTabs(taskId);
+    // A pad renamed `notes.md` is Markdown, unless a syntax was picked.
+    const pad = (get().tabs[taskId] ?? []).find(t => t.id === tabId);
+    if (pad?.type === "scratch" && !pad.path && !pad.syntax) {
+      void import("@/lib/scratchTabs").then(m => m.syntaxFromPadTitle(taskId, tabId)).catch(() => {});
+    }
   },
 
   setTabProp: (taskId, tabId, key, value) => {

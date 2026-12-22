@@ -48,6 +48,15 @@ describe("detectSyntaxFromContent", () => {
     expect(detect("---\nfoo: bar\n")).toBe("YAML");
   });
 
+  it("does not take a Markdown note for YAML", () => {
+    // Frontmatter, and "Key: value" lines, with prose at the margin.
+    expect(detect("---\ntitle: Plan\nowner: alice\n---\n# Plan\n\nShip it in two steps.\n\n- one\n- two\n")).toBe("Markdown");
+    expect(detect("Status: done\nOwner: bob\n\n## Findings\n\nThe cache is stale.\n\n- fix it\n")).toBe("Markdown");
+    expect(detect("Status: done\nOwner: bob\n\nThe cache is stale.\n")).toBeNull();
+    // Still YAML: comments, lists, block scalars and quoted keys.
+    expect(detect("# deploy\nname: ci\n'on':\n- push\nrun: |\n  Some prose here\n")).toBe("YAML");
+  });
+
   it("needs more than the word FROM for a Dockerfile", () => {
     expect(detect("FROM rust:1.80 AS build\nRUN cargo build\n")).toBe("Dockerfile");
     expect(detect("Copied FROM the other document, verbatim.\n")).not.toBe("Dockerfile");

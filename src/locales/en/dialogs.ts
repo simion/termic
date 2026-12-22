@@ -908,6 +908,7 @@ export default {
     srDesc: "Choose the language this file is highlighted as.",
     placeholder: "Set syntax…",
     noMatching: "No matching syntax",
+    saveForPreview: "Save the file, then set Markdown again to get its preview.",
   },
   taskSandbox: {
     dropsRole: "Saving this removes the {{role}} Secrets role from this task (a role needs Enforce and the Keychain block). A running agent loses its secrets from its next request.",
