@@ -1,6 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import {
+import { waitGone,
   clickWhenVisible, archiveTask, cliRpc, ensureActiveTask, openTask, requireTermicApi, snap, waitForAppShell, waitVisible,
 } from "../helpers";
 
