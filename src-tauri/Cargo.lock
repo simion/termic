@@ -6170,6 +6170,7 @@ dependencies = [
  "core-foundation 0.9.4",
  "core-text",
  "dirs 5.0.1",
+ "dispatch2",
  "dunce",
  "flate2",
  "font-kit",

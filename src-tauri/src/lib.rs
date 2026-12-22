@@ -13675,6 +13675,9 @@ fn build_profile_window(app: &AppHandle, id: &ProfileId) -> tauri::Result<tauri:
     // cursor-monitor reposition below apply only to normally-sized
     // windows. position_on_cursor_monitor preserves a restored position
     // only when the whole window fits on that monitor.
+    #[cfg(target_os = "macos")]
+    fit_restored_window(&win);
+    #[cfg(not(target_os = "macos"))]
     if !win.is_maximized().unwrap_or(false) {
         // tauri-plugin-window-state restores prior bounds verbatim — it
         // does NOT enforce minWidth / minHeight. If a previous session
@@ -33380,6 +33383,7 @@ fn round_window_corners_for_tahoe(win: &tauri::WebviewWindow) {
 }
 
 /// Whether every edge of a restored window stays inside one monitor.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn window_fits_monitor(
     win_pos: tauri::PhysicalPosition<i32>,
     win_size: tauri::PhysicalSize<u32>,
@@ -33396,6 +33400,7 @@ fn window_fits_monitor(
         && top + i64::from(win_size.height) <= mon_top + i64::from(monitor_size.height)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn point_on_monitor(x: i64, y: i64, monitor: &tauri::Monitor) -> bool {
     let pos = monitor.position();
     let size = monitor.size();
@@ -33405,11 +33410,90 @@ fn point_on_monitor(x: i64, y: i64, monitor: &tauri::Monitor) -> bool {
         && y < i64::from(pos.y) + i64::from(size.height)
 }
 
+/// A window frame in AppKit's points: origin at the BOTTOM left.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame { x: f64, y: f64, w: f64, h: f64 }
+
+/// Where a restored window belongs in `area`, a screen without its menu bar and
+/// Dock. None: where it is. One that fits keeps the place the user gave it; one
+/// that does not is shrunk to the area and centred in it. A zoomed one fills it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn fit_frame(was: Frame, zoomed: bool, area: Frame) -> Option<Frame> {
+    let mut f = was;
+    // The plugin restores bounds verbatim, and a saved 188x90 came back as a
+    // postage stamp. A comfortable size, not the bare minimum; the top stays.
+    if f.w < 900.0 || f.h < 600.0 {
+        f = Frame { y: f.y + f.h - 900.0, w: 1400.0, h: 900.0, ..f };
+    }
+    // Half a point of slack: a 1x and a 2x screen round differently.
+    let fits = f.x >= area.x - 0.5 && f.y >= area.y - 0.5
+        && f.x + f.w <= area.x + area.w + 0.5 && f.y + f.h <= area.y + area.h + 0.5;
+    if !fits {
+        let (w, h) = if zoomed { (area.w, area.h) } else { (f.w.min(area.w), f.h.min(area.h)) };
+        f = Frame { x: area.x + ((area.w - w) / 2.0).round(), y: area.y + ((area.h - h) / 2.0).round(), w, h };
+    }
+    (f != was).then_some(f)
+}
+
+/// Fit a window just restored to the screen under the cursor (a zoomed one to
+/// its own).
+///
+/// On the main dispatch QUEUE, because that is where tao puts every size,
+/// position and maximize it is asked for: read straight after `restore_state`,
+/// the window still has the builder's 1500x1000 at no particular place. Fitting
+/// that opened it under a left Dock at every launch, and on a screen smaller
+/// than 1500x1000 (any laptop) replaced the saved size too. The queue is first
+/// in, first out, so this runs once they are applied, and it sets the frame
+/// directly rather than queueing again.
+#[cfg(target_os = "macos")]
+fn fit_restored_window(win: &tauri::WebviewWindow) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let win = win.clone();
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        let Ok(ns) = win.ns_window() else { return };
+        let ns = ns as *mut AnyObject;
+        if ns.is_null() {
+            return;
+        }
+        let frame = |r: NSRect| Frame { x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height };
+        // SAFETY: the main queue runs on the main thread, `ns` is tao's live
+        // NSWindow (`win` is alive), and these are public getters plus setFrame.
+        unsafe {
+            let zoomed: bool = msg_send![ns, isZoomed];
+            let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+            let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+            let count: usize = msg_send![screens, count];
+            let mut target: *mut AnyObject = msg_send![ns, screen];
+            for i in 0..count {
+                let s: *mut AnyObject = msg_send![screens, objectAtIndex: i];
+                let r = frame(msg_send![s, frame]);
+                let under_cursor = mouse.x >= r.x && mouse.x < r.x + r.w && mouse.y >= r.y && mouse.y < r.y + r.h;
+                if target.is_null() || (!zoomed && under_cursor) {
+                    target = s;
+                }
+            }
+            if target.is_null() {
+                return;
+            }
+            let was = frame(msg_send![ns, frame]);
+            let Some(f) = fit_frame(was, zoomed, frame(msg_send![target, visibleFrame])) else { return };
+            dlog(&format!("[window] {} restored to {was:?}, fitted to {f:?}", win.label()));
+            let rect = NSRect::new(NSPoint::new(f.x, f.y), NSSize::new(f.w, f.h));
+            let _: () = msg_send![ns, setFrame: rect, display: false];
+        }
+    });
+}
+
 /// A window saved maximized comes back at its PRE-maximize origin (the
 /// plugin's prev_x/prev_y) with the zoomed size, then `maximize()`. macOS
 /// sees a frame already the zoomed size and leaves it there, so a pre-zoom
 /// origin under a left Dock opened the window under the Dock every launch.
 /// Snap it onto its own monitor's work area when it hangs outside it.
+#[cfg(not(target_os = "macos"))]
 fn fit_maximized_to_work_area(win: &tauri::WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     let Some(monitor) = win.current_monitor()? else { return Ok(()) };
     let area = monitor.work_area();
@@ -33428,7 +33512,9 @@ fn fit_maximized_to_work_area(win: &tauri::WebviewWindow) -> Result<(), Box<dyn 
 }
 
 /// Center on the cursor's monitor, falling back to the saved window's monitor.
-/// Keep the restored position only if the whole window fits there.
+/// Keep the restored position only if the whole window fits there. macOS has
+/// its own (`fit_restored_window`).
+#[cfg(not(target_os = "macos"))]
 fn position_on_cursor_monitor(win: &tauri::WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     let monitors = win.available_monitors()?;
     let cursor = win.cursor_position().ok();
@@ -33472,7 +33558,9 @@ fn position_on_cursor_monitor(win: &tauri::WebviewWindow) -> Result<(), Box<dyn 
             "[window] clamped restored size {}x{} to {}x{}",
             win_size.width, win_size.height, new_w, new_h,
         ));
-        win_size = win.outer_size()?;
+        // Not read back: the change may not have been applied yet, and centring
+        // by the old size opened the window past the area's left edge.
+        win_size = tauri::PhysicalSize::new(new_w, new_h);
     }
 
     // Keep an explicitly chosen position when the entire restored window is
@@ -33848,6 +33936,30 @@ mod tests {
         let (files, lines) = super::count_untracked(&dir);
         assert_eq!((files, lines), (0, 0), "no repo means no answer, not a panic");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_restored_window_never_opens_under_the_dock() {
+        use super::{fit_frame, Frame};
+        let f = |x, y, w, h| Frame { x, y, w, h };
+        // A laptop with the Dock on the left: 64 pt of it, 33 of menu bar.
+        let area = f(64.0, 0.0, 1448.0, 949.0);
+        // The reported frame, then the builder's size it was centred by.
+        assert_eq!(fit_frame(f(38.0, 0.0, 1448.0, 949.0), false, area), Some(area));
+        assert_eq!(fit_frame(f(6.0, -18.0, 1500.0, 1000.0), false, area), Some(area));
+        // One that fits stays put, whatever its size: a laptop used to lose it.
+        for ok in [area, f(64.0, 100.0, 1000.0, 700.0), f(300.0, 40.0, 1100.0, 900.0)] {
+            assert_eq!(fit_frame(ok, false, area), None);
+        }
+        // Hanging off an edge: its own size, back inside.
+        assert_eq!(fit_frame(f(20.0, 100.0, 1000.0, 700.0), false, area), Some(f(288.0, 125.0, 1000.0, 700.0)));
+        // Zoomed at its old origin fills the area.
+        assert_eq!(fit_frame(f(20.0, 0.0, 1440.0, 949.0), true, area), Some(area));
+        assert_eq!(fit_frame(area, true, area), None);
+        // A postage stamp grows, and still fits.
+        let grown = fit_frame(f(300.0, 500.0, 188.0, 90.0), false, area).unwrap();
+        assert_eq!((grown.w, grown.h), (1400.0, 900.0));
+        assert_eq!(fit_frame(grown, false, area), None);
     }
 
     #[test]

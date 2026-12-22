@@ -170,6 +170,9 @@ windows-core = "0.61"
 # them here doesn't change resolution.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", features = ["exception"] }
+# tao queues window changes on the main dispatch queue; so do we, to run after
+# them (`fit_restored_window`). Already in the tree through tao.
+dispatch2 = "0.3"
 # The completion block of AVCaptureDevice requestAccessForMediaType (voice_audio.rs,
 # voice_mic_permission). Already in the tree via objc2.
 block2 = "0.6"

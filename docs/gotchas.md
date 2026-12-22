@@ -1325,6 +1325,22 @@ another emoji font, or tofu. It is AppImage only (a host WebKitGTK is newer),
 never overrides a `FONTCONFIG_FILE` the user set, and children lose ours by
 the same rule as the rest of the AppImage's environment.
 
+## macOS applies a window's size and place LATER, so reading them back lies
+
+tao puts `set_size`, `set_position` and `maximize` on the main dispatch queue.
+Until it has run, `outer_size`, `outer_position` and `is_maximized` still
+answer with the values from before. The launch code restored the saved bounds,
+read the window back, and saw the builder's 1500x1000 every time: on any screen
+smaller than that it replaced the saved size, and it centred by the old width,
+which put the window 26 pt under a Dock on the left. Two fixes that computed
+the right area (92627a14, `fit_maximized_to_work_area`) changed nothing,
+because they were fed the wrong window.
+
+`fit_restored_window` queues itself on the same queue, so it runs after them,
+and sets the NSWindow frame directly. To check a change here, write
+`.window-state-e2e.json` by hand, start the e2e binary, and measure the window
+with `CGWindowListCopyWindowInfo`: the unit test cannot see the queue.
+
 ## Terminal text is spread wide on a bare X11/XWayland compositor
 
 GTK takes an X11 app's font settings from an XSETTINGS daemon. GNOME and KDE
