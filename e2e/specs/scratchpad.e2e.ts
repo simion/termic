@@ -760,6 +760,27 @@ describe("choosing a syntax", () => {
     await pick(id, "Markdown");
     await waitShell(true);
     await snap("syntax-file-markdown.png");
+    // The new editor takes focus when it has loaded, which can be after the
+    // picker is open again: it stays, and keeps the keyboard.
+    await browser.execute((tid, t) => window.__termic!.useUI.getState().openSyntaxPalette(tid, t), taskId, id);
+    await waitVisible('[data-testid="syntax-palette"] [data-lang="YAML"]');
+    // The one on screen: other tabs' editors are in the DOM too, and hidden.
+    expect(await browser.execute((tid) => {
+      const ed = [...document.querySelectorAll<HTMLElement>(`[data-task-id="${tid}"] .cm-content`)].find((e) => e.getBoundingClientRect().width > 0);
+      let took = false;
+      ed?.addEventListener("focus", () => { took = true; }, { once: true });
+      ed?.focus();
+      return took;
+    }, taskId)).toBe(true);
+    await waitVisible('[data-testid="syntax-palette"] [data-lang="YAML"]');
+    expect(await browser.execute(() => document.activeElement === document.querySelector('[data-testid="syntax-palette"] input'))).toBe(true);
+    // A real click outside still closes it.
+    await browser.execute(() => {
+      const o = { bubbles: true, cancelable: true, pointerType: "mouse", button: 0, isPrimary: true, pointerId: 1, clientX: 5, clientY: 400 } as any;
+      const el = document.elementFromPoint(5, 400)!;
+      el.dispatchEvent(new PointerEvent("pointerdown", o)); el.dispatchEvent(new PointerEvent("pointerup", o));
+    });
+    await waitGone('[data-testid="syntax-palette"]');
     await pick(id, "YAML");
     await waitShell(false);
 

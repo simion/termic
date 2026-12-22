@@ -51,6 +51,7 @@ export function SyntaxPalette() {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   // The language list is fetched when the picker OPENS, never at import time.
@@ -153,6 +154,10 @@ export function SyntaxPalette() {
         <Dialog.Content
           data-testid="syntax-palette"
           onOpenAutoFocus={() => { returnFocusRef.current = (document.activeElement as HTMLElement) ?? null; }}
+          // Focus moving out is not a click outside. Picking Markdown swaps in
+          // another editor, which takes focus once it has loaded: a picker
+          // opened again by then closed by itself (a slow Windows machine).
+          onFocusOutside={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
           onCloseAutoFocus={(e) => {
             // Hand focus back where it came from (the editor, usually) rather
             // than letting it fall to <body> — same dance as PromptPalette.
@@ -172,6 +177,7 @@ export function SyntaxPalette() {
           <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2.5">
             <Search className="h-4 w-4 shrink-0 text-[var(--color-fg-faint)]" />
             <input
+              ref={inputRef}
               value={query}
               onChange={e => setQuery(e.target.value)}
               spellCheck={false}
