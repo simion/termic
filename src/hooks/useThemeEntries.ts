@@ -24,8 +24,9 @@ const THEME_LABELS: Record<Exclude<BuiltinThemeMode, "auto" | "light" | "dark">,
   matrix: "Matrix",
   rosepine: "Rosé Pine",
   monokai: "Monokai",
+  gruvbox: "Gruvbox Dark",
 };
-const THEME_ORDER: BuiltinThemeMode[] = ["auto", "light", "dark", "claude-contrast", "claude", "solarized", "cobalt", "matrix", "rosepine", "monokai"];
+const THEME_ORDER: BuiltinThemeMode[] = ["auto", "light", "dark", "claude-contrast", "claude", "solarized", "cobalt", "matrix", "rosepine", "monokai", "gruvbox"];
 
 export function useThemeEntries(): ThemeEntry[] {
   const { t } = useTranslation("dialogs");

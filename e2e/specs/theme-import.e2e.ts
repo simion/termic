@@ -515,4 +515,22 @@ describe("theme import (Ghostty / Warp)", () => {
     expect(await cssVar("--color-err")).toBe("#f92672");
     await snap("theme-builtin-monokai.png");
   });
+
+  it("applies Gruvbox Dark as COSMIC has it: brown panels and an aqua accent", async () => {
+    await browser.execute(() => window.__termic!.usePrefs.getState().setThemeMode("gruvbox"));
+    await browser.refresh();
+    await waitForAppShell();
+    await requireTermicApi();
+    await ensureActiveTask(taskId);
+    expect(await themeMode()).toBe("gruvbox");
+    await browser.waitUntil(async () => (await cssVar("--color-bg")) === "#282828");
+    expect(await cssVar("--color-bg-1")).toBe("#3c3836");
+    expect(await cssVar("--color-accent")).toBe("#689d6a");
+    await snap("theme-builtin-gruvbox.png");
+    await openList();
+    await filter("all");
+    expect((await sections()).find(g => g.labels.includes("Gruvbox Dark"))?.title).toMatch(/dark/i);
+    await snap("theme-builtin-gruvbox-list.png");
+    await closeList();
+  });
 });

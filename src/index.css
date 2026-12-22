@@ -609,6 +609,43 @@
     --color-palette-pink:   #ff79c6;
     color-scheme: dark;
   }
+
+  /* Gruvbox Dark, after the COSMIC desktop's (Pop!_OS): the window is
+     #282828, the panels #3c3836, and the accent is aqua, not Gruvbox's
+     usual orange. COSMIC derives its status colors (a mint, a pale pink);
+     here they are Gruvbox's own brights, which read as ok, warn and error
+     beside the terminal. Aqua is light, so ink on it is the base, ~4.8:1;
+     white-text button surfaces get Gruvbox's faded aqua. */
+  html.gruvbox {
+    --color-bg:          #282828;       /* bg0 */
+    --color-bg-1:        #3c3836;       /* bg1: sidebar / title bar / tabs */
+    --color-bg-2:        #45403d;
+    --color-bg-3:        #504945;       /* bg2: hover + active surfaces */
+    --color-fg:          #ebdbb2;       /* fg1 */
+    --color-fg-dim:      #bdae93;       /* fg3 */
+    --color-fg-faint:    #a08f7e;       /* gray, lifted for the lighter panels */
+    --color-border:      #665c54;       /* bg3 */
+    --color-border-soft: #504945;
+    --color-hover:       rgba(235, 219, 178, 0.06);
+    --color-sel:         rgba(104, 157, 106, 0.26);
+    --color-accent:      #689d6a;       /* aqua, COSMIC's accent */
+    --color-accent-soft: rgba(104, 157, 106, 0.24);
+    --color-accent-deep: #427b58;       /* faded aqua, ~4.9:1 with white text */
+    --color-accent-fg:   #282828;
+    --color-ok:          #b8bb26;
+    --color-ok-fg:       #282828;
+    --color-warn:        #fabd2f;
+    --color-err:         #fb4934;
+    --color-palette-red:    #fb4934;
+    --color-palette-orange: #fe8019;
+    --color-palette-yellow: #fabd2f;
+    --color-palette-green:  #b8bb26;
+    --color-palette-teal:   #8ec07c;
+    --color-palette-blue:   #83a598;
+    --color-palette-purple: #b16286;
+    --color-palette-pink:   #d3869b;
+    color-scheme: dark;
+  }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   /* The thumb shows only while the pointer is over what scrolls, the way
      macOS overlay scrollbars behave; at rest nothing is drawn. */
