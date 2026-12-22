@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.6.4",
+      "date": "2026-12-22",
+      "summary": "Choose the syntax a scratchpad or file opens in, and open a task on one of its tabs."
+    },
+    {
       "version": "2.6.3",
       "date": "2026-12-22",
       "summary": "A cleaner phone chat when you call Antigravity."
