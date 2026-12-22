@@ -15,18 +15,21 @@
 // clients speak it: claude needs nothing, codex needs one feature line,
 // so the page leads with codex because it is the one with setup to do.
 //
-// Both clients run the SAME helper command, which reads the 0600 file
+// Claude and codex run the SAME helper command, which reads the 0600 file
 // when they connect, so nothing durable holds a second copy and a
 // rotation is picked up on the next connect. Only the config syntax
 // differs: http_headers_helper in codex's TOML, headersHelper through
 // claude's own `mcp add-json`. The token value never renders here: the
 // copy affordance fetches it on click and hands it to the clipboard.
+//
+// Antigravity has no such helper: its config holds a copy of the token, so
+// the page says when that copy is out of date (agy_stale).
 
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import { mcpInstallClient, mcpRegenerateToken, mcpStatus, mcpToken } from "@/lib/ipc";
-import type { McpStatus } from "@/lib/types";
+import type { McpClient, McpStatus } from "@/lib/types";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useUI } from "@/store/ui";
 import { Button } from "@/components/ui/Button";
@@ -38,7 +41,7 @@ import { cn } from "@/lib/utils";
  *  Never `null`: that is the "still reading" sentinel, and a rejection left
  *  there parks the panel on it forever, with no retry and no path to the
  *  could-not-bind copy. */
-const UNBOUND: McpStatus = { url: null, token_path: null, codex_config: null, claude_command: null, lan_url: null, bind_error: null, claude_registered: false, claude_missing: [], codex_registered: false, claude_needs_update: false, codex_needs_update: false };
+const UNBOUND: McpStatus = { url: null, token_path: null, codex_config: null, claude_command: null, agy_command: null, lan_url: null, bind_error: null, claude_registered: false, claude_missing: [], codex_registered: false, agy_registered: false, agy_stale: false, claude_needs_update: false, codex_needs_update: false };
 
 /** A copyable monospace block. One component so every snippet shares the
  *  same chrome and copy affordance. */
@@ -83,7 +86,13 @@ function isLoopback(s: string): boolean {
 }
 
 /** The clients the Connect block offers, one shown at a time. */
-const CLIENTS = ["claude", "codex", "other"] as const;
+const CLIENTS = ["claude", "codex", "agy", "other"] as const;
+/** An agent's name, and the settings key of its button. */
+export const MCP_CLIENTS: Record<McpClient, { name: string; add: "mcp.addToClaude" | "mcp.addToCodex" | "mcp.addToAgy" }> = {
+  claude: { name: "Claude Code", add: "mcp.addToClaude" },
+  codex: { name: "Codex", add: "mcp.addToCodex" },
+  agy: { name: "Antigravity", add: "mcp.addToAgy" },
+};
 const linkClass = "text-[12px] text-[var(--color-fg-faint)] underline decoration-dotted underline-offset-2 hover:text-[var(--color-fg-dim)]";
 
 export function McpSection() {
@@ -174,7 +183,7 @@ export function McpSection() {
   /** Register with a client through its own config, so the common case
    *  is a button rather than a pasted block. The result line is shown
    *  rather than swallowed: this writes a file the user owns. */
-  async function install(client: "claude" | "codex") {
+  async function install(client: McpClient) {
     setInstalling(client);
     setInstalled(null);
     try {
@@ -266,7 +275,7 @@ export function McpSection() {
                         : "text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]",
                     )}
                   >
-                    {c === "claude" ? "Claude Code" : c === "codex" ? "Codex" : t("mcp.otherClient")}
+                    {c === "other" ? t("mcp.otherClient") : MCP_CLIENTS[c].name}
                   </button>
                 ))}
               </div>
@@ -277,15 +286,17 @@ export function McpSection() {
                       <p className="text-[12.5px] text-[var(--color-fg-dim)]">
                         {client === "claude"
                           ? t("mcp.claudeHint")
+                          : client === "agy"
+                          ? <Trans t={t} i18nKey="mcp.agyHint" components={{ 1: <code className="font-mono" /> }} />
                           : <Trans t={t} i18nKey="mcp.codexHint" components={{ 1: <code className="font-mono" /> }} />}
                       </p>
                       <Button variant="secondary" size="md" disabled={installing !== null} onClick={() => install(client)}>
-                        {installing === client ? t("mcp.adding") : client === "claude" ? t("mcp.addToClaude") : t("mcp.addToCodex")}
+                        {installing === client ? t("mcp.adding") : t(MCP_CLIENTS[client].add)}
                       </Button>
                     </div>
-                    {(client === "claude" ? status.claude_needs_update : status.codex_needs_update) && (
+                    {(client === "claude" ? status.claude_needs_update : client === "codex" ? status.codex_needs_update : status.agy_stale) && (
                       <p data-testid={`mcp-needs-update-${client}`} className="mt-2 text-[12px] text-[var(--color-warn,inherit)]">
-                        {t("mcp.needsTabUpdate")}
+                        {client === "agy" ? t("mcp.agyStale") : t("mcp.needsTabUpdate")}
                       </p>
                     )}
                     {installed?.client === client && (
@@ -299,10 +310,13 @@ export function McpSection() {
                       className="mt-2 flex items-center gap-1 text-[12px] text-[var(--color-fg-faint)] hover:text-[var(--color-fg-dim)]"
                     >
                       <ChevronRight className={cn("h-3 w-3 transition-transform", showBlock && "rotate-90")} />
-                      {client === "claude" ? t("mcp.showCommand") : t("mcp.showConfig")}
+                      {client === "codex" ? t("mcp.showConfig") : t("mcp.showCommand")}
                     </button>
                     {showBlock && client === "claude" && claudeCommand && (
                       <CopyRow text={claudeCommand} label={t("mcp.copyClaudeLabel")} className="mt-2" />
+                    )}
+                    {showBlock && client === "agy" && status.agy_command && (
+                      <CopyRow text={status.agy_command} label={t("mcp.copyAgyLabel")} className="mt-2" />
                     )}
                     {showBlock && client === "codex" && codexConfig && (
                       <CopyRow text={codexConfig} label={t("mcp.copyCodexLabel")} className="mt-2" />

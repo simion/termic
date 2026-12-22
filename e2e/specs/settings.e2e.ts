@@ -901,13 +901,13 @@ describe("settings rail", () => {
     // Read every client tab with its block open; the assertions below are
     // about what the section offers in all, wherever it sits.
     let pane = "";
-    for (const c of ["claude", "codex", "other"]) {
+    for (const c of ["claude", "codex", "agy", "other"]) {
       await clickPresent(`[data-testid="mcp-client-${c}"]`);
       if (c !== "other") {
         await clickPresent('[data-testid="mcp-show-block"]');
         // the block draws once its command is built, which is async (the
         // CLI sidecar's path on Windows) and can land after the click.
-        const marker = c === "claude" ? "claude mcp add-json" : "[mcp_servers.termic]";
+        const marker = c === "claude" ? "claude mcp add-json" : c === "codex" ? "[mcp_servers.termic]" : "agy mcp add";
         await browser.waitUntil(async () => (await paneText()).includes(marker),
           { timeout: 8_000, timeoutMsg: `the ${c} block never rendered` });
       }
@@ -917,7 +917,7 @@ describe("settings rail", () => {
           { timeout: 8_000, timeoutMsg: "the bound MCP URL never rendered" },
         );
       }
-      if (c === "codex") await snap("mcp-client-codex.png");
+      if (c === "codex" || c === "agy") await snap(`mcp-client-${c}.png`);
       pane += await paneText();
     }
     // One rule for both clients: a helper command that reads the token
@@ -933,6 +933,10 @@ describe("settings rail", () => {
     expect(pane).toContain("Add to Codex");
     expect(pane).toContain("Add to Claude Code");
     expect(pane).toContain("claude mcp add");
+    // Antigravity stores a copy, which its command reads from the file as it
+    // runs. Its button is not clicked here: it writes the real home's config.
+    expect(pane).toContain("Add to Antigravity");
+    expect(pane).toContain('agy mcp add -H "X-Termic-Token: $(cat ');
     // One credential path for both clients: the custom header, which is
     // what lets codex's headers helper carry it at all (it refuses
     // Authorization as reserved). Windows names no header in the text: its

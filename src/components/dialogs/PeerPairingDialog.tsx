@@ -37,7 +37,7 @@ export function PeerPairingDialog() {
   const { patch } = useBackendSettings();
   const readMcp = () =>
     mcpStatus()
-      .then(s => { setMcp(s); setNoAgent(!s.claude_registered && !s.codex_registered); })
+      .then(s => { setMcp(s); setNoAgent(!s.claude_registered && !s.codex_registered && !s.agy_registered); })
       .catch(() => {});
 
   useEffect(() => {

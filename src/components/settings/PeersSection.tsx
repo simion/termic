@@ -20,12 +20,13 @@ import { listen } from "@tauri-apps/api/event";
 import {
   PEER_CHANGED_EVENT, cliInstallStatus, mcpInstallClient, mcpStatus, openPath, peerPair, peerPairRequest, peerRefresh, peerRename, peerSetGrant, peerSetName, peerSetNote, peerStatus, peerUnpair, settingsLoad,
 } from "@/lib/ipc";
-import type { McpStatus, NearbyView, PeerGrant, PeerStatus, PeerView } from "@/lib/types";
+import type { McpClient, McpStatus, NearbyView, PeerGrant, PeerStatus, PeerView } from "@/lib/types";
 import { PEER_ROLES } from "./PeerRoles";
 import { useUI } from "@/store/ui";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Toggle, useBackendSettings } from "./Controls";
+import { MCP_CLIENTS } from "./McpSection";
 import { Card, DeviceRow, Empty, inline } from "./RemoteCard";
 import { AppDialog } from "@/components/ui/Dialog";
 import { PopoverContent, PopoverRoot, PopoverTrigger } from "@/components/ui/Popover";
@@ -171,7 +172,7 @@ export function PeersSection() {
     cliInstallStatus().then(s => setCliOnPath(!!s.path && s.on_path)).catch(() => setCliOnPath(false));
   }, []);
   useEffect(() => { readMcp(); }, [readMcp]);
-  const agentReady = otherAgent || cliOnPath || mcp?.claude_registered === true || mcp?.codex_registered === true;
+  const agentReady = otherAgent || cliOnPath || mcp?.claude_registered === true || mcp?.codex_registered === true || mcp?.agy_registered === true;
   const { enabled, save } = useSharing(status, refresh, readMcp);
   const [dialog, setDialog] = useState(false);
 
@@ -231,7 +232,7 @@ function SelfLine({ status, mcp, ready, viaCli, onMcpChanged, onOther, onChanged
   useEffect(() => { setName(selfName && selfName !== defaultName ? selfName : ""); }, [selfName, defaultName]);
   // Each address already carries its port ("192.168.1.10:23620").
   const where = status.addresses.length > 0 ? status.addresses.join(", ") : null;
-  const clients = [mcp?.claude_registered && "Claude Code", mcp?.codex_registered && "Codex"].filter(Boolean).join(", ");
+  const clients = [mcp?.claude_registered && "Claude Code", mcp?.codex_registered && "Codex", mcp?.agy_registered && "Antigravity"].filter(Boolean).join(", ");
 
   async function saveName() {
     const next = name.trim();
@@ -510,9 +511,9 @@ export function AgentSetup({ mcp, ready, onChanged, onOther }: {
   mcp: McpStatus | null; ready: boolean; onChanged: () => void; onOther: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const [installing, setInstalling] = useState<"claude" | "codex" | null>(null);
+  const [installing, setInstalling] = useState<McpClient | null>(null);
 
-  async function install(client: "claude" | "codex") {
+  async function install(client: McpClient) {
     setInstalling(client);
     try {
       useUI.getState().pushToast(await mcpInstallClient(client), "success");
@@ -524,10 +525,10 @@ export function AgentSetup({ mcp, ready, onChanged, onOther }: {
     }
   }
 
-  const clients = [mcp?.claude_registered && "Claude Code", mcp?.codex_registered && "Codex"].filter(Boolean).join(", ");
+  const clients = [mcp?.claude_registered && "Claude Code", mcp?.codex_registered && "Codex", mcp?.agy_registered && "Antigravity"].filter(Boolean).join(", ");
   const buttons = (variant: "primary" | "secondary") => (
     <div className="flex shrink-0 gap-2">
-      {(["claude", "codex"] as const).map(c => (
+      {(["claude", "codex", "agy"] as const).map(c => (
         <Button
           key={c}
           variant={variant}
@@ -536,7 +537,7 @@ export function AgentSetup({ mcp, ready, onChanged, onOther }: {
           disabled={installing !== null}
           onClick={() => void install(c)}
         >
-          {installing === c ? t("mcp.adding") : c === "claude" ? t("mcp.addToClaude") : t("mcp.addToCodex")}
+          {installing === c ? t("mcp.adding") : t(MCP_CLIENTS[c].add)}
         </Button>
       ))}
     </div>

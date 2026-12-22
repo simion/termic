@@ -366,7 +366,7 @@ this Termic's tools. "Share on this network" (`ShareToggle`) is on this page
 alone and covers computers only; phones have their own switch in Mobile.
 
 Pair a computer is enabled once an agent can reach a paired computer at
-all: Claude Code or Codex has Termic's MCP server, or the termic CLI is
+all: Claude Code, Codex or Antigravity has Termic's MCP server, or the termic CLI is
 on PATH (`termic --peer` needs no MCP), or the person says they wired
 another agent themselves.
 Turning sharing on still turns the MCP endpoint on with it (turning
@@ -401,8 +401,8 @@ showed the code may be on any screen: the one line on working together,
 then "What is X for?" with Just a pair / Orchestrator / Worker presets that
 fill the note, Done / Skip. A pairing is for agents, so the dialog also
 turns this Termic's MCP endpoint and CLI back on if either was switched
-off, and when neither Claude Code nor Codex has Termic yet it shows the
-Add to Claude Code / Add to Codex buttons inline. Registering stays a
+off, and when none of Claude Code, Codex and Antigravity has Termic yet it shows the
+Add to Claude Code / Codex / Antigravity buttons inline. Registering stays a
 click: it writes that agent's own config. Everything is read from
 `peer_status` and refreshed on `peer://changed`, never polled
 ([ipc.md](ipc.md)).

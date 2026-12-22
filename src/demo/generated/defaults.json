@@ -356,13 +356,16 @@
  "mcp_status": {
   "codex_config": null,
   "claude_command": null,
+  "agy_command": null,
   "url": null,
   "token_path": null,
   "lan_url": null,
   "bind_error": null,
   "claude_registered": false,
   "claude_missing": [],
-  "codex_registered": false
+  "codex_registered": false,
+  "agy_registered": false,
+  "agy_stale": false
  },
  "mcp_token": null,
  "open_external_url": {

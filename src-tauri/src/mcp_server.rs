@@ -2781,6 +2781,8 @@ pub(crate) struct McpStatus {
     codex_config: Option<String>,
     /// The claude registration command, likewise rendered once.
     claude_command: Option<String>,
+    /// Antigravity's, for the shell to fill the token into (`agy_command`).
+    agy_command: Option<String>,
     /// Live endpoint URL (None = not bound). The token is deliberately
     /// NOT here: the UI shows the file path, never the value.
     url: Option<String>,
@@ -2800,6 +2802,10 @@ pub(crate) struct McpStatus {
     /// The claude accounts still missing it while others have it, by name.
     claude_missing: Vec<String>,
     codex_registered: bool,
+    agy_registered: bool,
+    /// Antigravity keeps a COPY of the token and address, so it goes stale
+    /// when either changes: the entry is there and connects to nothing.
+    agy_stale: bool,
     /// True on macOS/Linux when an existing Termic-managed helper omits
     /// `X-Termic-Tab` so Settings can prompt the user to re-add it.
     claude_needs_update: bool,
@@ -2823,8 +2829,9 @@ pub(crate) fn mcp_status() -> McpStatus {
     };
     let rendered = url.as_ref().and_then(|u| {
         let dir = crate::global_dir().ok()?;
-        let helper = helper_command(&dir.join(MCP_TOKEN_FILE));
-        Some((codex_block(u, &helper), claude_command(u, &helper)))
+        let token = dir.join(MCP_TOKEN_FILE);
+        let helper = helper_command(&token);
+        Some((codex_block(u, &helper), claude_command(u, &helper), agy_command(u, &token)))
     });
     let claude_dirs = claude_config_dirs();
     let claude_total = claude_dirs.len();
@@ -2836,9 +2843,15 @@ pub(crate) fn mcp_status() -> McpStatus {
         .filter(|c| !claude_has_termic(c.dir.as_deref()))
         .map(|c| c.label)
         .collect();
+    let agy = agy_doc();
+    let agy_stale = url.as_ref().is_some_and(|u| {
+        let token = crate::global_dir().ok().and_then(|d| token_from_file(&d));
+        token.is_some_and(|t| agy_doc_is_stale(&agy, u, &t))
+    });
     McpStatus {
-        codex_config: rendered.as_ref().map(|(c, _)| c.clone()),
-        claude_command: rendered.as_ref().map(|(_, c)| c.clone()),
+        codex_config: rendered.as_ref().map(|(c, _, _)| c.clone()),
+        claude_command: rendered.as_ref().map(|(_, c, _)| c.clone()),
+        agy_command: rendered.as_ref().map(|(_, _, c)| c.clone()),
         token_path: url
             .is_some()
             .then(|| crate::global_dir().ok().map(|d| d.join(MCP_TOKEN_FILE).to_string_lossy().into_owned()))
@@ -2849,6 +2862,8 @@ pub(crate) fn mcp_status() -> McpStatus {
         claude_registered: claude_missing.is_empty(),
         claude_missing: if claude_missing.len() < claude_total { claude_missing } else { Vec::new() },
         codex_registered: codex_has_termic(),
+        agy_registered: agy.pointer("/mcpServers/termic").is_some(),
+        agy_stale,
         claude_needs_update,
         codex_needs_update: codex_needs_tab_update(),
     }
@@ -2934,6 +2949,47 @@ fn codex_text_has_termic(text: &str) -> bool {
         .ok()
         .and_then(|doc| doc.get("mcp_servers")?.get("termic").map(|_| ()))
         .is_some()
+}
+
+/// Antigravity's global MCP file. One for every account: `agy mcp add` writes
+/// here whatever GEMINI_CLI_HOME says (measured on 1.6.2).
+fn agy_config_path() -> Option<std::path::PathBuf> {
+    Some(dirs::home_dir()?.join(".gemini/config/mcp_config.json"))
+}
+
+/// That file, Null when it is missing, empty (agy creates it so) or unreadable.
+fn agy_doc() -> serde_json::Value {
+    agy_config_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn agy_doc_is_stale(doc: &serde_json::Value, url: &str, token: &str) -> bool {
+    doc.pointer("/mcpServers/termic").is_some_and(|s| {
+        let at = s.get("serverUrl").or_else(|| s.get("url")).and_then(|v| v.as_str());
+        let has = s.get("headers").and_then(|h| h.get(MCP_TOKEN_HEADER)).and_then(|v| v.as_str());
+        at != Some(url) || has != Some(token)
+    })
+}
+
+/// The file with our server in it, every other server kept. Err on one we do
+/// not understand, which is left alone.
+fn agy_config_with_termic(existing: &str, url: &str, token: &str) -> Result<String, String> {
+    let odd = "Antigravity's MCP config is not in a form this can edit safely, so it was left alone";
+    let mut doc: serde_json::Value = if existing.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(existing).map_err(|e| format!("{odd}: {e}"))?
+    };
+    doc.as_object_mut()
+        .ok_or(odd)?
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or(odd)?
+        .insert("termic".into(), serde_json::json!({ "serverUrl": url, "headers": { MCP_TOKEN_HEADER: token } }));
+    serde_json::to_string_pretty(&doc).map(|s| s + "\n").map_err(|e| e.to_string())
 }
 
 /// True ONLY for older Termic inline shell helpers that already carry
@@ -3061,6 +3117,17 @@ fn claude_command(url: &str, helper: &str) -> String {
     let json = serde_json::json!({ "type": "http", "url": url, "headersHelper": helper })
         .to_string();
     format!("claude mcp add-json termic {} -s user", shell_quote(&json))
+}
+
+/// Antigravity's registration command. It has no headers helper and expands no
+/// variables (1.6.2 sent `${TERMIC_TASK_ID}` as written), so it stores the
+/// token itself, and its tools do not know which task they are called from.
+/// The shell reads the token as the command runs, so no value is on screen;
+/// PowerShell takes the same `$(...)`.
+fn agy_command(url: &str, token_path: &Path) -> String {
+    let path = token_path.to_string_lossy();
+    let quoted = if cfg!(windows) { format!("'{}'", path.replace('\'', "''")) } else { shell_quote(&path) };
+    format!("agy mcp add -H \"{MCP_TOKEN_HEADER}: $(cat {quoted})\" termic {url}")
 }
 
 fn shell_quote(s: &str) -> String {
@@ -3272,6 +3339,29 @@ fn install_client_inner(client: &str) -> Result<String, String> {
                 " The previous file is saved beside it.".into()
             };
             Ok(format!("Added to Codex ({}).{note}", path.display()))
+        }
+        // Edited here rather than through `agy mcp add`, which would put the
+        // token in a process's arguments, where any user can list it.
+        "agy" | "antigravity" => {
+            let path = agy_config_path().ok_or("no home directory")?;
+            let token = token_from_file(&dir).ok_or("the endpoint has no token yet")?;
+            let existing = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+            };
+            let updated = agy_config_with_termic(&existing, &url, &token)?;
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            // Written beside it and moved over, 0600 since it holds the token.
+            // A link (a dotfiles setup) is followed, not replaced.
+            let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let tmp = real.with_extension("json.termic-tmp");
+            cli_server::write_token_file(&tmp, &updated)
+                .and_then(|()| std::fs::rename(&tmp, &real))
+                .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+            Ok(String::from("Added to Antigravity. Restart any running session to pick it up."))
         }
         other => Err(format!("unknown client \"{other}\"")),
     }
@@ -5171,6 +5261,44 @@ command = \"/bin/true\"\n";
         assert!(codex_text_has_termic("[mcp_servers.\"termic\"]\nurl = \"u\"\n"));
         assert!(!codex_text_has_termic("[mcp_servers.other]\nurl = \"u\"\n"));
         assert!(!codex_text_has_termic("not = [valid"));
+    }
+
+    #[test]
+    fn antigravity_gets_our_server_and_keeps_its_own() {
+        let url = "http://127.0.0.1:1/mcp";
+        // agy creates the file empty.
+        for empty in ["", "\n", "{}", r#"{"mcpServers":{}}"#] {
+            let doc: serde_json::Value = serde_json::from_str(&agy_config_with_termic(empty, url, "t1").unwrap()).unwrap();
+            assert_eq!(doc["mcpServers"]["termic"]["serverUrl"], url);
+            assert!(!agy_doc_is_stale(&doc, url, "t1"));
+            // A regenerated token or a new port leaves it connecting to nothing.
+            assert!(agy_doc_is_stale(&doc, url, "t2"));
+            assert!(agy_doc_is_stale(&doc, "http://127.0.0.1:2/mcp", "t1"));
+        }
+        let mine = r#"{"other":1,"mcpServers":{"fs":{"command":"npx"},"termic":{"serverUrl":"old","headers":{}}}}"#;
+        let doc: serde_json::Value = serde_json::from_str(&agy_config_with_termic(mine, url, "t1").unwrap()).unwrap();
+        assert_eq!(doc["mcpServers"]["fs"]["command"], "npx");
+        assert_eq!(doc["other"], 1);
+        assert!(!agy_doc_is_stale(&doc, url, "t1"));
+        for odd in ["not json", "[]", r#"{"mcpServers":[]}"#] {
+            assert!(agy_config_with_termic(odd, url, "t1").is_err(), "{odd}");
+        }
+        // Not registered is not stale.
+        assert!(!agy_doc_is_stale(&serde_json::Value::Null, url, "t1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_pasted_agy_command_reads_the_token_as_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("O'Brien token");
+        std::fs::write(&file, "s3cret").unwrap();
+        let cmd = agy_command("http://127.0.0.1:1/mcp", &file);
+        assert!(!cmd.contains("s3cret"));
+        // The shell's own parsing, with agy replaced by one line per argument.
+        let out = std::process::Command::new("sh").arg("-c").arg(format!("agy() {{ printf '%s\\n' \"$@\"; }}; {cmd}")).output().unwrap();
+        let args = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(args.lines().collect::<Vec<_>>(), ["mcp", "add", "-H", "X-Termic-Token: s3cret", "termic", "http://127.0.0.1:1/mcp"]);
     }
 
     #[test]

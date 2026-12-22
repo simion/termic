@@ -1109,6 +1109,9 @@ export interface CliInstallStatus {
   on_path: boolean;
 }
 
+/** The agents Termic can add its MCP server to by a button. */
+export type McpClient = "claude" | "codex" | "agy";
+
 /** Live state of the MCP endpoint (mcp_status). */
 export interface McpStatus {
   /** The codex config block and the claude registration command, both
@@ -1116,6 +1119,7 @@ export interface McpStatus {
    *  drift from what the install buttons do. Null when not bound. */
   codex_config: string | null;
   claude_command: string | null;
+  agy_command: string | null;
   /** Endpoint URL while the listener is bound, else null. */
   url: string | null;
   /** Path of the mcp-token file the client reads (never the value). */
@@ -1131,6 +1135,9 @@ export interface McpStatus {
   /** Claude accounts still missing it while others have it, by name. */
   claude_missing: string[];
   codex_registered: boolean;
+  agy_registered: boolean;
+  /** Antigravity's own copy of the token or address is out of date. */
+  agy_stale: boolean;
   /** True on macOS/Linux when a registered Termic helper predates X-Termic-Tab
    *  and should be re-added so agents carry tab lineage. */
   claude_needs_update?: boolean;

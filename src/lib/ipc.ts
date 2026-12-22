@@ -10,7 +10,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Project, ProjectMember, Task, CreateTaskArgs, CreateMultiArgs, CreateMultiMember, Settings, DiscoveredRepo,
   ImportableWorktree, CliInfo, ChangeFile, Changes, GitStatus, CheckoutResult, UpdateMode, UpdateResult, UpdateInfo, UpdateAllItem, FileEntry, Agent, RepoConfig,
-  SandboxMode, TaskDiffSummary, TaskDiffStat, DesktopIntegration, CliInstallStatus, McpStatus, BranchContext, PrPickList, PrScope, BlameFile, GitCommit, GitCompare, GitFile, GitLogPage, GitRef,
+  McpClient, SandboxMode, TaskDiffSummary, TaskDiffStat, DesktopIntegration, CliInstallStatus, McpStatus, BranchContext, PrPickList, PrScope, BlameFile, GitCommit, GitCompare, GitFile, GitLogPage, GitRef,
   ForgeCliStatus, ForgeProvider, ForgeRateStatus, TaskPrLookup, PeerStatus, PeerGrant, PairingView, PairModeView, PrLookup, MemberPrLookup, PrComment, IssueLookup, IssueScope, AgentHookStatus, HookPlan,
   ProfileView, ProfilesView, ProfileDeletePreview, AgentAccountsView, ExternalAppInfo,
   SyncStatus, SyncConnectInfo, SyncChange, SyncPrefsSnapshot, SyncRunResult,
@@ -1431,7 +1431,7 @@ export const mcpRegenerateToken = () => invoke<void>("mcp_regenerate_token");
 /** Register the running endpoint with a client ("claude" | "codex"), so
  *  setup is a button rather than a config block pasted by hand. Resolves
  *  to a human-readable confirmation; rejects with the reason. */
-export const mcpInstallClient  = (client: "claude" | "codex") =>
+export const mcpInstallClient  = (client: McpClient) =>
   invoke<string>("mcp_install_client", { client });
 // ───────────────────────── LAN peers ─────────────────────────
 // Settings > Pair computers and the global pairing dialog (docs/peers.md).
