@@ -376,6 +376,11 @@ user can observe in the app.
 
 ## What CI does (after `git push --tags`)
 
+A release that shows as failed with a Mac job "cancelled" and no steps got no
+runner: GitHub cancels a job that waits 15 minutes for one.
+`release-retry.yml` reruns those by itself, up to 10 attempts; a job that ran
+and failed is left for you. Do not cut a new version for it.
+
 `.github/workflows/release.yml`:
 
 1. **validate** — frontend type-check.

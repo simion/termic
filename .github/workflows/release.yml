@@ -135,9 +135,16 @@ jobs:
   # copied by ssh carries no quarantine); build-mac re-signs its own copy
   # with the Developer ID, because notarization refuses an unsigned or
   # ad-hoc Mach-O inside the app bundle.
+  #
+  # On the INTEL runners, which cross-compile arm64 fine: the arm64 ones run
+  # out, GitHub cancels a job that waits 15 minutes for one, and everything
+  # below needs this. One job per target, because they are about 3x slower.
   server-bins-mac:
     needs: validate
-    runs-on: macos-26
+    runs-on: macos-26-intel
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@v4
       # A Stable promoted from a beta is the beta's commit, whose files say
@@ -150,11 +157,11 @@ jobs:
           node-version: '20'
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
-      - run: node scripts/build-termic-server.mjs darwin
+          targets: ${{ matrix.target }}
+      - run: node scripts/build-termic-server.mjs ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
-          name: termic-server-mac
+          name: termic-server-${{ matrix.target }}
           path: src-tauri/resources/termic-server/termic-server-*
           if-no-files-found: error
 
