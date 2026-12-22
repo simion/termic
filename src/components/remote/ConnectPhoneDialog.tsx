@@ -63,7 +63,7 @@ const MIC_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Pr
  *  (docs/remote.md, "Voice"). Asked here, while someone is at the Mac: left
  *  to the first dictation, macOS's prompt waits on a screen nobody sees and
  *  Claude Code hears silence. */
-/** Phone voice: dictate to Claude Code and call it from a paired phone.
+/** Phone voice: dictate to the agents and call them from a paired phone.
  *  On means the Termic Remote Voice microphone and speaker are installed
  *  on this Mac; the switch installs or removes them (macOS asks for the
  *  password either way). */

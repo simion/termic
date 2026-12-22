@@ -1061,8 +1061,9 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   hands its main thread a `<realtime_delegation>` message that is left
   out. agy hands its agent a person's prompt `<talker_agent_context>` of
   `[<time>] user: "..."` and `[<time>] talker: "..."` lines, repeating
-  some of the last block's, so each line is read once by time and speaker
-  (`transcript.rs`).
+  some of the last block's, so each line is read once by time and speaker.
+  A call's first prompt puts `<voice_instructions>` before it, agy's own
+  words, left out (`transcript.rs`).
 - **End to end**: `agy_voice_end_to_end` and `codex_call_end_to_end`
   (`remote_voice.rs`, ignored) run the real agent in a PTY behind the stub
   host and drive it through the same `start` / `audio` / `stop` a phone's
@@ -1083,9 +1084,16 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   means the phone sent silence.
 - Testing on the iOS simulator: its microphone needs macOS's permission
   for `SimulatorTrampoline.xpc` (until it is answered, the app's audio
-  engine hangs in `inputNode`), and picks its input under Device > Sound;
-  "Use System Settings" follows the Mac's default input, which is Termic
-  Audio during a session, so pick BlackHole by name and play into it.
+  engine hangs in `inputNode`). It listens to the Mac's REAL microphone
+  until told otherwise, and a scripted run once dictated the room to
+  Claude Code (cancelled, but the audio had already gone to be
+  transcribed). First set the built-in microphone's input volume to 0,
+  then pick BlackHole under Device > Sound > Input (Xcode 27: Device Hub,
+  whose menu ignores a scripted click unless the app is in front and the
+  menu was opened), and check with Core Audio's process list
+  (`kAudioProcessPropertyDevices`) that the app holds BlackHole before
+  anything listens. "Use System Settings" follows the Mac's default input,
+  which is Termic Remote Voice during a session, so it hears itself.
 
 ## Not done / known limits
 

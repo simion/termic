@@ -713,7 +713,17 @@ pub fn parse_antigravity_steps<'a>(steps: impl IntoIterator<Item = (i64, &'a [u8
 /// person) and `[<time>] talker: "..."` (the voice). Each block repeats
 /// some lines of the last, so a line is keyed by its time and speaker.
 fn agy_talk(text: &str) -> Option<Vec<(String, &'static str, String)>> {
-    let body = text.trim().strip_prefix("<talker_agent_context>")?;
+    let text = text.trim();
+    // A call's first prompt opens with agy's own instructions, which name
+    // the context tag themselves: skip past their end, not to that mention.
+    let text = match text.strip_prefix("<voice_instructions>") {
+        Some(rest) => match rest.split_once("</voice_instructions>") {
+            Some((_, after)) if !after.trim().is_empty() => after.trim(),
+            _ => return Some(Vec::new()),
+        },
+        None => text,
+    };
+    let body = text.strip_prefix("<talker_agent_context>")?;
     let body = body.trim_end().strip_suffix("</talker_agent_context>").unwrap_or(body);
     let mut out: Vec<(String, &'static str, String)> = Vec::new();
     for line in body.lines() {
@@ -1551,6 +1561,10 @@ text(result);"#;
         let a = agy_talk("<talker_agent_context>\n[2026-12-21T16:53:07-08:00] user: \"what time is it?\"\n[2026-12-21T16:53:09-08:00] talker: \"It is\nlate.\"\n</talker_agent_context>").unwrap();
         assert_eq!(a.iter().map(|l| (l.1, l.2.as_str())).collect::<Vec<_>>(), [("user", "what time is it?"), ("assistant", "It is\nlate.")]);
         assert!(agy_talk("plain prompt").is_none());
+        // The first prompt of a call: instructions that mention the tag.
+        let first = agy_talk("<voice_instructions>\nWith <talker_agent_context>, a live voice\n1. Be brief.\n</voice_instructions>\n<talker_agent_context>\n[2026-12-21T16:53:07-08:00] user: \"fix it first\"\n</talker_agent_context>").unwrap();
+        assert_eq!(first.iter().map(|l| (l.1, l.2.as_str())).collect::<Vec<_>>(), [("user", "fix it first")]);
+        assert!(agy_talk("<voice_instructions>\nBe brief.\n</voice_instructions>").unwrap().is_empty());
     }
 
     #[test]
