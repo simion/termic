@@ -995,7 +995,7 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
 - **Termic Remote Voice** (`src-tauri/macos-audio/`) is a HAL plug-in: a virtual
   48 kHz microphone that plays what Termic feeds it (custom property
   `tfed`). No speaker. `build.rs` compiles it into the app; Settings >
-  Mobile's "Talk to Claude Code from your phone" switch installs or
+  Mobile's "Talk to your agents from your phone" switch installs or
   removes it in `/Library/Audio/Plug-Ins/HAL` behind an administrator
   prompt (`voice_device_set`); a phone's request on a Mac with it off is
   refused with a pointer there, and an outdated copy is updated (password

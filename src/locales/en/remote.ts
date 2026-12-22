@@ -14,7 +14,7 @@ export default {
   },
   mobile: {
     title: "Mobile",
-    lead: "Termic Remote on your phone: answer agents, send prompts, watch their terminals, and talk to Claude Code out loud.",
+    lead: "Termic Remote on your phone: answer agents, send prompts, watch their terminals, and talk to your agents out loud.",
     enable: "Enable mobile remote control",
     enableOn: "Phones you pair can reach this computer on this network. It is not announced on the network: a phone finds it from the code it scanned. Paired computers are a separate switch, in Pair computers.",
     enableOff: "Off: no phone can reach this computer. Paired phones stay paired and come back when you turn it on.",
@@ -48,8 +48,8 @@ export default {
   },
   phones: {
     title: "Mobile remote control",
-    voiceTitle: "Talk to Claude Code from your phone",
-    voiceHint: "Dictate to Claude Code, or call it and talk out loud, from a paired phone. Termic adds a microphone named Termic Remote Voice to this Mac. While you dictate or call from the phone it becomes the default input, so Claude Code hears your phone; your usual microphone comes back when it ends. During a call your phone hears only Claude Code, taken from Claude Code itself, so the Mac keeps its own speakers and the first call asks to record system audio. Calls need macOS 14.2 or later. Turning this on or off asks for your Mac's password; off removes the microphone.",
+    voiceTitle: "Talk to your agents from your phone",
+    voiceHint: "Dictate to Claude Code or Antigravity, or call Claude Code, Antigravity or Codex and talk out loud, from a paired phone, through each agent's own voice mode. Termic adds a microphone named Termic Remote Voice to this Mac. While you dictate or call from the phone it becomes the default input, so the agent hears your phone; your usual microphone comes back when it ends. During a call your phone hears only the agent, taken from the agent itself, so the Mac keeps its own speakers and the first call asks to record system audio. Calls need macOS 14.2 or later. Turning this on or off asks for your Mac's password; off removes the microphone.",
     voiceUpdate: "Termic Remote Voice on this Mac is an older version. Turn this off and on again to update it.",
     voiceFailed: "Could not change Termic Remote Voice: {{error}}",
     ios: "iPhone (App Store)",

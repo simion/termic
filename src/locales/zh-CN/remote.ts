@@ -13,7 +13,7 @@ export default {
   },
   mobile: {
     title: "手机",
-    lead: "手机上的 Termic Remote:回答代理、发送提示词、查看终端,还能与 Claude Code 语音对话。",
+    lead: "手机上的 Termic Remote:回答代理、发送提示词、查看终端,还能与你的代理语音对话。",
     enable: "启用手机遥控",
     enableOn: "你配对的手机可以在这个网络上连接这台电脑。电脑不会在网络上广播自己：手机通过扫描的二维码找到它。已配对的电脑是另一个开关，在“配对电脑”中。",
     enableOff: "关闭：任何手机都无法连接这台电脑。已配对的手机保持配对，重新打开后即可回来。",
@@ -47,8 +47,8 @@ export default {
   },
   phones: {
     title: "手机遥控",
-    voiceTitle: "用手机与 Claude Code 对话",
-    voiceHint: "在已配对的手机上向 Claude Code 口述，或与它语音通话。Termic 会在这台 Mac 上添加名为 Termic Remote Voice 的麦克风。在手机上口述或通话时，它会成为默认输入，这样 Claude Code 能听到手机；结束后恢复你原来的麦克风。通话时手机只会听到 Claude Code 的声音，直接取自 Claude Code，因此 Mac 仍使用自己的扬声器，第一次通话会请求录制系统音频的权限。通话需要 macOS 14.2 或更高版本。开启或关闭都需要输入 Mac 密码；关闭会移除这个麦克风。",
+    voiceTitle: "用手机与你的代理对话",
+    voiceHint: "在已配对的手机上，通过各代理自带的语音模式，向 Claude Code 或 Antigravity 口述，或与 Claude Code、Antigravity、Codex 语音通话。Termic 会在这台 Mac 上添加名为 Termic Remote Voice 的麦克风。在手机上口述或通话时，它会成为默认输入，这样代理能听到手机；结束后恢复你原来的麦克风。通话时手机只会听到代理的声音，直接取自代理本身，因此 Mac 仍使用自己的扬声器，第一次通话会请求录制系统音频的权限。通话需要 macOS 14.2 或更高版本。开启或关闭都需要输入 Mac 密码；关闭会移除这个麦克风。",
     voiceUpdate: "这台 Mac 上的 Termic Remote Voice 是旧版本。关闭再开启即可更新。",
     voiceFailed: "无法更改 Termic Remote Voice：{{error}}",
     ios: "iPhone(App Store)",
