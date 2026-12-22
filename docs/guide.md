@@ -118,6 +118,8 @@ One per launch, in this order of precedence.
 
 | Tip | The situation | Says |
 |---|---|---|
+| `phoneWaited` | the user is back after 5 minutes or more, and an agent had been blocked on them for that long | how long it waited, and that a phone could have answered |
+| `phoneAwake` | the user just asked for the computer to be kept awake | follow it from your phone |
 | `agentWaiting` | an agent has been waiting for 2.5s in a task the user is NOT looking at | click the pill to jump to it |
 | `reviewChanges` | the task has changed files, no agent in it is working, and the Git view is not open, for 3s | see the diff, commit, or open a pull request |
 | `commandPalette` | three days and three launches in, and the palette has never been opened | every action is in this list |
@@ -127,6 +129,25 @@ One per launch, in this order of precedence.
 
 The last three are about the task footer's agent chip. None fires on a chip
 that is simply showing numbers.
+
+### The phone app
+
+`phoneWaited` and `phoneAwake` do promote something, and they are allowed to
+because each waits for the moment a phone would have been the answer. The
+rules that keep them that (`src/lib/phoneTip.ts`):
+
+- **One of the two, ever.** Each names the other in `instead`: a tip does not
+  show once any tip in its `instead` has been seen.
+- **Never with a phone paired**, nor when that could not be read.
+- **Blocked, not finished.** A turn that merely ended was not waiting for
+  anybody. `unread.since` is when the agent became blocked.
+- **"Back" is the first input to Termic** after 5 minutes without any
+  (`onReturnFromAway`), so someone busy in another app counts as away.
+- **The moment passes** after a minute, and the tip waits for the next one.
+
+They carry a button: `cta` on the tip names the action (`CTA` in
+GuideLayer.tsx) and the copy's `cta` its label. Connect a phone opens with a
+short intro for someone with no phone paired (`PhoneIntro`).
 
 ### Why the component announces, instead of the layer looking
 

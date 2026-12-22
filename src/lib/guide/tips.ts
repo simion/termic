@@ -24,9 +24,14 @@ export const TIPS_PER_LAUNCH = 1;
 
 /** In order of precedence. */
 export const TIPS: readonly Tip[] = [
+  // The phone app, at the two moments it would have been the answer
+  // (lib/phoneTip.ts decides when). One of the two, ever. First: each is a
+  // moment that passes, and rarer than anything below. The first points at the
+  // task that waited, or at the pill when its row is not on screen.
+  { id: "phoneWaited", anchor: ["phoneWaited", "waiting-pill"], side: "right", instead: ["phoneAwake"], cta: "connectPhone" },
+  { id: "phoneAwake", side: "top", instead: ["phoneWaited"], cta: "connectPhone" },
   // An agent has been waiting for a couple of seconds in a task the user is
-  // not looking at. First, because it is the only tip about something
-  // happening right now. The pill decides when (WaitingAgentsPill.tsx).
+  // not looking at. The pill decides when (WaitingAgentsPill.tsx).
   { id: "agentWaiting", side: "bottom" },
   // The agent has stopped and the task has changed files: where to look at
   // them. The intro ends at "watch the mark", and this is the step after,

@@ -16,6 +16,7 @@ import { initTerminalDropHandler } from "@/lib/terminalDrop";
 import { initWindowlessMode } from "@/lib/windowlessMode";
 import { initModKeyClass } from "@/lib/modKeyClass";
 import { installRecentPlacesTracker } from "@/lib/recentPlacesTracker";
+import { initPhoneTip, noteReturn } from "@/lib/phoneTip";
 import { initUserPresence } from "@/lib/userPresence";
 import { initWindowFocus, pinWindowFocus } from "@/lib/windowFocus";
 
@@ -120,6 +121,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_E2E) {
       // Remote control (docs/remote.md): other machines and the open remote
       // task, so a spec can read what the sidebar is drawing from.
       useRemote: remote.useRemote,
+      noteReturn,
       // The pending update, so a spec can draw the update card without a
       // signed release to find (check() never returns one in a test build).
       useUpdate: update.useUpdate,
@@ -259,6 +261,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_E2E) {
 // plain hover). See modKeyClass.ts + index.css.
 initModKeyClass();
 initUserPresence();
+initPhoneTip();
 initWindowFocus();
 
 // Record what is on screen, so ⌃⇥ can step back through it. A subscription

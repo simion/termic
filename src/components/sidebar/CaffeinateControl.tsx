@@ -6,6 +6,8 @@ import { Tip } from "@/components/ui/Tooltip";
 import { PopoverRoot, PopoverTrigger, PopoverContent } from "@/components/ui/Popover";
 import { IS_MAC } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { useTip } from "@/lib/guide/useTip";
+import { noteKeptAwake, usePhoneTip } from "@/lib/phoneTip";
 import { caffeinatePermission, caffeinateRestoreOn, setCaffeinateRestore, recoverCaffeinate, initCaffeinate, INDEFINITE, lastCaffeinateFlags, lastCaffeinateHours, localDateTime, rememberCaffeinateFlags, rememberCaffeinateHours, matchesCaffeinateSettings, requestFromDraft, setCaffeinate, useCaffeinate, type CaffeinateTab } from "@/lib/caffeinate";
 
 const PRESETS = ["1", "2", "4", "8", "16", "24", INDEFINITE];
@@ -47,6 +49,8 @@ export function CaffeinateControl({ compact }: { compact: boolean }) {
     : status.working > 0 ? t(status.working === 1 ? "caffeinate.working_one" : "caffeinate.working_other", { count: status.working })
     : status.unknown > 0 ? t("caffeinate.unknown")
     : status.waiting > 0 ? t("caffeinate.waiting") : t("caffeinate.finishing");
+  // Once the panel is closed: it covers the cup the tip points at.
+  const tip = useTip(usePhoneTip(s => s.awake) && enabled && !open && "phoneAwake");
   const parsedUntil = new Date(until);
   const indefinite = mode === "duration" && hours.trim() === INDEFINITE;
   const action = mode === "agents" ? t("caffeinate.enableAuto")
@@ -91,14 +95,16 @@ export function CaffeinateControl({ compact }: { compact: boolean }) {
     if (typeof request === "string") { setError(t(`caffeinate.${request}`)); return; }
     if (mode === "duration") rememberCaffeinateHours(hours);
     rememberCaffeinateFlags(closedLid, display);
-    void act(() => setCaffeinate(request));
+    void act(async () => { await setCaffeinate(request); noteKeptAwake(); });
   };
   const inputClass = "h-9 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 text-[13px] text-[var(--color-fg)]";
   return (
     <PopoverRoot open={open} onOpenChange={openChanged}>
-      <Tip content={`${t("caffeinate.title")}: ${heading}${detail ? ` · ${detail}` : ""}`}>
+      {/* Not over the card pointing here: closing the panel leaves the cursor
+          on the cup, and its label covered the card's buttons. */}
+      <Tip stable content={tip ? undefined : `${t("caffeinate.title")}: ${heading}${detail ? ` · ${detail}` : ""}`}>
         <PopoverTrigger asChild>
-          <Button size="icon" variant="icon" data-testid="caffeinate-trigger" data-mode={status?.mode ?? "off"}
+          <Button size="icon" variant="icon" data-testid="caffeinate-trigger" data-guide={tip} data-mode={status?.mode ?? "off"}
             data-active={status?.active ?? false} aria-label={`${t("caffeinate.title")}: ${heading}`}
             className={cn("relative shrink-0", status?.active && "text-[var(--color-accent)]")}
           >

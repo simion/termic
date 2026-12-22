@@ -75,6 +75,11 @@ export default {
   },
   qr: {
     title: "连接手机",
+    introTitle: "在手机上使用你的智能体",
+    introAnswer: "一键回答问题",
+    introRead: "阅读对话、发送下一条提示词、使用终端",
+    introTalk: "口述，或给智能体打电话直接交谈",
+    introAlt: "手机上的 Termic Remote：Claude 询问应如何验证重定向，并以按钮形式给出两个答案",
     step1: "在手机上安装 Termic Remote。",
     step2: "打开它并扫描这个二维码。",
     step3: "你的任务会出现在手机上。",

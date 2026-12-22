@@ -3136,6 +3136,9 @@ export const useApp = create<AppState>((set, get) => ({
             ...(message ? { message } : null),
             ...(repeat ? { repeat: true } : null),
             ...(guess ? { guess: true } : null),
+            ...(reason === "attention"
+              ? { since: (t.type === "terminal" && t.unread?.reason === "attention" && t.unread.since) || Date.now() }
+              : null),
           },
         } as Tab
       : t);

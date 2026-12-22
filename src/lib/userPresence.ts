@@ -1,7 +1,8 @@
 // "The user just came back." One signal, derived from the only thing that
 // proves somebody is looking: input. Every keystroke, click and wheel tick
 // stamps `lastSeen`; the first one to land AWAY_MS or more after the previous
-// stamp is a return from absence and fans out to the subscribers.
+// stamp is a return from absence and fans out to the subscribers (one may ask
+// for a shorter absence).
 //
 // Window focus and visibilitychange count as input too, but they are not
 // enough on their own. The case this exists for: a laptop driven over Screen
@@ -24,7 +25,8 @@
 export const AWAY_MS = 10 * 60_000;
 
 type Listener = (awayMs: number) => void;
-const listeners = new Set<Listener>();
+/** Each with how long an absence has to be for it. */
+const listeners = new Map<Listener, number>();
 let lastSeen = Date.now();
 let initialized = false;
 
@@ -32,8 +34,7 @@ function seen(): void {
   const now = Date.now();
   const away = now - lastSeen;
   lastSeen = now;
-  if (away < AWAY_MS) return;
-  for (const l of listeners) { try { l(away); } catch { /* one bad subscriber must not starve the rest */ } }
+  for (const [l, after] of listeners) { if (away < after) continue; try { l(away); } catch { /* one bad subscriber must not starve the rest */ } }
 }
 
 export function initUserPresence(): void {
@@ -55,9 +56,9 @@ export function sinceLastInput(): number {
   return Date.now() - lastSeen;
 }
 
-/** Run `listener` on the first input after AWAY_MS or more without any.
+/** Run `listener` on the first input after `after` ms or more without any.
  *  Returns the unsubscribe. */
-export function onReturnFromAway(listener: Listener): () => void {
-  listeners.add(listener);
+export function onReturnFromAway(listener: Listener, after: number = AWAY_MS): () => void {
+  listeners.set(listener, after);
   return () => { listeners.delete(listener); };
 }

@@ -24,8 +24,10 @@ import { GitBranch, Link2, Sparkles, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useGuide } from "@/store/guide";
 import { anchorSelectors, candidates as relevant, hasPending, settled, type Candidate } from "@/lib/guide/rules";
-import type { GuideCtx } from "@/lib/guide/types";
+import type { GuideCtx, Tip } from "@/lib/guide/types";
 import { place, type Box, type Placement } from "@/lib/guide/place";
+import { spokenWait } from "@/lib/phoneTip";
+import { useRemote } from "@/lib/remote";
 import { WorkMarkLegend } from "@/components/WorkMarkLegend";
 import { cn } from "@/lib/utils";
 
@@ -84,6 +86,11 @@ function findAnchor(selectors: string[]): HTMLElement | null {
   }
   return null;
 }
+
+/** What a tip's own button does. */
+const CTA: Record<NonNullable<Tip["cta"]>, () => void> = {
+  connectPhone: () => useRemote.getState().setDialog({ phoneDialog: true }),
+};
 
 interface Shown { card: Candidate; el: HTMLElement; box: Box }
 
@@ -301,6 +308,9 @@ function Coachmark({ card, box }: { card: Candidate; box: Box }) {
   // A tip stands alone. That is the only difference the card knows about.
   const guide = card.kind === "step" ? card.guide : null;
   const copy = guide ? `guide.guides.${guide.id}.steps.${tip.id}` : `guide.tips.${tip.id}`;
+  const cta = card.kind === "tip" ? card.pointer.cta : undefined;
+  const waitedMs = useGuide(s => s.vars[tip.id]?.waitedMs);
+  const vars = waitedMs === undefined ? undefined : { wait: spokenWait(waitedMs, i18n.language) };
   const cardRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<Placement | null>(null);
 
@@ -429,7 +439,7 @@ function Coachmark({ card, box }: { card: Candidate; box: Box }) {
           )}
         </div>
         <div className="text-[13.5px] font-semibold leading-snug text-[var(--color-fg)]">
-          {t(`${copy}.title`)}
+          {t(`${copy}.title`, vars)}
         </div>
         {tip.extra === "taskModes" ? (
           // Two choices, two boxes, the same icons and names as the toggle
@@ -454,7 +464,7 @@ function Coachmark({ card, box }: { card: Candidate; box: Box }) {
           </p>
         )}
         {tip.extra === "workMarks" && <WorkMarkLegend compact className="mt-2.5" />}
-        <div className="mt-3 flex items-center justify-between gap-2">
+        <div className={cn("mt-3 flex items-center gap-2", cta ? "justify-end" : "justify-between")}>
           {tour ? (
             <button
               type="button"
@@ -465,7 +475,7 @@ function Coachmark({ card, box }: { card: Candidate; box: Box }) {
             >
               {t("guide.skipGuide")}
             </button>
-          ) : <span />}
+          ) : !cta && <span />}
           {/* On every card, action and passive steps included: someone who
               has read it can always make it go away. mousedown is cancelled
               so pressing it never takes the caret out of a field the card
@@ -477,10 +487,24 @@ function Coachmark({ card, box }: { card: Candidate; box: Box }) {
               data-testid="guide-tip-ok"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => markSeen(tip.id)}
-              className="rounded-md bg-[var(--color-accent-deep)] px-2.5 py-1 text-[12px] font-medium text-white hover:brightness-110"
+              className={cn("rounded-md px-2.5 py-1 text-[12px] font-medium", cta
+                ? "text-[var(--color-fg-dim)] hover:text-[var(--color-fg)]"
+                : "bg-[var(--color-accent-deep)] text-white hover:brightness-110")}
             >
               {t("guide.gotIt")}
             </button>
+          {cta && (
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="guide-tip-cta"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { markSeen(tip.id); CTA[cta](); }}
+              className="rounded-md bg-[var(--color-accent-deep)] px-2.5 py-1 text-[12px] font-medium text-white hover:brightness-110"
+            >
+              {t(`${copy}.cta`)}
+            </button>
+          )}
         </div>
       </div>
     </>,

@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   waitForAppShell, requireTermicApi, waitVisible, waitGone, waitForText, snap,
-  openTask, archiveTask, ensureActiveTask, dismissOverlays, readClipboard, clickMenuItemUntil,
+  openTask, archiveTask, clickPresent, ensureActiveTask, dismissOverlays, readClipboard, clickMenuItemUntil,
 } from "../helpers.js";
 
 const TIP = '[data-testid="guide-tip"]';
@@ -823,5 +823,88 @@ describe("a tip for a moment: an agent waiting", () => {
     await waitGone(TIP);
     await browser.execute(() => window.__termic!.useUI.getState().closeCommandPalette());
     expect((await present()).commandPalette).toBeUndefined();
+  });
+
+  /** An agent in that task has been blocked on the user for `minutes`. */
+  const blocked = (taskId: string, minutes: number | null) => browser.execute((id, m) => {
+    const s = window.__termic!.useApp.getState();
+    const tab = (s.tabs[id] ?? []).find((t: any) => t.type === "terminal");
+    s.patchTab(id, tab.id, { unread: m === null ? null : { reason: "attention", since: Date.now() - m * 60_000 } } as any);
+  }, taskId, minutes);
+  const back = () => browser.execute(() => (window.__termic as any).noteReturn());
+
+  it("tells someone back at the computer that an agent waited, and connects a phone from the card", async () => {
+    // Never said to someone with a phone paired, which an earlier spec may have left.
+    await browser.execute(async () => {
+      const t = window.__termic!;
+      for (const p of (await t.invoke("peer_status") as any).phones ?? []) await t.invoke("phone_unpair", { id: p.id });
+    });
+    await fresh();
+    await ensureActiveTask(here);
+    await blocked(there, 3);
+    await back();
+    expect(((await present()) as any).phoneWaited).toBeUndefined();
+    await blocked(there, 14);
+    await back();
+    await waitVisible(tip("phoneWaited"));
+    await waitForText("This agent waited 14 minutes for you");
+    const row = `[data-sidebar-task-id="${there}"]`;
+    await browser.waitUntil(() => ringHugs(row), { timeout: 5_000, timeoutMsg: "the ring is not round the task that waited" });
+    expect(await cardClearOf(row)).toBe(true);
+    await snap("guide-14-phone-waited.png");
+
+    await pressOnCard("guide-tip-cta");
+    await waitVisible('[data-testid="phone-intro"]');
+    await waitVisible('[data-testid="phone-qr"]');
+    await waitGone(TIP);
+    // The picture is really there, and nothing of the dialog is cut off.
+    expect(await browser.execute(() => (document.querySelector('[data-testid="phone-intro"] img') as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await snap("guide-15-phone-intro.png");
+    await browser.execute(() => (window.__termic as any).useRemote.getState().setDialog({ phoneDialog: false }));
+    await waitGone('[data-testid="phone-qr"]');
+    expect(await guideState("seen")).toContain("phoneWaited");
+  });
+
+  it("does not say it again when the computer is kept awake, and says it there when that comes first", async function () {
+    if (process.platform !== "darwin") this.skip();
+    const CUP = '[data-testid="caffeinate-trigger"]';
+    const keepAwake = async () => {
+      await clickPresent(CUP);
+      await waitVisible('[data-testid="caffeinate-panel"]');
+      await clickPresent('[data-testid="caffeinate-preset-1"]');
+      await clickPresent('[data-testid="caffeinate-apply"]');
+      await browser.waitUntil(() => browser.execute((c) => document.querySelector(c)?.getAttribute("data-mode") === "duration", CUP), { timeout: 8_000, timeoutMsg: "not kept awake" });
+      await clickPresent(CUP);
+      await waitGone('[data-testid="caffeinate-panel"]');
+    };
+    const letSleep = () => browser.execute(async () => { await window.__termic!.invoke("caffeinate_set", { request: { mode: "off" } }); });
+    try {
+      // The other one was seen, whatever this launch may still spend.
+      await browser.execute(() => window.__termic!.useGuide.setState({ seen: ["phoneWaited"], tipsSpent: 0 }));
+      await keepAwake();
+      expect(((await present()) as any).phoneAwake).toBeUndefined();
+      await letSleep();
+      await fresh();
+      await keepAwake();
+      await waitVisible(tip("phoneAwake"));
+      await browser.waitUntil(() => ringHugs(CUP), { timeout: 5_000, timeoutMsg: "the ring is not round the cup" });
+      // The cup's own label once sat on top of the card's buttons.
+      expect(await browser.execute(() => {
+        const b = document.querySelector('[data-testid="guide-tip-cta"]')!;
+        const r = b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      })).toBe(true);
+      await snap("guide-16-phone-awake.png");
+      await pressOnCard("guide-tip-ok");
+      await waitGone(TIP);
+      // And now a wait says nothing either.
+      await browser.execute(() => window.__termic!.useGuide.setState({ tipsSpent: 0 }));
+      await blocked(there, 20);
+      await back();
+      expect(((await present()) as any).phoneWaited).toBeUndefined();
+    } finally {
+      await letSleep();
+      await blocked(there, null);
+    }
   });
 });

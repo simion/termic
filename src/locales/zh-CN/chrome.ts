@@ -217,6 +217,16 @@ export default {
     },
     // lib/guide/tips.ts 中每条提示一项。
     tips: {
+      phoneWaited: {
+        title: "这个智能体等了你{{wait}}",
+        body: "下次用手机回复它。iPhone 和 Android 均免费。",
+        cta: "连接手机",
+      },
+      phoneAwake: {
+        title: "要让它继续运行吗？",
+        body: "用手机查看并回复你的智能体。iPhone 和 Android 均免费。",
+        cta: "连接手机",
+      },
       agentWaiting: {
         title: "有智能体在等你",
         body: "点击跳转过去。",

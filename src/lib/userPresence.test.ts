@@ -40,6 +40,15 @@ describe("onReturnFromAway", () => {
     off();
   });
 
+  it("fires sooner for a listener that asked for a shorter absence, and only for it", () => {
+    const short = vi.fn(), long = vi.fn();
+    const offs = [onReturnFromAway(short, AWAY_MS / 2), onReturnFromAway(long)];
+    vi.advanceTimersByTime(AWAY_MS / 2);
+    window.dispatchEvent(new KeyboardEvent("keydown"));
+    expect([short.mock.calls.length, long.mock.calls.length]).toEqual([1, 0]);
+    offs.forEach(f => f());
+  });
+
   it("fires once per return, not once per keystroke", () => {
     const cb = vi.fn();
     const off = onReturnFromAway(cb);

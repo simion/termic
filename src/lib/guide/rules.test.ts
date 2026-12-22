@@ -121,6 +121,12 @@ describe("tips", () => {
     expect(ids(candidates(both, { ...p, tipsSpent: 0 }))).toEqual(["addCredentials"]);
   });
 
+  it("say the same thing once: either phone tip ends the other", () => {
+    expect(ids(candidates(on("phoneWaited", "phoneAwake"), progress()))).toEqual(["phoneWaited", "phoneAwake"]);
+    for (const seen of ["phoneWaited", "phoneAwake"])
+      expect(candidates(on("phoneWaited", "phoneAwake"), progress({ seen: [seen] }))).toEqual([]);
+  });
+
   it("are never shown twice", () => {
     expect(candidates(on("addCredentials"), progress({ seen: ["addCredentials"] }))).toEqual([]);
   });

@@ -44,7 +44,7 @@ function live(p: GuideProgress, r: Registry): Candidate[] {
   }
   // Tips: the preference is on, and this launch has not spent its allowance.
   if (!p.tipsEnabled || p.tipsSpent >= TIPS_PER_LAUNCH) return [];
-  return r.tips.filter(t => unseen(t, p)).map(pointer => ({ kind: "tip", pointer }));
+  return r.tips.filter(t => unseen(t, p) && !t.instead?.some(id => p.seen.includes(id))).map(pointer => ({ kind: "tip", pointer }));
 }
 
 /** Whether anything could be drawn at all. The layer mounts its store

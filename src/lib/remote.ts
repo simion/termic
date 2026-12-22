@@ -168,6 +168,11 @@ export interface PhoneView {
   notify: [number, number];
 }
 
+/** Whether a phone is paired with this computer. Null when that could not be
+ *  read: not a "no". */
+export const anyPhonePaired = (): Promise<boolean | null> =>
+  invoke<{ phones?: PhoneView[] }>("peer_status").then(s => (s.phones?.length ?? 0) > 0, () => null);
+
 /** The QR code on offer (peer_status.phone_pairing). */
 export interface PhonePairingView {
   link: string;

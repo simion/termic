@@ -76,6 +76,11 @@ export default {
   },
   qr: {
     title: "Connect a phone",
+    introTitle: "Your agents, on your phone",
+    introAnswer: "Answer a question with one tap",
+    introRead: "Read the chat, send the next prompt, use the terminal",
+    introTalk: "Dictate, or call an agent and talk to it",
+    introAlt: "Termic Remote on a phone: Claude asks how a redirect should be validated, with two answers as buttons",
     step1: "Install Termic Remote on your phone.",
     step2: "Open it and scan this code.",
     step3: "Your tasks appear on the phone.",

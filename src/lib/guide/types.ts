@@ -97,6 +97,12 @@ export interface Tip extends Pointer {
    *  for a situation most users never reach. `false` only for a tip about a
    *  control that is always there, which then needs a `when`. */
   announced?: boolean;
+  /** Tips that say the same thing at another moment. Once one of them has
+   *  been seen, this one never shows. */
+  instead?: readonly string[];
+  /** A button on the card that does the thing, beside "Got it". Its label is
+   *  the copy's `cta`; what it does is GuideLayer's `CTA`. */
+  cta?: "connectPhone";
 }
 
 /** What the store knows. */

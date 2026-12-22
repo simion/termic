@@ -1746,6 +1746,9 @@ export interface BaseTab {
     /** Termic's own guess (a quiet screen, a clock), not the agent's report:
      *  marked here, never pushed to a phone. */
     guess?: boolean;
+    /** When the agent became blocked on the user, epoch ms. "attention" only,
+     *  and kept when the same wait is marked again. */
+    since?: number;
   } | null;
   /** Only meaningful for `edit` tabs, and for a `diff` tab whose right side
    *  (the file on disk) was edited: true when the buffer has

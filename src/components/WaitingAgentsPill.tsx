@@ -14,7 +14,8 @@ import { bindingGlyphs, bindingText } from "@/lib/shortcuts";
 import { waitingAttentionCount, waitingDoneCount, waitingElsewhere, jumpToNextWaiting } from "@/lib/waitingAgents";
 import { useCagedAsks } from "@/lib/cagedAsk";
 import { useGuide } from "@/store/guide";
-import { useHeld, useTip } from "@/lib/guide/useTip";
+import { usePhoneTip } from "@/lib/phoneTip";
+import { guideNames, useHeld, useTip } from "@/lib/guide/useTip";
 import { cn } from "@/lib/utils";
 
 /** How long an agent has to have been waiting, somewhere the user is not
@@ -53,6 +54,10 @@ export function WaitingAgentsPill() {
   const elsewhere = useApp(tipUnseen ? waitingElsewhere : NEVER);
   const tip = useTip(useHeld(settled && elsewhere, WAITING_TIP_AFTER_MS) && "agentWaiting");
 
+  // Back at the computer, and an agent had been blocked on them (phoneTip.ts).
+  // Announced here and not on the task's row, which a folded project unmounts.
+  useTip(usePhoneTip(s => s.waited !== null) && attention > 0 && "phoneWaited");
+
   if (!settled || count < 1) return null;
 
   const glyphs = binding ? bindingText(binding) : "";
@@ -66,7 +71,7 @@ export function WaitingAgentsPill() {
         onClick={() => { jumpToNextWaiting(); }}
         aria-label={label}
         data-testid="waiting-agents-pill"
-        data-guide={tip}
+        data-guide={guideNames("waiting-pill", tip)}
         data-attention={attention}
         data-done={done}
         // Warn-toned only while something is BLOCKED. A pill that is amber

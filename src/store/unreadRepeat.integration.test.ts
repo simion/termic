@@ -56,7 +56,7 @@ describe("a repeated done marks the dot without re-notifying", () => {
 
   it("keeps carrying the agent's own wording alongside the flag", () => {
     useApp.getState().markAttention("t1", "a", "attention", "Claude needs your permission", true);
-    expect(agentTab().unread).toEqual({
+    expect(agentTab().unread).toMatchObject({
       reason: "attention",
       message: "Claude needs your permission",
       repeat: true,

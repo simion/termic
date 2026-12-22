@@ -107,6 +107,9 @@ interface GuideState extends GuideProgress {
    *  how many controls announce each (lib/guide/useTip). */
   present: Readonly<Record<string, number>>;
   usage: GuideUsage;
+  /** Numbers a tip's copy needs, by tip, set by whoever announces it. */
+  vars: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  setTipVars: (tipId: string, vars: Record<string, number>) => void;
   /** A feature was used. Written the first time only, so calling this from
    *  a path that runs often costs one array lookup. */
   noteUsed: (feature: string) => void;
@@ -177,6 +180,8 @@ export const useGuide = create<GuideState>((set, get) => ({
   suppressed: !!import.meta.env.VITE_E2E,
   present: {},
   usage: launchUsage(),
+  vars: {},
+  setTipVars: (tipId, vars) => set(s => ({ vars: { ...s.vars, [tipId]: vars } })),
 
   noteUsed: (feature) => {
     const u = get().usage;

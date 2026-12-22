@@ -60,6 +60,8 @@ import { useProfiles } from "@/store/profiles";
 import { accentCss, profileSidebarWashCss } from "@/lib/accents";
 import { TaskWorkBadge } from "@/components/TaskWorkBadge";
 import { CallBadge } from "@/components/CallBadge";
+import { usePhoneTip } from "@/lib/phoneTip";
+import { guideNames } from "@/lib/guide/useTip";
 import { TaskPrBadge } from "@/components/TaskPrBadge";
 import { PlanBadge } from "@/components/task/PlanButton";
 import { CredentialsMenuItems } from "./CredentialsMenuItems";
@@ -3403,6 +3405,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
   // name. Past the cap the task expands to reach them, which is what the tab
   // strip makes it do anyway.
   const runRowTabs = terminalTabs.filter(t => !!t.runTab);
+  const waitedForUser = usePhoneTip(x => x.waited === w.id);
   const collapsedRunTabs = runRowTabs.length <= COLLAPSED_RUN_BUTTON_CAP ? runRowTabs : [];
   // The sidebar only renders terminal tabs as child rows; edit/diff tabs
   // are transient file views with no row. When the active tab is one of
@@ -3714,7 +3717,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
         // A server task's state as the row shows it, from its tabs once
         // open here, else the box's own reading (e2e reads this).
         data-remote-state={serverId ? (hasAttention ? "waiting" : hasDone ? "done" : hasWorking ? "working" : isLoaded ? "idle" : "inactive") : undefined}
-        data-guide={isActive ? "active-task-row" : undefined}
+        data-guide={guideNames(isActive && "active-task-row", waitedForUser && "phoneWaited")}
         style={dragging ? { transform: `translateY(${dragTy}px)`, position: "relative", zIndex: 20 } : undefined}
         onPointerDown={onDragPointerDown ? (e) => onDragPointerDown(e, w) : undefined}
         onClick={(e) => {

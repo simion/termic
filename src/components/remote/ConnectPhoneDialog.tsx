@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { Check, ChevronDown, ChevronRight, Mic, RefreshCw, Wifi, Globe, Network, ShieldAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, MessageCircleQuestion, MessagesSquare, Mic, RefreshCw, Wifi, Globe, Network, ShieldAlert } from "lucide-react";
 import { AppDialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -20,8 +20,10 @@ import { useUI } from "@/store/ui";
 import { cn } from "@/lib/utils";
 import { IS_MAC } from "@/lib/platform";
 import {
-  PHONE_PAIRED_EVENT, addressKind, countdown, phonePairCancel, phonePairStart, phoneRename, useRemote, voiceDeviceSet, voiceDeviceStatus, voiceMicPermission, type PhonePairingView,
+  PHONE_PAIRED_EVENT, addressKind, anyPhonePaired, countdown, phonePairCancel, phonePairStart, phoneRename, useRemote, voiceDeviceSet, voiceDeviceStatus, voiceMicPermission, type PhonePairingView,
 } from "@/lib/remote";
+
+import phoneQuestion from "./phone-question.webp";
 
 type Paired = { id: string; name: string };
 
@@ -126,11 +128,45 @@ function PhoneMicSetting() {
 export function ConnectPhoneDialog() {
   const open = useRemote(s => s.phoneDialog);
   const setDialog = useRemote(s => s.setDialog);
+  // Known before the dialog draws, so the intro never pushes the code down.
+  const [first, setFirst] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!open) return setFirst(null);
+    let live = true;
+    void anyPhonePaired().then(v => { if (live) setFirst(v === false); });
+    return () => { live = false; };
+  }, [open]);
   // Mounted only while open, so its timers and listeners live with it.
-  return open ? <ConnectPhoneBody onClose={() => setDialog({ phoneDialog: false })} /> : null;
+  return open && first !== null ? <ConnectPhoneBody first={first} onClose={() => setDialog({ phoneDialog: false })} /> : null;
 }
 
-function ConnectPhoneBody({ onClose }: { onClose: () => void }) {
+/** What the phone app is for, to someone who has not paired one. */
+function PhoneIntro() {
+  const { t } = useTranslation("remote");
+  const lines = [
+    [MessageCircleQuestion, t("qr.introAnswer")],
+    [MessagesSquare, t("qr.introRead")],
+    ...(IS_MAC ? [[Mic, t("qr.introTalk")] as const] : []),
+  ] as const;
+  return (
+    <div data-testid="phone-intro" className="flex items-center gap-5 rounded-lg border border-[var(--color-border-soft)] bg-[var(--color-bg-2)] p-3.5">
+      <img src={phoneQuestion} alt={t("qr.introAlt")} width={480} height={300} className="h-auto w-[204px] shrink-0 rounded-md" />
+      <div className="min-w-0">
+        <div className="text-[14px] font-semibold text-[var(--color-fg)]">{t("qr.introTitle")}</div>
+        <ul className="mt-2 flex flex-col gap-1.5 text-[13px] text-[var(--color-fg-dim)]">
+          {lines.map(([Icon, line]) => (
+            <li key={line} className="flex gap-2">
+              <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function ConnectPhoneBody({ first, onClose }: { first: boolean; onClose: () => void }) {
   const { t } = useTranslation("remote");
   const [view, setView] = useState<PhonePairingView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -228,6 +264,7 @@ function ConnectPhoneBody({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <div className="flex flex-col gap-4">
+          {first && <PhoneIntro />}
           <div className="flex gap-5">
             <div className="relative flex h-[232px] w-[232px] shrink-0 items-center justify-center rounded-lg bg-white">
               {view ? (

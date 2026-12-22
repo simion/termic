@@ -224,6 +224,16 @@ export default {
     },
     // One entry per tip in lib/guide/tips.ts, by id.
     tips: {
+      phoneWaited: {
+        title: "This agent waited {{wait}} for you",
+        body: "Next time, answer it from your phone. Free for iPhone and Android.",
+        cta: "Connect a phone",
+      },
+      phoneAwake: {
+        title: "Leaving it running?",
+        body: "Follow your agents and answer them from your phone. Free for iPhone and Android.",
+        cta: "Connect a phone",
+      },
       agentWaiting: {
         title: "An agent is waiting on you",
         body: "Click to jump to it.",
