@@ -4,6 +4,20 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.2] - 2026-12-22
+
+Talk to Antigravity and Codex from your phone, not just Claude Code.
+
+### Features
+- Remote: the phone app and a task's footer now talk to Antigravity and Codex as well as Claude Code. Antigravity dictates (hold or tap the mic) and takes calls through its own `/voice`; Codex takes calls, through its voice conversation (it has no dictation, so only the call button shows). Needs the phone app's latest update.
+- Remote: what you and the agent say on a call with Codex or Antigravity now shows in the phone's chat, as Claude Code's already did.
+- Pairing a computer turns Termic's MCP endpoint and CLI back on if they were off, on both machines, and the dialog offers Add to Claude Code and Add to Codex right there.
+- A task woken from your phone or another computer starts its agent without stopping at the agent's own update prompt, as tasks agents start already do.
+
+### Bug fixes
+- Taking over a call from the desk on the phone no longer lets Claude Code hear itself: the call restarts on the phone's microphone.
+- If Termic quit during a phone voice session, the Mac's microphone stayed on Termic Remote Voice. Your microphone now comes back at the next launch.
+
 ## [2.6.1] - 2026-12-20
 
 Talk to Claude Code from your phone, at VPN speed from anywhere.

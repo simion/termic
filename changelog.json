@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.6.2",
+      "date": "2026-12-22",
+      "summary": "Talk to Antigravity and Codex from your phone, not just Claude Code."
+    },
+    {
       "version": "2.6.1",
       "date": "2026-12-20",
       "summary": "Talk to Claude Code from your phone, at VPN speed from anywhere."
