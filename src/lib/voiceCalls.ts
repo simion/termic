@@ -24,7 +24,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
 
 export const useVoiceCalls = create<{ calls: Record<string, Call> }>(() => ({ calls: {} }));
 
-/** The last `n` rows with content at the BOTTOM of the buffer, wherever the
+/** The last `n` rows (Codex draws up to seven from its call row down) at the BOTTOM of the buffer, wherever the
  *  user has scrolled to. */
 function lastRows(t: Terminal, n: number): string[] {
   const buf = t.buffer.active;
@@ -44,7 +44,7 @@ const REDRAW_MS = 2000;
 
 const read = (id: string, v: VoiceTab): CallState => {
   const t = v.term();
-  const now = t && v.pty() ? callState(v.agent, lastRows(t, 6)) : null;
+  const now = t && v.pty() ? callState(v.agent, lastRows(t, 10)) : null;
   const due = sent.get(id);
   if (!due) return now;
   if (now && now !== due.state && Date.now() < due.until) return due.state;

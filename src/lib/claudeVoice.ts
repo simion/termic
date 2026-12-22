@@ -3,7 +3,7 @@
 // These read what its screen says; the keys are below.
 
 /** Claude Code's footer while a `/voice call` is up offers to hang up. */
-export const inCall = (rows: string[]): boolean => rows.some(r => r.includes("ctrl+x h to hang up"));
+export const inCall = (rows: string[]): boolean => rows.some(r => /\bCall\b.*ctrl\+x h to hang up/.test(r));
 
 /** A held key repeats about every 30 ms; Claude Code takes a gap well over
  *  that as a release (remote_voice.rs HOLD_EVERY). */
@@ -12,6 +12,9 @@ export const HOLD_EVERY_MS = 40;
 export const HOLD_KEY = " ";
 /** Ctrl+X H: hang up. */
 export const HANG_UP = "\x18h";
+/** Ctrl+S: Claude Code stashes the draft in its box, and restores it after
+ *  the next prompt or command. */
+export const STASH = "\x13";
 /** Time for `/voice hold` to take before the key is held. */
 export const MODE_SETTLE_MS = 1200;
 
@@ -27,8 +30,8 @@ export function boxText(rows: string[]): string | null {
 }
 
 // Antigravity CLI (`agy`) has its own voice, driven the same way
-// (remote_voice.rs `Agent`): `/voice dictate` records into its box and Enter
-// inserts the words, `/voice live` is a call and F7 hangs up.
+// (remote_voice.rs `Agent`), here by its keys, which take a draft in the box as
+// it is: F5 (`/voice dictate`), F6 (`/voice live`) and F7 to hang up.
 
 /** The agents whose voice the footer drives, by their built-in id. Codex
  *  has a call only (its `/voice` conversation, toggled by F8), no dictation. */
@@ -47,12 +50,10 @@ export const CODEX_TOGGLE = "\x1b[19~";
 export const codexInCall = (rows: string[]): boolean =>
   rows.some(r => { const t = r.trim(); return t.startsWith("voice ") && t.includes("/voice stop"); });
 
-/** The text in Codex's input row (the last `›` row, dim placeholder dropped). */
-export function codexBoxText(rows: string[]): string | null {
-  for (let i = rows.length - 1; i >= 0; i--) if (rows[i] === "›" || rows[i].startsWith("› ")) return rows[i].slice(1).trim();
-  return null;
-}
-
+/** F5: Antigravity starts dictating, and inserts what it heard. */
+export const AGY_DICTATE = "\x1b[15~";
+/** F6: starts its live voice (and mutes it once it is up). */
+export const AGY_CALL = "\x1b[17~";
 /** F7: Antigravity's hang-up key. */
 export const AGY_HANG_UP = "\x1b[18~";
 
@@ -60,16 +61,6 @@ export const AGY_HANG_UP = "\x1b[18~";
  *  `● Live 00:08 · speaking · f6 mute · f7 hang up`. */
 export const agyInCall = (rows: string[]): boolean =>
   rows.some(r => { const t = r.trim().replace(/^[●○]\s*/, ""); return t.startsWith("Live ") && t.includes("hang up"); });
-
-/** The text in Antigravity's input box: the last `>` row right under a
- *  rule (dim placeholder cells already dropped). Null when no box is on screen. */
-export function agyBoxText(rows: string[]): string | null {
-  for (let i = rows.length - 1; i > 0; i--) {
-    const above = rows[i - 1].trim();
-    if ((rows[i] === ">" || rows[i].startsWith("> ")) && above.startsWith("────")) return rows[i].slice(1).trim();
-  }
-  return null;
-}
 
 /** What an agent's last rows say about a call. */
 export type CallState = "on" | "muted" | null;

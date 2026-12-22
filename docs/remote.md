@@ -1071,9 +1071,14 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   mutes every other call first and unmutes only those afterwards. The mute
   keys TOGGLE (ctrl+x m, F6, F9), so the screen is read before one is sent:
   all three agents offer "unmute" in the call's row while muted (seen in
-  Claude Code 2.1.355 and agy 1.6.2; Codex 0.179 from its strings). A state
+  Claude Code 2.1.355, agy 1.6.2 and Codex 0.179). A state
   just sent wins over the screen for 2 s, until the agent has redrawn.
   Dictation started from the keyboard, or in another app, is not seen.
+  The footer never asks for an empty input box: a held Space (Claude Code)
+  and F5 (Antigravity) add to a draft, F6 and F8 start a call around one, and
+  for Claude Code's typed `/voice call` a draft is stashed first (ctrl+s;
+  Claude Code restores it by itself). The phone's dictation still empties
+  the box, and a draft at the desk with it.
 - **End to end**: `agy_voice_end_to_end` and `codex_call_end_to_end`
   (`remote_voice.rs`, ignored) run the real agent in a PTY behind the stub
   host and drive it through the same `start` / `audio` / `stop` a phone's

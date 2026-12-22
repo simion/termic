@@ -404,7 +404,6 @@ export default {
     voiceUnmute: "Unmute the call",
     voiceHangUpTip: "Hang up the call",
     voiceNoBox: "{{agent}} is not at its prompt",
-    voiceBoxBusy: "Clear {{agent}}'s input box first",
     terminal: "Terminal",
     sandboxDegraded: "Sandbox degraded",
     sandboxOff: "Sandbox off",

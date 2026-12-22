@@ -396,7 +396,6 @@ export default {
     voiceUnmute: "取消通话静音",
     voiceHangUpTip: "挂断通话",
     voiceNoBox: "{{agent}} 不在输入提示处",
-    voiceBoxBusy: "请先清空 {{agent}} 的输入框",
     terminal: "终端",
     sandboxDegraded: "沙箱已降级",
     sandboxOff: "沙箱关闭",

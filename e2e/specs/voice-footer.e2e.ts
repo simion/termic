@@ -78,8 +78,11 @@ describe("a call shows in the sidebar, and is muted while dictating elsewhere", 
     await browser.execute(async (id, command) => {
       const t = window.__termic!;
       const agents = t.useApp.getState().agents;
-      await t.ipc.agentsSave([...agents.filter((a: any) => a.id !== id), {
+      await t.ipc.agentsSave([...agents.filter((a: any) => !a.id.startsWith(id)), {
         id, display_name: "Voice stand-in", command, args: [], extends: "claude", builtin: false, icon_id: "claude", color: "#9aa0a6",
+        capabilities: {}, sandbox_allowed_paths: [], post_launch_capture: { command: "true" },
+      } as any, {
+        id: `${id}-agy`, display_name: "Voice stand-in (agy)", command, args: ["agy"], extends: "agy", builtin: false, icon_id: "agy", color: "#9aa0a6",
         capabilities: {}, sandbox_allowed_paths: [], post_launch_capture: { command: "true" },
       } as any]);
       await t.useApp.getState().loadAll();
@@ -91,7 +94,7 @@ describe("a call shows in the sidebar, and is muted while dictating elsewhere", 
     for (const id of [onCall, other].filter(Boolean)) await archiveTask(id);
     await browser.execute(async (id) => {
       const t = window.__termic!;
-      await t.ipc.agentsSave(t.useApp.getState().agents.filter((a: any) => a.id !== id));
+      await t.ipc.agentsSave(t.useApp.getState().agents.filter((a: any) => !a.id.startsWith(id)));
       await t.useApp.getState().loadAll();
     }, AGENT);
   });
@@ -156,5 +159,43 @@ describe("a call shows in the sidebar, and is muted while dictating elsewhere", 
     await clickPresent(BTN("call"));
     await until(s => s.badges === 0 && s.store.length === 0, "the badge outlived the call");
     await waitGone(BTN("mute"));
+  });
+
+  // Reported: "Clear Antigravity's input box first", with an empty box.
+  it("dictates into a draft and calls around it, never asking for an empty box", async () => {
+    const row = (id: string) => browser.execute((x) => {
+      const t = (window.__termic as any).voiceTabTerm((window.__termic!.useApp.getState().activeTab as any)[x]);
+      return t ? (t.buffer.active.getLine(1)?.translateToString(true) ?? "") : "";
+    }, id) as Promise<string>;
+    const type = (id: string, text: string) => browser.execute((x, s) => {
+      const st = window.__termic!.useApp.getState();
+      const tab = (st.tabs[x] ?? []).find((tb: any) => tb.id === (st.activeTab as any)[x]) as any;
+      return window.__termic!.ipc.ptyWrite(tab.ptyId, Array.from(new TextEncoder().encode(s)));
+    }, id, text);
+    const says = (id: string, want: RegExp, why: string) =>
+      browser.waitUntil(async () => want.test(await row(id)), { timeout: 10_000, timeoutMsg: why });
+    const calling = (id: string) => browser.execute((x) => Object.values((window.__termic as any).useVoiceCalls.getState().calls).some((c: any) => c.taskId === x), id);
+    const agy = await createWorktreeTask("agy-draft", "e2e-agy-draft", true, `${AGENT}-agy`);
+    try {
+      await on(agy);
+      await says(agy, /^> Auto mode/, "the stand-in never drew its hint");
+      await type(agy, "my draft");
+      await says(agy, /^> my draft$/, "the draft was not typed");
+      await clickPresent(BTN("tap"));
+      await clickPresent(`${BTN("tap")}[aria-label="Stop"]`);
+      await says(agy, /^> my draft DICTATED$/, "the words did not join the draft");
+      await clickPresent(BTN("call"));
+      await browser.waitUntil(() => calling(agy), { timeout: 8_000, timeoutMsg: "no call with a draft in the box" });
+      expect(await row(agy)).toBe("> my draft DICTATED");
+      await snap("voice-call-04-draft.png");
+    } finally { await archiveTask(agy); }
+
+    // Claude Code: the call is a typed command, so the draft is stashed for it.
+    await on(onCall);
+    await type(onCall, "half a thought");
+    await says(onCall, /^❯ half a thought$/, "the draft was not typed");
+    await clickPresent(BTN("call"));
+    await browser.waitUntil(() => calling(onCall), { timeout: 8_000, timeoutMsg: "no call with a draft in Claude Code's box" });
+    await says(onCall, /^❯ half a thought$/, "the draft was lost to the call");
   });
 });

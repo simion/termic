@@ -186,6 +186,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_E2E) {
       issuePrompt,
       seedPrompt,
       useVoiceCalls: voiceCalls.useVoiceCalls,
+      voiceTabTerm: voiceCalls.voiceTabTerm,
       // Queued inline review comments: the e2e suite asserts what a selection
       // actually queued (line range + quote), which no DOM surface spells out
       // in full — the card shows a label, not the anchored text.

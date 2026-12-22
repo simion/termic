@@ -3,7 +3,8 @@
 // phone does, remote_voice.rs); the agent records the Mac's microphone and
 // puts the words in its input box, where they can be edited before Enter.
 // Claude Code dictates while its push-to-talk key is held; Antigravity
-// records from `/voice dictate` until Enter inserts the words.
+// records from one F5 to the next. Whatever is already in the input box stays:
+// the words join it, and a call leaves it alone.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +14,7 @@ import * as ipc from "@/lib/ipc";
 import { claudeVoiceHoldOn } from "@/lib/remote";
 import { useUI } from "@/store/ui";
 import { cn } from "@/lib/utils";
-import { AGY_HANG_UP, CALL_COMMAND, CODEX_TOGGLE, DICTATES, codexBoxText, HANG_UP, HOLD_EVERY_MS, HOLD_KEY, MODE_SETTLE_MS, VOICE_NAME, agyBoxText, boxText, type VoiceAgent } from "@/lib/claudeVoice";
+import { AGY_CALL, AGY_DICTATE, AGY_HANG_UP, boxText, CALL_COMMAND, CODEX_TOGGLE, DICTATES, HANG_UP, HOLD_EVERY_MS, HOLD_KEY, MODE_SETTLE_MS, STASH, VOICE_NAME, type VoiceAgent } from "@/lib/claudeVoice";
 import { lookForCalls, muteOtherCalls, setCallMuted, useVoiceCalls } from "@/lib/voiceCalls";
 
 const bytes = (s: string) => Array.from(new TextEncoder().encode(s));
@@ -54,60 +55,38 @@ export function VoiceButtons({ tabId, pty, term, agent = "claude" }: { tabId: st
   /** Unmutes the calls elsewhere that this dictation muted. */
   const unmuteOthers = useRef<(() => void) | null>(null);
   const holder = useRef<number | undefined>(undefined);
-  /** Antigravity's `/voice dictate` was entered (recording), and whether a
-   *  stop came before it was: then the typed command is cleared instead. */
-  const agyRec = useRef(false);
-  const agyAbort = useRef(false);
+  const since = useRef(0);
   const want = useRef<"hold" | "tap" | null>(null);
 
   useEffect(() => () => { window.clearInterval(holder.current); unmuteOthers.current?.(); }, []);
 
   const write = (s: string) => { const id = pty(); if (id) void ipc.ptyWrite(id, bytes(s)); };
-  const box = () => { const tm = term(); return tm ? (agy ? agyBoxText : codex ? codexBoxText : boxText)(rows(tm, 12)) : null; };
-  const refuse = (key: string) => { useUI.getState().pushToast(t(key, vars), "error"); return false; };
-  /** The agent's box must be empty to take a slash command. Antigravity's
-   *  command menu takes an Enter sent with the text as its first match
-   *  (`/voice dictate` ran `/voice`), so Enter waits for the box to show it. */
-  const command = (cmd: string) => {
-    const b = box();
-    if (b === null) return refuse("footer.voiceNoBox");
-    if (b) return refuse("footer.voiceBoxBusy");
-    // Codex: F8 starts its conversation (the menu would only ask which /voice).
-    if (codex) {
-      write(CODEX_TOGGLE);
-      return true;
+  /** Type a slash command into Claude Code. It needs the box to itself, so a
+   *  draft is stashed (Ctrl+S), which Claude Code puts back by itself after. */
+  const command = async (cmd: string) => {
+    const tm = term();
+    const draft = tm ? boxText(rows(tm, 12)) : null;
+    if (draft === null) { useUI.getState().pushToast(t("footer.voiceNoBox", vars), "error"); return false; }
+    if (draft) {
+      write(STASH);
+      await new Promise(r => setTimeout(r, 300));
     }
-    if (!agy) {
-      write(`${cmd}\r`);
-      return true;
-    }
-    write(cmd);
-    agyAbort.current = false;
-    let tries = 0;
-    const enter = () => {
-      if (box() !== cmd && ++tries <= 30) return void window.setTimeout(enter, 50);
-      window.setTimeout(() => {
-        // Let go before it started: clear the line (ctrl+e, ctrl+u), no Enter.
-        if (agyAbort.current) return write("\x05\x15");
-        write("\r");
-        if (cmd === "/voice dictate") agyRec.current = true;
-      }, 300);
-    };
-    enter();
+    write(`${cmd}\r`);
     return true;
   };
 
   const start = async (kind: "hold" | "tap") => {
     want.current = kind;
+    since.current = Date.now();
     unmuteOthers.current ??= muteOtherCalls(tabId);
     const refused = () => { want.current = null; unmuteOthers.current?.(); unmuteOthers.current = null; };
     if (agy) {
-      if (!command("/voice dictate")) return refused();
+      write(AGY_DICTATE);
       setTalking(kind);
       return;
     }
     if (!(await claudeVoiceHoldOn().catch(() => false))) {
-      if (!command("/voice hold")) return refused();
+      if (!(await command("/voice hold"))) return refused();
       await new Promise(r => setTimeout(r, MODE_SETTLE_MS));
     }
     // Let go while the mode was set.
@@ -117,12 +96,10 @@ export function VoiceButtons({ tabId, pty, term, agent = "claude" }: { tabId: st
     holder.current = window.setInterval(() => write(HOLD_KEY), HOLD_EVERY_MS);
   };
   const stop = () => {
-    // Antigravity: Enter inserts what it heard (Esc would discard it).
-    if (agy && want.current) {
-      if (agyRec.current) write("\r");
-      else agyAbort.current = true;
-      agyRec.current = false;
-    }
+    // The second F5 inserts what it heard. Not if it stopped by itself (its
+    // own key, or an error): then F5 would start another recording.
+    const tm = term();
+    if (agy && want.current && tm && (Date.now() - since.current < 1500 || rows(tm, 6).some(r => r.includes("to insert")))) write(AGY_DICTATE);
     want.current = null;
     window.clearInterval(holder.current);
     holder.current = undefined;
@@ -162,7 +139,7 @@ export function VoiceButtons({ tabId, pty, term, agent = "claude" }: { tabId: st
         </button>
       )}
       <button type="button" data-testid="voice-call" title={calling ? t("footer.voiceHangUpTip") : t("footer.voiceCallTip", vars)} aria-label={calling ? t("footer.voiceHangUp") : t("footer.voiceCall")} onMouseDown={keepFocus} disabled={!!talking}
-        onClick={() => { if (calling) { write(agy ? AGY_HANG_UP : codex ? CODEX_TOGGLE : HANG_UP); } else if (!command(CALL_COMMAND[agent])) return; window.setTimeout(lookForCalls, 300); }}
+        onClick={() => { if (calling) { write(agy ? AGY_HANG_UP : codex ? CODEX_TOGGLE : HANG_UP); } else if (agy) write(AGY_CALL); else if (codex) write(CODEX_TOGGLE); else void command(CALL_COMMAND.claude); window.setTimeout(lookForCalls, 700); }}
         className={cn(BTN, calling && ON, "disabled:opacity-40")}>
         {calling ? <PhoneOff className="h-3.5 w-3.5" /> : <Phone className="h-3.5 w-3.5" />}
       </button>
