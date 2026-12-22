@@ -700,6 +700,8 @@ describe("choosing a syntax", () => {
     await browser.waitUntil(() => browser.execute((id, t, l) =>
       (window.__termic!.useApp.getState().tabs[id] ?? []).find((x: any) => x.id === t)?.syntax === l, taskId, tabId, lang),
     { timeout: 10_000, timeoutMsg: `${lang} was never picked` });
+    // Closing: one opened again before that is done is closed with it.
+    await waitGone('[data-testid="syntax-palette"]');
   };
 
   it("opens a pad titled notes.md as Markdown, with its preview", async () => {
