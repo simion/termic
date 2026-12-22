@@ -63,6 +63,12 @@ pub mod caps {
     /// which cannot take Claude's voice from its process). A phone hides
     /// its call button.
     pub const VOICE_NO_CALL: &str = "voice_no_call";
+    /// With `voice`: Antigravity's tasks talk too (its `/voice dictate` and
+    /// `/voice live`). Without it a phone offers voice on Claude's only.
+    pub const VOICE_AGY: &str = "voice_agy";
+    /// With `voice`: Codex's tasks take calls (its `/voice` conversation,
+    /// F8). Codex has no dictation, so a phone shows the call button only.
+    pub const VOICE_CODEX: &str = "voice_codex";
     /// `term_size`: the client sizes the open terminal's PTY. Only a host
     /// whose PTYs have no screen of their own offers it (termic-server); a
     /// desktop's PTY is sized by its own window, so a client follows that

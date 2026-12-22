@@ -32196,6 +32196,10 @@ pub fn run() {
         .manage(PtyManager::default())
         .setup(|app| {
             caffeinate::start(app.handle().clone());
+            // A phone's voice session this app never ended left the Mac's
+            // microphone on Termic Remote Voice: put the real one back.
+            #[cfg(target_os = "macos")]
+            std::thread::spawn(voice_audio::restore_left_behind);
             {
                 let h = app.handle().clone();
                 forge_rate::on_changed(move |s| { let _ = h.emit("termic://forge-rate-changed", s); });

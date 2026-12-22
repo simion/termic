@@ -37,6 +37,20 @@ pub struct Outbox {
 /// The writer's end of an `Outbox`.
 pub struct Drain(mpsc::Receiver<Out>);
 
+impl Drain {
+    /// The next message for the client, skipping terminal output, for a
+    /// test standing in for one. None once `wait` passes with nothing.
+    pub fn next_msg(&self, wait: std::time::Duration) -> Option<ServerMsg> {
+        let until = std::time::Instant::now() + wait;
+        loop {
+            match self.0.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).ok()? {
+                Out::Msg(m) | Out::Sized(m, _) => return Some(m),
+                _ => {}
+            }
+        }
+    }
+}
+
 impl Outbox {
     pub fn new() -> (Outbox, Drain) {
         let (tx, rx) = mpsc::channel();

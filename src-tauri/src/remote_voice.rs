@@ -11,6 +11,12 @@
 //! - **A call** types `/voice call`, with the default output on Termic Audio
 //!   too, and streams what Claude says back to the phone.
 //!
+//! Antigravity CLI (`agy`) has a voice of its own too, driven the same way
+//! with its own commands ([`Agent`]): dictation types `/voice dictate` and
+//! ends it with Enter (keep, which inserts the words) or Esc (discard); a
+//! call types `/voice live` and hangs up with F7. Codex has a call only (its
+//! `/voice` conversation, which F8 starts and ends), no dictation.
+//!
 //! One at a time on a computer: there is one default input.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,7 +24,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use termic_remote::screen::{claude_voice, ClaudeVoice, Screen};
+use termic_remote::screen::{voice_of, AgentVoice, Screen};
 use termic_remote::wire::ServerMsg;
 
 use super::{resolve_pty, send, Session};
@@ -40,6 +46,55 @@ static PEAK: AtomicU64 = AtomicU64::new(0);
 static SAID: AtomicU64 = AtomicU64::new(0);
 static SAID_PEAK: AtomicU64 = AtomicU64::new(0);
 
+/// The agent whose own voice a session drives: what differs between them.
+#[derive(Clone, Copy, PartialEq)]
+enum Agent {
+    Claude,
+    Agy,
+    Codex,
+}
+
+impl Agent {
+    fn of(cli: &str) -> Option<Agent> {
+        match cli {
+            "claude" => Some(Agent::Claude),
+            "agy" | "antigravity" => Some(Agent::Agy),
+            "codex" => Some(Agent::Codex),
+            _ => None,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Agy => "Antigravity",
+            Agent::Codex => "Codex",
+        }
+    }
+    fn read(self) -> fn(&[String]) -> AgentVoice {
+        voice_of(match self {
+            Agent::Claude => "claude",
+            Agent::Agy => "agy",
+            Agent::Codex => "codex",
+        })
+        .expect("both agents have a reader")
+    }
+    /// Hang up: Claude Code's ctrl+x h chord, Antigravity's F7, Codex's F8
+    /// (which toggles, so it is only sent while a call is up).
+    fn hang_up(self) -> &'static [u8] {
+        match self {
+            Agent::Claude => b"\x18h",
+            Agent::Agy => b"\x1b[18~",
+            Agent::Codex => F8,
+        }
+    }
+}
+
+/// F8: Codex starts and ends its voice conversation with it.
+const F8: &[u8] = b"\x1b[19~";
+
+impl Agent {
+}
+
 /// What a held key sends, and how often: macOS's fastest key repeat is
 /// about 30 ms, Claude Code takes a gap well over that as a release.
 const HOLD_EVERY: Duration = Duration::from_millis(40);
@@ -47,7 +102,7 @@ const HOLD_EVERY: Duration = Duration::from_millis(40);
 pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str) {
     let state = |st: &str, m: Option<String>| send(s, ServerMsg::VoiceState { state: st.into(), message: m });
     if !cfg!(target_os = "macos") {
-        return state("error", Some("talking to Claude needs a Mac for now".into()));
+        return state("error", Some("talking to an agent needs a Mac for now".into()));
     }
     if mode != "dictate" && mode != "call" {
         return state("error", Some(format!("unknown voice mode {mode}")));
@@ -66,8 +121,13 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
         }
     };
     let (_, tasks) = s.host.projects_tasks();
-    if tasks.iter().find(|t| t.id == task_id).is_some_and(|t| t.cli != "claude") {
-        return state("error", Some("only Claude Code has a voice mode".into()));
+    let agent = match tasks.iter().find(|t| t.id == task_id).map(|t| Agent::of(&t.cli)) {
+        Some(Some(a)) => a,
+        Some(None) => return state("error", Some("only Claude Code, Antigravity and Codex have a voice mode".into())),
+        None => Agent::Claude,
+    };
+    if agent == Agent::Codex && mode == "dictate" {
+        return state("error", Some("Codex has no dictation, only calls".into()));
     }
     // Off until turned on in Settings > Mobile, which installs Termic Remote
     // Voice; an older copy already there is brought up to date here.
@@ -86,7 +146,7 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
         _ => {}
     }
     if ACTIVE.swap(true, Ordering::SeqCst) {
-        return state("error", Some("someone is already talking to Claude on this Mac".into()));
+        return state("error", Some("someone is already talking to an agent on this Mac".into()));
     }
     let (tx, rx) = mpsc::channel();
     *s.voice.lock().unwrap() = Some(tx);
@@ -107,10 +167,15 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
                 if woke && rx.try_recv().is_ok() {
                     return Ok(());
                 }
-                Live::open(&s, &pty, woke).and_then(|mut live| if call { run_call(&s, &pty, &mut live, rx) } else { run_dictation(&s, &pty, &mut live, rx) })
+                Live::open(&s, &pty, woke, agent).and_then(|mut live| match (call, agent) {
+                    (true, _) => run_call(&s, &pty, &mut live, rx),
+                    (false, Agent::Claude) => run_dictation(&s, &pty, &mut live, rx),
+                    (false, Agent::Agy) => run_agy_dictation(&s, &pty, &mut live, rx),
+                    (false, Agent::Codex) => Err("Codex has no dictation, only calls".into()),
+                })
             });
         dlog(&format!(
-            "[voice] ended: {:.1} s of microphone, peak {}; {:.1} s of Claude, peak {}",
+            "[voice] ended: {:.1} s of microphone, peak {}; {:.1} s of the agent, peak {}",
             HEARD.load(Ordering::Relaxed) as f64 / 16000.0,
             PEAK.load(Ordering::Relaxed),
             SAID.load(Ordering::Relaxed) as f64 / 16000.0,
@@ -171,17 +236,18 @@ struct Live {
     pty: String,
     rx: mpsc::Receiver<crate::PtyTapMsg>,
     screen: Screen,
+    agent: Agent,
 }
 
 impl Live {
     /// `woke`: the agent was just started, so give Claude Code time to boot
     /// and draw its input box, not the two seconds a repaint takes.
-    fn open(s: &Session, pty: &str, woke: bool) -> Result<Live, String> {
+    fn open(s: &Session, pty: &str, woke: bool, agent: Agent) -> Result<Live, String> {
         let att = s.host.pty_subscribe(pty)?;
         let (rows, cols) = s.host.pty_size(pty).unwrap_or((24, 80));
         let mut screen = Screen::new(rows, cols);
         screen.feed(&att.backlog);
-        let mut live = Live { pty: pty.to_string(), rx: att.rx, screen };
+        let mut live = Live { pty: pty.to_string(), rx: att.rx, screen, agent };
         if live.look(s).input.is_none() {
             // Ctrl-L: Claude Code draws its whole screen again.
             s.host.pty_input(pty, b"\x0c")?;
@@ -193,7 +259,7 @@ impl Live {
         Ok(live)
     }
 
-    fn look(&mut self, s: &Session) -> ClaudeVoice {
+    fn look(&mut self, s: &Session) -> AgentVoice {
         if let Some((rows, cols)) = s.host.pty_size(&self.pty) {
             self.screen.resize(rows, cols);
         }
@@ -203,7 +269,7 @@ impl Live {
             }
         }
         let lines = self.screen.lines();
-        let v = claude_voice(&lines);
+        let v = (self.agent.read())(&lines);
         if v.input.is_none() && cfg!(debug_assertions) {
             dlog(&format!("[voice] no input box in: {:?}", &lines[lines.len().saturating_sub(6)..]));
         }
@@ -308,10 +374,101 @@ fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Sto
     Ok(())
 }
 
-fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -> Result<(), String> {
+/// Type a slash command into Antigravity's empty box and run it. Typed and
+/// entered in one write, its command menu was still on the first match
+/// when Enter came: `/voice dictate` ran as `/voice`, a call. So Enter
+/// waits until the box shows the whole command.
+fn command(s: &Session, pty: &str, live: &mut Live, cmd: &str) -> Result<(), String> {
+    s.host.pty_input(pty, cmd.as_bytes())?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while live.look(s).input.as_deref() != Some(cmd) {
+        if Instant::now() > deadline {
+            return Err(format!("{} did not take `{cmd}`", live.agent.name()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The menu filters on the last key: a beat for it to settle.
+    std::thread::sleep(Duration::from_millis(300));
+    s.host.pty_input(pty, b"\r")?;
+    Ok(())
+}
+
+/// Antigravity's dictation: `/voice dictate` records and streams the words
+/// into its box; Enter inserts them (after "Finishing up..."), Esc discards.
+fn run_agy_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -> Result<(), String> {
     let first = live.look(s);
     if first.input.is_none() {
-        return Err("Claude Code is not at its prompt".into());
+        return Err("Antigravity is not at its prompt".into());
+    }
+    if first.in_call {
+        return Err("Antigravity is on a call".into());
+    }
+    // The command needs an empty box; what is left reads as the placeholder.
+    empty_box(s, pty, live)?;
+    let before = live.look(s).input.unwrap_or_default();
+    // Before recording starts: it opens the default input then.
+    #[cfg(target_os = "macos")]
+    let _defaults = crate::voice_audio::Defaults::take()?;
+    command(s, pty, live, "/voice dictate")?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !live.look(s).busy {
+        if Instant::now() > deadline {
+            return Err("Antigravity did not start dictating".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    send(s, ServerMsg::VoiceState { state: "live".into(), message: None });
+    let mut shown = String::new();
+    let stop = loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(st) => break st,
+            Err(RecvTimeoutError::Disconnected) => break Stop::Cancel,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let v = live.look(s);
+        if !v.busy {
+            // Ended at the computer (Enter or Esc there).
+            break Stop::Keep;
+        }
+        if let Some(now) = v.input {
+            let text = spoken(&now, &before);
+            if text != shown {
+                send(s, ServerMsg::VoiceText { text: text.clone(), done: false });
+                shown = text;
+            }
+        }
+    };
+    if live.look(s).busy {
+        s.host.pty_input(pty, if matches!(stop, Stop::Keep) { b"\r" } else { b"\x1b" })?;
+    }
+    // Enter: "Finishing up..." while the last words come, then the box holds them.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut text, mut stable) = (shown, Instant::now());
+    loop {
+        let v = live.look(s);
+        let now = v.input.as_deref().map(|i| spoken(i, &before)).unwrap_or_default();
+        if now != text {
+            send(s, ServerMsg::VoiceText { text: now.clone(), done: false });
+            text = now;
+            stable = Instant::now();
+        }
+        if (!v.busy && stable.elapsed() >= Duration::from_millis(500)) || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    empty_box(s, pty, live)?;
+    if matches!(stop, Stop::Keep) {
+        send(s, ServerMsg::VoiceText { text, done: true });
+    }
+    Ok(())
+}
+
+fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -> Result<(), String> {
+    let agent = live.agent;
+    let first = live.look(s);
+    if first.input.is_none() {
+        return Err(format!("{} is not at its prompt", agent.name()));
     }
     #[cfg(target_os = "macos")]
     if !crate::voice_audio::calls_supported() {
@@ -331,22 +488,26 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
     // voice out of the Mac and heard itself. Hang it up and start it again,
     // now that Termic Audio is the default both ways.
     if first.in_call {
-        s.host.pty_input(pty, b"\x18h")?;
+        s.host.pty_input(pty, agent.hang_up())?;
         let deadline = Instant::now() + Duration::from_secs(4);
         while live.look(s).in_call {
             if Instant::now() > deadline {
-                return Err("Claude Code did not hang up the call at the computer".into());
+                return Err(format!("{} did not hang up the call at the computer", agent.name()));
             }
             std::thread::sleep(Duration::from_millis(200));
         }
     }
     {
         empty_box(s, pty, live)?;
-        s.host.pty_input(pty, b"/voice call\r")?;
+        match agent {
+            Agent::Claude => s.host.pty_input(pty, b"/voice call\r")?,
+            Agent::Agy => command(s, pty, live, "/voice live")?,
+            Agent::Codex => s.host.pty_input(pty, F8)?,
+        }
         let deadline = Instant::now() + Duration::from_secs(12);
         while !live.look(s).in_call {
             if Instant::now() > deadline {
-                return Err("Claude Code did not start the call".into());
+                return Err(format!("{} did not start the call", agent.name()));
             }
             std::thread::sleep(Duration::from_millis(250));
         }
@@ -391,8 +552,10 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
             }
         }
     }
-    // ctrl+x h: Claude Code's hang-up chord.
-    s.host.pty_input(pty, b"\x18h")?;
+    // Only while it is up: Codex's F8 would start a new one.
+    if live.look(s).in_call {
+        s.host.pty_input(pty, agent.hang_up())?;
+    }
     let deadline = Instant::now() + Duration::from_secs(4);
     while live.look(s).in_call && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
@@ -426,5 +589,241 @@ mod tests {
         assert_eq!(spoken("What is it", ""), "What is it");
         // The placeholder went when the first word came.
         assert_eq!(spoken("What", "Try \"fix lint\""), "What");
+    }
+}
+
+/// The phone's voice against a REAL Antigravity CLI, end to end on this Mac:
+/// the same `start` / `audio` / `stop` a phone's messages reach, speech made
+/// by `say` fed in as the phone's microphone (through Termic Remote Voice),
+/// agy's own transcript read back, and on a call its spoken answer tapped
+/// from its process. Ignored: it needs agy signed in, Termic Remote Voice
+/// installed, system-audio recording allowed for the test binary, and it
+/// switches the Mac's default input while it runs. Route the default OUTPUT
+/// to a silent device first (BlackHole) unless the answer may be heard.
+///
+/// TERMIC_AGY_DIR=<a folder agy already trusts> cargo test --lib agy_voice_end_to_end -- --ignored --nocapture
+#[cfg(all(test, target_os = "macos"))]
+mod agy_live {
+    use super::*;
+    use crate::cli_server::test_support::{project, task, StubHost};
+    use crate::peers::Grant;
+    use crate::remote_server::{StreamClient, Via};
+    use termic_remote::wire::ClientKind;
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    use std::io::{Read, Write};
+    use std::sync::Mutex;
+
+    struct NoUi;
+    impl crate::peers::PeerUi for NoUi {
+        fn changed(&self) {}
+        fn pairing(&self, _: &crate::peers::PairingView) {}
+    }
+
+    /// 16 kHz mono PCM of `text`, as the phone records it.
+    fn speech(text: &str) -> Vec<i16> {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("s.wav");
+        let ok = std::process::Command::new("/usr/bin/say").args(["-o"]).arg(&f).args(["--data-format=LEI16@16000", text]).status().unwrap();
+        assert!(ok.success());
+        let b = std::fs::read(&f).unwrap();
+        // The samples follow the "data" chunk header.
+        let at = b.windows(4).position(|w| w == b"data").unwrap() + 8;
+        b[at..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+    }
+
+    /// The phone's microphone: 100 ms chunks in real time, then a second of quiet.
+    fn talk(s: &Session, pcm: &[i16]) {
+        let quiet = vec![0i16; 16000];
+        for chunk in pcm.chunks(1600).chain(quiet.chunks(1600)) {
+            let bytes: Vec<u8> = chunk.iter().flat_map(|v| v.to_le_bytes()).collect();
+            audio(s, &termic_remote::b64(&bytes));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    struct Rig {
+        s: Arc<Session>,
+        drain: termic_remote::outbox::Drain,
+        host: Arc<StubHost>,
+        child: Box<dyn portable_pty::Child + Send + Sync>,
+        _node_dir: tempfile::TempDir,
+    }
+
+    impl Rig {
+        fn state(&self, want: &str) {
+            loop {
+                match self.drain.next_msg(Duration::from_secs(40)) {
+                    Some(ServerMsg::VoiceState { state, message }) => {
+                        assert_ne!(state, "error", "{message:?}");
+                        if state == want {
+                            return;
+                        }
+                    }
+                    Some(_) => {}
+                    None => panic!("no voice_state {want}"),
+                }
+            }
+        }
+
+        /// Seconds of the agent's voice (not silence) that came back within `secs`.
+        fn heard(&self, secs: u64) -> f64 {
+            let until = Instant::now() + Duration::from_secs(secs);
+            let mut said = 0usize;
+            while Instant::now() < until && said <= 8000 {
+                if let Some(ServerMsg::VoiceAudio { data }) = self.drain.next_msg(Duration::from_millis(500)) {
+                    let b = termic_remote::unb64(&data).unwrap_or_default();
+                    said += b.chunks_exact(2).filter(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs() > 300).count();
+                }
+            }
+            said as f64 / 16000.0
+        }
+
+        fn screen(&self) -> Vec<String> {
+            termic_remote::screen::render(&self.host.pty_rings.lock().unwrap()["pty1"].0, 24, 80)
+        }
+    }
+
+    /// `cli` running in a real PTY in a task of the stub host, and a phone's session.
+    fn rig(cli: &str) -> Rig {
+        assert_eq!(crate::voice_audio::voice_device_status(), "on", "Termic Remote Voice installed");
+        let dir = std::env::var("TERMIC_AGY_DIR").expect("TERMIC_AGY_DIR: a folder the agent trusts");
+        // The agent in a real PTY, bridged into the stub host's PTY table.
+        let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut cmd = CommandBuilder::new(cli);
+        // As Termic spawns it (agents.ts ALWAYS_SPAWN_ARGS): attached to the
+        // shared daemon, Codex's voice plays from the daemon, outside the tab.
+        if cli == "codex" {
+            cmd.arg("--no-daemon");
+        }
+        cmd.cwd(&dir);
+        cmd.env("TERM", "xterm-256color");
+        let child = pair.slave.spawn_command(cmd).unwrap();
+        let mut t = task("t1", "voice", "p1", &dir);
+        t.cli = cli.into();
+        let host = Arc::new(StubHost { projects: vec![project("p1", "proj", &dir)], tasks: vec![t], ..Default::default() });
+        host.role_ptys.lock().unwrap().insert(("t1".into(), "agent".into()), "pty1".into());
+        host.pty_rings.lock().unwrap().insert("pty1".into(), (Vec::new(), false));
+        host.pty_pids.lock().unwrap().insert("pty1".into(), child.process_id().unwrap());
+        let (h, mut reader) = (host.clone(), pair.master.try_clone_reader().unwrap());
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                h.pty_rings.lock().unwrap().get_mut("pty1").unwrap().0.extend_from_slice(&buf[..n]);
+                for tap in h.taps.lock().unwrap().get("pty1").into_iter().flatten() {
+                    let _ = tap.try_send(crate::PtyTapMsg::Data(buf[..n].to_vec()));
+                }
+            }
+        });
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+        let (h, w) = (host.clone(), writer.clone());
+        std::thread::spawn(move || loop {
+            let ins: Vec<_> = std::mem::take(&mut *h.pty_inputs.lock().unwrap());
+            for (_, b) in ins {
+                let _ = w.lock().unwrap().write_all(&b);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        });
+        // Boot, and the opening banner (agy) or recap (codex) dismissed.
+        std::thread::sleep(Duration::from_secs(8));
+        writer.lock().unwrap().write_all(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+
+        let node_dir = tempfile::tempdir().unwrap();
+        let node = crate::peers::Node::new(node_dir.path().into(), host.clone(), Arc::new(NoUi), Box::new(Default::default), "1".into());
+        let (out, drain) = termic_remote::outbox::Outbox::new();
+        let client = StreamClient { id: "phone".into(), name: "Test phone".into(), kind: ClientKind::Phone, grant: Grant::Drive, wants_tasks: false, wants_notices: false, version: None, via: Via::Relay };
+        let s = Arc::new(Session {
+            host: host.clone(),
+            node,
+            client,
+            out,
+            term: Arc::new(Mutex::new(None)),
+            done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            chat: AtomicU64::new(0),
+            live: 0,
+            notices: Mutex::new(None),
+            voice: Mutex::new(None),
+        });
+        Rig { s, drain, host, child, _node_dir: node_dir }
+    }
+
+    #[test]
+    #[ignore]
+    fn agy_voice_end_to_end() {
+        let mut rig = rig("agy");
+        let (s, drain, state) = (rig.s.clone(), &rig.drain, |w: &str| rig.state(w));
+        // Dictation: the words stream back, Keep inserts them, the box is emptied.
+        start(&s, "t1", None, "dictate");
+        state("live");
+        talk(&s, &speech("What is the capital of France"));
+        stop(&s, "keep");
+        let mut partial = 0;
+        let words = loop {
+            match drain.next_msg(Duration::from_secs(20)) {
+                Some(ServerMsg::VoiceText { text, done: true }) => break text,
+                Some(ServerMsg::VoiceText { .. }) => partial += 1,
+                Some(ServerMsg::VoiceState { state, message }) => assert_ne!(state, "error", "{message:?}"),
+                Some(_) => {}
+                None => panic!("no final words"),
+            }
+        };
+        eprintln!("dictated: {words:?} after {partial} partial updates");
+        assert!(words.to_lowercase().contains("capital of france"), "{words:?}");
+        state("ended");
+
+        // Cancel: nothing comes back as words.
+        start(&s, "t1", None, "dictate");
+        state("live");
+        talk(&s, &speech("Never mind"));
+        stop(&s, "cancel");
+        loop {
+            match drain.next_msg(Duration::from_secs(20)) {
+                Some(ServerMsg::VoiceText { done: true, text }) => panic!("a cancel sent words: {text:?}"),
+                Some(ServerMsg::VoiceState { state, .. }) if state == "ended" => break,
+                Some(ServerMsg::VoiceState { state, message }) => assert_ne!(state, "error", "{message:?}"),
+                Some(_) => {}
+                None => panic!("cancel never ended"),
+            }
+        }
+
+        // A call: agy hears the question and its spoken answer comes back.
+        start(&s, "t1", None, "call");
+        state("live");
+        talk(&s, &speech("Hi. In one short sentence, what is two plus two?"));
+        let said = rig.heard(25);
+        eprintln!("agy said {said:.1} s");
+        assert!(said >= 0.5, "agy's voice came back, not silence");
+        stop(&s, "cancel");
+        state("ended");
+        let lines = rig.screen();
+        assert!(!termic_remote::screen::agy_voice(&lines).in_call, "hung up: {lines:?}");
+        let _ = rig.child.kill();
+    }
+
+    #[test]
+    #[ignore]
+    fn codex_call_end_to_end() {
+        let mut rig = rig("codex");
+        let s = rig.s.clone();
+        // No dictation: refused before anything is typed.
+        start(&s, "t1", None, "dictate");
+        match rig.drain.next_msg(Duration::from_secs(5)) {
+            Some(ServerMsg::VoiceState { state, message }) => assert_eq!((state.as_str(), message.as_deref()), ("error", Some("Codex has no dictation, only calls"))),
+            m => panic!("{m:?}"),
+        }
+        start(&s, "t1", None, "call");
+        rig.state("live");
+        talk(&s, &speech("Hi. In one short sentence, what is two plus two?"));
+        let said = rig.heard(30);
+        eprintln!("codex said {said:.1} s");
+        assert!(said >= 0.5, "Codex's voice came back, not silence");
+        stop(&s, "cancel");
+        rig.state("ended");
+        let lines = rig.screen();
+        assert!(!termic_remote::screen::codex_voice(&lines).in_call, "hung up: {lines:?}");
+        let _ = rig.child.kill();
     }
 }

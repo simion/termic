@@ -51,7 +51,12 @@ mod mac {
 
     /// The device, when coreaudiod has it.
     pub fn device() -> Option<u32> {
-        let uid = CFString::new(UID);
+        by_uid(UID)
+    }
+
+    /// A device by its UID (stable across restarts, unlike its id).
+    fn by_uid(uid: &str) -> Option<u32> {
+        let uid = CFString::new(uid);
         let r: CFStringRef = uid.as_concrete_TypeRef();
         let mut id = 0u32;
         let mut size = 4u32;
@@ -79,6 +84,42 @@ mod mac {
 
     /// The Mac's default input pointed at Termic Audio, put back on drop. Only what this changed is put back, and only if the
     /// user has not picked another device meanwhile.
+    /// A device's UID.
+    fn uid_of(id: u32) -> Option<String> {
+        let mut r: CFStringRef = std::ptr::null();
+        let mut size = std::mem::size_of::<CFStringRef>() as u32;
+        let e = unsafe { AudioObjectGetPropertyData(id, &addr(cc(b"uid ")), 0, std::ptr::null(), &mut size, &mut r as *mut _ as *mut c_void) };
+        (e == 0 && !r.is_null()).then(|| unsafe { CFString::wrap_under_create_rule(r) }.to_string())
+    }
+
+    /// The input a session replaced, by UID, kept on disk while it runs: a
+    /// Termic that dies mid-session (quit, crash, update) never runs the
+    /// Drop, and the Mac's microphone stayed Termic Remote Voice for good,
+    /// since every later session found it already the default and so had
+    /// nothing to put back. The next session (or launch) restores it.
+    fn left_behind() -> Option<std::path::PathBuf> {
+        dirs::home_dir().map(|h| h.join("Library/Caches/termic-voice-input"))
+    }
+
+    /// The Mac's input left on Termic Remote Voice by a session that never
+    /// ended: put back what it replaced. At launch and before a session.
+    pub fn restore_left_behind() {
+        let Some(f) = left_behind() else { return };
+        let Ok(uid) = std::fs::read_to_string(&f) else { return };
+        if let (Some(dev), Some(was)) = (device(), by_uid(uid.trim())) {
+            if get_default(DEFAULT_IN) == Some(dev) && was != dev {
+                set_default(DEFAULT_IN, was);
+            }
+        }
+        let _ = std::fs::remove_file(f);
+    }
+
+    /// The default input's id, for a test.
+    #[cfg(test)]
+    pub fn mac_test_default_in() -> fn() -> Option<u32> {
+        || get_default(DEFAULT_IN)
+    }
+
     pub struct Defaults {
         dev: u32,
         was: Vec<(u32, u32)>,
@@ -86,10 +127,14 @@ mod mac {
     impl Defaults {
         pub fn take() -> Result<Defaults, String> {
             let dev = device().ok_or("Termic Remote Voice is not installed")?;
+            restore_left_behind();
             let mut d = Defaults { dev, was: Vec::new() };
             for sel in [DEFAULT_IN] {
                 let was = get_default(sel).ok_or("could not read the Mac's sound settings")?;
                 if was != dev {
+                    if let (Some(f), Some(uid)) = (left_behind(), uid_of(was)) {
+                        let _ = std::fs::write(f, uid);
+                    }
                     if !set_default(sel, dev) {
                         return Err("could not switch the Mac's microphone to Termic Remote Voice".into());
                     }
@@ -104,6 +149,11 @@ mod mac {
             for &(sel, was) in &self.was {
                 if get_default(sel) == Some(self.dev) {
                     set_default(sel, was);
+                }
+            }
+            if !self.was.is_empty() {
+                if let Some(f) = left_behind() {
+                    let _ = std::fs::remove_file(f);
                 }
             }
         }
@@ -257,7 +307,7 @@ mod mac {
                 let e = AudioHardwareCreateProcessTap(desc, &mut tap);
                 let () = msg_send![desc, release];
                 if e != 0 {
-                    return Err(format!("could not tap Claude Code's sound ({e}): allow Termic to record system audio in System Settings > Privacy & Security"));
+                    return Err(format!("could not tap the agent's sound ({e}): allow Termic to record system audio in System Settings > Privacy & Security"));
                 }
                 (tap, uuid)
             };
@@ -372,7 +422,7 @@ mod mac {
         let script = format!(
             "set -e; d='{INSTALLED}'; rm -rf \"$d\"; /usr/bin/ditto '{src}' \"$d\"; /usr/bin/codesign -f -s - \"$d\"; /usr/sbin/chown -R root:wheel \"$d\"; /usr/bin/killall coreaudiod"
         );
-        let r = admin(&script, "Termic wants to install Termic Remote Voice, so your phone can talk to Claude Code on this Mac.");
+        let r = admin(&script, "Termic wants to install Termic Remote Voice, so your phone can talk to your agents on this Mac.");
         let _ = std::fs::remove_dir_all(&tmp);
         r?;
         // coreaudiod comes back by itself; the device appears with it.
@@ -603,4 +653,21 @@ fn a_tap_hears_one_process_and_only_it() {
     // Code starts listening, well before Claude first speaks.
     assert!(pcm.len() > 4000, "some speech, past the tap's start");
     assert!(peak > 1000, "the sound, not silence");
+}
+
+/// A session Termic never ended (quit or crash: no Drop) leaves the Mac's
+/// input on Termic Remote Voice; the next launch or session puts back what it
+/// replaced. Ignored: it switches the Mac's default input while it runs.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore]
+fn a_session_that_never_ended_gives_the_microphone_back() {
+    let dev = device().expect("Termic Remote Voice installed");
+    let addr = mac_test_default_in();
+    let before = addr();
+    assert_ne!(before, Some(dev), "start from a real microphone");
+    std::mem::forget(Defaults::take().unwrap());
+    assert_eq!(addr(), Some(dev), "the session took the input");
+    restore_left_behind();
+    assert_eq!(addr(), before, "and the real one came back");
 }

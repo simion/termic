@@ -8264,6 +8264,8 @@ pub(crate) mod test_support {
         pub(crate) pty_rings: Mutex<HashMap<String, (Vec<u8>, bool)>>,
         /// Bytes the attach path typed into PTYs.
         pub(crate) pty_inputs: Mutex<Vec<(String, Vec<u8>)>>,
+        /// pty id -> its root process, for a test bridging a real PTY.
+        pub(crate) pty_pids: Mutex<HashMap<String, u32>>,
         /// (task, pty) for each remote interrupt the window was told about.
         pub(crate) remote_interrupts: Mutex<Vec<(String, String)>>,
         pub(crate) remote_answers: Mutex<Vec<(String, String)>>,
@@ -8349,6 +8351,7 @@ pub(crate) mod test_support {
                 role_ptys: Mutex::new(HashMap::new()),
                 tab_ptys: Mutex::new(HashMap::new()),
                 pty_rings: Mutex::new(HashMap::new()),
+                pty_pids: Mutex::new(HashMap::new()),
                 pty_inputs: Mutex::new(Vec::new()),
                 remote_interrupts: Mutex::new(Vec::new()),
                 remote_answers: Mutex::new(Vec::new()),
@@ -8621,6 +8624,9 @@ pub(crate) mod test_support {
         }
         fn pty_size(&self, pty_id: &str) -> Option<(u16, u16)> {
             self.pty_rings.lock().unwrap().contains_key(pty_id).then_some((24, 80))
+        }
+        fn pty_pid(&self, pty_id: &str) -> Option<u32> {
+            self.pty_pids.lock().unwrap().get(pty_id).copied()
         }
         fn pty_input(&self, pty_id: &str, data: &[u8]) -> Result<(), String> {
             self.pty_inputs.lock().unwrap().push((pty_id.to_string(), data.to_vec()));

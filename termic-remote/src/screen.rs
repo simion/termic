@@ -638,20 +638,73 @@ pub fn elapsed_ms(lines: &[String]) -> Option<i64> {
     })
 }
 
-/// Claude Code's voice, as its screen shows it (docs/remote.md, Voice).
+/// An agent's own voice, as its screen shows it (docs/remote.md, Voice):
+/// Claude Code's ([`claude_voice`]) or Antigravity's ([`agy_voice`]).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct ClaudeVoice {
+pub struct AgentVoice {
     /// The input box's text, wrapped rows joined, without the level meter
     /// it draws while listening. None: no input box on screen.
     pub input: Option<String>,
     /// It is still listening or transcribing (the status above the box).
     pub busy: bool,
-    /// A `/voice call` is up (its footer offers to hang up).
+    /// A call is up (its footer offers to hang up).
     pub in_call: bool,
 }
 
-pub fn claude_voice(lines: &[String]) -> ClaudeVoice {
-    let mut v = ClaudeVoice { in_call: lines.iter().rev().take(6).any(|l| l.contains("ctrl+x h to hang up")), ..Default::default() };
+/// The agents whose own voice Termic drives, and the screen reader for each.
+pub fn voice_of(agent: &str) -> Option<fn(&[String]) -> AgentVoice> {
+    match agent {
+        "claude" => Some(claude_voice),
+        "agy" | "antigravity" => Some(agy_voice),
+        "codex" => Some(codex_voice),
+        _ => None,
+    }
+}
+
+/// Codex's voice (measured on 0.179): a conversation only, F8 starts and
+/// ends it, no dictation. While it is up (or connecting) a status row sits
+/// between the rule and the input row: `voice ● listening    f9 mute
+/// /voice stop`, with a meter row under it. The input row is the last `› `
+/// row (its empty placeholder reads as text, as Claude's does).
+pub fn codex_voice(lines: &[String]) -> AgentVoice {
+    let mut v = AgentVoice::default();
+    let Some(top) = (0..lines.len()).rev().find(|&i| lines[i] == "›" || lines[i].starts_with("› ")) else { return v };
+    v.input = Some(lines[top].trim_start_matches('›').trim().to_string());
+    v.in_call = lines[top.saturating_sub(4)..top].iter().any(|l| {
+        let t = l.trim();
+        t.starts_with("voice ") && t.contains("/voice stop")
+    });
+    v
+}
+
+/// Antigravity CLI's voice (measured on 1.6.1). Its input box is the last
+/// `> ` row with a rule right above it, up to the rule under it; the
+/// status row under the box says what the voice is doing:
+///
+/// - `/voice dictate`: `● Recording 00:04  enter or f5 to insert · esc to
+///   discard`, then `Finishing up... enter or f5 to insert what you have`
+///   once Enter was pressed, while the words stream into the box.
+/// - `/voice live`: `● Live 00:08 · speaking · f6 mute · f7 hang up` (the
+///   hang-up key alternates between `f7` and `esc` in the hint).
+pub fn agy_voice(lines: &[String]) -> AgentVoice {
+    let mut v = AgentVoice::default();
+    let Some(top) = (1..lines.len()).rev().find(|&i| (lines[i] == ">" || lines[i].starts_with("> ")) && is_rule(&lines[i - 1])) else { return v };
+    let end = lines[top + 1..].iter().position(|l| is_rule(l)).map(|e| top + 1 + e);
+    let mut rows = vec![lines[top][1..].trim().to_string()];
+    if let Some(end) = end {
+        rows.extend(lines[top + 1..end].iter().map(|l| l.trim().to_string()));
+    }
+    v.input = Some(rows.iter().filter(|r| !r.is_empty()).cloned().collect::<Vec<_>>().join(" "));
+    let below = &lines[end.map_or(top + 1, |e| e + 1).min(lines.len())..];
+    let status = below.iter().take(3).map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
+    let status = status.trim_start_matches(['●', '○']).trim_start();
+    v.in_call = status.starts_with("Live ") && status.contains("hang up");
+    v.busy = status.starts_with("Recording ") || status.starts_with("Finishing up");
+    v
+}
+
+pub fn claude_voice(lines: &[String]) -> AgentVoice {
+    let mut v = AgentVoice { in_call: lines.iter().rev().take(6).any(|l| l.contains("ctrl+x h to hang up")), ..Default::default() };
     // The box is the last `❯ ` row with a rule right above it (which may
     // carry the session's name: `──── claude-2 ─`), up to the rule under it.
     let ruled = |l: &str| is_rule(l) || l.trim_start().starts_with("────");
@@ -1240,6 +1293,54 @@ to settings.json)
     }
 
     #[test]
+    fn agy_voice_reads_the_box() {
+        // Antigravity 1.6.1's frame, retyped: history, the box between two
+        // rules, then its voice status row.
+        let rule = "─".repeat(40);
+        let frame = |input: &str, status: &str| -> Vec<String> {
+            let mut l: Vec<String> = vec!["> earlier prompt".into(), "  an answer".into(), "─".repeat(20), "> older".into(), rule.clone(), input.into(), rule.clone()];
+            if !status.is_empty() {
+                l.push(status.into());
+                l.push(rule.clone());
+            }
+            l
+        };
+        let v = agy_voice(&frame(">", "● Recording 00:02  enter or f5 to insert · esc to discard"));
+        assert_eq!(v, AgentVoice { input: Some("".into()), busy: true, in_call: false });
+        let v = agy_voice(&frame("> What is the capital of", "○ Recording 00:04  enter or f5 to insert · esc to discard"));
+        assert_eq!(v, AgentVoice { input: Some("What is the capital of".into()), busy: true, in_call: false });
+        let v = agy_voice(&frame("> What is it?", "  Finishing up... enter or f5 to insert what you have · esc to discard"));
+        assert!(v.busy && !v.in_call);
+        let v = agy_voice(&frame("> What is it?", ""));
+        assert_eq!(v, AgentVoice { input: Some("What is it?".into()), busy: false, in_call: false });
+        for hint in ["f7 hang up", "esc hang up"] {
+            let v = agy_voice(&frame(">", &format!("  ● Live 00:08 · speaking · f6 mute · {hint}")));
+            assert_eq!(v, AgentVoice { input: Some("".into()), busy: false, in_call: true });
+        }
+        // The empty box's placeholder reads as text: the caller strips what was there before.
+        assert_eq!(agy_voice(&frame("> Auto mode: edits auto-approved", "")).input.as_deref(), Some("Auto mode: edits auto-approved"));
+        assert_eq!(agy_voice(&["no box".into()]).input, None);
+        assert!(voice_of("agy").is_some() && voice_of("antigravity").is_some() && voice_of("claude").is_some() && voice_of("gemini").is_none());
+    }
+
+    #[test]
+    fn codex_voice_sees_its_call() {
+        // Codex 0.179's composer, retyped.
+        let rule = "─".repeat(40);
+        let idle = lines(&format!("• Two plus two is four.\n{rule}\n› Ask Codex to do anything\n{rule}\n  ? for shortcuts"));
+        assert_eq!(codex_voice(&idle), AgentVoice { input: Some("Ask Codex to do anything".into()), busy: false, in_call: false });
+        for st in ["⠋ connecting", "● listening", "● speaking"] {
+            let call = lines(&format!("{rule}\n voice {st}          f9 mute     /voice stop\n   mic ▁▁▁▁  codex ▁▁▁▁\n› \n{rule}"));
+            let v = codex_voice(&call);
+            assert!(v.in_call && v.input.as_deref() == Some(""), "{st}");
+        }
+        // A transcript line that mentions the command is not the status row.
+        let said = lines(&format!("• Use /voice mute to mute or /voice stop to stop.\n{rule}\n› hi\n{rule}"));
+        assert!(!codex_voice(&said).in_call);
+        assert_eq!(codex_voice(&lines("no prompt")).input, None);
+    }
+
+    #[test]
     fn claude_voice_reads_the_box() {
         let rule = "─".repeat(40);
         let screen = |above: &str, input: &[&str], footer: &str| {
@@ -1249,12 +1350,12 @@ to settings.json)
             l
         };
         let v = claude_voice(&screen("listening…", &["❯ What is the capital of▄"], "  ⏵⏵ auto mode on"));
-        assert_eq!(v, ClaudeVoice { input: Some("What is the capital of".into()), busy: true, in_call: false });
+        assert_eq!(v, AgentVoice { input: Some("What is the capital of".into()), busy: true, in_call: false });
         let v = claude_voice(&screen("Transcribing…", &["❯ a long sentence that", "  wraps onto a second row"], ""));
         assert_eq!(v.input.as_deref(), Some("a long sentence that wraps onto a second row"));
         assert!(v.busy);
         let v = claude_voice(&screen("", &["❯ "], "  ✔ Call · listening · ctrl+x m to mute · ctrl+x h to hang up"));
-        assert_eq!(v, ClaudeVoice { input: Some("".into()), busy: false, in_call: true });
+        assert_eq!(v, AgentVoice { input: Some("".into()), busy: false, in_call: true });
         // "listening…" in the conversation is not the status.
         let mut l = screen("", &["❯ done"], "");
         l.insert(0, "the model said listening…".into());

@@ -22,7 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(null)
 vi.mock("@/lib/agentSend", () => ({ deliverMessage: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/cliPromptReports", () => ({ reportCliPromptDelivery: vi.fn().mockResolvedValue(undefined) }));
 
-import { sendPromptHandler } from "@/lib/cliRpc";
+import { sendPromptHandler, wakeAgentHandler } from "@/lib/cliRpc";
 import { useApp } from "@/store/app";
 import { deliverMessage } from "@/lib/agentSend";
 import { reportCliPromptDelivery } from "@/lib/cliPromptReports";
@@ -550,5 +550,25 @@ describe("send --tab: explicit target (GH #138 part 2)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("wake_agent: a phone or another computer starts the agent", () => {
+  beforeEach(() => vi.clearAllMocks());
+  it("restarts an exited tab unattended, so no update prompt waits for someone at this Mac", async () => {
+    seed([term({ ptyId: undefined })]);
+    void wakeAgentHandler({ taskId: "ws1" });
+    await Promise.resolve();
+    const tab = useApp.getState().tabs.ws1?.find(t => t.id === "t-default") as unknown as { unattended?: boolean; respawnKick?: number };
+    expect(tab.respawnKick).toBe(1);
+    expect(tab.unattended).toBe(true);
+  });
+  it("seeds a missing default tab unattended and leaves no mark behind", async () => {
+    seed([]);
+    void wakeAgentHandler({ taskId: "ws1" });
+    await Promise.resolve();
+    const tab = useApp.getState().tabs.ws1?.find(t => t.type === "terminal") as unknown as { unattended?: boolean } | undefined;
+    expect(tab?.unattended).toBe(true);
+    expect(takeUnattendedSpawn("ws1")).toBe(false);
   });
 });

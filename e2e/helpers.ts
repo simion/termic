@@ -665,15 +665,15 @@ export async function openTask(name: string, activate = true, cli = "fakeagent")
  * PR/MR surfaces only make sense against a real branch - a main checkout
  * sits on the project's default branch by definition, so it never has one.
  */
-export async function createWorktreeTask(name: string, branch: string, activate = true): Promise<string> {
+export async function createWorktreeTask(name: string, branch: string, activate = true, cli = "fakeagent"): Promise<string> {
   return browser.execute(
-    async (n, b, act) => {
+    async (n, b, act, c) => {
       const t = window.__termic!;
       const proj = t.useApp
         .getState()
         .projects.find((p: any) => p.name === "fixture-repo");
       const task = await t.ipc.taskCreate({
-        project_id: proj.id, name: n, cli: "fakeagent", base_branch: "main", branch: b,
+        project_id: proj.id, name: n, cli: c, base_branch: "main", branch: b,
       });
       await t.useApp.getState().loadAll();
       if (act) t.useApp.getState().setActiveTask(task.id);
@@ -682,6 +682,7 @@ export async function createWorktreeTask(name: string, branch: string, activate 
     name,
     branch,
     activate,
+    cli,
   );
 }
 

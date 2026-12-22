@@ -229,6 +229,8 @@ fn run(node: Arc<Node>, client: StreamClient, mut reader: MsgReader, mut writer:
         caps_list.push(caps::USAGE.to_string());
         if cfg!(target_os = "macos") && client.drives() {
             caps_list.push(caps::VOICE.to_string());
+            caps_list.push(caps::VOICE_AGY.to_string());
+            caps_list.push(caps::VOICE_CODEX.to_string());
             #[cfg(target_os = "macos")]
             if !crate::voice_audio::calls_supported() {
                 caps_list.push(caps::VOICE_NO_CALL.to_string());

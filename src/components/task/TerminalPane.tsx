@@ -77,6 +77,7 @@ import { spawnArgsForCli, lastSessionName, rememberSessionName, sessionNameFor, 
 import { recordTitle, recordHook, noteSubmit, noteDone } from "@/lib/agentSignalLog";
 import { MessageQueueButton } from "./MessageQueueButton";
 import { VoiceButtons, voiceTerms } from "./VoiceButtons";
+import { voiceAgent } from "@/lib/claudeVoice";
 import { PlanButton } from "@/components/task/PlanButton";
 import { ReviewCommentsBar } from "./ReviewCommentsBar";
 import { IS_WINDOWS } from "@/lib/platform";
@@ -4292,12 +4293,17 @@ export function FooterBar({ task, sandboxWarning }: {
   // Null when the task runs one agent: nothing can ever be hidden, so the
   // marker is not in the DOM at all rather than permanently hidden by CSS.
   const moreClass = moreMarkerClass(agentIds, activeAgent);
-  // The tab on screen, when it is Claude Code's: the voice buttons drive it.
+  // The tab on screen, when its agent has a voice (Claude Code, Antigravity):
+  // the voice buttons drive it.
   // A string selector (its id), so typing elsewhere does not re-render this.
   const voiceTabId = useApp(s => {
     const id = s.activeTab[task.id];
     const tab = (s.tabs[task.id] ?? EMPTY_TABS).find(x => x.id === id);
-    return tab?.type === "terminal" && builtinBaseId(tab.cli, s.agents) === "claude" ? tab.id : null;
+    return tab?.type === "terminal" && voiceAgent(builtinBaseId(tab.cli, s.agents)) ? tab.id : null;
+  });
+  const voiceKind = useApp(s => {
+    const tab = (s.tabs[task.id] ?? EMPTY_TABS).find(x => x.id === voiceTabId);
+    return tab?.type === "terminal" ? voiceAgent(builtinBaseId(tab.cli, s.agents)) : null;
   });
   const voiceTab = voiceTabId ? { id: voiceTabId } : null;
   const voicePty = useCallback(() => {
@@ -4431,7 +4437,7 @@ export function FooterBar({ task, sandboxWarning }: {
       {/* The agent's plan (`termic plan`): progress, and the list on hover. */}
       <PlanButton taskId={task.id} />
       {/* Claude Code's own voice: dictate and call (VoiceButtons.tsx). */}
-      {IS_MAC && voiceTab && <VoiceButtons key={voiceTab.id} pty={voicePty} term={voiceTerm} />}
+      {IS_MAC && voiceTab && <VoiceButtons key={voiceTab.id} pty={voicePty} term={voiceTerm} agent={voiceKind ?? "claude"} />}
       {/* +Terminal opens the bottom split. Hidden when the split is already
           open — no point offering to add what's there. Goes through
           toggleBottomTerminal (the ⌘J action) so the new shell also takes

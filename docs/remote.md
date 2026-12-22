@@ -971,10 +971,21 @@ stays on the relay.
 
 ## Voice
 
-A phone talks to a task's Claude Code through Claude Code's OWN voice
-(`/voice`): the phone never recognises speech. macOS only for now; the
-capability `voice` is advertised to a driving phone only by a Mac, and
-the phone shows its mic and call button only then, on a Claude task.
+A phone talks to a task's agent through the agent's OWN voice: the phone
+never recognises speech. Three agents have one, each driven with its own
+keys (`remote_voice.rs` `Agent`, screens read by `screen::voice_of`):
+
+| Agent | Dictation | Call | Hang up |
+|---|---|---|---|
+| Claude Code | `/voice hold`, its push-to-talk key held | `/voice call` | ctrl+x h |
+| Antigravity (`agy`, 1.6.1) | `/voice dictate`; Enter inserts, Esc discards | `/voice live` | F7 |
+| Codex (0.179) | none | F8 (its `/voice` conversation) | F8 |
+
+macOS only for now; the capability `voice` is advertised to a driving
+phone only by a Mac, and the phone shows its mic and call button only
+then, on a Claude task; on an Antigravity task with `voice_agy` too, and
+on a Codex task with `voice_codex` (the call button only: Codex has no
+dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
 
 - **Termic Remote Voice** (`src-tauri/macos-audio/`) is a HAL plug-in: a virtual
   48 kHz microphone that plays what Termic feeds it (custom property
@@ -1026,6 +1037,28 @@ the phone shows its mic and call button only then, on a Claude task.
   running at the desk is hung up and started again: Claude Code keeps the
   devices it opened, so taken over as is it went on listening to the Mac's
   microphone while its voice played there too, and heard itself.
+- **Antigravity** streams the words into its box while it records
+  (`● Recording 00:04  enter or f5 to insert`), and after Enter shows
+  `Finishing up...` until the last words are in; the session sends each
+  change to the phone, then empties the box as for Claude. Its command
+  menu takes an Enter written together with the text as its first match
+  (`/voice dictate\r` ran `/voice`, a call), so the command is typed, the
+  box read until it shows the whole of it, and Enter sent 300 ms later.
+  A call's status row reads `● Live 00:08 · speaking · f6 mute · f7 hang up`.
+- **Codex** shows `voice ● listening    f9 mute    /voice stop` over its
+  input while a call is up (`connecting` first). F8 toggles, so the hang-up
+  is only sent while that row is there. Its voice plays from its own
+  process only because Termic starts it with `--no-daemon`: attached to the
+  shared `codex app-server` daemon, the daemon plays it, outside the tab's
+  process tree, and the tap hears silence.
+- **End to end**: `agy_voice_end_to_end` and `codex_call_end_to_end`
+  (`remote_voice.rs`, ignored) run the real agent in a PTY behind the stub
+  host and drive it through the same `start` / `audio` / `stop` a phone's
+  messages reach, with `say` speech fed in as the phone's microphone. They
+  check the dictated words, that a cancel sends none, that the agent's
+  voice comes back on a call (voiced samples, not silence) and that the
+  call is hung up. Route the Mac's output to BlackHole first if nobody
+  should hear the answer.
 - **Reading Claude Code's screen**: Claude Code repaints only the cells
   that change, so a replay of the retained output tail (`screen_of`)
   shows little more than the level meter once the last full frame has
@@ -1034,7 +1067,7 @@ the phone shows its mic and call button only then, on a Claude task.
   its whole length, and sends ctrl-L (a full repaint) if the box is not
   on it at the start.
 - Log lines, under `[voice]`: `<phone> dictates|calls in <task>`, then
-  `ended: X s of microphone, peak N; Y s of Claude, peak M`. A peak of 0
+  `ended: X s of microphone, peak N; Y s of the agent, peak M`. A peak of 0
   means the phone sent silence.
 - Testing on the iOS simulator: its microphone needs macOS's permission
   for `SimulatorTrampoline.xpc` (until it is answered, the app's audio

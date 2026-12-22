@@ -926,7 +926,7 @@ export async function sendPromptHandler(raw: unknown): Promise<{ mode: string; c
  *  answered "not running" and Reopen could only ask again). The respawn
  *  steps `send --resume` takes, minus the injection; a task with no
  *  session gets its default tab's own decision (a fresh agent). */
-async function wakeAgentHandler(params: unknown): Promise<{ running: boolean }> {
+export async function wakeAgentHandler(params: unknown): Promise<{ running: boolean }> {
   const taskId = (params as { taskId?: unknown })?.taskId;
   if (typeof taskId !== "string" || !taskId) throw new Error("wake_agent requires a taskId");
   const task = useApp.getState().tasks.find(t => t.id === taskId);
@@ -935,11 +935,16 @@ async function wakeAgentHandler(params: unknown): Promise<{ running: boolean }> 
   const running = agentTabs.find(t => t.ptyId);
   if (running) return { running: true };
   const exited = agentTabs.find(t => t.is_default && !t.ptyId) ?? agentTabs.find(t => !t.ptyId);
+  // Unattended, as `send --resume` starts it: a phone or another computer
+  // woke it, and nobody at this Mac answers a startup update prompt, which
+  // would leave the phone on "Starting" with the agent never at its prompt.
   useApp.getState().mountTasks([taskId]);
   if (exited) {
-    useApp.getState().patchTab(taskId, exited.id, { respawnKick: (exited.respawnKick ?? 0) + 1 });
+    useApp.getState().patchTab(taskId, exited.id, { respawnKick: (exited.respawnKick ?? 0) + 1, unattended: true });
   } else {
+    markUnattendedSpawn(taskId);
     useApp.getState().ensureDefaultTab(taskId, task.cli);
+    takeUnattendedSpawn(taskId);
   }
   return { running: await waitForAgentPty(taskId, exited?.id) };
 }
