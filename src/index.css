@@ -646,6 +646,42 @@
     --color-palette-pink:   #d3869b;
     color-scheme: dark;
   }
+
+  /* Tokyo Night, with Omarchy's values (its default look). The panels are
+     its darker background, so the terminal is the lit part of the window.
+     Omarchy's muted text (#565f89) is too dim for labels this small, so
+     dim and faint are Tokyo Night's own lighter steps. The accent is light:
+     ink on it is the base, white-text buttons get the deep blue. */
+  html.tokyo-night {
+    --color-bg:          #1a1b26;       /* background */
+    --color-bg-1:        #13141c;       /* dark_background: sidebar / title bar / tabs */
+    --color-bg-2:        #24283b;       /* lighter_background */
+    --color-bg-3:        #292e42;       /* selection: hover + active surfaces */
+    --color-fg:          #c0caf5;       /* bright_foreground */
+    --color-fg-dim:      #9aa5ce;
+    --color-fg-faint:    #737aa2;
+    --color-border:      #414868;       /* muted */
+    --color-border-soft: #292e42;
+    --color-hover:       rgba(192, 202, 245, 0.05);
+    --color-sel:         rgba(122, 162, 247, 0.20);
+    --color-accent:      #7aa2f7;
+    --color-accent-soft: rgba(122, 162, 247, 0.20);
+    --color-accent-deep: #3d59a1;
+    --color-accent-fg:   #1a1b26;
+    --color-ok:          #9ece6a;
+    --color-ok-fg:       #1a1b26;
+    --color-warn:        #e0af68;
+    --color-err:         #f7768e;
+    --color-palette-red:    #f7768e;
+    --color-palette-orange: #ff9e64;
+    --color-palette-yellow: #e0af68;
+    --color-palette-green:  #9ece6a;
+    --color-palette-teal:   #0db9d7;
+    --color-palette-blue:   #7aa2f7;
+    --color-palette-purple: #ad8ee6;
+    --color-palette-pink:   #ff79c6;
+    color-scheme: dark;
+  }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   /* The thumb shows only while the pointer is over what scrolls, the way
      macOS overlay scrollbars behave; at rest nothing is drawn. */

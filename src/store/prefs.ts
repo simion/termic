@@ -203,16 +203,16 @@ export const parseTerminalRenderer = (
 ): TerminalRendererKind =>
   v === "webgl" || v === "canvas" || v === "dom" ? v : fallback;
 
-export type BuiltinThemeMode = "auto" | "light" | "dark" | "claude" | "claude-contrast" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai" | "gruvbox";
+export type BuiltinThemeMode = "auto" | "light" | "dark" | "claude" | "claude-contrast" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai" | "gruvbox" | "tokyo-night";
 /** The user's selection: a built-in mode, or a custom theme file id
  *  (`custom:<file-stem>`, see lib/customTheme.ts). */
 export type ThemeMode = BuiltinThemeMode | `custom:${string}`;
 /** What `applyTheme` resolves a BUILT-IN mode to: a concrete palette name.
  *  `auto` is never returned; it gets mapped to light/dark based on OS
  *  preference. Custom ids resolve to themselves (see resolveThemeFull). */
-export type ResolvedTheme = "light" | "dark" | "claude" | "claude-contrast" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai" | "gruvbox";
+export type ResolvedTheme = "light" | "dark" | "claude" | "claude-contrast" | "solarized" | "cobalt" | "matrix" | "rosepine" | "monokai" | "gruvbox" | "tokyo-night";
 
-const VALID_MODES: ReadonlyArray<BuiltinThemeMode> = ["auto", "light", "dark", "claude", "claude-contrast", "solarized", "cobalt", "matrix", "rosepine", "monokai", "gruvbox"];
+const VALID_MODES: ReadonlyArray<BuiltinThemeMode> = ["auto", "light", "dark", "claude", "claude-contrast", "solarized", "cobalt", "matrix", "rosepine", "monokai", "gruvbox", "tokyo-night"];
 /** Defensive parse: localStorage may hold a theme id that's been
  *  removed in a later version. Fall back to "claude-contrast" (the default
  *  theme) instead of letting the unknown string flow through and
@@ -338,6 +338,21 @@ export const TERMINAL_THEMES: Record<ResolvedTheme, Record<string, string>> = {
     blue: "#9ccfd8",   magenta: "#c4a7e7", cyan: "#ebbcba",   white: "#e0def4",
     brightBlack: "#6e6a86", brightRed: "#eb6f92", brightGreen: "#31748f", brightYellow: "#f6c177",
     brightBlue: "#9ccfd8",  brightMagenta: "#c4a7e7", brightCyan: "#ebbcba", brightWhite: "#e0def4",
+  },
+  "tokyo-night": {
+    // Tokyo Night as Omarchy ships it (themes/tokyo-night/colors.toml),
+    // mapped to ANSI the way its Ghostty template does, but for brightBlack:
+    // Omarchy's #414868 all but hides the hints agents print in it, so it is
+    // lifted to ~3.9:1.
+    background: "#1a1b26",
+    foreground: "#a9b1d6",
+    cursor: "#c0caf5",
+    cursorAccent: "#1a1b26",
+    selectionBackground: "#292e42",
+    black: "#1a1b26", red: "#f7768e",     green: "#9ece6a", yellow: "#e0af68",
+    blue:  "#7aa2f7", magenta: "#ad8ee6", cyan:  "#449dab", white:  "#a9b1d6",
+    brightBlack: "#6b75a8", brightRed: "#ff7a93", brightGreen: "#b9f27c", brightYellow: "#ff9e64",
+    brightBlue: "#7da6ff",  brightMagenta: "#bb9af7", brightCyan: "#0db9d7", brightWhite: "#c0caf5",
   },
   gruvbox: {
     // Gruvbox Dark exactly as COSMIC Terminal ships it (Pop!_OS,
@@ -2495,6 +2510,7 @@ export function applyTheme(mode: ThemeMode) {
   html.classList.toggle("rosepine",  resolved === "rosepine");
   html.classList.toggle("monokai",   resolved === "monokai");
   html.classList.toggle("gruvbox",   resolved === "gruvbox");
+  html.classList.toggle("tokyo-night", resolved === "tokyo-night");
   if (custom) {
     applyCustomVars(html, custom.ui);
     // Color-scheme tells the browser to use light/dark form controls +

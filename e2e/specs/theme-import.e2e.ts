@@ -516,6 +516,18 @@ describe("theme import (Ghostty / Warp)", () => {
     await snap("theme-builtin-monokai.png");
   });
 
+  it("applies Tokyo Night with Omarchy's colors", async () => {
+    await browser.execute(() => window.__termic!.usePrefs.getState().setThemeMode("tokyo-night"));
+    await browser.refresh();
+    await waitForAppShell();
+    await requireTermicApi();
+    expect(await themeMode()).toBe("tokyo-night");
+    await browser.waitUntil(async () => (await cssVar("--color-bg")) === "#1a1b26");
+    expect(await cssVar("--color-accent")).toBe("#7aa2f7");
+    // one theme class at a time
+    expect(await browser.execute(() => document.documentElement.classList.contains("gruvbox"))).toBe(false);
+  });
+
   it("applies Gruvbox Dark as COSMIC has it: brown panels and an aqua accent", async () => {
     await browser.execute(() => window.__termic!.usePrefs.getState().setThemeMode("gruvbox"));
     await browser.refresh();
