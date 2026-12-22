@@ -394,6 +394,9 @@ fn chat_loop(s: &Session, gen: u64, task: &str, tab: Option<&str>) {
     let mut first = true;
     let mut last_err: Option<String> = None;
     let every = if server_task(s, task).is_some() { Duration::from_secs(3) } else { Duration::from_secs(1) };
+    // Before the chat is read, which takes a while when it is long (and fails
+    // when the agent keeps none): opening it is the visit.
+    seen_by_remote(s, task);
     while !s.done.load(Ordering::SeqCst) && s.chat.load(Ordering::SeqCst) == gen {
         let (task_id, turns) = chat_turns(s, task, tab);
         if s.chat.load(Ordering::SeqCst) != gen {
@@ -402,7 +405,9 @@ fn chat_loop(s: &Session, gen: u64, task: &str, tab: Option<&str>) {
         match turns {
             Ok(turns) if first || turns != sent || last_err.is_some() => {
                 let (drop, keep, rest) = wire::chat_delta(&sent, &turns);
-                seen_by_remote(s, &task_id);
+                if !first {
+                    seen_by_remote(s, &task_id);
+                }
                 if cfg!(debug_assertions) {
                     dlog(&format!("[remote] chat push: {} new of {} turns", rest.len(), turns.len()));
                 }
@@ -580,10 +585,8 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             }
             let s = s.clone();
             std::thread::spawn(move || {
+                seen_by_remote(&s, &task);
                 let (task, turns) = chat_turns(&s, &task, tab.as_deref());
-                if turns.is_ok() {
-                    seen_by_remote(&s, &task);
-                }
                 let (turns, error) = match turns { Ok(t) => (t, None), Err(e) => (Vec::new(), Some(e)) };
                 send(&s, ServerMsg::Transcript { id, task, turns, error });
             });

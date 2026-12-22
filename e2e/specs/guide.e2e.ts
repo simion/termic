@@ -848,6 +848,8 @@ describe("a tip for a moment: an agent waiting", () => {
     await back();
     await waitVisible(tip("phoneWaited"));
     await waitForText("This agent waited 14 minutes for you");
+    const sharing = () => browser.execute(async () => (await window.__termic!.invoke("peer_status") as any).phones_enabled as boolean);
+    expect(await sharing()).toBe(false);
     const row = `[data-sidebar-task-id="${there}"]`;
     await browser.waitUntil(() => ringHugs(row), { timeout: 5_000, timeoutMsg: "the ring is not round the task that waited" });
     expect(await cardClearOf(row)).toBe(true);
@@ -856,6 +858,7 @@ describe("a tip for a moment: an agent waiting", () => {
     await pressOnCard("guide-tip-cta");
     await waitVisible('[data-testid="phone-intro"]');
     await waitVisible('[data-testid="phone-qr"]');
+    expect(await sharing()).toBe(true);
     await waitGone(TIP);
     // The picture is really there, and nothing of the dialog is cut off.
     expect(await browser.execute(() => (document.querySelector('[data-testid="phone-intro"] img') as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
@@ -863,6 +866,8 @@ describe("a tip for a moment: an agent waiting", () => {
     await browser.execute(() => (window.__termic as any).useRemote.getState().setDialog({ phoneDialog: false }));
     await waitGone('[data-testid="phone-qr"]');
     expect(await guideState("seen")).toContain("phoneWaited");
+    // Looked and left: nothing stays listening for a phone.
+    await browser.waitUntil(async () => !(await sharing()), { timeout: 8_000, timeoutMsg: "closing the dialog left phones allowed in" });
   });
 
   it("does not say it again when the computer is kept awake, and says it there when that comes first", async function () {

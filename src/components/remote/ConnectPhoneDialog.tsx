@@ -3,7 +3,7 @@
 // connects, and is paired; the dialog then turns into "Connected to <name>"
 // with a name field. Opening it turns network sharing on if it was off (a
 // phone has to reach this computer), and closing it without a phone
-// withdraws the key.
+// withdraws the key and turns it off again.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -175,6 +175,8 @@ function ConnectPhoneBody({ first, onClose }: { first: boolean; onClose: () => v
   const [now, setNow] = useState(Date.now());
   const [help, setHelp] = useState(false);
   const pairedRef = useRef(false);
+  /** This dialog turned mobile remote control on; what it was before. */
+  const turnedOn = useRef<{ was: boolean | null | undefined } | null>(null);
 
   const start = useCallback(async () => {
     setError(null);
@@ -183,7 +185,10 @@ function ConnectPhoneBody({ first, onClose }: { first: boolean; onClose: () => v
       // Connecting a phone is asking for mobile remote control: turn it on
       // if it is off. It needs neither computer sharing nor MCP.
       const s = await settingsLoad();
-      if (s.phones_enabled !== true && !(s.phones_enabled == null && s.lan_sharing_enabled)) await settingsSave({ ...s, phones_enabled: true });
+      if (s.phones_enabled !== true && !(s.phones_enabled == null && s.lan_sharing_enabled)) {
+        await settingsSave({ ...s, phones_enabled: true });
+        turnedOn.current = { was: s.phones_enabled };
+      }
       setView(await phonePairStart());
     } catch (e) {
       setError(String(e));
@@ -212,8 +217,14 @@ function ConnectPhoneBody({ first, onClose }: { first: boolean; onClose: () => v
   }, [view, paired]);
 
   // Closing without a phone withdraws the key: a code nobody is looking at
-  // should not stay valid.
-  useEffect(() => () => { if (!pairedRef.current) void phonePairCancel().catch(() => {}); }, []);
+  // should not stay valid. And what opening it switched on goes off again:
+  // someone who only looked is not left listening on their network.
+  useEffect(() => () => {
+    if (pairedRef.current) return;
+    void phonePairCancel().catch(() => {});
+    const on = turnedOn.current;
+    if (on) void settingsLoad().then(s => settingsSave({ ...s, phones_enabled: on.was })).catch(() => {});
+  }, []);
 
   async function finish() {
     if (paired && name.trim() && name.trim() !== paired.name) {
