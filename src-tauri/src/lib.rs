@@ -13641,12 +13641,6 @@ fn build_profile_window(app: &AppHandle, id: &ProfileId) -> tauri::Result<tauri:
     if is_hyprland(|k| std::env::var(k).ok()) {
         hyprland_no_bar();
     }
-    // A tiling compositor owns the window: the app's minimize / maximize /
-    // close were a second set. Told before the first frame, so they never show.
-    #[cfg(target_os = "linux")]
-    if compositor_owns_windows(|k| std::env::var(k).ok()) {
-        builder = builder.initialization_script("window.__TERMIC_WM_OWNS_WINDOWS__ = true;");
-    }
 
     dlog(&format!("[profile] build {label}: builder.build"));
     let win = without_browser_accelerators(with_grayscale_text(without_writing_tools(builder))).build()?;
@@ -30523,20 +30517,8 @@ fn detect_clis_blocking() -> Vec<CliInfo> {
 
 // ───────────────────────────── bootstrap ─────────────────────────────
 
-/// Linux: a tiling compositor, which places, sizes and closes windows itself
-/// (and may draw a bar on each). Read from the session's environment.
+/// Linux under Hyprland, read from the session's environment.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn compositor_owns_windows(env: impl Fn(&str) -> Option<String>) -> bool {
-    // Hyprland is not here: hyprland_no_bar takes its bar off Termic's
-    // windows, so the app's own buttons are the only ones.
-    const SOCKETS: [&str; 3] = ["SWAYSOCK", "I3SOCK", "NIRI_SOCKET"];
-    const DESKTOPS: [&str; 4] = ["sway", "i3", "niri", "river"];
-    !is_hyprland(&env) && SOCKETS.iter().any(|k| env(k).is_some_and(|v| !v.is_empty()))
-        || env("XDG_CURRENT_DESKTOP").is_some_and(|d| {
-            d.split(':').any(|part| DESKTOPS.contains(&part.trim().to_ascii_lowercase().as_str()))
-        })
-}
-
 fn is_hyprland(env: impl Fn(&str) -> Option<String>) -> bool {
     env("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
         || env("XDG_CURRENT_DESKTOP").is_some_and(|d| d.split(':').any(|p| p.trim().eq_ignore_ascii_case("hyprland")))
@@ -30581,22 +30563,19 @@ fn hyprland_no_bar() {
 
 #[cfg(test)]
 mod compositor_tests {
-    use super::{compositor_owns_windows, hyprland_no_bar_rules, is_hyprland};
+    use super::{hyprland_no_bar_rules, is_hyprland};
     fn with(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
     }
     #[test]
-    fn tiling_compositors_own_their_windows_and_desktops_do_not() {
-        // Hyprland's bar comes off Termic's windows, so its buttons stay.
-        assert!(!compositor_owns_windows(with(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")])));
-        assert!(!compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "Hyprland")])));
+    fn hyprland_is_told_apart_from_other_compositors() {
+        assert!(is_hyprland(with(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")])));
         assert!(is_hyprland(with(&[("XDG_CURRENT_DESKTOP", "Hyprland")])));
-        assert!(!is_hyprland(with(&[("XDG_CURRENT_DESKTOP", "sway")])));
-        assert!(compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "sway")])));
-        assert!(!compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")])));
-        assert!(!compositor_owns_windows(with(&[("XDG_CURRENT_DESKTOP", "KDE")])));
-        assert!(!compositor_owns_windows(with(&[("SWAYSOCK", "")])));
-        assert!(!compositor_owns_windows(with(&[])));
+        for d in ["niri", "sway", "ubuntu:GNOME", "KDE"] {
+            let env = move |k: &str| (k == "XDG_CURRENT_DESKTOP").then(|| d.to_string());
+            assert!(!is_hyprland(env), "{d}");
+        }
+        assert!(!is_hyprland(with(&[("HYPRLAND_INSTANCE_SIGNATURE", "")])));
     }
 
     #[test]
