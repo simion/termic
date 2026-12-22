@@ -131,6 +131,32 @@ describe("a call shows in the sidebar, and is muted while dictating elsewhere", 
     await until(s => s.muted === "false", "a second click did not unmute");
   });
 
+  // CI's small window found it: the row lost its key hints, and the call with them.
+  it("still knows the call, and whether it is muted, in a narrow terminal", async () => {
+    const size = await browser.execute(() => (window.__termic as any).usePrefs.getState().terminalFontSize as number);
+    const setSize = (n: number) => browser.execute((x) => (window.__termic as any).usePrefs.getState().setTerminalFontSize(x), n);
+    const shown = () => browser.execute((id) => {
+      const st = window.__termic!.useApp.getState();
+      const t = (window.__termic as any).voiceTabTerm((st.activeTab as any)[id]);
+      return Array.from({ length: t.rows }, (_, i) => t.buffer.active.getLine(t.buffer.active.baseY + i)?.translateToString(true) ?? "").join("\n") as string;
+    }, onCall);
+    await on(onCall);
+    try {
+      await setSize(24);
+      await browser.waitUntil(async () => { const x = await shown(); return x.includes("Call · listening") && !x.includes("to mute"); },
+        { timeout: 8_000, timeoutMsg: "the terminal never got narrow enough to drop the mute hint" });
+      await until(s => s.badges === 1 && s.muted === "false", "the call was lost in a narrow terminal");
+      await clickPresent('[data-testid="call-badge"]');
+      await browser.waitUntil(async () => (await shown()).includes("Call muted"), { timeout: 8_000, timeoutMsg: "not muted" });
+      // Three looks at the screen: a muted row taken for a live one flips the badge.
+      await browser.pause(3000);
+      expect((await state()).muted).toBe("true");
+      await clickPresent('[data-testid="call-badge"]');
+      await browser.waitUntil(async () => (await shown()).includes("Call · listening"), { timeout: 8_000, timeoutMsg: "not unmuted" });
+    } finally { await setSize(size); }
+    await on(other);
+  });
+
   it("mutes the call while dictating to the other agent, and unmutes it after", async () => {
     await clickPresent(BTN("tap"));
     await until(s => s.muted === "true", "dictating did not mute the call");

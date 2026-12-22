@@ -16,7 +16,7 @@ const ON = {
 const MUTED = {
   claude: "  ◯ Call muted · ctrl+x m to unmute · ctrl+x h to hang up",
   agy: "  ● Live 00:02 · muted · f6 unmute · esc hang up",
-  codex: " voice ○ muted      f9 unmute   /voice stop",
+  codex: " voice ◌ muted      f9 unmute   /voice stop",
 };
 /** A terminal whose bottom rows are `screen`, scrolled up to the top. */
 function tab(id: string, agent: VoiceAgent, screen: string[]) {

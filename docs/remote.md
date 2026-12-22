@@ -1070,7 +1070,8 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   microphone while muted; a click toggles it). Dictating from the footer
   mutes every other call first and unmutes only those afterwards. The mute
   keys TOGGLE (ctrl+x m, F6, F9), so the screen is read before one is sent:
-  all three agents offer "unmute" in the call's row while muted (seen in
+  all three name the state in the call's row, and shorten that row to fit, key
+  hints first, so it is read by how it starts (measured down to 34 columns in
   Claude Code 2.1.355, agy 1.6.2 and Codex 0.179). A state
   just sent wins over the screen for 2 s, until the agent has redrawn.
   Dictation started from the keyboard, or in another app, is not seen.

@@ -99,7 +99,7 @@ export function VoiceButtons({ tabId, pty, term, agent = "claude" }: { tabId: st
     // The second F5 inserts what it heard. Not if it stopped by itself (its
     // own key, or an error): then F5 would start another recording.
     const tm = term();
-    if (agy && want.current && tm && (Date.now() - since.current < 1500 || rows(tm, 6).some(r => r.includes("to insert")))) write(AGY_DICTATE);
+    if (agy && want.current && tm && (Date.now() - since.current < 1500 || rows(tm, 6).some(r => r.includes("Recording ")))) write(AGY_DICTATE);
     want.current = null;
     window.clearInterval(holder.current);
     holder.current = undefined;

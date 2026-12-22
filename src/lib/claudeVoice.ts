@@ -2,8 +2,14 @@
 // "Voice"): dictation holds its push-to-talk key, a call is `/voice call`.
 // These read what its screen says; the keys are below.
 
-/** Claude Code's footer while a `/voice call` is up offers to hang up. */
-export const inCall = (rows: string[]): boolean => rows.some(r => /\bCall\b.*ctrl\+x h to hang up/.test(r));
+// Every agent shortens its call row to fit: Claude Code drops the mute hint
+// under 62 columns and the hang-up hint under 40, Antigravity cuts the end
+// off, Codex drops the state's word. So these go by how the row STARTS, never
+// by its key hints (docs/remote.md, "Calls on the desktop").
+
+/** `✔ Call · listening · ctrl+x m to mute · ctrl+x h to hang up`,
+ *  `… Call · connecting…`, `◯ Call muted`. Not a line of the conversation. */
+export const inCall = (rows: string[]): boolean => rows.some(r => /^\s*[^\w\s⏺❯>•*#-]\s+Call(?: ·| muted\b)/.test(r));
 
 /** A held key repeats about every 30 ms; Claude Code takes a gap well over
  *  that as a release (remote_voice.rs HOLD_EVERY). */
@@ -48,7 +54,7 @@ export const CODEX_TOGGLE = "\x1b[19~";
 /** Codex's status row over its input while a call is up (or connecting):
  *  `voice ● listening    f9 mute    /voice stop`. */
 export const codexInCall = (rows: string[]): boolean =>
-  rows.some(r => { const t = r.trim(); return t.startsWith("voice ") && t.includes("/voice stop"); });
+  rows.some(r => /^\s*voice [●◌\u2800-\u28ff]/.test(r));
 
 /** F5: Antigravity starts dictating, and inserts what it heard. */
 export const AGY_DICTATE = "\x1b[15~";
@@ -59,19 +65,16 @@ export const AGY_HANG_UP = "\x1b[18~";
 
 /** Antigravity's status row under the box while a `/voice live` call is up:
  *  `● Live 00:08 · speaking · f6 mute · f7 hang up`. */
-export const agyInCall = (rows: string[]): boolean =>
-  rows.some(r => { const t = r.trim().replace(/^[●○]\s*/, ""); return t.startsWith("Live ") && t.includes("hang up"); });
+export const agyInCall = (rows: string[]): boolean => rows.some(r => /^\s*(?:[●○]\s*)?Live \d+:\d\d ·/.test(r));
 
 /** What an agent's last rows say about a call. */
 export type CallState = "on" | "muted" | null;
 const IN_CALL: Record<VoiceAgent, (rows: string[]) => boolean> = { claude: inCall, agy: agyInCall, codex: codexInCall };
-/** All three offer "unmute" in that same row while muted, and "mute" while not:
- *  `◯ Call muted · ctrl+x m to unmute · ctrl+x h to hang up`,
- *  `● Live 00:02 · muted · f6 unmute · esc hang up`,
- *  `voice ○ muted    f9 unmute    /voice stop`. */
+/** Muted: `◯ Call muted`, `● Live 00:02 · muted · f6 unm…`, and Codex's
+ *  `voice ◌ muted  f9 unmute  /voice stop`, narrow `voice ◌  f9 unmute  /voice stop`. */
 export function callState(agent: VoiceAgent, rows: string[]): CallState {
-  const row = rows.find(r => IN_CALL[agent]([r]));
-  return row === undefined ? null : row.includes("unmute") ? "muted" : "on";
+  const row = rows.filter(r => IN_CALL[agent]([r])).pop();
+  return row === undefined ? null : / muted\b|^\s*voice ◌/.test(row) ? "muted" : "on";
 }
 /** Each TOGGLES: Ctrl+X M, F6, F9. Read the screen before sending one. */
 export const MUTE_KEY: Record<VoiceAgent, string> = { claude: "\x18m", agy: "\x1b[17~", codex: "\x1b[20~" };

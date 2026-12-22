@@ -670,9 +670,9 @@ pub fn codex_voice(lines: &[String]) -> AgentVoice {
     let mut v = AgentVoice::default();
     let Some(top) = (0..lines.len()).rev().find(|&i| lines[i] == "›" || lines[i].starts_with("› ")) else { return v };
     v.input = Some(lines[top].trim_start_matches('›').trim().to_string());
+    // By the row's start: a narrow terminal loses the rest (`claude_call_row`).
     v.in_call = lines[top.saturating_sub(4)..top].iter().any(|l| {
-        let t = l.trim();
-        t.starts_with("voice ") && t.contains("/voice stop")
+        l.trim_start().strip_prefix("voice ").is_some_and(|r| r.starts_with(|c| matches!(c, '●' | '◌' | '\u{2800}'..='\u{28ff}')))
     });
     v
 }
@@ -698,13 +698,24 @@ pub fn agy_voice(lines: &[String]) -> AgentVoice {
     let below = &lines[end.map_or(top + 1, |e| e + 1).min(lines.len())..];
     let status = below.iter().take(3).map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
     let status = status.trim_start_matches(['●', '○']).trim_start();
-    v.in_call = status.starts_with("Live ") && status.contains("hang up");
+    v.in_call = status.strip_prefix("Live ").is_some_and(|r| r.contains(" ·"));
     v.busy = status.starts_with("Recording ") || status.starts_with("Finishing up");
     v
 }
 
+/// Claude Code's call row: `✔ Call · listening · ctrl+x m to mute · ctrl+x h
+/// to hang up`, `◯ Call muted`. Read by its start: a narrow terminal drops the
+/// hints (the last one under 40 columns), and a call missed here is one the
+/// phone neither takes over nor hangs up.
+fn claude_call_row(l: &str) -> bool {
+    let mut c = l.trim_start().chars();
+    let glyph = c.next().is_some_and(|g| !g.is_alphanumeric() && !"⏺❯>•*#-".contains(g));
+    let rest = c.as_str().trim_start();
+    glyph && (rest.starts_with("Call ·") || rest.starts_with("Call muted"))
+}
+
 pub fn claude_voice(lines: &[String]) -> AgentVoice {
-    let mut v = AgentVoice { in_call: lines.iter().rev().take(6).any(|l| l.contains("ctrl+x h to hang up")), ..Default::default() };
+    let mut v = AgentVoice { in_call: lines.iter().rev().take(6).any(|l| claude_call_row(l)), ..Default::default() };
     // The box is the last `❯ ` row with a rule right above it (which may
     // carry the session's name: `──── claude-2 ─`), up to the rule under it.
     let ruled = |l: &str| is_rule(l) || l.trim_start().starts_with("────");
@@ -1321,6 +1332,24 @@ to settings.json)
         assert_eq!(agy_voice(&frame("> Auto mode: edits auto-approved", "")).input.as_deref(), Some("Auto mode: edits auto-approved"));
         assert_eq!(agy_voice(&["no box".into()]).input, None);
         assert!(voice_of("agy").is_some() && voice_of("antigravity").is_some() && voice_of("claude").is_some() && voice_of("gemini").is_none());
+    }
+
+    #[test]
+    fn a_call_shows_in_a_narrow_terminal() {
+        // As the real agents shorten their rows (2.1.355, 1.6.2, 0.179).
+        let rule = "─".repeat(30);
+        for row in ["  ✔ Call · listening · ctrl+x h to hang up", "  ✔ Call · listening", "  … Call · connecting…", "  ◯ Call muted"] {
+            assert!(claude_voice(&lines(&format!("{rule}\n❯ \n{rule}\n{row}"))).in_call, "{row}");
+        }
+        for row in ["⏺ Call muted", "- Call · later", "  ⏵⏵ auto mode on"] {
+            assert!(!claude_voice(&lines(&format!("{rule}\n❯ \n{rule}\n{row}"))).in_call, "{row}");
+        }
+        for row in ["  ● Live 00:09 · listening · f6 mute · esc h…", "  ● Live 00:11 · muted · f6 un…"] {
+            assert!(agy_voice(&lines(&format!("{rule}\n> hi\n{rule}\n{row}\n{rule}"))).in_call, "{row}");
+        }
+        for row in [" voice ●  f9 mute     /voice stop", " voice ◌  f9 unmute   /voice stop"] {
+            assert!(codex_voice(&lines(&format!("{rule}\n{row}\n   mic ▁▁\n› hi\n{rule}"))).in_call, "{row}");
+        }
     }
 
     #[test]

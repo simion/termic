@@ -53,9 +53,9 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
       + "two 'the task did not change' negatives after a shortcut",
   },
   "voice-footer.e2e.ts": {
-    count: 3,
+    count: 4,
     why: "the watcher reads the agent's screen once a second: a mute it sent must "
-      + "NOT be undone by the next look, and a call the user muted must NOT be "
+      + "NOT be undone by the next looks (in a narrow terminal too), and a call the user muted must NOT be "
       + "unmuted when a dictation starts or stops",
   },
   "toasts.e2e.ts": {

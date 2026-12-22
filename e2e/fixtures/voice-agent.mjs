@@ -5,16 +5,24 @@
 // the real ones; "dictating" adds the word DICTATED. No microphone, no network.
 const agy = process.argv[2] === "agy";
 let box = "", stash = null, call = false, muted = false, rec = false, prefix = false;
-const rule = "─".repeat(60);
+/** The row as the real ones shorten it: Antigravity cuts it, Claude Code drops
+ *  the mute hint, then the hang-up hint. */
+const fit = (row, w) => {
+  if (agy) return row.length > w ? `${row.slice(0, w - 1)}…` : row;
+  for (const hint of [/ · ctrl\+x m to (un)?mute/, / · ctrl\+x h to hang up/]) if (row.length > w) row = row.replace(hint, "");
+  return row;
+};
 const draw = () => {
+  const w = process.stdout.columns || 80;
+  const rule = "─".repeat(w);
   const row = agy
     ? rec ? "● Recording 00:01  enter or f5 to insert · esc to discard"
       : call ? `  ● Live 00:02 · ${muted ? "muted · f6 unmute" : "listening · f6 mute"} · f7 hang up` : ""
     : call ? muted ? "  ◯ Call muted · ctrl+x m to unmute · ctrl+x h to hang up" : "  ✔ Call · listening · ctrl+x m to mute · ctrl+x h to hang up"
       : "  ? for shortcuts";
   // Antigravity's mode hint is bright black, not dim.
-  const text = box || !agy ? box : "\x1b[90mAuto mode: edits auto-approved (shift+tab to cycle)\x1b[39m";
-  process.stdout.write(`\x1b[2J\x1b[H${rule}\r\n${agy ? ">" : "❯"} ${text}\r\n${rule}\r\n${row}`);
+  const text = box || !agy ? box : "\x1b[90mAuto mode: edits auto-approved\x1b[39m";
+  process.stdout.write(`\x1b[2J\x1b[H${rule}\r\n${agy ? ">" : "❯"} ${text}\r\n${rule}\r\n${fit(row, w)}`);
 };
 const KEYS = {
   "\x1b[15~": () => { if (rec) box += " DICTATED"; rec = !rec; },
