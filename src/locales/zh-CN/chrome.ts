@@ -141,6 +141,10 @@ export default {
     openOn: "在 {{forge}} 上打开",
     new: "新",
   },
+  callBadge: {
+    live: "正在与此智能体通话。点击静音。",
+    muted: "通话已静音。点击取消静音。",
+  },
   taskWorkBadge: {
     working: "智能体工作中",
     workingAria: "工作中",

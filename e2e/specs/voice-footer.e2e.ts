@@ -3,7 +3,8 @@
 // `/voice` conversation has no dictation), and any other agent gets none.
 // Each tooltip names the agent and its call command. macOS only: the
 // buttons drive a Mac's own microphone.
-import { archiveTask, createWorktreeTask, requireTermicApi, snap, waitForAppShell, waitGone, waitVisible } from "../helpers.js";
+import path from "node:path";
+import { archiveTask, clickPresent, createWorktreeTask, requireTermicApi, snap, waitForAppShell, waitGone, waitVisible } from "../helpers.js";
 
 // Scoped to the task on screen: an earlier task's footer stays mounted, hidden.
 let task = "";
@@ -47,5 +48,113 @@ describe("footer voice buttons per agent", () => {
     expect(await title("call")).toContain("/voice call");
     await open("fakeagent");
     await waitGone(BTN("call"));
+  });
+});
+
+// A stand-in Claude Code (e2e/fixtures/voice-agent.mjs) with the real one's
+// call row and keys, so two agents can be on a call and dictating with no
+// microphone involved.
+describe("a call shows in the sidebar, and is muted while dictating elsewhere", () => {
+  const AGENT = "voicefake";
+  let onCall = "", other = "";
+  const state = () => browser.execute((id) => {
+    const el = [...document.querySelectorAll<HTMLElement>('[data-testid="call-badge"]')].filter(e => e.offsetParent);
+    const calls = Object.values((window.__termic as any).useVoiceCalls.getState().calls).filter((c: any) => c.taskId === id) as any[];
+    return { badges: el.length, muted: el[0]?.dataset.muted ?? null, color: el[0] ? getComputedStyle(el[0]).backgroundColor : "", store: calls.map(c => c.muted) };
+  }, onCall) as Promise<{ badges: number; muted: string | null; color: string; store: boolean[] }>;
+  const until = (want: (s: Awaited<ReturnType<typeof state>>) => boolean, why: string) =>
+    browser.waitUntil(async () => want(await state()), { timeout: 8_000, timeoutMsg: why });
+  const started = (id: string) => browser.waitUntil(() => browser.execute((x) =>
+    (window.__termic!.useApp.getState().tabs[x] ?? []).some((tb: any) => tb.ptyId), id), { timeout: 20_000, timeoutMsg: "the stand-in agent never started" });
+  const on = async (id: string) => {
+    task = id;
+    await browser.execute((x) => window.__termic!.useApp.getState().setActiveTask(x), id);
+    await started(id);
+    await waitVisible(BTN("call"));
+  };
+
+  before(async function () {
+    if (process.platform !== "darwin") this.skip();
+    await browser.execute(async (id, command) => {
+      const t = window.__termic!;
+      const agents = t.useApp.getState().agents;
+      await t.ipc.agentsSave([...agents.filter((a: any) => a.id !== id), {
+        id, display_name: "Voice stand-in", command, args: [], extends: "claude", builtin: false, icon_id: "claude", color: "#9aa0a6",
+        capabilities: {}, sandbox_allowed_paths: [], post_launch_capture: { command: "true" },
+      } as any]);
+      await t.useApp.getState().loadAll();
+    }, AGENT, path.resolve("e2e/fixtures/voice-agent.mjs"));
+    onCall = await createWorktreeTask("on-a-call", "e2e-on-a-call", true, AGENT);
+    other = await createWorktreeTask("dictating", "e2e-dictating", false, AGENT);
+  });
+  after(async () => {
+    for (const id of [onCall, other].filter(Boolean)) await archiveTask(id);
+    await browser.execute(async (id) => {
+      const t = window.__termic!;
+      await t.ipc.agentsSave(t.useApp.getState().agents.filter((a: any) => a.id !== id));
+      await t.useApp.getState().loadAll();
+    }, AGENT);
+  });
+
+  it("shows a red phone on the agent's row while the call is up", async () => {
+    await on(other);
+    await on(onCall);
+    expect((await state()).badges).toBe(0);
+    // Refused until the stand-in has drawn its input box; the badge follows an
+    // accepted click within the second, so this never clicks twice into one.
+    await browser.waitUntil(async () => {
+      if ((await state()).badges === 1) return true;
+      await clickPresent(BTN("call"));
+      return false;
+    }, { timeout: 20_000, interval: 2_000, timeoutMsg: "no call badge in the sidebar" });
+    expect((await state()).muted).toBe("false");
+    const err = await browser.execute(() => {
+      const e = document.createElement("i"); e.style.color = "var(--color-err)"; document.body.append(e);
+      const c = getComputedStyle(e).color; e.remove(); return c;
+    });
+    expect((await state()).color).toBe(err);
+    await waitVisible(BTN("mute"));
+    await snap("voice-call-01-badge.png");
+  });
+
+  it("stays on the row, and mutes from it, with another task on screen", async () => {
+    await on(other);
+    await until(s => s.badges === 1, "the badge went with the task");
+    await clickPresent('[data-testid="call-badge"]');
+    await until(s => s.muted === "true", "a click on the badge did not mute");
+    expect(await browser.execute(() => window.__termic!.useApp.getState().activeTaskId)).toBe(other);
+    await snap("voice-call-02-muted.png");
+    await clickPresent('[data-testid="call-badge"]');
+    await until(s => s.muted === "false", "a second click did not unmute");
+  });
+
+  it("mutes the call while dictating to the other agent, and unmutes it after", async () => {
+    await clickPresent(BTN("tap"));
+    await until(s => s.muted === "true", "dictating did not mute the call");
+    // The watcher looks once a second: the 1 s look at the screen must agree with what was sent, not undo it.
+    await browser.pause(1500);
+    expect((await state()).muted).toBe("true");
+    await snap("voice-call-03-dictating.png");
+    await clickPresent(BTN("tap"));
+    await until(s => s.muted === "false", "the call stayed muted after dictating");
+  });
+
+  it("leaves a call the user muted, muted", async () => {
+    await clickPresent('[data-testid="call-badge"]');
+    await until(s => s.muted === "true", "not muted");
+    await clickPresent(BTN("tap"));
+    // The watcher looks once a second: proving nothing changes needs time to pass.
+    await browser.pause(1500);
+    await clickPresent(BTN("tap"));
+    // The watcher looks once a second: as above, after the dictation stopped.
+    await browser.pause(1500);
+    expect((await state()).muted).toBe("true");
+  });
+
+  it("goes when the call ends", async () => {
+    await on(onCall);
+    await clickPresent(BTN("call"));
+    await until(s => s.badges === 0 && s.store.length === 0, "the badge outlived the call");
+    await waitGone(BTN("mute"));
   });
 });

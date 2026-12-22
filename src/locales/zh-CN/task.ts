@@ -392,6 +392,8 @@ export default {
     voiceCall: "通话",
     voiceCallTip: "与 {{agent}} 语音对话（{{cmd}}）",
     voiceHangUp: "结束通话",
+    voiceMute: "将通话静音",
+    voiceUnmute: "取消通话静音",
     voiceHangUpTip: "挂断通话",
     voiceNoBox: "{{agent}} 不在输入提示处",
     voiceBoxBusy: "请先清空 {{agent}} 的输入框",

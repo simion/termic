@@ -400,6 +400,8 @@ export default {
     voiceCall: "Call",
     voiceCallTip: "Talk with {{agent}} out loud ({{cmd}})",
     voiceHangUp: "End call",
+    voiceMute: "Mute the call",
+    voiceUnmute: "Unmute the call",
     voiceHangUpTip: "Hang up the call",
     voiceNoBox: "{{agent}} is not at its prompt",
     voiceBoxBusy: "Clear {{agent}}'s input box first",

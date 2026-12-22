@@ -8,15 +8,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Terminal } from "@xterm/xterm";
-import { Mic, MicVocal, Phone, PhoneOff } from "lucide-react";
+import { Mic, MicOff, MicVocal, Phone, PhoneOff } from "lucide-react";
 import * as ipc from "@/lib/ipc";
 import { claudeVoiceHoldOn } from "@/lib/remote";
 import { useUI } from "@/store/ui";
 import { cn } from "@/lib/utils";
-import { AGY_HANG_UP, CALL_COMMAND, CODEX_TOGGLE, DICTATES, codexBoxText, codexInCall, HANG_UP, HOLD_EVERY_MS, HOLD_KEY, MODE_SETTLE_MS, VOICE_NAME, agyBoxText, agyInCall, boxText, inCall, type VoiceAgent } from "@/lib/claudeVoice";
-
-/** Each mounted Claude tab's terminal, by tab id (TerminalPane registers). */
-export const voiceTerms = new Map<string, () => Terminal | null>();
+import { AGY_HANG_UP, CALL_COMMAND, CODEX_TOGGLE, DICTATES, codexBoxText, HANG_UP, HOLD_EVERY_MS, HOLD_KEY, MODE_SETTLE_MS, VOICE_NAME, agyBoxText, boxText, type VoiceAgent } from "@/lib/claudeVoice";
+import { lookForCalls, muteOtherCalls, setCallMuted, useVoiceCalls } from "@/lib/voiceCalls";
 
 const bytes = (s: string) => Array.from(new TextEncoder().encode(s));
 
@@ -44,13 +42,17 @@ function rows(t: Terminal, n: number): string[] {
 const BTN = "flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12.5px] text-[var(--color-fg-faint)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]";
 const ON = "bg-[var(--color-err)]/15 text-[var(--color-err)] hover:bg-[var(--color-err)]/25 hover:text-[var(--color-err)]";
 
-export function VoiceButtons({ pty, term, agent = "claude" }: { pty: () => string | null; term: () => Terminal | null; agent?: VoiceAgent }) {
+export function VoiceButtons({ tabId, pty, term, agent = "claude" }: { tabId: string; pty: () => string | null; term: () => Terminal | null; agent?: VoiceAgent }) {
   const { t } = useTranslation("task");
   const agy = agent === "agy";
   const codex = agent === "codex";
   const vars = { agent: VOICE_NAME[agent], cmd: CALL_COMMAND[agent] };
   const [talking, setTalking] = useState<"hold" | "tap" | null>(null);
-  const [calling, setCalling] = useState(false);
+  // Whoever started or ended it: read from the agent's screen (voiceCalls.ts).
+  const call = useVoiceCalls(s => s.calls[tabId]);
+  const calling = !!call;
+  /** Unmutes the calls elsewhere that this dictation muted. */
+  const unmuteOthers = useRef<(() => void) | null>(null);
   const holder = useRef<number | undefined>(undefined);
   /** Antigravity's `/voice dictate` was entered (recording), and whether a
    *  stop came before it was: then the typed command is cleared instead. */
@@ -58,14 +60,7 @@ export function VoiceButtons({ pty, term, agent = "claude" }: { pty: () => strin
   const agyAbort = useRef(false);
   const want = useRef<"hold" | "tap" | null>(null);
 
-  // A call shows in Claude Code's footer, whoever started or ended it.
-  useEffect(() => {
-    const look = () => { const tm = term(); if (tm) setCalling((agy ? agyInCall : codex ? codexInCall : inCall)(rows(tm, 6))); };
-    look();
-    const id = window.setInterval(look, 1000);
-    return () => window.clearInterval(id);
-  }, [term, agy, codex]);
-  useEffect(() => () => window.clearInterval(holder.current), []);
+  useEffect(() => () => { window.clearInterval(holder.current); unmuteOthers.current?.(); }, []);
 
   const write = (s: string) => { const id = pty(); if (id) void ipc.ptyWrite(id, bytes(s)); };
   const box = () => { const tm = term(); return tm ? (agy ? agyBoxText : codex ? codexBoxText : boxText)(rows(tm, 12)) : null; };
@@ -104,13 +99,15 @@ export function VoiceButtons({ pty, term, agent = "claude" }: { pty: () => strin
 
   const start = async (kind: "hold" | "tap") => {
     want.current = kind;
+    unmuteOthers.current ??= muteOtherCalls(tabId);
+    const refused = () => { want.current = null; unmuteOthers.current?.(); unmuteOthers.current = null; };
     if (agy) {
-      if (!command("/voice dictate")) return void (want.current = null);
+      if (!command("/voice dictate")) return refused();
       setTalking(kind);
       return;
     }
     if (!(await claudeVoiceHoldOn().catch(() => false))) {
-      if (!command("/voice hold")) return void (want.current = null);
+      if (!command("/voice hold")) return refused();
       await new Promise(r => setTimeout(r, MODE_SETTLE_MS));
     }
     // Let go while the mode was set.
@@ -129,6 +126,8 @@ export function VoiceButtons({ pty, term, agent = "claude" }: { pty: () => strin
     want.current = null;
     window.clearInterval(holder.current);
     holder.current = undefined;
+    unmuteOthers.current?.();
+    unmuteOthers.current = null;
     setTalking(null);
   };
 
@@ -155,8 +154,15 @@ export function VoiceButtons({ pty, term, agent = "claude" }: { pty: () => strin
         <MicVocal className="h-3.5 w-3.5" />
       </button>
       </>}
+      {call && (
+        <button type="button" data-testid="voice-mute" title={call.muted ? t("footer.voiceUnmute") : t("footer.voiceMute")} aria-label={call.muted ? t("footer.voiceUnmute") : t("footer.voiceMute")} aria-pressed={call.muted} onMouseDown={keepFocus}
+          onClick={() => setCallMuted(tabId, !call.muted)}
+          className={cn(BTN, call.muted && ON)}>
+          {call.muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+        </button>
+      )}
       <button type="button" data-testid="voice-call" title={calling ? t("footer.voiceHangUpTip") : t("footer.voiceCallTip", vars)} aria-label={calling ? t("footer.voiceHangUp") : t("footer.voiceCall")} onMouseDown={keepFocus} disabled={!!talking}
-        onClick={() => { if (calling) { write(agy ? AGY_HANG_UP : codex ? CODEX_TOGGLE : HANG_UP); setCalling(false); } else if (command(CALL_COMMAND[agent])) setCalling(true); }}
+        onClick={() => { if (calling) { write(agy ? AGY_HANG_UP : codex ? CODEX_TOGGLE : HANG_UP); } else if (!command(CALL_COMMAND[agent])) return; window.setTimeout(lookForCalls, 300); }}
         className={cn(BTN, calling && ON, "disabled:opacity-40")}>
         {calling ? <PhoneOff className="h-3.5 w-3.5" /> : <Phone className="h-3.5 w-3.5" />}
       </button>

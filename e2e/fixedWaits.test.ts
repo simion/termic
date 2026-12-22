@@ -52,6 +52,12 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
     why: "a settle window against IPC still in flight from the case before, plus "
       + "two 'the task did not change' negatives after a shortcut",
   },
+  "voice-footer.e2e.ts": {
+    count: 3,
+    why: "the watcher reads the agent's screen once a second: a mute it sent must "
+      + "NOT be undone by the next look, and a call the user muted must NOT be "
+      + "unmuted when a dictation starts or stops",
+  },
   "toasts.e2e.ts": {
     count: 1,
     why: "a negative: with the stack hovered, a card whose 4s timer has run out "

@@ -59,6 +59,7 @@ import { useProfilesSync } from "@/components/ProfileChip";
 import { useProfiles } from "@/store/profiles";
 import { accentCss, profileSidebarWashCss } from "@/lib/accents";
 import { TaskWorkBadge } from "@/components/TaskWorkBadge";
+import { CallBadge } from "@/components/CallBadge";
 import { TaskPrBadge } from "@/components/TaskPrBadge";
 import { PlanBadge } from "@/components/task/PlanButton";
 import { CredentialsMenuItems } from "./CredentialsMenuItems";
@@ -3943,6 +3944,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
               Expanded rows leave it to the child rows instead of showing it
               twice. Each carries an instant tooltip naming its tab, since the
               icon alone cannot say which run of several it belongs to. */}
+          {!taskRenaming && collapsed && <CallBadge taskId={w.id} />}
           {!taskRenaming && collapsed && collapsedRunTabs.map(rt => (
             <RunTabControl
               key={rt.id}
@@ -4497,6 +4499,7 @@ function TaskRow({ w, compact, dragging = false, dragTy = 0, onDragPointerDown, 
             {!isTabRenaming && tab.runTab && (
               <RunTabControl taskId={w.id} tab={tab} title={title} isMounted={isMounted} />
             )}
+            {!isTabRenaming && <CallBadge taskId={w.id} tabId={tab.id} />}
             {/* Trailing slot — status badge by default. Close × only
                 appears when hovering the badge itself, not the whole
                 row — row hover keeps the badge visible. */}

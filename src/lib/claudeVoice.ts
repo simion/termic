@@ -70,3 +70,17 @@ export function agyBoxText(rows: string[]): string | null {
   }
   return null;
 }
+
+/** What an agent's last rows say about a call. */
+export type CallState = "on" | "muted" | null;
+const IN_CALL: Record<VoiceAgent, (rows: string[]) => boolean> = { claude: inCall, agy: agyInCall, codex: codexInCall };
+/** All three offer "unmute" in that same row while muted, and "mute" while not:
+ *  `◯ Call muted · ctrl+x m to unmute · ctrl+x h to hang up`,
+ *  `● Live 00:02 · muted · f6 unmute · esc hang up`,
+ *  `voice ○ muted    f9 unmute    /voice stop`. */
+export function callState(agent: VoiceAgent, rows: string[]): CallState {
+  const row = rows.find(r => IN_CALL[agent]([r]));
+  return row === undefined ? null : row.includes("unmute") ? "muted" : "on";
+}
+/** Each TOGGLES: Ctrl+X M, F6, F9. Read the screen before sending one. */
+export const MUTE_KEY: Record<VoiceAgent, string> = { claude: "\x18m", agy: "\x1b[17~", codex: "\x1b[20~" };

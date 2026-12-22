@@ -76,7 +76,8 @@ import { usePrefs, useResolvedThemeFull, currentTerminalStack, currentTerminalTh
 import { spawnArgsForCli, lastSessionName, rememberSessionName, sessionNameFor, spawnCommandForCli, tryToggleYoloLive, envForCli, agentDisplayName, cliSupportsIdSession, cliSupportsCaptureResume, postLaunchCaptureForCli, decideResume, spawnResumeShape, resumeIdArgsForCli, resumePickerArgsForCli, workDoneCapable, terminalLaunchCommand, isTerminalCli, classifyAgentTitle, compileSignals, hasPendingWork, notificationWantsAttention, PENDING_TAIL_ROWS, STICKY_DONE_MS, ATTENTION_ECHO_MS, workingClearsBell, PERMISSION_PROMPT_TAIL_ROWS, builtinBaseId, BUILTIN_OUTPUT_SIGNALS, resolveAgent } from "@/lib/agents";
 import { recordTitle, recordHook, noteSubmit, noteDone } from "@/lib/agentSignalLog";
 import { MessageQueueButton } from "./MessageQueueButton";
-import { VoiceButtons, voiceTerms } from "./VoiceButtons";
+import { VoiceButtons } from "./VoiceButtons";
+import { registerVoiceTab, voiceTabTerm } from "@/lib/voiceCalls";
 import { voiceAgent } from "@/lib/claudeVoice";
 import { PlanButton } from "@/components/task/PlanButton";
 import { ReviewCommentsBar } from "./ReviewCommentsBar";
@@ -295,11 +296,12 @@ export function TerminalPane({ task, tab, active }: Props) {
   const unlistenExitRef = useRef<(() => void) | null>(null);
   const unlistenSudoRef = useRef<(() => void) | null>(null);
   const ptyRef = useRef<string | null>(null);
-  // The footer's voice buttons read this tab's screen (VoiceButtons.tsx).
-  useEffect(() => {
-    voiceTerms.set(tab.id, () => termRef.current);
-    return () => { voiceTerms.delete(tab.id); };
-  }, [tab.id]);
+  // Calls with this tab's agent, and the footer's voice buttons, read its
+  // screen (lib/voiceCalls.ts).
+  const ownVoice = useApp(s => voiceAgent(builtinBaseId(tab.cli, s.agents)));
+  useEffect(() => ownVoice
+    ? registerVoiceTab(tab.id, { taskId: task.id, agent: ownVoice, term: () => termRef.current, pty: () => ptyRef.current })
+    : undefined, [tab.id, task.id, ownVoice]);
   // The account the CURRENT process was spawned with (GH #278). A ref rather
   // than state: it is read on the OSC path, which runs on every turn, and it
   // never needs to paint anything by itself.
@@ -4310,7 +4312,7 @@ export function FooterBar({ task, sandboxWarning }: {
     const tab = (useApp.getState().tabs[task.id] ?? EMPTY_TABS).find(x => x.id === voiceTabId);
     return tab?.type === "terminal" ? tab.ptyId ?? null : null;
   }, [task.id, voiceTabId]);
-  const voiceTerm = useCallback(() => (voiceTabId ? voiceTerms.get(voiceTabId)?.() ?? null : null), [voiceTabId]);
+  const voiceTerm = useCallback(() => (voiceTabId ? voiceTabTerm(voiceTabId) : null), [voiceTabId]);
 
   // no right-split agent queue state needed; split panes show their own queue via SplitView
 
@@ -4437,7 +4439,7 @@ export function FooterBar({ task, sandboxWarning }: {
       {/* The agent's plan (`termic plan`): progress, and the list on hover. */}
       <PlanButton taskId={task.id} />
       {/* Claude Code's own voice: dictate and call (VoiceButtons.tsx). */}
-      {IS_MAC && voiceTab && <VoiceButtons key={voiceTab.id} pty={voicePty} term={voiceTerm} agent={voiceKind ?? "claude"} />}
+      {IS_MAC && voiceTab && <VoiceButtons key={voiceTab.id} tabId={voiceTab.id} pty={voicePty} term={voiceTerm} agent={voiceKind ?? "claude"} />}
       {/* +Terminal opens the bottom split. Hidden when the split is already
           open — no point offering to add what's there. Goes through
           toggleBottomTerminal (the ⌘J action) so the new shell also takes

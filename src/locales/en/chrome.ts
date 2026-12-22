@@ -142,6 +142,10 @@ export default {
     openOn: "Open on {{forge}}",
     new: "New",
   },
+  callBadge: {
+    live: "On a call with this agent. Click to mute.",
+    muted: "Call muted. Click to unmute.",
+  },
   taskWorkBadge: {
     working: "Agent working",
     workingAria: "Working",
