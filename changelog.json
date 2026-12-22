@@ -1,9 +1,9 @@
 {
   "versions": [
     {
-      "version": "2.6.4",
+      "version": "2.6.5",
       "date": "2026-12-22",
-      "summary": "Choose the syntax a scratchpad or file opens in, and open a task on one of its tabs."
+      "summary": "Archive several tasks at once, two new dark themes, and fixes for Hyprland and Omarchy."
     },
     {
       "version": "2.6.3",

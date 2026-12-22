@@ -4,17 +4,21 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.6.4] - 2026-12-22
+## [2.6.5] - 2026-12-22
 
-Choose the syntax a scratchpad or file opens in, and open a task on one of its tabs.
+Archive several tasks at once, two new dark themes, and fixes for Hyprland and Omarchy.
 
 ### Features
+- Archive several tasks at once: select them in the sidebar with Cmd+click or Shift+click (Ctrl+click on Linux and Windows), right-click, Archive tasks. One dialog lists them all and shows which have files you have not committed, or an open pull request.
+- Two new dark themes: Gruvbox Dark, matching COSMIC on Pop!_OS, and Tokyo Night, with Omarchy's colors.
 - Scratchpads: agents and scripts can say what a pad is, with `termic scratchpad new --syntax markdown` (also on `write`, and as `syntax` in the MCP tools). It takes a language name or a file extension. Without it, a title such as `notes.md` decides, also when you rename the tab. (#517)
 - The syntax button on a file: picking Markdown for a file that is not a `.md` now also gives it the Editor, Preview and Split views. (#517)
 - `termic open <task> --tab <tab>` lands on one tab of the task, by its number, title or id. Links take it too (`termic://open?task=fix-login&tab=2`), and so does the MCP `task_open` tool. (#518)
 - The pull request card says "Commented" when a GitHub pull request has been reviewed with comments only, as review bots do. (#283)
 
 ### Bug fixes
+- Linux: terminal text is no longer spread wide on Hyprland, Omarchy included.
+- Omarchy 4: Hyprland's own title bar no longer shows above Termic's, also after you switch theme.
 - Linux: the minimize, maximize and close buttons are back under niri, sway, i3 and river, which draw none of their own.
 - A Markdown note with a header block or lines such as "Status: done" is no longer shown as YAML. (#517)
 - A syntax picked for a shared scratchpad is now remembered.
