@@ -266,6 +266,15 @@ describe("Phones and servers", () => {
     // The new phone's notification switches sit right under its name.
     await waitVisible('[data-testid="phone-paired-push-attention-switch"]');
     await snap("remote-phone-paired.png");
+    // Voice on (Termic Remote Voice installed, so never on CI): both of
+    // macOS's permissions are asked for here, while someone is at the Mac.
+    const voice = await browser.execute(() => document.querySelector('[data-testid="remote-phone-voice"]')?.getAttribute("data-state") ?? "off");
+    if (voice !== "off") {
+      await waitVisible('[data-testid="phone-paired-mic"]');
+      await waitVisible('[data-testid="phone-paired-audio"]');
+      await browser.execute(() => document.querySelector('[data-testid="phone-paired-audio"]')!.scrollIntoView({ block: "end" }));
+      await snap("remote-phone-paired-voice.png");
+    }
     await clickPresent('[data-testid="phone-paired-done"]');
     await waitGone('[data-testid="phone-paired"]');
     await waitForAttr(`[data-testid="phone-row-${phoneId}"]`, "data-connected", "true");

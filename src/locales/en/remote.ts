@@ -49,7 +49,7 @@ export default {
   phones: {
     title: "Mobile remote control",
     voiceTitle: "Talk to your agents from your phone",
-    voiceHint: "Dictate to Claude Code or Antigravity, or call Claude Code, Antigravity or Codex and talk out loud, from a paired phone, through each agent's own voice mode. Termic adds a microphone named Termic Remote Voice to this Mac. While you dictate or call from the phone it becomes the default input, so the agent hears your phone; your usual microphone comes back when it ends. During a call your phone hears only the agent, taken from the agent itself, so the Mac keeps its own speakers and the first call asks to record system audio. Calls need macOS 14.2 or later. Turning this on or off asks for your Mac's password; off removes the microphone.",
+    voiceHint: "Dictate to Claude Code or Antigravity, or call Claude Code, Antigravity or Codex and talk out loud, from a paired phone, through each agent's own voice mode. Termic adds a microphone named Termic Remote Voice to this Mac. While you dictate or call from the phone it becomes the default input, so the agent hears your phone; your usual microphone comes back when it ends. During a call your phone hears only the agent, taken from the agent itself, so the Mac keeps its own speakers. macOS calls that recording system audio and asks for it once, below. Calls need macOS 14.2 or later. Turning this on or off asks for your Mac's password; off removes the microphone.",
     voiceUpdate: "Termic Remote Voice on this Mac is an older version. Turn this off and on again to update it.",
     voiceFailed: "Could not change Termic Remote Voice: {{error}}",
     ios: "iPhone (App Store)",
