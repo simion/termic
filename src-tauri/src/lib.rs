@@ -113,6 +113,7 @@ mod shown;
 mod plans;
 mod updates;
 mod token_usage;
+mod app_verbs;
 mod caffeinate;
 mod panic_log;
 #[cfg(target_os = "macos")]
@@ -32828,6 +32829,22 @@ pub(crate) fn confirm_restart(app: &tauri::AppHandle) -> bool {
             }
         });
     })
+}
+
+/// Live agents a restart stops (and resumes) rather than keeps running.
+pub(crate) fn restart_stops(app: &tauri::AppHandle) -> u32 {
+    use tauri::Manager;
+    let Some(m) = app.try_state::<PtyManager>() else { return 0 };
+    let map = m.inner.lock();
+    map.values()
+        .filter(|s| s.child_pid.is_some() && s.role.as_ref().is_some_and(|r| r.kind == "agent"))
+        .filter(|s| {
+            #[cfg(unix)]
+            { !hands_off(s) }
+            #[cfg(not(unix))]
+            { let _ = s; true }
+        })
+        .count() as u32
 }
 
 fn confirm_stop(app: &tauri::AppHandle, title: &str, yes: &str, note: Option<&str>, go: fn(&tauri::AppHandle)) -> bool {

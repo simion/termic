@@ -64,6 +64,15 @@ battery checks, rather than relying on a foreground JavaScript timer.
 Discharging at or below 10 percent stops a session, checked at most once a
 minute. Emergency OS power actions remain outside the app's guarantees.
 
+## From the CLI
+
+`termic caffeinate` shows the state; `caffeinate on` (with `--for 2h`,
+`--until 18:30` or `--agents`, plus `--display` and `--closed-lid`) and
+`caffeinate off` set it, over the same manager, so the mug follows. The MCP
+tool is `caffeinate`. `--until` is read on the app's clock, not the caller's.
+Setting up the closed-lid permission stays in the popover: it asks for a
+password.
+
 ## Automatic activity
 
 The manager receives trusted Termic OSC 777 bodies directly from the native

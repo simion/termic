@@ -548,6 +548,11 @@ pub fn run_attach(
     Ok(Output { stdout: String::new(), code })
 }
 
+/// The terminal's width, when there is one.
+pub fn terminal_columns() -> Option<usize> {
+    sys::win_size().map(|(_, cols)| cols as usize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -331,6 +331,16 @@ https://termic.dev/remote/pair?v=1&h=<host:port>[,<host:port>...]&id=<desktop id
   `pair?` with this query, so phones that predate the change still pair.
   The key stays in the query: nothing reaches termic.dev when the app opens
   it, and the fallback page is static.
+- **From a terminal: `termic phone pair`** prints the code and the link, and
+  waits. For a computer reached over ssh, with nobody at its screen. It is
+  the one place the link is shown as text, so: it asks on `/dev/tty` with no
+  flag to skip, it is not an MCP tool, a sandboxed agent and a paired machine
+  are refused, and Ctrl+C (the socket closing) withdraws the key within
+  seconds. That stops accidents, not an unsandboxed agent set on it, which
+  runs as the user and can already do anything the user can; what covers that
+  is the notice every pairing raises on the computer. The phone still has to
+  reach the computer, so pairing needs the same network or a VPN. `phone
+  list / unpair / rename / on / off` are the rest of Settings > Mobile.
 - One key, valid for 5 minutes and for **one** phone: the first that
   connects with it is stored (`peers.json` `phones`, the key in hex, 0600
   like pair keys) and the key is spent. "New code" replaces it; closing

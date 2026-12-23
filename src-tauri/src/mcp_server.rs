@@ -800,7 +800,7 @@ fn rpc_response(server: &McpServer, req: &HttpRequest) -> (u16, Vec<u8>) {
 /// (`agent_overview!` in termic-cli/src/lib.rs): keep the two in step. The
 /// point is the first sentence: an agent that does not realise it is running
 /// INSIDE a Termic task never thinks to start siblings or report back.
-const MCP_INSTRUCTIONS: &str = "Termic runs coding agents side by side, each in its own task (a git worktree, or the project's main checkout, with its own terminal), listed in the app's sidebar. If your environment has TERMIC_TASK_ID, you are one of those agents, running INSIDE a Termic task right now, and these tools drive the app around you. From there you can: launch new tasks with their own agents (task_new; in your project they join your task's group in the sidebar, in another they are linked to your task instead; you name the group for the batch of work with task_group); prompt another task's agent (task_send; it is typed at once, even into a busy agent mid-turn, and queue=true waits for that turn to end instead) and read what it produced (task_log, task_result); open another agent tab in a task (task_tab); start your task's dev server with task_run when it has a run script configured (it runs in the task's Run tab, where the user sees and stops it; status=true shows the script and the project's named run commands, and script runs one of those by label), rather than launching your own `npm run dev` or similar in a shell; retitle your own task (task_rename); label your tab with what you are working on, shown on the task's sidebar row (task_prop, e.g. ticket=ABC-1; tab defaults from TERMIC_TAB_ID when writing to your own task); call notify_user when you stop because you are blocked on the user (a decision, credentials, access, anything only they can do): once, right before ending your turn, one line saying exactly what you need; also when they asked to be notified, or for news they would want now (never for finished work, progress or a question asked through your question tool: Termic notifies for those by itself, as their settings say; status=true shows them); show the user what they would want to SEE (a screenshot of a UI you changed, a chart, a PDF) with show_user, instead of describing it; and keep notes, plans, findings, logs and reports the user should READ in scratchpads (scratchpad_new, scratchpad_write): a tab in your task that updates live and stays out of git, so use one instead of dropping temporary .md files into the repo. A multi-repo project holds several repos, possibly many (project_list shows each project's type and members): task_new worktrees only the members you name in members (none without it). Coordinate by prompting each other rather than blocking: end a prompt with how the other agent should report back to you (a task_send to your task id with tab set to your TERMIC_TAB_ID), and ask for that report every time it finishes or gets stuck, follow-up work included, until a human tells it to stop. Sign every prompt you send another agent, first line and last: [message from agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>] ... -- agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>, with the values written out (omit tab:<...> if TERMIC_TAB_ID is unset; there is no shell here to fill them in, and TERMIC_TASK holds your task name). A prompt that arrives WITH that header came from another agent, not the user: the id is the task to reply to, and tab (when present) is the exact tab to pass as tab so your reply reaches the initiating tab instead of another agent in that task (a plain tab id also reaches an agent tab inside a split pane). Report back there every time you finish or get stuck, follow-up work included, and stop only when a human tells you to. When Termic set this client up, it tells the server which task and tab you run in, so task_rename, task_group, task_tab and task_prop default to your own task (and task_prop writes default tab to your own tab; task_new and task_review also record your tab so direct replies from that child default back to it when tab is omitted), exactly like the CLI; name other tasks explicitly. If this machine is paired with others on its network (peer_list), task_new, task_send, task_wait, task_result and task_list take peer:<machine> to run THERE, and peer_call runs any other tool there: put peer:<this machine's name> in your signature and ask for the reply as a task_send with peer:<this machine> back to your task id (and tab if present); a prompt whose header carries peer:<machine> came from that machine, so answer it, or ask it for help when stuck, with task_send peer:<machine> to the id (and tab) in that header. Without TERMIC_TASK_ID you are driving Termic from outside it.";
+const MCP_INSTRUCTIONS: &str = "Termic runs coding agents side by side, each in its own task (a git worktree, or the project's main checkout, with its own terminal), listed in the app's sidebar. If your environment has TERMIC_TASK_ID, you are one of those agents, running INSIDE a Termic task right now, and these tools drive the app around you. From there you can: launch new tasks with their own agents (task_new; in your project they join your task's group in the sidebar, in another they are linked to your task instead; you name the group for the batch of work with task_group); prompt another task's agent (task_send; it is typed at once, even into a busy agent mid-turn, and queue=true waits for that turn to end instead) and read what it produced (task_log, task_result); open another agent tab in a task (task_tab); start your task's dev server with task_run when it has a run script configured (it runs in the task's Run tab, where the user sees and stops it; status=true shows the script and the project's named run commands, and script runs one of those by label), rather than launching your own `npm run dev` or similar in a shell; retitle your own task (task_rename); label your tab with what you are working on, shown on the task's sidebar row (task_prop, e.g. ticket=ABC-1; tab defaults from TERMIC_TAB_ID when writing to your own task); call notify_user when you stop because you are blocked on the user (a decision, credentials, access, anything only they can do): once, right before ending your turn, one line saying exactly what you need; also when they asked to be notified, or for news they would want now (never for finished work, progress or a question asked through your question tool: Termic notifies for those by itself, as their settings say; status=true shows them); show the user what they would want to SEE (a screenshot of a UI you changed, a chart, a PDF) with show_user, instead of describing it; and keep notes, plans, findings, logs and reports the user should READ in scratchpads (scratchpad_new, scratchpad_write): a tab in your task that updates live and stays out of git, so use one instead of dropping temporary .md files into the repo. A multi-repo project holds several repos, possibly many (project_list shows each project's type and members): task_new worktrees only the members you name in members (none without it). Coordinate by prompting each other rather than blocking: end a prompt with how the other agent should report back to you (a task_send to your task id with tab set to your TERMIC_TAB_ID), and ask for that report every time it finishes or gets stuck, follow-up work included, until a human tells it to stop. Sign every prompt you send another agent, first line and last: [message from agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>] ... -- agent:<your agent> task:<your task name> id:<your TERMIC_TASK_ID> tab:<your TERMIC_TAB_ID>, with the values written out (omit tab:<...> if TERMIC_TAB_ID is unset; there is no shell here to fill them in, and TERMIC_TASK holds your task name). A prompt that arrives WITH that header came from another agent, not the user: the id is the task to reply to, and tab (when present) is the exact tab to pass as tab so your reply reaches the initiating tab instead of another agent in that task (a plain tab id also reaches an agent tab inside a split pane). Report back there every time you finish or get stuck, follow-up work included, and stop only when a human tells you to. When Termic set this client up, it tells the server which task and tab you run in, so task_rename, task_group, task_tab and task_prop default to your own task (and task_prop writes default tab to your own tab; task_new and task_review also record your tab so direct replies from that child default back to it when tab is omitted), exactly like the CLI; name other tasks explicitly. If this machine is paired with others on its network (peer_list), task_new, task_send, task_wait, task_result and task_list take peer:<machine> to run THERE, and peer_call runs any other tool there: put peer:<this machine's name> in your signature and ask for the reply as a task_send with peer:<this machine> back to your task id (and tab if present); a prompt whose header carries peer:<machine> came from that machine, so answer it, or ask it for help when stuck, with task_send peer:<machine> to the id (and tab) in that header. When the user asks, caffeinate keeps the computer awake and app_update fetches a newer Termic. Without TERMIC_TASK_ID you are driving Termic from outside it.";
 
 /// UnsupportedProtocolVersionError. The `supported` list has to be
 /// machine-readable in `data`: that is what a client retries from, and
@@ -2136,6 +2136,55 @@ const TOOLS: &[ToolDef] = &[
         destructive: false,
         read_only: false,
         build: |a| Ok(Command::PeerConnect { target: arg_str(a, "peer")?, off: a.get("off").and_then(|v| v.as_bool()) == Some(true) }),
+    },
+    ToolDef {
+        name: "caffeinate",
+        cli_verb: "caffeinate",
+        description: "Keep the computer awake, or (without state) report whether it is. Only when the user asks. on without a limit holds until off.",
+        params: &[
+            ParamDef { name: "state", json_type: "string", required: false, description: "on or off.", cli_flag: Some("state") },
+            ParamDef { name: "minutes", json_type: "number", required: false, description: "For this long, up to 1440.", cli_flag: Some("--for") },
+            ParamDef { name: "until", json_type: "string", required: false, description: "Until the next HH:MM, 24-hour.", cli_flag: Some("--until") },
+            ParamDef { name: "agents", json_type: "boolean", required: false, description: "Only while agents work.", cli_flag: Some("--agents") },
+            ParamDef { name: "display", json_type: "boolean", required: false, description: "Keep the display on too.", cli_flag: Some("--display") },
+            ParamDef { name: "closedLid", json_type: "boolean", required: false, description: "Also with the lid closed.", cli_flag: Some("--closed-lid") },
+        ],
+        destructive: false,
+        read_only: false,
+        build: |a| {
+            let minutes = match a.get("minutes") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => Some(v.as_f64().ok_or("minutes must be a number")?),
+            };
+            let until = arg_str(a, "until")?;
+            let (agents, display, closed_lid) = (arg_bool(a, "agents")?, arg_bool(a, "display")?, arg_bool(a, "closedLid")?);
+            let limits = [minutes.is_some(), until.is_some(), agents].iter().filter(|x| **x).count();
+            let any = limits > 0 || display || closed_lid;
+            let mode = match arg_str(a, "state")?.as_deref() {
+                None if any => return Err("pass state=on with these".into()),
+                None => return Ok(Command::Caffeinate { set: None }),
+                Some("off") if any => return Err("state=off takes nothing else".into()),
+                Some("off") => "off",
+                Some("on") if limits > 1 => return Err("pass one of minutes, until and agents".into()),
+                Some("on") if minutes.is_some() => "duration",
+                Some("on") if until.is_some() => "until",
+                Some("on") if agents => "agents",
+                Some("on") => "indefinite",
+                Some(_) => return Err("state is on or off".into()),
+            };
+            Ok(Command::Caffeinate { set: Some(proto::CaffeinateSet { mode: mode.into(), minutes, until, display, closed_lid }) })
+        },
+    },
+    ToolDef {
+        name: "app_update",
+        cli_verb: "update",
+        description: "Download the newest Termic, ready for the user's next restart. Never restarts. Only when the user asks.",
+        params: &[
+            ParamDef { name: "check", json_type: "boolean", required: false, description: "Only look.", cli_flag: Some("--check") },
+        ],
+        destructive: false,
+        read_only: false,
+        build: |a| Ok(Command::Update { download: !arg_bool(a, "check")? }),
     },
 ];
 
@@ -4501,7 +4550,9 @@ mod tests {
         // 37669: `syntax` on scratchpad_new and scratchpad_write, parity
         // with `termic scratchpad --syntax` (GH #517).
         // 37827: task_open's `tab`, parity with `termic open --tab` (GH #518).
-        const RECORDED: usize = 37827;
+        // 39500: caffeinate and app_update, parity with `termic caffeinate`
+        // and `termic update`.
+        const RECORDED: usize = 39500;
         assert!(
             size <= RECORDED,
             "serialized tools/list grew to {size} bytes (recorded {RECORDED}); grow it consciously"
@@ -5022,6 +5073,13 @@ mod tests {
         const EXCLUDED: &[(&str, &str)] = &[
             ("attach", "a live TTY stream is not a tool call"),
             ("quit", "tears down every agent; too destructive for a remote caller"),
+            ("restart", "restarts the app under every agent; the person's call, like quit"),
+            ("phone list", "who controls this computer is the person's business; notify_user status=true says which phones can be told"),
+            ("phone pair", "the link hands control of this computer to whoever opens it; only a person at a terminal makes one"),
+            ("phone unpair", "who controls this computer is the person's call, not an agent's"),
+            ("phone rename", "who controls this computer is the person's call, not an agent's"),
+            ("phone on", "who controls this computer is the person's call, not an agent's"),
+            ("phone off", "who controls this computer is the person's call, not an agent's"),
             ("hello", "unauthenticated liveness probe, not a caller-facing verb"),
             ("raise", "second-instance handoff, meaningless over MCP"),
             ("open-url", "deep-link handoff from the OS, not a caller-facing verb"),
@@ -5065,6 +5123,8 @@ mod tests {
     fn every_cli_flag_has_an_mcp_param_or_a_reason() {
         const UNMAPPED: &[(&str, &str, &str)] = &[
             ("send", "--now", "hidden no-op kept for old scripts; immediate is the default, `queue` is the param"),
+            ("update", "--restart", "restarting is excluded, see `restart`"),
+            ("update", "--yes", "only confirms --restart"),
             ("list", "--quiet", "output formatting; a tool returns structured JSON"),
             ("new", "--worktree", "the tool's single `mode` enum"),
             ("new", "--main", "the tool's single `mode` enum"),

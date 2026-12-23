@@ -7,7 +7,14 @@ and the current `deadline_ms`. `mode` is `off`, `duration`, `until`, `agents` or
 `indefinite`; the request and status both carry `display` (Keep display on).
 `caffeinate://status` broadcasts changes
 across profile windows. Configuration, authorization and recovery are async;
-the manager and timers live outside the webview. See [Caffeinate](caffeinate.md).
+the manager and timers live outside the webview. A change made over the CLI
+also emits `caffeinate://requested` with the request, which the windows
+remember for "turn back on". See [Caffeinate](caffeinate.md).
+
+The CLI verbs about the app itself (`update`, `restart`, `caffeinate`,
+`phone`; protocol v37) are in `app_verbs.rs`. `update` and `caffeinate` are
+MCP tools too; `restart` and `phone` are the person's and are not. A sandboxed
+agent gets none of them, a paired computer or phone only `caffeinate`.
 
 Profile customizations use `customizations_open` and
 `customizations_set_enabled { enabled }`, both async commands with blocking

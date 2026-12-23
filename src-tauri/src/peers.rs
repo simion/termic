@@ -175,6 +175,10 @@ fn drive_denied(cmd: &Command) -> Option<&'static str> {
         Command::PeerUnpair { .. } => "peer unpair",
         Command::PeerRename { .. } => "peer rename",
         Command::PeerConnect { .. } => "peer connect",
+        // Who controls this computer, and the app under its agents.
+        Command::Phone { .. } => "phone",
+        Command::Update { .. } => "update",
+        Command::Restart { .. } => "restart",
         Command::Hello | Command::Raise | Command::OpenUrl { .. } => "this verb",
         _ => return None,
     })
@@ -584,8 +588,8 @@ pub(crate) struct PhoneView {
 /// once, gone after `PAIR_MODE_TTL`.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct PhonePairingView {
-    /// `https://termic.dev/remote/pair?...`: what the QR encodes. Carries the key;
-    /// shown only as the code, never as text.
+    /// `https://termic.dev/remote/pair?...`: what the QR encodes. Carries the key:
+    /// the window shows only the code; `termic phone pair` prints it too.
     pub link: String,
     /// The QR code, as an SVG document.
     pub svg: String,
@@ -700,6 +704,18 @@ impl Sharing {
     pub(crate) fn any(self) -> bool {
         self.computers || self.phones
     }
+}
+
+/// The mobile switch from outside Settings. Returns what it was, to put back.
+pub(crate) fn set_phone_access(app: &tauri::AppHandle, on: Option<bool>) -> Result<Option<bool>, String> {
+    let mut s = crate::load_settings_inner();
+    let was = s.phones_enabled;
+    if was != on {
+        s.phones_enabled = on;
+        crate::save_settings_inner(&s)?;
+        apply_enabled(app.clone(), sharing_of(&s));
+    }
+    Ok(was)
 }
 
 /// The two switches from settings. `phones_enabled` unset (settings from
@@ -2003,6 +2019,18 @@ impl Node {
         Some(PhonePairingView { svg: qr_svg(&link), link, expires_at_ms: p.expires_at_ms, addresses: p.addresses.clone() })
     }
 
+    /// Withdraw `link` unless another pairing has replaced it since.
+    pub(crate) fn withdraw_phone_link(&self, link: &str) {
+        if self.phone_link_open(link) {
+            self.cancel_phone_pairing();
+        }
+    }
+
+    /// Is `link` still the pairing on offer: not used, expired or replaced?
+    pub(crate) fn phone_link_open(&self, link: &str) -> bool {
+        self.phone_pairing_view().is_some_and(|v| v.link == link)
+    }
+
     fn phone_view(&self, p: &PhoneRecord) -> PhoneView {
         // One lock: two in the literal below would be held together, and deadlock.
         let (connected, rtt_ms) = {
@@ -2827,6 +2855,16 @@ fn phone_link(addresses: &[String], id: &str, name: &str, key: &[u8; 32]) -> Str
         utf8_percent_encode(name, NON_ALPHANUMERIC),
         termic_remote::b64url(key),
     )
+}
+
+/// The link as a QR code for a terminal: two rows of modules a line, dark
+/// ones drawn. Low error correction, because a screen has no smudges and
+/// every version it saves is two more rows that fit.
+pub(crate) fn qr_text(link: &str) -> String {
+    use qrcode::render::unicode::Dense1x2;
+    qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::L)
+        .map(|c| c.render::<Dense1x2>().quiet_zone(true).dark_color(Dense1x2::Dark).light_color(Dense1x2::Light).build())
+        .unwrap_or_default()
 }
 
 /// The link as a QR code, an SVG document the Settings panel draws inline.
@@ -4022,6 +4060,33 @@ mod tests {
 
     fn utf8_encode(s: &str) -> String {
         percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
+    }
+
+    /// `termic phone pair`: the link goes out at once, the phone that uses it
+    /// ends the wait, and a caller that leaves takes the link with it.
+    #[test]
+    fn the_cli_waits_for_the_phone_and_a_caller_that_leaves_withdraws_the_link() {
+        struct Phone<'a>(&'a Machine, bool, Option<Connected>);
+        impl EventSink for Phone<'_> {
+            fn emit(&mut self, ev: &proto::StreamEvent) -> std::io::Result<()> {
+                let Some(l) = ev.data.as_deref().and_then(|d| serde_json::from_str::<proto::PhoneLink>(d).ok()) else {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                };
+                assert_eq!(ev.event, "phone_link");
+                assert!(l.qr.contains('█') && l.expires_at_ms > now_ms());
+                if self.1 {
+                    let key = termic_remote::unb64url(l.link.split("&k=").nth(1).unwrap()).unwrap().try_into().unwrap();
+                    self.2 = stream_as(self.0, &"a1".repeat(16), &key, ClientKind::Phone, &[]).ok();
+                }
+                Ok(())
+            }
+        }
+        let b = machine("Mac");
+        assert_eq!(crate::app_verbs::pair("1", &b.node, &mut Phone(&b, true, None)), Ok("a1".repeat(16)));
+        // Nobody scans, and the first heartbeat finds the caller gone.
+        assert!(crate::app_verbs::pair("2", &b.node, &mut Phone(&b, false, None)).is_err());
+        assert!(b.node.status().phone_pairing.is_none(), "withdrawn");
+        assert_eq!(b.node.status().phones.len(), 1);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! CLI output.
 
 use serde::Serialize;
-use termic_proto::{GroupData, PeerInfo, PeerPairData, PeersData, 
+use termic_proto::{CaffeinateData, PhoneLink, PhonesData, RestartData, UpdateData, GroupData, PeerInfo, PeerPairData, PeersData, 
     send_mode, AgentsData, ApplyData, ArchiveData, DiffData, DiffStat, NewData, OpenData,
     ProjectInfo, ProjectRemoveData, PromptEntry, QuitData, RenameData, ResultData, SendData,
     StreamEvent, TabCloseData, TabData, TabStatus, TaskStatus, TaskSummary, WaitData, WaitOutcome,
@@ -592,6 +592,91 @@ pub fn project_remove_text(r: &ProjectRemoveData) -> String {
 
 /// The confirmation question. Names what actually dies, because that is
 /// the whole reason quitting a windowless Termic is a decision at all.
+pub fn update_text(u: &UpdateData) -> String {
+    let Some(latest) = &u.latest else {
+        return format!("Termic {} is the newest on {}.", u.current, u.channel);
+    };
+    let next = match (&u.note, u.ready) {
+        (Some(note), _) => format!("{note}."),
+        (None, true) => "It is downloaded: `termic restart` installs it, and so does quitting on macOS and Linux.".into(),
+        (None, false) => "`termic update` downloads it.".into(),
+    };
+    format!("Termic {latest} is out (this is {}). {next}", u.current)
+}
+
+pub fn restart_question(r: &RestartData) -> String {
+    let what = match &r.update {
+        Some(v) => format!("termic: restart Termic into {v}?"),
+        None => "termic: restart Termic?".into(),
+    };
+    let kept = r.live_agents.saturating_sub(r.stopped_agents);
+    let mut out = what;
+    if kept > 0 {
+        out.push_str(&format!(" Keeps running: {}.", plural(kept, "agent", "agents")));
+    }
+    if r.stopped_agents > 0 {
+        out.push_str(&format!(" Stops, then resumes: {}.", plural(r.stopped_agents, "agent", "agents")));
+    }
+    out
+}
+
+pub fn caffeinate_text(c: &CaffeinateData) -> String {
+    let mut out = match (c.mode.as_str(), &c.until) {
+        ("off", _) => "Caffeinate is off: the computer sleeps as usual.".to_string(),
+        ("agents", _) if c.active => format!("Keeping the computer awake while agents work ({} now).", c.working_agents),
+        ("agents", _) => "On, waiting: it keeps the computer awake while an agent works.".into(),
+        (_, _) if !c.active => "Caffeinate is on, but the computer is not being kept awake.".into(),
+        (_, Some(t)) => format!("Keeping the computer awake until {t}."),
+        _ => "Keeping the computer awake until you turn it off.".into(),
+    };
+    if c.mode != "off" {
+        out.push_str(if c.display { " The display stays on." } else { " The display may sleep." });
+        if c.closed_lid {
+            out.push_str(" Works with the lid closed.");
+        }
+    }
+    if let Some(e) = &c.error {
+        out.push_str(&format!("\n{e}"));
+    }
+    out
+}
+
+pub fn phones_text(d: &PhonesData) -> String {
+    let mut out = format!("Phone access is {}.", if d.enabled { "on" } else { "off (`termic phone on`)" });
+    if d.phones.is_empty() {
+        out.push_str("\nNo paired phones: `termic phone pair`.");
+    }
+    for p in &d.phones {
+        let os = match p.os.as_str() { "ios" => "  iOS", "android" => "  Android", _ => "" };
+        out.push_str(&format!("\n  {}  {}{os}  {}", p.name, if p.connected { "connected" } else { "not connected" }, p.id));
+    }
+    out
+}
+
+pub fn phone_paired_text(d: &PhonesData) -> String {
+    let name = d.phones.iter().find(|p| Some(&p.id) == d.paired.as_ref()).map_or("The phone", |p| p.name.as_str());
+    format!("{name} is paired. `termic phone unpair` removes it.")
+}
+
+/// The QR code and the link. Colours are forced, black on white, so a camera
+/// reads it in a dark terminal and a light one. Left out where it would wrap.
+pub fn phone_link_text(l: &PhoneLink, tty: bool, cols: Option<usize>) -> String {
+    let width = l.qr.lines().map(|q| q.chars().count()).max().unwrap_or(0);
+    let mut out = String::new();
+    if cols.is_some_and(|c| c < width) {
+        out.push_str(&format!("(The QR code needs a terminal {width} columns wide.)\n"));
+    } else {
+        for line in l.qr.lines() {
+            if tty { out.push_str(&format!("\x1b[38;5;16;48;5;231m{line}\x1b[0m\n")) } else { out.push_str(&format!("{line}\n")) }
+        }
+    }
+    out.push_str(&format!(
+        "\nScan it with the phone's camera, or open this link on the phone:\n\n{}\n\nWorks once, for 5 minutes. Send it to nobody. Waiting for the phone (Ctrl+C withdraws the link)...",
+        l.link
+    ));
+    out
+}
+
 pub fn quit_question(p: &QuitData) -> String {
     if p.live_agents == 0 {
         return "termic: quit Termic?".into();

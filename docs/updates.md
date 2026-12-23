@@ -66,6 +66,16 @@ Not `2.6.5-beta.1`, `-beta.2` on one number: promote beta.1 to `2.6.5` and a
 user leaving Beta on beta.2 sees `2.6.5 > 2.6.5-beta.2` and gets offered older
 code.
 
+## From the CLI
+
+`termic update` checks this install's channel and downloads (`--check` only
+looks), through the same `update_prepare` as the Update button. It never
+installs: `termic restart` does, or `update --restart`. `restart` asks in the
+terminal, not in the window (nobody may be there), names how many agents keep
+running and how many stop and resume, and waits until the new app answers,
+which it knows by the new token. The MCP tool is `app_update`; there is none
+for restarting. A deb or rpm is told to use the button.
+
 ## In the app
 
 - **Settings > Updates** (`UpdatesSection.tsx`) holds the version, the

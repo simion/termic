@@ -84,12 +84,14 @@ thread_local! {
     /// handle_request outside serve_conn cannot leave the flag armed for an
     /// unrelated request to trip over.
     static QUIT_AFTER_REPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The same for `restart`.
+    pub(crate) static RESTART_AFTER_REPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Keepalive cadence on streamed replies (10s in production). Must stay
 /// well under the CLI's 30s socket read timeout. Tests shrink every
 /// watch-loop constant so the timing paths run in milliseconds.
-const HEARTBEAT_EVERY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 10_000 });
+pub(crate) const HEARTBEAT_EVERY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 10_000 });
 /// Condvar wait slice while a delivery report is pending (reports do
 /// not bump the cache seq, so this bounds their detection latency).
 const CV_SLICE: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
@@ -456,6 +458,13 @@ fn serve_conn_as(stream: LocalStream, host: Arc<dyn CliHost>, caller: &Caller) {
         // not delivery.
         if QUIT_AFTER_REPLY.with(|f| f.replace(false)) {
             host.quit_app();
+        }
+        if RESTART_AFTER_REPLY.with(|f| f.replace(false)) {
+            if let Some(app) = host.app() {
+                if let Err(e) = crate::updates::restart_now(&app) {
+                    crate::dlog(&format!("[restart] from the CLI failed: {e}"));
+                }
+            }
         }
         if !wrote {
             return;
@@ -838,6 +847,11 @@ pub(crate) trait CliHost: Send + Sync {
     fn peers(&self) -> Option<Arc<crate::peers::Node>> {
         None
     }
+    /// The running app, for the verbs about the app itself (`app_verbs`).
+    /// None in test hosts.
+    fn app(&self) -> Option<tauri::AppHandle> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1010,6 +1024,9 @@ pub(crate) fn dispatch_authenticated(
                 Some(node) => crate::peers::handle_verb(&node, req, sink),
                 None => Reply::err(&req.id, ErrorCode::Unsupported, "pairing is not available in this app"),
             }
+        }
+        Command::Update { .. } | Command::Restart { .. } | Command::Caffeinate { .. } | Command::Phone { .. } => {
+            crate::app_verbs::handle(req, host, sink)
         }
         // Unauthenticated verbs never reach dispatch via the socket
         // path; via MCP they are not tools, so any arrival is a caller
@@ -6424,6 +6441,9 @@ impl CliHost for TauriHost {
     }
     fn peers(&self) -> Option<Arc<crate::peers::Node>> {
         crate::peers::node()
+    }
+    fn app(&self) -> Option<tauri::AppHandle> {
+        Some(self.app.clone())
     }
 }
 

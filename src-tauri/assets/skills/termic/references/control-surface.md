@@ -54,13 +54,16 @@ discovery result is authoritative; do not invent a missing tool or flag.
 | `peer pair` | `peer_pair` | Pair a machine |
 | `peer unpair` | `peer_unpair` | Remove a pairing |
 | `peer rename` | `peer_rename` | Rename a paired machine |
+| `caffeinate` | `caffeinate` | Keep the computer awake, or show the state |
+| `update` | `app_update` | Download a newer Termic for the next restart |
 | Global `--peer` | `peer_call` | Run another operation on a paired machine |
 
 CLI-only exceptions: `attach` is an interactive TTY stream; `path` is a
 shell convenience (MCP gets the path from `task_status`); `help` is CLI
 discovery. `hello`, `raise`, and `open-url` are liveness/OS handoff helpers.
 `quit` shuts down every agent and is reserved for the human, as the main
-skill states. These exceptions do not represent missing MCP task features.
+skill states; so are `restart` and every `phone` verb (who controls this
+computer). These exceptions do not represent missing MCP task features.
 
 Mutating tools still need authorization from the user's task. Tool
 annotations and CLI `--yes` confirmations do not grant a broader scope.

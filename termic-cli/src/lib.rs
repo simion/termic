@@ -205,7 +205,8 @@ its network (`peer list`), the global `--peer <machine>` runs any verb THERE \
 (`--peer laptop new fix-x -p ...`): put peer:<this machine's name> in your \
 signature and ask for the reply as `send <your task id>` with `--peer <this \
 machine>`; a prompt whose header carries peer:<machine> came from that machine, \
-so answer it with `--peer <machine>`. Without $TERMIC_TASK_ID you are driving \
+so answer it with `--peer <machine>`. When the user asks, `caffeinate` keeps the \
+computer awake and `update` fetches a newer Termic. Without $TERMIC_TASK_ID you are driving \
 Termic from outside it: name tasks explicitly."
     };
 }
@@ -1250,6 +1251,93 @@ disabled, 6 refused, 8 the app exited mid-command."
         #[arg(short, long)]
         yes: bool,
     },
+    /// Download the newest Termic, so the next restart installs it.
+    #[command(
+        after_help = "Looks on this install's channel (Stable or Beta, Settings > Updates), then \
+downloads and verifies what it finds. Nothing is installed while Termic runs: \
+`termic restart` does that, or --restart here, or quitting the app.
+
+Prints the result on stdout. With --output-format json, one object: {\"current\", \
+\"channel\", \"latest\" (absent when up to date), \"ready\" (a restart installs it), \
+\"note\" (why it cannot be installed from here)}; with --restart, the restart's object when \
+one happened.
+
+Exit codes: 0 up to date or downloaded, 1 error, 4 app not running, 5 CLI disabled, 6 refused, \
+8 connection lost."
+    )]
+    Update {
+        /// Only look; download nothing.
+        #[arg(long, conflicts_with = "restart")]
+        check: bool,
+        /// Then restart into it, asking first (see `restart`).
+        #[arg(long)]
+        restart: bool,
+        /// Skip the restart's confirmation prompt (required non-interactively).
+        #[arg(short, long, requires = "restart")]
+        yes: bool,
+    },
+    /// Restart Termic, installing a downloaded update.
+    #[command(
+        after_help = "Waits until Termic is back and says which version runs. Agents in ordinary \
+local tabs keep running through it; sandboxed ones, ones in containers and all of them on \
+Windows stop, and their tasks open again and resume. The confirmation names how many. \
+Run scripts and terminals that cannot be kept stop too.
+
+An agent runs this only when the user asked for it.
+
+Never launches Termic. With --output-format json, one object: {\"restarting\", \
+\"live_agents\", \"stopped_agents\", \"update\" (the version it installs, if any), \
+\"version\" (the one running now)}.
+
+Exit codes: 0 restarted, 1 error (declined, no TTY without --yes, did not come back), 4 app not \
+running, 5 CLI disabled, 6 refused, 8 connection lost."
+    )]
+    Restart {
+        /// Skip the confirmation prompt (required non-interactively).
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Keep the computer awake, or show whether it is being kept awake.
+    #[command(
+        after_help = "The same switch as the coffee mug in the sidebar. `caffeinate on` holds until \
+`caffeinate off`; --for, --until and --agents end it by themselves. A new `on` replaces the \
+session before it. The display may still sleep unless --display.
+
+  termic caffeinate                  is it on, and until when
+  termic caffeinate on --for 2h
+  termic caffeinate on --until 18:30
+  termic caffeinate on --agents      only while an agent works
+  termic caffeinate off
+
+It ends when Termic quits (except --agents), and at 10% battery. With --output-format json, one \
+object: {\"mode\" (off, indefinite, duration, until, agents), \"active\", \"display\", \
+\"closed_lid\", \"deadline_ms\", \"until\" (HH:MM), \"working_agents\", \"error\"}.
+
+Exit codes: 0 ok, 1 error, 4 app not running, 5 CLI disabled, 6 refused, 8 connection lost."
+    )]
+    Caffeinate {
+        /// Omitted: show the state.
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+        /// For this long: 90m, 2h, 1h30m. At most 24h.
+        #[arg(long = "for", value_name = "DURATION", conflicts_with_all = ["until", "agents"], requires = "state")]
+        duration: Option<String>,
+        /// Until this time today or tomorrow, 24-hour HH:MM.
+        #[arg(long, value_name = "HH:MM", conflicts_with = "agents", requires = "state")]
+        until: Option<String>,
+        /// Only while agents are working. Stays armed until turned off.
+        #[arg(long, requires = "state")]
+        agents: bool,
+        /// Keep the display on too.
+        #[arg(long, requires = "state")]
+        display: bool,
+        /// Stay awake with the lid closed (macOS and Linux; set up its permission in the app first).
+        #[arg(long, requires = "state")]
+        closed_lid: bool,
+    },
+    /// Pair a phone with a QR code and a live link; list, rename and unpair phones.
+    #[command(subcommand)]
+    Phone(PhoneCmd),
     /// Pin or unpin a task in the sidebar, so it stays listed whatever the filters say.
     #[command(after_help = "Does what the sidebar row's Pin does: a pinned task stays listed whatever \
 the sidebar's search and project filter say, and its project and group stay with it. \
@@ -2036,6 +2124,71 @@ Exit codes: 0 removed, 1 error (unknown project, declined, no TTY without \
 }
 
 #[derive(Subcommand, Debug)]
+pub enum PhoneCmd {
+    /// The paired phones, and whether phones may connect at all.
+    #[command(
+        after_help = "With --output-format json, one object: {\"enabled\", \"phones\": [{id, name, \
+connected, os, app_version, last_seen_ms}]}.
+
+Exit codes: 0 success, 1 error, 4 app not running, 5 CLI disabled, 6 refused, 8 connection lost."
+    )]
+    List,
+    /// Show a QR code and a link that pair one phone, and wait for it.
+    #[command(
+        after_help = "Works over ssh, on the computer to control. Scan the code with the phone's \
+camera, or open the link on the phone. The phone needs Termic Remote and a way to reach this \
+computer (the same Wi-Fi, or a VPN). Turns phone access on if it is off, and off again if no \
+phone pairs.
+
+WHOEVER OPENS THE LINK CONTROLS THIS COMPUTER'S AGENTS. It works once, for 5 minutes; Ctrl+C \
+withdraws it. Send it to nobody. It always asks first on a terminal, so a script or an agent \
+cannot run it for you.
+
+With --output-format json or stream-json the code and link go to stderr and the result, the \
+object `phone list` prints plus \"paired\" (the phone's id), to stdout.
+
+Exit codes: 0 paired, 1 error (declined, no terminal, expired), 4 app not running, 5 CLI \
+disabled, 6 refused, 8 connection lost."
+    )]
+    Pair,
+    /// Remove a phone: it is cut off at once and has to pair again.
+    #[command(
+        after_help = "Exit codes: 0 removed, 1 error (unknown phone, declined, no TTY without --yes), \
+4 app not running, 5 CLI disabled, 6 refused, 8 connection lost."
+    )]
+    Unpair {
+        /// The phone: its name or id.
+        phone: String,
+        /// Skip the confirmation prompt (required non-interactively).
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Change a phone's name here.
+    #[command(
+        after_help = "Exit codes: 0 renamed, 1 error, 4 app not running, 5 CLI disabled, 6 refused, \
+8 connection lost."
+    )]
+    Rename {
+        /// The phone: its name or id.
+        phone: String,
+        /// The new name.
+        name: String,
+    },
+    /// Let paired phones connect (Settings > Mobile).
+    #[command(
+        after_help = "Exit codes: 0 on, 1 error, 4 app not running, 5 CLI disabled, 6 refused, \
+8 connection lost."
+    )]
+    On,
+    /// Cut every phone off; they stay paired for the next `phone on`.
+    #[command(
+        after_help = "Exit codes: 0 off, 1 error, 4 app not running, 5 CLI disabled, 6 refused, \
+8 connection lost."
+    )]
+    Off,
+}
+
+#[derive(Subcommand, Debug)]
 pub enum PeerCmd {
     /// Switch a server or a paired computer on (or --off); without one, list
     /// them. Remembered, as its switch in the sidebar is.
@@ -2438,6 +2591,7 @@ fn peer_guard(cmd: &Cmd) -> Result<(), CliError> {
     let refuse = |m: &str| Err(CliError::new(exit_code::ERROR, m));
     match cmd {
         Cmd::Peer(_) => refuse("the peer verbs act on this machine; drop --peer"),
+        Cmd::Phone(_) | Cmd::Update { .. } | Cmd::Restart { .. } => refuse("this verb is for the computer it runs on; use ssh, and drop --peer"),
         Cmd::Attach { .. } => {
             refuse("attach does not reach across machines; use `logs` and `send` with --peer")
         }
@@ -2536,6 +2690,8 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
             | Cmd::Show { .. }
             | Cmd::Plan { .. }
             | Cmd::Account { .. }
+    // `restart` too, for `quit`'s reason.
+            | Cmd::Restart { .. }
     );
     let mut conn = match client::connect_or_launch(&paths, cli.no_launch || quitting || closing_tab)
     {
@@ -2813,6 +2969,26 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
                 .unwrap_or(exit_code::OK);
             Ok(Output { stdout: final_stdout(format, &output::tab_text(&t), &t), code })
         }
+        Cmd::Update { check, restart, yes } => {
+            let data = run_streamed(&mut conn, proto::Command::Update { download: !check }, &token, OutputFormat::Json)?;
+            let proto::ReplyData::Update(u) = data else {
+                return Err(CliError::new(exit_code::ERROR, "unexpected reply to update"));
+            };
+            if *restart && u.ready {
+                eprintln!("{}", output::update_text(&u));
+                return execute_restart(&token, format, *yes, &paths);
+            }
+            Ok(Output::ok(final_stdout(format, &output::update_text(&u), &u)))
+        }
+        Cmd::Restart { yes } => execute_restart(&token, format, *yes, &paths),
+        Cmd::Caffeinate { .. } => {
+            let set = caffeinate_set(&cli.cmd)?;
+            let proto::ReplyData::Caffeinate(c) = client::request(&mut conn, proto::Command::Caffeinate { set }, &token)? else {
+                return Err(CliError::new(exit_code::ERROR, "unexpected reply to caffeinate"));
+            };
+            Ok(Output::ok(final_stdout(format, &output::caffeinate_text(&c), &c)))
+        }
+        Cmd::Phone(p) => execute_phone(&token, format, p, &paths),
         Cmd::Quit { yes } => execute_quit(&mut conn, &token, format, *yes, &paths),
         Cmd::Archive { task, project, yes } => {
             execute_archive(&mut conn, &token, format, task, project.as_deref(), *yes, &paths)
@@ -3560,6 +3736,100 @@ fn execute_quit(
         return Err(CliError::new(exit_code::ERROR, "unexpected reply to quit"));
     };
     Ok(Output::ok(final_stdout(format, &output::quit_text(&q), &q)))
+}
+
+/// Every step on a fresh connection: a person can sit on the question past
+/// the server's idle timeout, and the app goes away in the middle.
+fn execute_restart(token: &str, format: OutputFormat, yes: bool, paths: &client::SocketPaths) -> Result<Output, CliError> {
+    let ask = |commit: bool| match client::request(&mut reconnect(paths)?, proto::Command::Restart { commit }, token)? {
+        proto::ReplyData::Restart(r) => Ok(r),
+        _ => Err(CliError::new(exit_code::ERROR, "unexpected reply to restart")),
+    };
+    if !yes && !confirm_tty(&output::restart_question(&ask(false)?))? {
+        return Err(CliError::new(exit_code::ERROR, "restart declined"));
+    }
+    let r = ask(true)?;
+    if format == OutputFormat::Text {
+        eprintln!("Restarting Termic...");
+    }
+    // Back once the token is another one: each launch writes its own.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if client::read_token(paths).map_or(true, |t| t == token) {
+            continue;
+        }
+        if let Ok(h) = client::connect_or_launch(paths, true).and_then(|mut c| client::hello_any(&mut c)) {
+            let mut v = serde_json::to_value(&r).unwrap_or_default();
+            v["version"] = h.app_version.clone().into();
+            return Ok(Output::ok(final_stdout(format, &format!("Termic {} is running.", h.app_version), &v)));
+        }
+    }
+    Err(CliError::new(exit_code::ERROR, "Termic is restarting but did not answer within 90 seconds; check it on the computer"))
+}
+
+/// What `caffeinate` asks for; None only shows the state.
+fn caffeinate_set(cmd: &Cmd) -> Result<Option<proto::CaffeinateSet>, CliError> {
+    let Cmd::Caffeinate { state: Some(state), duration, until, agents, display, closed_lid } = cmd else { return Ok(None) };
+    if state == "off" {
+        if duration.is_some() || until.is_some() || *agents || *display || *closed_lid {
+            return Err(CliError::new(exit_code::ERROR, "`caffeinate off` takes no options"));
+        }
+        return Ok(Some(proto::CaffeinateSet { mode: "off".into(), ..Default::default() }));
+    }
+    let minutes = duration.as_deref().map(parse_duration_ms).transpose()?.map(|ms| ms as f64 / 60_000.0);
+    let mode = if minutes.is_some() { "duration" } else if until.is_some() { "until" } else if *agents { "agents" } else { "indefinite" };
+    Ok(Some(proto::CaffeinateSet { mode: mode.into(), minutes, until: until.clone(), display: *display, closed_lid: *closed_lid }))
+}
+
+fn execute_phone(token: &str, format: OutputFormat, cmd: &PhoneCmd, paths: &client::SocketPaths) -> Result<Output, CliError> {
+    let run = |op: proto::PhoneOp, on_event: &mut dyn FnMut(&proto::StreamEvent)| {
+        let reply = client::exchange_streamed(&mut reconnect(paths)?, proto::Command::Phone { op }, token, on_event)?;
+        match client::reply_to_result(reply)? {
+            proto::ReplyData::Phones(d) => Ok(d),
+            _ => Err(CliError::new(exit_code::ERROR, "unexpected reply to phone")),
+        }
+    };
+    let op = match cmd {
+        PhoneCmd::List => proto::PhoneOp::List,
+        PhoneCmd::On => proto::PhoneOp::Access { on: true },
+        PhoneCmd::Off => proto::PhoneOp::Access { on: false },
+        PhoneCmd::Rename { phone, name } => proto::PhoneOp::Rename { phone: phone.clone(), name: name.clone() },
+        PhoneCmd::Unpair { phone, yes } => {
+            if !yes && !confirm_tty(&format!("termic: remove the phone \"{phone}\"? It is cut off at once and has to pair again."))? {
+                return Err(CliError::new(exit_code::ERROR, "unpair declined"));
+            }
+            proto::PhoneOp::Unpair { phone: phone.clone() }
+        }
+        PhoneCmd::Pair => {
+            let yes = confirm_tty(
+                "termic: show a link that pairs a phone? Whoever opens it first controls this computer's agents.",
+            ).map_err(|e| CliError::new(e.code, "pairing a phone needs a person at a terminal to confirm it; there is no flag to skip that"))?;
+            if !yes {
+                return Err(CliError::new(exit_code::ERROR, "pairing declined"));
+            }
+            let d = run(proto::PhoneOp::Pair, &mut |ev| show_phone_link(format, ev))?;
+            return Ok(Output::ok(final_stdout(format, &output::phone_paired_text(&d), &d)));
+        }
+    };
+    let d = run(op, &mut |_| {})?;
+    Ok(Output::ok(final_stdout(format, &output::phones_text(&d), &d)))
+}
+
+/// The code and the link, the moment they exist. Never on stdout with a
+/// machine format: that carries one object.
+fn show_phone_link(format: OutputFormat, ev: &proto::StreamEvent) {
+    use std::io::{IsTerminal as _, Write as _};
+    let Some(l) = ev.data.as_deref().filter(|_| ev.event == "phone_link").and_then(|d| serde_json::from_str::<proto::PhoneLink>(d).ok()) else { return };
+    let text = format == OutputFormat::Text;
+    let tty = if text { std::io::stdout().is_terminal() } else { std::io::stderr().is_terminal() };
+    let shown = output::phone_link_text(&l, tty, attach::terminal_columns());
+    if text {
+        println!("{shown}");
+        let _ = std::io::stdout().flush();
+    } else {
+        eprintln!("{shown}");
+    }
 }
 
 /// Pad text from a literal or `-` (stdin), bounded like a prompt. Empty is
@@ -5438,6 +5708,52 @@ mod tests {
         let mut root = Cli::command();
         let all = sweep(&mut root, "termic");
         assert!(!all.contains('\u{2014}'), "copy rule: no em dashes in help text");
+    }
+
+    #[test]
+    fn caffeinate_flags_pick_one_mode() {
+        let set = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["termic", "caffeinate"], args].concat()).map_err(|e| e.to_string())?;
+            caffeinate_set(&cli.cmd).map_err(|e| e.message)
+        };
+        let mode = |args: &[&str]| set(args).unwrap().map(|s| (s.mode, s.minutes, s.until));
+        assert_eq!(mode(&[]), None, "no state: only report");
+        assert_eq!(mode(&["on"]), Some(("indefinite".into(), None, None)));
+        assert_eq!(mode(&["on", "--for", "1h30m"]), Some(("duration".into(), Some(90.0), None)));
+        assert_eq!(mode(&["on", "--until", "18:30"]), Some(("until".into(), None, Some("18:30".into()))));
+        assert_eq!(mode(&["on", "--agents"]), Some(("agents".into(), None, None)));
+        assert_eq!(mode(&["off"]), Some(("off".into(), None, None)));
+        assert!(set(&["on", "--for", "2h", "--agents"]).is_err());
+        assert!(set(&["off", "--display"]).is_err());
+        assert!(set(&["--for", "2h"]).is_err(), "a limit without `on` would be ignored");
+    }
+
+    #[test]
+    fn pairing_a_phone_has_no_way_around_the_question() {
+        assert!(Cli::try_parse_from(["termic", "phone", "pair"]).is_ok());
+        assert!(Cli::try_parse_from(["termic", "phone", "pair", "--yes"]).is_err());
+        let help = machine_help();
+        let pair = help["commands"].as_array().unwrap().iter().find(|c| c["name"] == "phone pair").unwrap();
+        assert_eq!(pair["flags"].as_array().unwrap().len(), 0, "{pair}");
+    }
+
+    #[test]
+    fn a_phone_link_forces_its_colours_and_never_wraps() {
+        let l = proto::PhoneLink { link: "https://termic.dev/remote/pair?v=1".into(), qr: "█▀█\n▄▄▄".into(), expires_at_ms: 0 };
+        let tty = output::phone_link_text(&l, true, Some(80));
+        assert!(tty.contains("\x1b[38;5;16;48;5;231m█▀█\x1b[0m") && tty.contains(&l.link));
+        assert!(!output::phone_link_text(&l, false, None).contains('\x1b'), "a pipe gets plain text");
+        let narrow = output::phone_link_text(&l, true, Some(2));
+        assert!(!narrow.contains('█') && narrow.contains(&l.link));
+    }
+
+    #[test]
+    fn a_restart_says_what_happens_to_the_agents() {
+        let q = |live, stopped| output::restart_question(&proto::RestartData {
+            restarting: false, live_agents: live, stopped_agents: stopped, update: Some("9.9.9".into()),
+        });
+        assert_eq!(q(0, 0), "termic: restart Termic into 9.9.9?");
+        assert_eq!(q(3, 1), "termic: restart Termic into 9.9.9? Keeps running: 2 agents. Stops, then resumes: 1 agent.");
     }
 
     #[test]

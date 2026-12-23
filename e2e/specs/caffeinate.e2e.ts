@@ -5,7 +5,7 @@ import { spawn, execFileSync } from "node:child_process";
 import path from "node:path";
 import { dataDir } from "../../wdio.conf.js";
 import {
-  waitForAppShell, requireTermicApi, clickWhenVisible, waitVisible, waitGone,
+  runCli, waitForAppShell, requireTermicApi, clickWhenVisible, waitVisible, waitGone,
   setInputValue, snap, createWorktreeTask, archiveTask, waitForAgentReady,
   submitToAgent, dismissOverlays,
 } from "../helpers.js";
@@ -136,6 +136,21 @@ describe("caffeinate", () => {
     expect(await ls("caffeinateLast")).toBeNull();
     await clickWhenVisible(box);
     expect(await ls("caffeinateRestore")).toBe("0");
+  });
+
+  it("is driven by the termic CLI too, and the mug follows", async () => {
+    const cli = (...a: string[]) => runCli(["--no-launch", "caffeinate", ...a], { TERMIC_DATA_DIR: dataDir });
+    expect(cli()).toContain("Caffeinate is off");
+    expect(cli("on", "--for", "90m", "--display")).toMatch(/awake until \d\d:\d\d\. The display stays on/);
+    await browser.waitUntil(async () => await mode() === "duration" && await active());
+    // Remembered like one started here, for "turn back on".
+    await browser.waitUntil(() => browser.execute(() => JSON.parse(localStorage.getItem("caffeinateLast") ?? "null")?.request?.duration_minutes === 90));
+    expect(JSON.parse(cli("on", "--json")).mode).toBe("indefinite");
+    await browser.waitUntil(async () => await mode() === "indefinite");
+    expect(() => cli("on", "--until", "6pm")).toThrow(/HH:MM/);
+    expect(await mode()).toBe("indefinite");
+    expect(cli("off")).toContain("Caffeinate is off");
+    await browser.waitUntil(async () => await mode() === "off" && !await active());
   });
 
   it("offers 16 and 24 hours, explains pending changes, and restores the accepted choice", async () => {

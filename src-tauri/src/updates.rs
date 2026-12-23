@@ -234,6 +234,36 @@ pub async fn update_prepare(app: AppHandle, force: bool) -> Result<Option<Status
     Ok(status())
 }
 
+/// `termic update`: the newer version on this install's channel, downloaded
+/// too when asked. The error or note says what to do instead.
+pub async fn cli_update(app: &AppHandle, download: bool) -> Result<termic_proto::UpdateData, String> {
+    if cfg!(debug_assertions) || app.config().identifier != "com.simion.termic" {
+        return Err("this is a development or local build; it does not update itself".into());
+    }
+    let mut out = termic_proto::UpdateData {
+        current: app.package_info().version.to_string(),
+        channel: update_channel_get().await.into(),
+        latest: None,
+        ready: false,
+        note: None,
+    };
+    let updater = updater_for(app)?.timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let Some(found) = updater.check().await.map_err(|e| format!("could not check for updates: {e}"))? else {
+        return Ok(out);
+    };
+    if !supported() {
+        out.note = Some("Termic was installed as a system package, and installing needs your password: use the Update button in the app".into());
+    } else if download {
+        update_prepare(app.clone(), true).await?;
+    }
+    out.ready = ready_version().as_deref() == Some(found.version.as_str());
+    out.latest = Some(found.version);
+    Ok(out)
+}
+
+/// The downloaded update a restart installs.
+pub fn ready_version() -> Option<String> { status().map(|s| s.version) }
+
 /// Restart into the update that is ready. False: agents are working, so the
 /// user is being asked first, and the restart comes from their answer.
 #[tauri::command]

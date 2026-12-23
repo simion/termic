@@ -166,7 +166,10 @@ use std::io::{self, BufRead, Read, Write};
 /// v36: `pad_new` and `pad_write` take `syntax`, the language a scratchpad
 /// opens in (GH #517). A v35 server would drop the field and guess, which
 /// reads as success. `open` takes `tab`, the tab to land on (GH #518).
-pub const PROTOCOL_VERSION: u32 = 36;
+///
+/// v37: `update`, `restart`, `caffeinate` and `phone` drive the app itself.
+/// A v36 server does not know them.
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// What `mark` puts on a tab (GH #473). Termic sets done and needs-attention
 /// by itself from agent hooks and output parsing; this is the by-hand
@@ -1160,6 +1163,27 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         off: bool,
     },
+    /// v37: look for a newer Termic, and with `download` have it fetched and
+    /// verified, ready for the next restart. Streams heartbeats.
+    Update {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        download: bool,
+    },
+    /// v37: restart the app, into the downloaded update if there is one.
+    /// Without `commit`, only reports what a restart would do.
+    Restart {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        commit: bool,
+    },
+    /// v37: keep the computer awake. Without `set`, only reports.
+    Caffeinate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<CaffeinateSet>,
+    },
+    /// v37: the phones that control this computer. `Pair` streams one
+    /// `phone_link` event, then heartbeats until a phone pairs; a caller that
+    /// goes away withdraws the link.
+    Phone { op: PhoneOp },
     /// Put an image (base64 PNG) on this computer's clipboard. A paired
     /// computer sends it before forwarding a Ctrl+V to an agent here, which
     /// then reads the image from the clipboard natively, as a local paste.
@@ -1486,6 +1510,113 @@ pub enum ReplyData {
     PeerCodeShown(PeerCodeShownData),
     /// `clipboard_image` with a task: the text to paste for the saved image.
     ClipboardImage(ClipboardImageData),
+    Update(UpdateData),
+    Restart(RestartData),
+    Caffeinate(CaffeinateData),
+    Phones(PhonesData),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UpdateData {
+    pub current: String,
+    /// "stable" or "beta".
+    pub channel: String,
+    /// The newer version. None: up to date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    /// Downloaded and verified: a restart installs it.
+    pub ready: bool,
+    /// Why it cannot be installed from here, when it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RestartData {
+    pub restarting: bool,
+    pub live_agents: u32,
+    /// Agents the restart stops; their tasks reopen and resume. The others
+    /// keep running through it.
+    pub stopped_agents: u32,
+    /// The downloaded update the restart installs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CaffeinateSet {
+    /// "off", "indefinite", "duration", "until" or "agents".
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<f64>,
+    /// `HH:MM`, 24-hour, in the computer's own time zone: the next one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    pub display: bool,
+    pub closed_lid: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CaffeinateData {
+    pub mode: String,
+    /// Holding the computer awake now. In "agents" mode: while one works.
+    pub active: bool,
+    pub display: bool,
+    pub closed_lid: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
+    /// The deadline as `HH:MM` on that computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    pub working_agents: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum PhoneOp {
+    List,
+    Pair,
+    Unpair { phone: String },
+    Rename { phone: String, name: String },
+    Access { on: bool },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PhoneInfo {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
+    /// "ios", "android" or "".
+    pub os: String,
+    pub app_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PhonesData {
+    /// Mobile remote control is on.
+    pub enabled: bool,
+    pub phones: Vec<PhoneInfo>,
+    /// `pair`: the id of the phone that just paired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired: Option<String>,
+}
+
+/// What a `phone_link` event's `data` holds, as JSON. The link carries a
+/// one-time key: whoever opens it before it expires controls this computer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PhoneLink {
+    pub link: String,
+    /// The same as a QR code: lines of half-block characters, dark modules drawn.
+    pub qr: String,
+    pub expires_at_ms: i64,
 }
 
 /// A pasted image saved for a task: what to paste into its agent (the
@@ -2593,7 +2724,7 @@ pub struct StreamEvent {
     /// Always true; discriminates an event line from the final Reply.
     pub stream: bool,
     /// "setup_output" | "created" | "prompt_delivered" | "queued" |
-    /// "state" | "heartbeat". New tags may appear; skip what you
+    /// "state" | "heartbeat" | "phone_link". New tags may appear; skip what you
     /// don't know.
     pub event: String,
     /// setup_output: raw script output (UTF-8 lossy).
@@ -2633,6 +2764,9 @@ impl StreamEvent {
     }
     pub fn state(id: &str, state: String) -> Self {
         StreamEvent { state: Some(state), ..Self::base(id, "state") }
+    }
+    pub fn phone_link(id: &str, link: &PhoneLink) -> Self {
+        StreamEvent { data: serde_json::to_string(link).ok(), ..Self::base(id, "phone_link") }
     }
     pub fn heartbeat(id: &str) -> Self {
         Self::base(id, "heartbeat")
@@ -3239,6 +3373,12 @@ mod tests {
             Command::PeerRename { target: "laptop".into(), name: "".into() },
             Command::PeerConnect { target: Some("box".into()), off: true },
             Command::PeerConnect { target: None, off: false },
+            Command::Update { download: true },
+            Command::Restart { commit: true },
+            Command::Caffeinate { set: None },
+            Command::Caffeinate { set: Some(CaffeinateSet { mode: "until".into(), until: Some("18:30".into()), display: true, ..Default::default() }) },
+            Command::Phone { op: PhoneOp::Pair },
+            Command::Phone { op: PhoneOp::Unpair { phone: "Pixel".into() } },
             Command::Send {
                 task: Some("fix-auth".into()),
                 project: Some("web".into()),

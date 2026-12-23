@@ -216,6 +216,14 @@ fn exchange(conn: &mut Conn, req: &proto::Request) -> Result<proto::Reply, CliEr
 /// Unauthenticated hello: proves the app is up and gates on the protocol
 /// version before anything else is attempted.
 pub fn hello(conn: &mut Conn) -> Result<proto::HelloData, CliError> {
+    let h = hello_any(conn)?;
+    proto::check_protocol(h.protocol).map_err(|msg| CliError::new(exit_code::ERROR, msg))?;
+    Ok(h)
+}
+
+/// The hello alone, whatever protocol answers: after a restart into an
+/// update, this process is still the old CLI.
+pub fn hello_any(conn: &mut Conn) -> Result<proto::HelloData, CliError> {
     let reply = exchange(
         conn,
         &proto::Request {
@@ -228,11 +236,7 @@ pub fn hello(conn: &mut Conn) -> Result<proto::HelloData, CliError> {
         },
     )?;
     match reply.data {
-        Some(proto::ReplyData::Hello(h)) => {
-            proto::check_protocol(h.protocol)
-                .map_err(|msg| CliError::new(exit_code::ERROR, msg))?;
-            Ok(h)
-        }
+        Some(proto::ReplyData::Hello(h)) => Ok(h),
         _ => Err(CliError::new(exit_code::ERROR, "unexpected reply to hello")),
     }
 }

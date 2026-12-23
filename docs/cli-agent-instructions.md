@@ -455,6 +455,12 @@ means it could not be reached (nothing ran there).
 - `"$TERMIC_CLI" project add <path>` - register a repo (needed once
   before creating tasks in it).
 
+- `"$TERMIC_CLI" caffeinate on` - keep the computer awake (`--for 2h`,
+  `--until 18:30`, or `--agents` for only while agents work); `caffeinate
+  off` ends it, bare `caffeinate` shows it. When the user asks.
+- `"$TERMIC_CLI" update` - download a newer Termic for the next restart.
+  When the user asks; `restart` is theirs, like `quit`.
+
 DO NOT run `"$TERMIC_CLI" quit`. Its `about` in `help --json` says the
 same, so this block and the machine surface agree. It exists for the
 human at the keyboard, not for you. It kills EVERY agent in EVERY task, including the sibling

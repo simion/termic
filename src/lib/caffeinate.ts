@@ -88,6 +88,8 @@ export async function initCaffeinate(): Promise<void> {
       revision += 1;
       receive(event.payload);
     });
+    // Set from the `termic` CLI: remembered like a request made here.
+    void listen<CaffeinateRequest>("caffeinate://requested", event => rememberRequest(event.payload)).catch(() => {});
     const before = revision;
     const status = await invoke<CaffeinateStatus>("caffeinate_status");
     if (before === revision) receive(status);

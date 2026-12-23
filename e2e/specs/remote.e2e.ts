@@ -18,7 +18,8 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { chmodSync, existsSync, lstatSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { cliRpc, clickMenuItem, clickPresent, clickWhenVisible, openTask, requireTermicApi, setInputValue, snap, typeIntoAgent, typeIntoRemoteTerminal, waitForAgentPty, waitForAppShell, waitTabInFront, waitForAttr, waitGone, waitVisible } from "../helpers.js";
+import { dataDir } from "../../wdio.conf.js";
+import { cliRpc, controlConnect, runCli, clickMenuItem, clickPresent, clickWhenVisible, openTask, requireTermicApi, setInputValue, snap, typeIntoAgent, typeIntoRemoteTerminal, waitForAgentPty, waitForAppShell, waitTabInFront, waitForAttr, waitGone, waitVisible } from "../helpers.js";
 
 const nonce = (n: number) => { const b = Buffer.alloc(12); b.writeBigUInt64BE(BigInt(n), 4); return b; };
 const key = (pair: Buffer, salt: Buffer, dir: string, host: string, client: string) =>
@@ -419,6 +420,59 @@ describe("Phones and servers", () => {
     expect(code).not.toBe(-1);
     await waitGone(`[data-testid="phone-row-${phoneId}"]`);
     await expect(phone(link, phoneId, "My iPhone")).rejects.toThrow("closed 4001");
+  });
+
+  // `termic phone pair` for a computer reached over ssh. The CLI asks on a
+  // terminal first, so the wait itself is driven on the control socket.
+  it("pairs a phone from the CLI, and withdraws the link when the caller hangs up", async () => {
+    const env = { TERMIC_DATA_DIR: dataDir };
+    const cli = (...a: string[]) => runCli(["--no-launch", ...a], env);
+    const pair = () => {
+      const c = controlConnect();
+      const token = readFileSync(path.join(dataDir, "cli-token"), "utf8").trim();
+      c.write(JSON.stringify({ id: "pair", token, cmd: "phone", op: { do: "pair" } }) + "\n");
+      const got: { link: Promise<any>; reply: Promise<any>; hangUp(): void } = {} as any;
+      let onLink: (v: any) => void, onReply: (v: any) => void;
+      got.link = new Promise(r => (onLink = r));
+      got.reply = new Promise(r => (onReply = r));
+      got.hangUp = () => c.destroy();
+      let buf = "";
+      c.on("data", d => {
+        buf += d;
+        for (let nl; (nl = buf.indexOf("\n")) >= 0; buf = buf.slice(nl + 1)) {
+          const m = JSON.parse(buf.slice(0, nl));
+          if (m.event === "phone_link") onLink(JSON.parse(m.data));
+          else if (!m.stream) onReply(m);
+        }
+      });
+      return got;
+    };
+    expect(cli("phone", "off")).toContain("Phone access is off");
+    expect((await status()).port).toBeNull();
+
+    // Pairing turns it on; hanging up takes the link and the access back.
+    const left = pair();
+    expect((await left.link).link).toContain("termic.dev/remote/pair?v=1");
+    expect((await status()).phones_enabled).toBe(true);
+    left.hangUp();
+    await browser.waitUntil(async () => { const s = await status(); return !s.phone_pairing && !s.phones_enabled; },
+      { timeout: 10_000, timeoutMsg: "the link outlived its caller" });
+
+    const live = pair();
+    const offer = await live.link;
+    expect(offer.qr).toMatch(/[█▀▄]/);
+    const id = crypto.randomBytes(16).toString("hex");
+    const p = await phone(offer.link, id, "CLI phone");
+    const reply = await live.reply;
+    expect([reply.ok, reply.data.paired, reply.data.enabled]).toEqual([true, id, true]);
+
+    const listed = JSON.parse(cli("--json", "phone", "list"));
+    expect(listed.phones.map((x: any) => [x.name, x.connected, x.os])).toEqual([["CLI phone", true, "ios"]]);
+    expect(cli("phone", "rename", "cli phone", "Work phone")).toContain("Work phone");
+    expect(() => cli("phone", "unpair", "Nokia", "--yes")).toThrow(/no paired phone/);
+    expect(cli("phone", "unpair", "Work phone", "--yes")).toContain("No paired phones");
+    await p.closed;
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
   });
 
   it("opens Pair computers in settings from the remote add menu", async () => {
