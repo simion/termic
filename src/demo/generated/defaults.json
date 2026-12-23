@@ -1144,6 +1144,7 @@
  "voice_device_set": null,
  "voice_device_status": "",
  "voice_mic_permission": "",
+ "voice_system_audio_permission": "",
  "window_close_choice": null,
  "window_close_if_not_last": false,
  "window_is_windowless": false

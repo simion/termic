@@ -538,6 +538,9 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
     if !crate::voice_audio::calls_supported() {
         return Err("calls from the phone need macOS 14.2 or later on the computer".into());
     }
+    // Before the agent is called: without it the call would be silent.
+    #[cfg(target_os = "macos")]
+    crate::voice_audio::may_record_system_audio()?;
     #[cfg(target_os = "macos")]
     let _defaults = crate::voice_audio::Defaults::take()?;
     // Claude's voice, from Claude Code's processes: opened once one of them

@@ -32673,7 +32673,7 @@ pub fn run() {
             peers::phone_pair_cancel,
             peers::phone_unpair,
             peers::phone_rename,
-            voice_audio::voice_mic_permission, voice_audio::claude_voice_hold_on, voice_audio::voice_device_status, voice_audio::voice_device_set,
+            voice_audio::voice_mic_permission, voice_audio::voice_system_audio_permission, voice_audio::claude_voice_hold_on, voice_audio::voice_device_status, voice_audio::voice_device_set,
             remote_client::remote_machines,
             remote_client::remote_call,
             remote_client::remote_term_open,

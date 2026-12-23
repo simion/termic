@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { Check, ChevronDown, ChevronRight, MessageCircleQuestion, MessagesSquare, Mic, RefreshCw, Wifi, Globe, Network, ShieldAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, MessageCircleQuestion, MessagesSquare, Mic, RefreshCw, Wifi, Globe, Network, ShieldAlert, Volume2 } from "lucide-react";
 import { AppDialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -20,7 +20,7 @@ import { useUI } from "@/store/ui";
 import { cn } from "@/lib/utils";
 import { IS_MAC } from "@/lib/platform";
 import {
-  PHONE_PAIRED_EVENT, addressKind, anyPhonePaired, countdown, phonePairCancel, phonePairStart, phoneRename, useRemote, voiceDeviceSet, voiceDeviceStatus, voiceMicPermission, type PhonePairingView,
+  PHONE_PAIRED_EVENT, addressKind, anyPhonePaired, countdown, phonePairCancel, phonePairStart, phoneRename, useRemote, voiceDeviceSet, voiceDeviceStatus, voiceMicPermission, voiceSystemAudioPermission, type PhonePairingView,
 } from "@/lib/remote";
 
 import phoneQuestion from "./phone-question.webp";
@@ -59,7 +59,11 @@ export function PhoneAppLinks({ className }: { className?: string }) {
   );
 }
 
-const MIC_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+/** What macOS has to allow for voice from the phone, and where it is changed. */
+const PERMISSIONS = {
+  mic: { ask: voiceMicPermission, Icon: Mic, settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" },
+  audio: { ask: voiceSystemAudioPermission, Icon: Volume2, settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" },
+} as const;
 
 /** The phone talks to Claude Code through this Mac's microphone permission
  *  (docs/remote.md, "Voice"). Asked here, while someone is at the Mac: left
@@ -85,40 +89,41 @@ export function PhoneVoiceSetting() {
     <div data-testid="remote-phone-voice" data-state={state} className="flex flex-col gap-3">
       <Toggle label={t("phones.voiceTitle")} hint={t("phones.voiceHint")} value={state !== "off"} disabled={busy} onChange={set} />
       {state === "update" && <div className="text-[12.5px] text-[var(--color-warn)]">{t("phones.voiceUpdate")}</div>}
-      {state !== "off" && <PhoneMicSetting />}
+      {state !== "off" && <><PhonePermission kind="mic" /><PhonePermission kind="audio" /></>}
     </div>
   );
 }
 
-function PhoneMicSetting() {
+function PhonePermission({ kind }: { kind: keyof typeof PERMISSIONS }) {
+  const { ask: permission, Icon, settings } = PERMISSIONS[kind];
   const { t } = useTranslation("remote");
   const [state, setState] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
-  useEffect(() => { void voiceMicPermission(false).then(setState).catch(() => {}); }, []);
+  useEffect(() => { void permission(false).then(setState).catch(() => {}); }, [permission]);
   if (!state || state === "unsupported") return null;
   const ask = () => {
     setAsking(true);
-    void voiceMicPermission(true).then(setState).catch(e => useUI.getState().pushToast(String(e), "error")).finally(() => setAsking(false));
+    void permission(true).then(setState).catch(e => useUI.getState().pushToast(String(e), "error")).finally(() => setAsking(false));
   };
   return (
-    <div data-testid="phone-paired-mic" data-state={state} className="flex items-start gap-3 rounded-lg border border-[var(--color-border)] p-4">
-      <Mic className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
+    <div data-testid={`phone-paired-${kind}`} data-state={state} className="flex items-start gap-3 rounded-lg border border-[var(--color-border)] p-4">
+      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-fg-dim)]" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="text-[13px] font-medium text-[var(--color-fg)]">{t("qr.micTitle")}</div>
+        <div className="text-[13px] font-medium text-[var(--color-fg)]">{t(`qr.${kind}Title`)}</div>
         <div className="text-[12.5px] text-[var(--color-fg-dim)]">
-          {state === "granted" ? t("qr.micGranted") : state === "denied" ? t("qr.micDenied") : t("qr.micAsk")}
+          {state === "granted" ? t(`qr.${kind}Granted`) : state === "denied" ? t(`qr.${kind}Denied`) : t(`qr.${kind}Ask`)}
         </div>
       </div>
       {state === "granted" ? (
         <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-ok)]" strokeWidth={2.5} />
       ) : state === "denied" ? (
-        <Button variant="secondary" size="sm" data-testid="phone-paired-mic-settings"
-          onClick={() => void openPath(MIC_SETTINGS).catch(e => useUI.getState().pushToast(String(e), "error"))}>
+        <Button variant="secondary" size="sm" data-testid={`phone-paired-${kind}-settings`}
+          onClick={() => void openPath(settings).catch(e => useUI.getState().pushToast(String(e), "error"))}>
           {t("qr.micOpenSettings")}
         </Button>
       ) : (
-        <Button variant="secondary" size="sm" data-testid="phone-paired-mic-allow" disabled={asking} onClick={ask}>
-          {t("qr.micAllow")}
+        <Button variant="secondary" size="sm" data-testid={`phone-paired-${kind}-allow`} disabled={asking} onClick={ask}>
+          {t(`qr.${kind}Allow`)}
         </Button>
       )}
     </div>

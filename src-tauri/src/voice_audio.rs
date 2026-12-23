@@ -496,7 +496,7 @@ mod mac {
 
     /// No answer in time (it takes about a second) is macOS asking. The phone
     /// knows "record system audio" and says what to do at the Mac.
-    const ASKING: &str = "your Mac is asking to let Termic record system audio: allow it there, then call again";
+    pub const ASKING: &str = "your Mac is asking to let Termic record system audio: allow it there, then call again";
 
     fn tap_binary() -> Result<std::path::PathBuf, String> {
         // The test binary has no such mode: the app's own, built beside it.
@@ -587,6 +587,99 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 pub use mac::*;
+
+/// Whether Termic may record system audio, which a phone's call needs to hear
+/// the agent. macOS has no public way to read or ask it (only a tap that then
+/// waits for the answer), so these are TCC's own two calls, looked up at run
+/// time: gone in some later macOS, the answer is "unsupported" and calls work
+/// as if this were not here.
+#[cfg(target_os = "macos")]
+mod system_audio {
+    use block2::RcBlock;
+    use core_foundation::base::TCFType;
+    use core_foundation::string::{CFString, CFStringRef};
+    use objc2::runtime::Bool;
+    use std::ffi::{c_void, CStr};
+
+    type Preflight = extern "C" fn(CFStringRef, *const c_void) -> i32;
+    type Request = extern "C" fn(CFStringRef, *const c_void, *const c_void);
+
+    fn symbol(name: &CStr) -> Option<*mut c_void> {
+        let lib = unsafe { libc::dlopen(c"/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC".as_ptr(), libc::RTLD_LAZY) };
+        if lib.is_null() {
+            return None;
+        }
+        let f = unsafe { libc::dlsym(lib, name.as_ptr()) };
+        (!f.is_null()).then_some(f)
+    }
+
+    fn service() -> CFString {
+        CFString::new("kTCCServiceAudioCapture")
+    }
+
+    /// "granted", "denied", "ask" (never answered) or "unsupported".
+    pub fn status() -> &'static str {
+        if !super::mac::calls_supported() {
+            return "unsupported";
+        }
+        let Some(f) = symbol(c"TCCAccessPreflight") else { return "unsupported" };
+        let f: Preflight = unsafe { std::mem::transmute(f) };
+        match f(service().as_concrete_TypeRef(), std::ptr::null()) {
+            0 => "granted",
+            1 => "denied",
+            _ => "ask",
+        }
+    }
+
+    /// Puts up macOS's prompt when it was never answered; the answer, or the
+    /// standing one.
+    pub fn request() -> &'static str {
+        if status() != "ask" {
+            return status();
+        }
+        let Some(f) = symbol(c"TCCAccessRequest") else { return "unsupported" };
+        let f: Request = unsafe { std::mem::transmute(f) };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let done = RcBlock::new(move |ok: Bool| {
+            let _ = tx.send(ok.as_bool());
+        });
+        f(service().as_concrete_TypeRef(), std::ptr::null(), &*done as *const _ as *const c_void);
+        // The prompt waits for a person; past this, report what stands.
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(300));
+        status()
+    }
+}
+
+/// Can a call from the phone hear the agent? Err says what to do at the Mac,
+/// and has macOS ask there when it never has.
+#[cfg(target_os = "macos")]
+pub fn may_record_system_audio() -> Result<(), String> {
+    match system_audio::status() {
+        "ask" => {
+            std::thread::spawn(system_audio::request);
+            Err(ASKING.into())
+        }
+        "denied" => Err("Termic may not record system audio on your Mac: turn it on in System Settings > Privacy & Security".into()),
+        _ => Ok(()),
+    }
+}
+
+/// The same for system audio, asked beside the microphone while someone is at
+/// the Mac: left to the first call, the prompt waited on a screen nobody saw.
+#[tauri::command]
+pub async fn voice_system_audio_permission(ask: bool) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || if ask { system_audio::request() } else { system_audio::status() }.to_string())
+            .await
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ask;
+        Ok("unsupported".into())
+    }
+}
 
 /// This app's own microphone permission: Claude Code runs under Termic, so a
 /// voice session records through Termic's grant. Unasked, macOS puts up its

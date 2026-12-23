@@ -1032,6 +1032,11 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   Mac, heard nothing, the call never ended, and every later one was refused
   until a restart. With no "ok" from the capture in 6 s the call ends and the
   phone is told to allow it at the Mac.
+  `may_record_system_audio` checks first, so that is the rare case: a call
+  without the permission does not start, and has macOS ask. The same row as
+  the microphone's asks for it at setup (`voice_system_audio_permission`).
+  Reading and asking go through TCC's own private calls, looked up at run
+  time, because macOS has no public ones.
 - **A phone takes over from itself** (`claim`): one closed mid-call is back
   before the Mac has noticed it left. Its old session is hung up first, and
   says nothing to the phone. Another phone is refused, by name.

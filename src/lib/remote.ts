@@ -231,6 +231,8 @@ export const phoneUnpair = (id: string) => invoke<void>("phone_unpair", { id });
 /** This Mac's microphone permission, which a phone's voice records through:
  *  "granted" | "denied" | "ask" | "unsupported". `ask` puts up macOS's prompt. */
 export const voiceMicPermission = (ask: boolean) => invoke<string>("voice_mic_permission", { ask });
+/** The same for recording system audio, which a call needs to hear the agent. */
+export const voiceSystemAudioPermission = (ask: boolean) => invoke<string>("voice_system_audio_permission", { ask });
 /** Claude Code dictates on its held key yet (`/voice hold` is set). */
 /** Phone voice on this Mac: "on", "update", "off" or "unsupported". */
 export const voiceDeviceStatus = () => invoke<string>("voice_device_status");
