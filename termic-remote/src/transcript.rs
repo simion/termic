@@ -179,6 +179,13 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
         };
         match content {
             serde_json::Value::String(text) => {
+                // `/goal ship it` on an idle Claude: the goal is only in the
+                // command's output. Mid-turn it is a queued "Goal set: ..."
+                // prompt, so this is the same turn, in the same words.
+                if let Some(goal) = text.strip_prefix("<local-command-stdout>").and_then(|t| t.strip_suffix("</local-command-stdout>")).filter(|t| kind == "user" && t.starts_with("Goal set: ")) {
+                    push(&mut out, kind, goal.to_string(), None, None);
+                    continue;
+                }
                 // Claude records slash commands and local-command echoes as
                 // user lines wrapped in tags; they are not the person's words.
                 if kind == "user" && (injected(text) || echo(&mut spoken, text)) {
@@ -1411,6 +1418,18 @@ text(result);"#;
         assert_eq!(q[0].options[0].description, "Hot");
         assert_eq!((q[1].question.as_str(), q[1].multi), ("Which drink?", false));
         assert!(last_quiz(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"no"}]}}"#).is_none());
+    }
+
+    #[test]
+    fn a_goal_set_on_an_idle_claude_is_the_persons_turn() {
+        let log = [
+            r#"{"type":"user","message":{"content":"<command-name>/goal</command-name>\n<command-args>ship it</command-args>"}}"#,
+            r#"{"type":"user","message":{"content":"<local-command-stdout>Goal set: ship it</local-command-stdout>"}}"#,
+            r#"{"type":"user","message":{"content":"<local-command-stdout>No goal set</local-command-stdout>"}}"#,
+        ]
+        .join("\n");
+        let turns = parse_claude_jsonl(&log);
+        assert_eq!(turns.iter().map(|t| (t.role.as_str(), t.text.as_str())).collect::<Vec<_>>(), [("user", "Goal set: ship it")]);
     }
 
     #[test]
