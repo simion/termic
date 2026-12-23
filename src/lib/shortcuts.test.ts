@@ -38,9 +38,10 @@ describe("the shortcut table", () => {
     // An unbound command nobody can reach is a dead feature. Search everywhere
     // has double-Shift; Review a PR is in the command palette and the project
     // + menu (its palette row is checked by CommandPalette.coverage.test.ts).
-    // Mark task as unread is on every task row's menu (GH #473).
+    // Mark task as unread is on every task row's menu (GH #473). Previous and
+    // next tab are the arrow pair's, when there is no split.
     const unbound = SHORTCUT_DEFS.filter(d => d.defaultBinding === null);
-    expect(unbound.map(d => d.id)).toEqual(["search-everywhere", "mark-task-unread", "review-pr"]);
+    expect(unbound.map(d => d.id)).toEqual(["search-everywhere", "mark-task-unread", "tab-prev", "tab-next", "review-pr"]);
     expect(SHORTCUT_DEFS.find(d => d.id === "search-everywhere")?.gesture).toBe("double-shift");
   });
 
@@ -91,10 +92,16 @@ describe("Back and Forward own the bracket keys", () => {
       { key: "ArrowUp", cmd: true, alt: true, shift: false })).toBe(true);
     expect(bindingsEqual(def("task-next-arrow").defaultBinding,
       { key: "ArrowDown", cmd: true, alt: true, shift: false })).toBe(true);
-    expect(bindingsEqual(def("tab-prev").defaultBinding,
-      { key: "[", cmd: true, shift: true, alt: false })).toBe(true);
-    expect(bindingsEqual(def("tab-next").defaultBinding,
-      { key: "]", cmd: true, shift: true, alt: false })).toBe(true);
+    expect(bindingsEqual(def("tab-prev-arrow").defaultBinding,
+      { key: "ArrowLeft", cmd: true, alt: true, shift: false })).toBe(true);
+    expect(bindingsEqual(def("tab-next-arrow").defaultBinding,
+      { key: "ArrowRight", cmd: true, alt: true, shift: false })).toBe(true);
+  });
+
+  it("gives Shift+Cmd+[ and ] to the tabs you had in front, and to nothing else", () => {
+    const wide = SHORTCUT_DEFS.filter(d => d.defaultBinding && "[]".includes(d.defaultBinding.key)
+      && d.defaultBinding.cmd && d.defaultBinding.shift);
+    expect(wide.map(d => d.id).sort()).toEqual(["place-back", "place-forward"]);
   });
 });
 
@@ -682,16 +689,16 @@ describe("Shift and punctuation", () => {
     getModifierState: () => false, ...o,
   }) as unknown as KeyboardEvent;
 
-  it("matches the default previous / next tab chords when the event says { and }", () => {
-    expect(bindingMatches(ev("{"), DEFAULT_BINDINGS["tab-prev"])).toBe(true);
-    expect(bindingMatches(ev("}"), DEFAULT_BINDINGS["tab-next"])).toBe(true);
+  it("matches the default back / forward chords when the event says { and }", () => {
+    expect(bindingMatches(ev("{"), DEFAULT_BINDINGS["place-back"]!)).toBe(true);
+    expect(bindingMatches(ev("}"), DEFAULT_BINDINGS["place-forward"]!)).toBe(true);
     // And still when a platform reports the key itself.
-    expect(bindingMatches(ev("["), DEFAULT_BINDINGS["tab-prev"])).toBe(true);
+    expect(bindingMatches(ev("["), DEFAULT_BINDINGS["place-back"]!)).toBe(true);
   });
 
   it("does not confuse them with the unshifted chord", () => {
-    // Cmd+[ is Back. Without Shift, `{` cannot arrive, and `[` must not be tab-prev.
-    expect(bindingMatches(ev("[", { shiftKey: false }), DEFAULT_BINDINGS["tab-prev"])).toBe(false);
+    // Cmd+[ is Back. Without Shift, `{` cannot arrive, and `[` must not be place-back.
+    expect(bindingMatches(ev("[", { shiftKey: false }), DEFAULT_BINDINGS["place-back"]!)).toBe(false);
     expect(bindingMatches(ev("[", { shiftKey: false }), DEFAULT_BINDINGS["nav-back"])).toBe(true);
     expect(bindingMatches(ev("{"), DEFAULT_BINDINGS["nav-back"])).toBe(false);
   });

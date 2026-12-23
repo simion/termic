@@ -45,6 +45,10 @@ export default {
     archiveTask: "Archive task",
     toggleRightPanel: "Toggle right panel",
   },
+  placeNav: {
+    back: "Back to the last tab or agent",
+    forward: "Forward",
+  },
   commandPalette: {
     label: "Command palette",
   },

@@ -10,8 +10,8 @@
 //   ⌥↑, ⌥↓   → previous / next VISIBLE sidebar row (task + expanded tabs)
 //   ⌥⌘↑, ⌥⌘↓ → pane up/down (when horizontal split exists) or previous/next task
 //   ⇧⌘A      → jump to the next agent waiting on you (done or blocked)
-//   ⇧⌘[, ⇧⌘] → previous / next tab within the active task
-//   ⌥⌘←, ⌥⌘→ → previous / next tab (arrow-key alt for ⇧⌘[/⇧⌘])
+//   ⇧⌘[, ⇧⌘] → back / forward through the tabs you had in front, any task
+//   ⌥⌘←, ⌥⌘→ → previous / next tab
 //   ⌘W       → close the active tab (or close split pane when focus is inside one)
 //   ⌘D       → split focused pane right (rebindable: split-pane-right)
 //   ⇧⌘D      → split focused pane below (rebindable: split-pane-below; shares binding with Git discard-file)
@@ -34,6 +34,7 @@ import { useNavHistory } from "@/store/navHistory";
 import { trackDoubleShift, NO_TAPS, type TapState } from "@/lib/doubleTap";
 import { buildRing, end as endCtrlTab, endsGesture, IDLE, step as stepCtrlTab, type CtrlTabState } from "@/lib/ctrlTab";
 import { currentPlace, livePlaces } from "@/lib/recentPlacesTracker";
+import { usePlaceHistory } from "@/store/placeHistory";
 import { useRecentPlaces, resumeRecording, suspendRecording } from "@/store/recentPlaces";
 import { requestCloseTab, requestClosePaneTab } from "@/lib/closeTab";
 import { listen } from "@tauri-apps/api/event";
@@ -41,6 +42,7 @@ import { shouldCloseProfileWindow } from "@/lib/profileScope";
 import { windowCloseIfNotLast } from "@/lib/ipc";
 import { useProfiles } from "@/store/profiles";
 import { focusMainTab, focusPaneTab } from "@/lib/tabFocus";
+import { goPlace } from "@/lib/placeNav";
 import { jumpToNextWaiting } from "@/lib/waitingAgents";
 import { newScratchTab } from "@/lib/scratchTabs";
 import { dirHistoryTarget, goDirHistory } from "@/lib/dirTabs";
@@ -196,6 +198,81 @@ export function useShortcuts() {
       // the jumps feel random. Computed lazily; only some commands need it.
       const awakeTasks = () => sidebarTaskOrder(state.projects, state.tasks)
         .filter(w => (state.tabs[w.id]?.length ?? 0) > 0);
+
+      // Previous / next tab in this task. Focus-aware: when the bottom-split
+      // shell owns focus, cycles the BOTTOM tabs instead.
+      const stepTab = (fwd: boolean) => {
+        if (!taskId) return;
+        if (inBottom()) {
+          const bottomTabs = state.bottomTabs[taskId] || [];
+          if (bottomTabs.length > 1) {
+            e.preventDefault();
+            const idx = bottomTabs.findIndex(t => t.id === state.activeBottomTab[taskId]);
+            const nextIdx = idx < 0
+              ? (fwd ? 0 : bottomTabs.length - 1)
+              : fwd ? (idx + 1) % bottomTabs.length : (idx - 1 + bottomTabs.length) % bottomTabs.length;
+            const nextId = bottomTabs[nextIdx].id;
+            // setActiveBottomTab moves focus into the newly-active shell.
+            state.setActiveBottomTab(taskId, nextId);
+          }
+          return;
+        }
+        // Global tab cycle across ALL panes (Sublime-style): the order is
+        // main-pane tabs, then each split pane's tabs in tree order. Going
+        // next off a pane's last tab continues into the next pane; going
+        // prev off a pane's first tab jumps to the previous pane's last tab.
+        {
+          const tree = state.splitTree[taskId];
+          type Entry = { paneId: string | null; tabId: string }; // null = main pane
+          const entries: Entry[] = [];
+          let mainLeafId: string | null = null;
+          if (tree) {
+            for (const leaf of getAllLeaves(tree)) {
+              if (leaf.isMain) {
+                mainLeafId = leaf.id;
+                for (const t of tabs) entries.push({ paneId: null, tabId: t.id });
+              } else {
+                for (const id of (leaf.tabIds ?? [])) entries.push({ paneId: leaf.id, tabId: id });
+              }
+            }
+          } else {
+            for (const t of tabs) entries.push({ paneId: null, tabId: t.id });
+          }
+          if (entries.length <= 1) return;
+          e.preventDefault();
+
+          // Current position: DOM focus decides the pane; that pane's active
+          // tab decides the entry. Falls back to the main active tab.
+          let curIdx = -1;
+          if (inSplitPane()) {
+            const focusedEl = (document.activeElement as HTMLElement | null)
+              ?.closest?.("[data-split-leaf]") as HTMLElement | null;
+            const pid = focusedEl?.getAttribute("data-pane-id") ?? null;
+            const leaf = pid && tree ? findLeaf(tree, pid) : null;
+            const curTab = leaf?.activeTabId;
+            if (pid && curTab) curIdx = entries.findIndex(en => en.paneId === pid && en.tabId === curTab);
+          }
+          if (curIdx < 0 && activeTabId) {
+            curIdx = entries.findIndex(en => en.paneId === null && en.tabId === activeTabId);
+          }
+          const nextIdx = curIdx < 0
+            ? 0
+            : fwd ? (curIdx + 1) % entries.length : (curIdx - 1 + entries.length) % entries.length;
+          const next = entries[nextIdx];
+
+          // Focus follows the switch (terminal or editor) so ⌘W and further
+          // ⇧⌘[/] keep targeting the pane we landed in.
+          if (next.paneId === null) {
+            state.setActiveTabId(taskId, next.tabId);
+            if (mainLeafId) state.setActivePaneId(taskId, mainLeafId);
+            focusMainTab(next.tabId);
+          } else {
+            state.setPaneActiveTab(taskId, next.paneId, next.tabId);
+            state.setActivePaneId(taskId, next.paneId);
+            focusPaneTab(next.tabId);
+          }
+        }
+      };
 
       switch (cmd) {
         // ⌥↑ / ⌥↓ → previous / next VISIBLE sidebar row. Walks the same flat
@@ -398,12 +475,14 @@ export function useShortcuts() {
           return;
         }
 
-        // ⌥⌘← / ⌥⌘→ → navigate panes left/right when a vertical split exists; no-op otherwise.
+        // ⌥⌘← / ⌥⌘→ → navigate panes left/right when a vertical split exists;
+        // otherwise previous / next tab (as ⌥⌘↑ / ⌥⌘↓ do for tasks).
         case "tab-prev-arrow":
         case "tab-next-arrow": {
           const _tree2 = taskId ? state.splitTree[taskId] : undefined;
           const hasVSplit = _tree2 ? treeHasDir(_tree2, 'v') : false;
-          if (!taskId || !hasVSplit) return;
+          if (!taskId) return;
+          if (!hasVSplit) return stepTab(cmd === "tab-next-arrow");
           e.preventDefault();
           const dir = cmd === "tab-next-arrow" ? 'right' : 'left';
           const next = navigatePane(state, taskId, dir);
@@ -421,85 +500,21 @@ export function useShortcuts() {
           return;
         }
 
-        // ⇧⌘[ / ⇧⌘] → tab nav within active task. Focus-aware: when the
-        // bottom-split shell owns focus, cycles the BOTTOM tabs instead.
+        // Unbound by default; the arrows above do this without a split.
         case "tab-prev":
-        case "tab-next": {
-          if (!taskId) return;
-          const fwd = cmd === "tab-next";
-          if (inBottom()) {
-            const bottomTabs = state.bottomTabs[taskId] || [];
-            if (bottomTabs.length > 1) {
-              e.preventDefault();
-              const idx = bottomTabs.findIndex(t => t.id === state.activeBottomTab[taskId]);
-              const nextIdx = idx < 0
-                ? (fwd ? 0 : bottomTabs.length - 1)
-                : fwd ? (idx + 1) % bottomTabs.length : (idx - 1 + bottomTabs.length) % bottomTabs.length;
-              const nextId = bottomTabs[nextIdx].id;
-              // setActiveBottomTab moves focus into the newly-active shell.
-              state.setActiveBottomTab(taskId, nextId);
-            }
-            return;
-          }
-          // Global tab cycle across ALL panes (Sublime-style): the order is
-          // main-pane tabs, then each split pane's tabs in tree order. Going
-          // next off a pane's last tab continues into the next pane; going
-          // prev off a pane's first tab jumps to the previous pane's last tab.
-          {
-            const tree = state.splitTree[taskId];
-            type Entry = { paneId: string | null; tabId: string }; // null = main pane
-            const entries: Entry[] = [];
-            let mainLeafId: string | null = null;
-            if (tree) {
-              for (const leaf of getAllLeaves(tree)) {
-                if (leaf.isMain) {
-                  mainLeafId = leaf.id;
-                  for (const t of tabs) entries.push({ paneId: null, tabId: t.id });
-                } else {
-                  for (const id of (leaf.tabIds ?? [])) entries.push({ paneId: leaf.id, tabId: id });
-                }
-              }
-            } else {
-              for (const t of tabs) entries.push({ paneId: null, tabId: t.id });
-            }
-            if (entries.length <= 1) return;
-            e.preventDefault();
-
-            // Current position: DOM focus decides the pane; that pane's active
-            // tab decides the entry. Falls back to the main active tab.
-            let curIdx = -1;
-            if (inSplitPane()) {
-              const focusedEl = (document.activeElement as HTMLElement | null)
-                ?.closest?.("[data-split-leaf]") as HTMLElement | null;
-              const pid = focusedEl?.getAttribute("data-pane-id") ?? null;
-              const leaf = pid && tree ? findLeaf(tree, pid) : null;
-              const curTab = leaf?.activeTabId;
-              if (pid && curTab) curIdx = entries.findIndex(en => en.paneId === pid && en.tabId === curTab);
-            }
-            if (curIdx < 0 && activeTabId) {
-              curIdx = entries.findIndex(en => en.paneId === null && en.tabId === activeTabId);
-            }
-            const nextIdx = curIdx < 0
-              ? 0
-              : fwd ? (curIdx + 1) % entries.length : (curIdx - 1 + entries.length) % entries.length;
-            const next = entries[nextIdx];
-
-            // Focus follows the switch (terminal or editor) so ⌘W and further
-            // ⇧⌘[/] keep targeting the pane we landed in.
-            if (next.paneId === null) {
-              state.setActiveTabId(taskId, next.tabId);
-              if (mainLeafId) state.setActivePaneId(taskId, mainLeafId);
-              focusMainTab(next.tabId);
-            } else {
-              state.setPaneActiveTab(taskId, next.paneId, next.tabId);
-              state.setActivePaneId(taskId, next.paneId);
-              focusPaneTab(next.tabId);
-            }
-          }
+        case "tab-next":
+          stepTab(cmd === "tab-next");
           return;
-        }
 
-        // ⌘[ / ⌘] → task nav across AWAKE tasks.
+        case "place-back":
+        case "place-forward":
+          // Claimed with nowhere to go too: the key must not type into the
+          // agent that has focus, depending on a trail nobody can see.
+          e.preventDefault();
+          goPlace(cmd === "place-back" ? -1 : 1);
+          return;
+
+        // ⌘[ / ⌘] → the folder listing's trail, then the jump trail.
         case "nav-back":
         case "nav-forward": {
           // Back and Forward. Two histories, one meaning, no fallback.
@@ -824,6 +839,7 @@ export function recentTabsWalkHandlers(
       // ALREADY hold the destination by now, so there is no guarantee the
       // commit changes them and fires the subscription.
       useRecentPlaces.getState().push(commit);
+      usePlaceHistory.getState().push(commit);
       // Focus must follow a keyboard switch, or the tab that just left keeps
       // it and still receives keystrokes (panes stay mounted, so a hidden one
       // can still hold focus). Terminals re-focus themselves when their task

@@ -30,6 +30,8 @@ export type ShortcutId =
   | "sidebar-next"
   | "nav-back"
   | "nav-forward"
+  | "place-back"
+  | "place-forward"
   | "task-prev-arrow"
   | "task-next-arrow"
   | "jump-next-waiting"
@@ -112,7 +114,7 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
   // jump trail claiming them conditionally on top — three meanings for one
   // chord, decided by where the focus happened to be. Switching tasks was the
   // redundant one: ⌥⌘↑ / ⌥⌘↓ already do it (and do it in a split too), and
-  // tabs have ⇧⌘[ / ⇧⌘]. One key, one idea: go back to where I just was.
+  // tabs have ⌥⌘← / ⌥⌘→. One key, one idea: go back to where I just was.
   { id: "nav-back", group: "Navigation",
     defaultBinding: B("[", { cmd: true }) },
   // Code navigation (GH #174). These fire only while an editor has focus, and
@@ -143,6 +145,13 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     defaultBinding: null, gesture: "double-shift" },
   { id: "nav-forward", group: "Navigation",
     defaultBinding: B("]", { cmd: true }) },
+  // Back and forward through the tabs and agents you had in front, across
+  // tasks. The brackets again, Shift for the wider step: ⌘[ goes back inside
+  // the code and folders you are reading.
+  { id: "place-back", group: "Navigation",
+    defaultBinding: B("[", { cmd: true, shift: true }) },
+  { id: "place-forward", group: "Navigation",
+    defaultBinding: B("]", { cmd: true, shift: true }) },
   { id: "task-prev-arrow", group: "Navigation",
     defaultBinding: B("ArrowUp", { cmd: true, alt: true }) },
   { id: "task-next-arrow", group: "Navigation",
@@ -163,10 +172,10 @@ export const SHORTCUT_DEFS: ShortcutDef[] = [
     defaultBinding: B("g", { cmd: true }) },
 
   // Tabs
-  { id: "tab-prev", group: "Tabs",
-    defaultBinding: B("[", { cmd: true, shift: true }) },
-  { id: "tab-next", group: "Tabs",
-    defaultBinding: B("]", { cmd: true, shift: true }) },
+  // Unbound: their ⇧⌘[ / ⇧⌘] are place-back / place-forward now, and ⌥⌘← /
+  // ⌥⌘→ below step through the tabs. Kept for whoever wants the old keys.
+  { id: "tab-prev", group: "Tabs", defaultBinding: null },
+  { id: "tab-next", group: "Tabs", defaultBinding: null },
   { id: "tab-prev-arrow", group: "Tabs",
     defaultBinding: B("ArrowLeft", { cmd: true, alt: true }) },
   { id: "tab-next-arrow", group: "Tabs",

@@ -36,6 +36,8 @@ const DEF_KEY: Record<ShortcutId, string> = {
   "sidebar-next": "sidebarNext",
   "nav-back": "navBack",
   "nav-forward": "navForward",
+  "place-back": "placeBack",
+  "place-forward": "placeForward",
   "task-prev-arrow": "taskPrevArrow",
   "task-next-arrow": "taskNextArrow",
   "jump-next-waiting": "jumpNextWaiting",

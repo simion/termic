@@ -926,6 +926,11 @@ export default {
         hint: "Files always; classes and functions too, once a checkout has code navigation on.",
       },
       navForward: { label: "Forward", hint: "Retrace a Back." },
+      placeBack: {
+        label: "Back to the last tab or agent",
+        hint: "The tab you had in front before this one, in any task. Also the arrow in the top bar.",
+      },
+      placeForward: { label: "Forward to the next tab or agent", hint: "Retrace the way you came back." },
       taskPrevArrow: {
         label: "Pane up / previous task",
         hint: "With a horizontal split: focus the pane above. Otherwise: go to the previous task.",
@@ -945,12 +950,12 @@ export default {
       tabPrev: { label: "Previous tab" },
       tabNext: { label: "Next tab" },
       tabPrevArrow: {
-        label: "Pane left",
-        hint: "With a vertical split: focus the pane to the left. No-op otherwise.",
+        label: "Pane left / previous tab",
+        hint: "With a vertical split: focus the pane to the left. Otherwise: go to the previous tab.",
       },
       tabNextArrow: {
-        label: "Pane right",
-        hint: "With a vertical split: focus the pane to the right. No-op otherwise.",
+        label: "Pane right / next tab",
+        hint: "With a vertical split: focus the pane to the right. Otherwise: go to the next tab.",
       },
       jumpToTab: { label: "Jump to tab 1…9", hint: "Modifier + a number key" },
       newTab: { label: "New tab" },

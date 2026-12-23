@@ -11,6 +11,7 @@ import { useApp, useActiveTask } from "@/store/app";
 import { useProfiles } from "@/store/profiles";
 import { profileWashCss } from "@/lib/accents";
 import { ProfileChip } from "@/components/ProfileChip";
+import { PlaceNavButtons } from "@/components/PlaceNavButtons";
 import { Button } from "@/components/ui/Button";
 import { Tip } from "@/components/ui/Tooltip";
 import * as HoverCard from "@radix-ui/react-hover-card";
@@ -199,6 +200,7 @@ export function UnifiedBar() {
             nothing until profiles exist, so a dormant install sees the bar it
             has always seen. */}
         <ProfileChip />
+        <PlaceNavButtons />
         <UpdaterBanner />
         {/* Waiting-agents pill (issue #56): appears only when an agent needs
             you, jumps to the next on click. Sits with the other status pills

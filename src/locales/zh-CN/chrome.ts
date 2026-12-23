@@ -45,6 +45,10 @@ export default {
     archiveTask: "归档任务",
     toggleRightPanel: "切换右侧面板",
   },
+  placeNav: {
+    back: "回到上一个标签页或智能体",
+    forward: "前进",
+  },
   commandPalette: {
     label: "命令面板",
   },

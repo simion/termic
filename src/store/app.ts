@@ -21,6 +21,7 @@ import { usePinnedFolders } from "@/store/pinnedFolders";
 import { useCodeIntel } from "@/store/codeIntel";
 import { useNavHistory } from "@/store/navHistory";
 import { useRecentPlaces } from "@/store/recentPlaces";
+import { usePlaceHistory } from "@/store/placeHistory";
 import { takeUnattendedSpawn } from "@/lib/unattendedSpawns";
 import { failCliQueuedPromptsInTabs } from "@/lib/cliPromptReports";
 import { hydrateScheduled, scheduledOf } from "@/lib/scheduledQueue";
@@ -1020,6 +1021,7 @@ export const useApp = create<AppState>((set, get) => ({
     // MOUNTED tasks are reachable), so this is hygiene rather than the
     // correctness check.
     useRecentPlaces.getState().pruneTo([...liveTaskIds]);
+    usePlaceHistory.getState().pruneTo([...liveTaskIds]);
     // A project with a standing "always" instruction gets its servers started
     // by the TASK existing, not by an editor being opened on the right kind of
     // file, and stopped when the last covered task goes. Dynamic because the

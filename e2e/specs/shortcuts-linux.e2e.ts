@@ -390,6 +390,15 @@ const ptyBytes = () => browser.execute(() => {
       () => browser.execute((sel) => !!document.querySelector(sel), BOTTOM),
       { timeout: 10_000, timeoutMsg: "the bottom split never showed a terminal" },
     );
+    // Unbound by default (these keys are Back and Forward): bound here, since
+    // what this checks is the character a shifted bracket arrives as.
+    await browser.execute(() => {
+      const p = window.__termic!.usePrefs.getState() as any;
+      p.setShortcut("place-back", { key: "F7", cmd: true, shift: true, alt: false });
+      p.setShortcut("place-forward", { key: "F8", cmd: true, shift: true, alt: false });
+      p.setShortcut("tab-prev", { key: "[", cmd: true, shift: true, alt: false });
+      p.setShortcut("tab-next", { key: "]", cmd: true, shift: true, alt: false });
+    });
     await clickFor(BOTTOM);
     const first = await active();
     press(["Control_L", "Shift_L"], "bracketright");
@@ -400,6 +409,10 @@ const ptyBytes = () => browser.execute(() => {
     press(["Super_L", "Shift_L"], "bracketleft");
     await browser.waitUntil(async () => (await active()) === first, {
       timeout: 5_000, timeoutMsg: "Super+Shift+[ did not move back to the previous tab",
+    });
+    await browser.execute(() => {
+      const p = window.__termic!.usePrefs.getState() as any;
+      for (const id of ["place-back", "place-forward", "tab-prev", "tab-next"]) p.resetShortcut(id);
     });
   });
 
@@ -673,10 +686,9 @@ type Group = "task" | "tab" | "pane" | "bottom" | "leaves" | "chrome" | "setting
         app.markAttention(o, tab.id, "attention", "needs you");
       }); } },
     // Tabs
-    { id: "tab-next", group: "bottom", modes: ["super"], where: { super: "bottom" }, setup: () => ensureBottom(2) },
-    { id: "tab-prev", group: "bottom", modes: ["super"], where: { super: "bottom" }, setup: () => ensureBottom(2) },
-    { id: "tab-next", group: "tab", modes: ["ctrl"], setup: openReadme, undo: closeExtraTabs },
-    { id: "tab-prev", group: "tab", modes: ["ctrl"], setup: openReadme, undo: closeExtraTabs },
+    // From README back to the agent it was opened over. No Super form: README
+    // in front leaves no agent terminal to press it in.
+    { id: "place-back", group: "tab", modes: ["ctrl"], setup: openReadme, undo: closeExtraTabs },
     // README in front leaves no agent terminal on screen, so the Super form
     // is pressed from a bottom shell.
     { id: "jump-to-tab", group: "tab", key: "1", where: { super: "bottom" },
@@ -728,6 +740,9 @@ type Group = "task" | "tab" | "pane" | "bottom" | "leaves" | "chrome" | "setting
     "terminal-paste": "covered above with the X clipboard",
     "nav-back": "needs a jump trail or a folder listing to go back in (codenav.e2e.ts)",
     "nav-forward": "same as nav-back",
+    "place-forward": "needs a Back first; driven on every platform (place-history.e2e.ts)",
+    "tab-prev": "ships unbound; bound and pressed above (Shift+[)",
+    "tab-next": "same as tab-prev",
     "go-to-definition": "needs a language server (codenav.e2e.ts)",
     "find-usages": "needs a language server (codenav.e2e.ts)",
     "go-to-implementation": "needs a language server (codenav.e2e.ts)",

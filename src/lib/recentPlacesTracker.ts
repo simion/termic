@@ -1,4 +1,4 @@
-// Feeds the ⌃⇥ ring from whatever is on screen.
+// Feeds the ⌃⇥ ring, and the Back / Forward trail, from whatever is on screen.
 //
 // Separate from the store itself because `app.ts` prunes that store, so the
 // store must not import `app.ts` back — the same reason race / fileViewed /
@@ -7,6 +7,9 @@
 
 import { useApp } from "@/store/app";
 import { useRecentPlaces, isRecordingSuspended, type Place } from "@/store/recentPlaces";
+import { usePlaceHistory } from "@/store/placeHistory";
+
+type AppState = ReturnType<typeof useApp.getState>;
 
 /**
  * The place currently on screen, or null when there is none.
@@ -19,7 +22,10 @@ import { useRecentPlaces, isRecordingSuspended, type Place } from "@/store/recen
  * useShortcuts). Split panes have ⌥⌘←/→ of their own.
  */
 export function currentPlace(): Place | null {
-  const s = useApp.getState();
+  return placeOf(useApp.getState());
+}
+
+export function placeOf(s: AppState): Place | null {
   const taskId = s.activeTaskId;
   if (!taskId) return null;
   const tabId = s.activeTab[taskId];
@@ -46,12 +52,13 @@ export function currentPlace(): Place | null {
  */
 export function livePlaces(): Place[] {
   const s = useApp.getState();
-  const archived = new Set(s.tasks.filter(t => t.archived).map(t => t.id));
-  return useRecentPlaces.getState().places.filter(p =>
-    s.mountedTasks.has(p.taskId)
-    && !archived.has(p.taskId)
-    && (s.tabs[p.taskId] ?? []).some(t => t.id === p.tabId && !t.paneId),
-  );
+  return useRecentPlaces.getState().places.filter(p => isLivePlace(s, p));
+}
+
+export function isLivePlace(s: AppState, p: Place): boolean {
+  return s.mountedTasks.has(p.taskId)
+    && !s.tasks.some(t => t.id === p.taskId && t.archived)
+    && (s.tabs[p.taskId] ?? []).some(t => t.id === p.tabId && !t.paneId);
 }
 
 /**
@@ -80,7 +87,9 @@ export function installRecentPlacesTracker(): () => void {
     pending = false;
     if (isRecordingSuspended()) return;
     const place = currentPlace();
-    if (place) useRecentPlaces.getState().push(place);
+    if (!place) return;
+    useRecentPlaces.getState().push(place);
+    usePlaceHistory.getState().push(place);
   };
 
   const unsub = useApp.subscribe((state, prev) => {

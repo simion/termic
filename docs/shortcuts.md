@@ -292,7 +292,7 @@ at, Shift to step the other way, release to land. A "place" is a
 into cycling that task's tabs.
 
 It exists because every other navigation key here is POSITIONAL (⌥↑/↓, ⌥⌘↑/↓,
-⌥⌘←/→, ⇧⌘[/], ⌘1..9), and none of them answers "take me back to the thing I
+⌥⌘←/→, ⌘1..9), and none of them answers "take me back to the thing I
 was just looking at". With eight agents open that is the question you ask
 most, and the tab two slots to the left is not the tab you were in.
 
@@ -461,7 +461,7 @@ conditionally on top of task switching and each carrying an escape hatch so it
 "never silently stole" the key.
 
 All of that machinery existed to protect task switching, which ⌥⌘↑ / ⌥⌘↓
-already do and do inside a split too (tabs have ⇧⌘[ / ⇧⌘]). Removing it
+already do and do inside a split too (tabs have ⌥⌘← / ⌥⌘→). Removing it
 removed the conditionals with it: the handler is now the folder listing if it
 has somewhere to go, else the symbol jump trail, else nothing. A key that
 quietly changes which task you are looking at once a history runs out is how
@@ -475,6 +475,22 @@ handler.
 The ids are `nav-back` / `nav-forward`. They were `task-prev` / `task-next`,
 and before that `workspace-prev` / `workspace-next`; `lib/lsMigration.ts`
 carries a user's rebind across both renames.
+
+## Back and Forward through tabs and agents (⇧⌘[ / ⇧⌘])
+
+The wider step: the tab you had in front before this one, in whatever task,
+with two arrows after the profile button in the top bar (`PlaceNavButtons`).
+`store/placeHistory.ts` is a browser's history: a trail in the order it was
+walked, a cursor on it, and a new way from the middle drops what was ahead.
+That is what the ⌃⇥ ring is not: it is most-recently-used, one entry per
+place, so two steps in it need not retrace anything. One tracker feeds both
+(`recentPlacesTracker.ts`). Closed tabs, split-pane tabs and stopped tasks are
+stepped over (`placeTarget`), because navigating never starts an agent, and
+the key is claimed with nowhere to go, or it would type into one.
+
+These chords were previous / next tab. `tab-prev` / `tab-next` ship unbound
+now, and ⌥⌘← / ⌥⌘→ step through the tabs when there is no vertical split, the
+way ⌥⌘↑ / ⌥⌘↓ already fell back to tasks. A rebind of either id still holds.
 
 ## ⌥-click on a changed file row
 

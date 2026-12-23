@@ -906,6 +906,11 @@ export default {
         hint: "文件始终可搜；某个检出开启代码导航后，类和函数也能搜到。",
       },
       navForward: { label: "前进", hint: "重走一次「后退」。" },
+      placeBack: {
+        label: "回到上一个标签页或智能体",
+        hint: "在此之前位于前台的标签页，可跨任务。顶栏的箭头也可以。",
+      },
+      placeForward: { label: "前进到下一个标签页或智能体", hint: "沿原路返回。" },
       taskPrevArrow: {
         label: "窗格上移 / 上一个任务",
         hint: "有水平分屏时：聚焦上面的窗格。否则：切换到上一个任务。",
@@ -925,12 +930,12 @@ export default {
       tabPrev: { label: "上一个标签页" },
       tabNext: { label: "下一个标签页" },
       tabPrevArrow: {
-        label: "左侧窗格",
-        hint: "有垂直分屏时：聚焦左边的窗格。否则不做任何事。",
+        label: "左侧窗格 / 上一个标签页",
+        hint: "有垂直分屏时：聚焦左边的窗格。否则：切换到上一个标签页。",
       },
       tabNextArrow: {
-        label: "右侧窗格",
-        hint: "有垂直分屏时：聚焦右边的窗格。否则不做任何事。",
+        label: "右侧窗格 / 下一个标签页",
+        hint: "有垂直分屏时：聚焦右边的窗格。否则：切换到下一个标签页。",
       },
       jumpToTab: { label: "跳到标签页 1…9", hint: "修饰键 + 数字键" },
       newTab: { label: "新建标签页" },
