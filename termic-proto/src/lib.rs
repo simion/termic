@@ -1745,7 +1745,8 @@ pub struct NotifyData {
     /// A message was given (false: this only reports).
     pub notified: bool,
     /// The desktop banner: `shown`, `watching` (they are looking at the task),
-    /// or `off` (turned off in Settings). Reporting only: `on` or `off`.
+    /// `off` (turned off in Settings) or `closed` (that profile's window is
+    /// not open). Reporting only: `on`, `off` or `closed`.
     pub desktop: String,
     pub phones: Vec<NotifyPhone>,
     /// Seconds since anyone used this computer, when known.

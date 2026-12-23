@@ -893,6 +893,7 @@ pub fn notify_text(n: &termic_proto::NotifyData) -> String {
         "shown" => "Desktop: shown.".to_string(),
         "watching" => "Desktop: the user is looking at this task.".to_string(),
         "on" => "Desktop: notifications on.".to_string(),
+        "closed" => "Desktop: not shown, the window of this task's profile is closed.".to_string(),
         _ => "Desktop: notifications are off.".to_string(),
     }];
     for p in &n.phones {

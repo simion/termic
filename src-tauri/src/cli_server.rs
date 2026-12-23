@@ -4849,6 +4849,8 @@ fn handle_tab_rename(
 const NOTIFY_GAP: Duration = Duration::from_secs(10);
 const NOTIFY_PER_HOUR: usize = 20;
 const NOTIFY_MAX_CHARS: usize = 500;
+/// A window answers in milliseconds; one that does not is not there.
+const NOTIFY_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Why `task` may not notify now, or None (and it is counted).
 fn notify_limit(sent: &mut std::collections::VecDeque<Instant>, now: Instant) -> Option<String> {
@@ -4902,9 +4904,16 @@ fn handle_notify(id: &str, host: &dyn CliHost, message: Option<&str>, asked: boo
             return Reply::err(id, ErrorCode::BadRequest, &why);
         }
     }
-    let v = match host.rpc("notify_user", serde_json::json!({ "taskId": t.as_ref().map(|t| &t.id), "message": text }), OPEN_TIMEOUT) {
+    let v = match host.rpc("notify_user", serde_json::json!({ "taskId": t.as_ref().map(|t| &t.id), "message": text }), NOTIFY_TIMEOUT) {
         Ok(v) => v,
-        Err(e) => return Reply::err(id, ErrorCode::Internal, &e),
+        // No window to show it in (the task's profile is closed): that is when
+        // the phones matter most, so they are told all the same.
+        Err(e) => {
+            crate::dlog(&format!("[notify] no answer from the window, phones only: {e}"));
+            let project = t.as_ref().and_then(|t| projects.iter().find(|p| p.id == t.project_id)).map(|p| p.name.as_str());
+            let title = project.into_iter().chain(t.as_ref().map(|t| t.name.as_str())).collect::<Vec<_>>().join(" · ");
+            serde_json::json!({ "title": if title.is_empty() { "Termic" } else { &title }, "desktop": "closed" })
+        }
     };
     let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let idle = crate::push::idle_ms(v.get("appIdleMs").and_then(|x| x.as_u64()));
@@ -12006,6 +12015,17 @@ mod tests {
         let Some(ReplyData::Notify(d)) = r.data else { panic!() };
         assert!(!d.notified && d.phones.iter().all(|p| p.result.is_none()));
         assert!(rpc_params(&host, "notify_user")["message"].is_null());
+    }
+
+    /// The window of the task's profile was closed, and the message was lost
+    /// after ten seconds: no banner, and no phone told either.
+    #[test]
+    fn notify_goes_on_to_the_phones_when_no_window_answers() {
+        let host = StubHost::default();
+        host.script_rpc("notify_user", Err("the Termic UI did not answer within 4000ms".into()));
+        let Some(ReplyData::Notify(n)) = handle(&notify_req(Some("which branch?"), Some("w2")), &host).data else { panic!() };
+        assert!(n.notified);
+        assert_eq!(n.desktop, "closed");
     }
 
     #[test]

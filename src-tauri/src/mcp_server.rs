@@ -3075,11 +3075,11 @@ fn codex_text_needs_tab_update(text: &str) -> bool {
     text.parse::<toml_edit::DocumentMut>()
         .ok()
         .and_then(|doc| {
-            doc.get("mcp_servers")?
-                .get("termic")?
-                .get("http_headers_helper")?
-                .as_str()
-                .map(helper_needs_tab_header)
+            let ours = doc.get("mcp_servers")?.get("termic")?;
+            let helper = ours.get("http_headers_helper")?.as_str()?;
+            // One this app wrote before codex was told to send its own task.
+            let written_here = helper.contains(MCP_TOKEN_HEADER) || helper.contains(" mcp-headers ");
+            Some(written_here && ours.get("env_http_headers").is_none())
         })
         .unwrap_or(false)
 }
@@ -3144,10 +3144,14 @@ fn sh_helper_command(token_path: &Path) -> String {
     let quoted = format!("'{}'", token_path.to_string_lossy().replace('\'', "'\\''"));
     // The task/tab headers come from the AGENT's environment: the client runs
     // this helper as its own child, so $TERMIC_TASK_ID / $TERMIC_TAB_ID are
-    // whatever task and agent tab it runs in, and empty outside Termic (the
-    // server ignores empty).
+    // whatever task and agent tab it runs in. Left out when unset, never sent
+    // empty: codex strips the helper's environment and sends them itself
+    // (`env_http_headers`), and an empty one here would win over it.
+    let when_set = |header: &str, var: &str| format!(r#""${{{var}:+,\"{header}\":\"${var}\"}}""#);
     format!(
-        "printf '{{\"{MCP_TOKEN_HEADER}\":\"%s\",\"{MCP_TASK_HEADER}\":\"%s\",\"{MCP_TAB_HEADER}\":\"%s\"}}' \"$(cat {quoted})\" \"${{TERMIC_TASK_ID:-}}\" \"${{TERMIC_TAB_ID:-}}\""
+        "printf '{{\"{MCP_TOKEN_HEADER}\":\"%s\"%s%s}}' \"$(cat {quoted})\" {} {}",
+        when_set(MCP_TASK_HEADER, "TERMIC_TASK_ID"),
+        when_set(MCP_TAB_HEADER, "TERMIC_TAB_ID"),
     )
 }
 
@@ -3220,6 +3224,12 @@ fn codex_config_with_termic(existing: &str, url: &str, helper: &str) -> Result<S
     let mut ours = Table::new();
     ours["url"] = value(url);
     ours["http_headers_helper"] = value(helper);
+    // Codex runs the helper with a handful of variables (HOME, PATH...), so
+    // it cannot say which task it is in. These two it reads from its own.
+    let mut own = toml_edit::InlineTable::new();
+    own.insert(MCP_TASK_HEADER, "TERMIC_TASK_ID".into());
+    own.insert(MCP_TAB_HEADER, "TERMIC_TAB_ID".into());
+    ours["env_http_headers"] = value(own);
     doc["mcp_servers"]
         .as_table_mut()
         .ok_or("codex's mcp_servers is not a table")?
@@ -5436,10 +5446,10 @@ command = \"/bin/true\"\n";
         assert_eq!(inside[MCP_TOKEN_HEADER], "tok123");
         assert_eq!(inside[MCP_TASK_HEADER], "task-abc");
         assert_eq!(inside[MCP_TAB_HEADER], "tab-xyz");
-        // Outside Termic both headers are empty, which the server ignores.
-        let outside = run_helper(&f, None, None);
-        assert_eq!(outside[MCP_TASK_HEADER], "");
-        assert_eq!(outside[MCP_TAB_HEADER], "");
+        // Outside Termic, and in codex, whose own headers must not be
+        // overridden with nothing: neither is sent.
+        assert_eq!(run_helper(&f, None, None), serde_json::json!({ MCP_TOKEN_HEADER: "tok123" }));
+        assert!(run_helper(&f, Some("t"), None).get(MCP_TAB_HEADER).is_none());
     }
 
     fn build(tool: &str, args: serde_json::Value) -> Result<Command, String> {
@@ -5723,8 +5733,21 @@ command = \"/bin/true\"\n";
 
         let codex_old = codex_config_with_termic("", "http://127.0.0.1:99/mcp", old_sh).unwrap();
         let codex_new = codex_config_with_termic("", "http://127.0.0.1:99/mcp", &new_sh).unwrap();
-        assert!(codex_text_needs_tab_update(&codex_old));
-        assert!(!codex_text_needs_tab_update(&codex_new));
+        // Codex: whatever the helper, what says the task is env_http_headers.
+        assert!(!codex_text_needs_tab_update(&codex_old) && !codex_text_needs_tab_update(&codex_new));
+        let without = |text: &str| {
+            let mut d: toml_edit::DocumentMut = text.parse().unwrap();
+            let gone = d["mcp_servers"]["termic"].as_table_mut().unwrap().remove("env_http_headers").unwrap();
+            let own = gone.as_inline_table().unwrap();
+            assert_eq!(own.get(MCP_TASK_HEADER).and_then(|v| v.as_str()), Some("TERMIC_TASK_ID"));
+            assert_eq!(own.get(MCP_TAB_HEADER).and_then(|v| v.as_str()), Some("TERMIC_TAB_ID"));
+            d.to_string()
+        };
+        assert!(codex_text_needs_tab_update(&without(&codex_new)), "set up by an older Termic");
+        let win = codex_config_with_termic("", "http://127.0.0.1:99/mcp", win_cli).unwrap();
+        assert!(codex_text_needs_tab_update(&without(&win)));
+        let theirs = codex_config_with_termic("", "http://127.0.0.1:99/mcp", "custom-helper --flag").unwrap();
+        assert!(!codex_text_needs_tab_update(&without(&theirs)), "someone's own helper is theirs");
     }
 
     #[test]

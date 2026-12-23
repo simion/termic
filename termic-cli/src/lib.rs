@@ -46,8 +46,9 @@ pub fn hook_emit(target: Option<&std::path::Path>) -> i32 {
 /// arguments parse the same in every shell. The header names are
 /// `MCP_TOKEN_HEADER` / `MCP_TASK_HEADER` / `MCP_TAB_HEADER` in
 /// src-tauri/src/mcp_server.rs: keep them in step. The task and tab ids come
-/// from this process's environment, which is the agent's, and are empty
-/// outside Termic (the server ignores empty). Exit 0 when printed, 1 otherwise.
+/// from this process's environment, which is the agent's, and are left out
+/// when unset: codex strips it and sends them itself, and an empty one would
+/// win over that. Exit 0 when printed, 1 otherwise.
 pub fn mcp_headers(token_file: Option<&std::path::Path>) -> i32 {
     let task = std::env::var("TERMIC_TASK_ID").unwrap_or_default();
     let tab = std::env::var("TERMIC_TAB_ID").unwrap_or_default();
@@ -63,11 +64,13 @@ pub fn mcp_headers(token_file: Option<&std::path::Path>) -> i32 {
 /// up as a 401 on a Windows machine.
 fn mcp_headers_line(token_file: Option<&std::path::Path>, task: &str, tab: &str) -> Option<String> {
     let token = std::fs::read_to_string(token_file?).ok()?;
-    Some(serde_json::json!({
-        "X-Termic-Token": token.trim(),
-        "X-Termic-Task": task,
-        "X-Termic-Tab": tab,
-    }).to_string())
+    let mut headers = serde_json::json!({ "X-Termic-Token": token.trim() });
+    for (name, id) in [("X-Termic-Task", task), ("X-Termic-Tab", tab)] {
+        if !id.is_empty() {
+            headers[name] = id.into();
+        }
+    }
+    Some(headers.to_string())
 }
 
 /// Write one hook report to `target`. A named pipe reports "all instances
@@ -4828,11 +4831,10 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
         assert_eq!(v, serde_json::json!({ "X-Termic-Token": "s3cret", "X-Termic-Task": "task-1", "X-Termic-Tab": "tab-2" }));
         assert!(!line.contains('\n'), "a headers helper emits exactly one line");
-        // Outside Termic there is no task/tab: the headers are still sent, empty.
+        // No task/tab in the environment: neither is sent, not even empty.
         let bare: serde_json::Value =
             serde_json::from_str(&mcp_headers_line(Some(&file), "", "").unwrap()).unwrap();
-        assert_eq!(bare["X-Termic-Task"], "");
-        assert_eq!(bare["X-Termic-Tab"], "");
+        assert_eq!(bare, serde_json::json!({ "X-Termic-Token": "s3cret" }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
