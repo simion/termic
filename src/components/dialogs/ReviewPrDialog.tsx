@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitBranch, GitPullRequest, Link2, Loader2 } from "lucide-react";
+import { GitBranch, GitPullRequest, Link2 } from "lucide-react";
 import { useUI } from "@/store/ui";
 import { useApp } from "@/store/app";
 import { usePromptLibrary, promptTitle, reviewPrompts, CODE_REVIEW_LABEL } from "@/store/prompts";
@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
  *  machine: a prompt id and a checkout preference are not worth syncing. */
 const LS_REVIEW_PR_LAST = "reviewPrLast";
 /** `group` is "" when the user cleared it: no group, not the default. */
-interface Last { promptId?: string; where?: ReviewWhere; cli?: string; group?: string }
+interface Last { promptId?: string; where?: ReviewWhere; clis?: string[]; /** Before several could be picked. */ cli?: string; group?: string }
 
 function readLast(): Last {
   try {
@@ -64,7 +64,8 @@ export function ReviewPrDialog() {
   const [query, setQuery] = useState("");
   const [where, setWhere] = useState<ReviewWhere>("worktree");
   const [promptId, setPromptId] = useState<string | null>(null);
-  const [cli, setCli] = useState<string>("");
+  // In the order picked: the first is the task's agent. Null = not chosen yet.
+  const [clis, setClis] = useState<string[] | null>(null);
   // The initial prompt as the user has it: null until they edit, so it shows
   // the picked library prompt. Edits stay in this dialog; the library is
   // untouched. Picking another prompt starts again from its text.
@@ -74,8 +75,6 @@ export function ReviewPrDialog() {
   const [group, setGroup] = useState(DEFAULT_REVIEW_GROUP);
   // The PR's branch, once known: the name a blank Name field stands for.
   const [head, setHead] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
   // The PRs waiting on this user's review, as one-click rows under the box.
   // Also tells us the project's remote, which is how a pasted link for
   // another repo is caught before anything is fetched.
@@ -90,10 +89,10 @@ export function ReviewPrDialog() {
     setProjectId(openFor);
     const seed = useUI.getState().reviewPrSeed;
     const initialQuery = seed?.url ?? (seed?.number ? String(seed.number) : "");
-    setQuery(initialQuery); setErr(null); setBusy(false); setWaiting(null);
+    setQuery(initialQuery); setWaiting(null);
     setWhere(last.where === "main" ? "main" : "worktree");
     setPromptId(last.promptId ?? null);
-    setCli(last.cli ?? "");
+    setClis(Array.isArray(last.clis) ? last.clis : last.cli ? [last.cli] : null);
     setDraft(null);
     setName("");
     setGroup(typeof last.group === "string" ? last.group : DEFAULT_REVIEW_GROUP);
@@ -102,9 +101,10 @@ export function ReviewPrDialog() {
   const project = gitProjects.find(p => p.id === projectId) ?? null;
   // A remembered prompt or agent that is gone falls back to the first one.
   const prompt = prompts.find(p => p.id === promptId) ?? prompts[0] ?? null;
-  const agent = choices.find(a => a.id === cli)
-    ?? choices.find(a => a.id === project?.default_cli)
-    ?? choices[0] ?? null;
+  const picked = (clis ?? []).filter(id => choices.some(a => a.id === id));
+  // Unticking the last one leaves none; remembered ones that are all gone do not.
+  const fallback = choices.find(a => a.id === project?.default_cli) ?? choices[0];
+  const reviewers = picked.length || clis?.length === 0 ? picked : fallback ? [fallback.id] : [];
 
   useEffect(() => {
     if (!open || !projectId) return;
@@ -144,27 +144,21 @@ export function ReviewPrDialog() {
   const wrongRepo = !!linkSlug && !!projectSlug && linkSlug !== projectSlug;
   const reuse = project && number ? existingReviewTask(project.id, number, branchName) : undefined;
   const promptText = draft ?? prompt?.body ?? "";
-  const canStart = !!project && number > 0 && !!promptText.trim() && !!agent && !busy && !wrongRepo;
+  const canStart = !!project && number > 0 && !!promptText.trim() && reviewers.length > 0 && !wrongRepo;
 
-  async function start(n = number) {
-    if (!project || !promptText.trim() || !agent || !n || busy || wrongRepo) return;
-    setBusy(true); setErr(null);
-    if (prompt) writeLast({ promptId: prompt.id, where, cli: agent.id, group: group.trim() });
-    try {
-      // The text as edited here, under the picked prompt's identity (its
-      // title names the agent tab when the PR already has a review task).
-      const used = prompt
-        ? { ...prompt, body: promptText }
-        : { id: "review-pr:custom", title: t("reviewPr.title"), body: promptText, builtin: false, enabled: true, modified: false, labels: [CODE_REVIEW_LABEL], forReview: true };
-      // The slot the launcher was opened from; a placement that names
-      // another project (the dialog switched) simply does not apply.
-      const place = useUI.getState().reviewPrSeed?.place;
-      await startPrReview({ projectId: project.id, number: n, where, cli: agent.id, prompt: used, name, group, place });
-      close();
-    } catch (e) {
-      setErr(String(e).replace(/^Error:\s*/, ""));
-      setBusy(false);
-    }
+  function start() {
+    if (!canStart || !project) return;
+    if (prompt) writeLast({ promptId: prompt.id, where, clis: reviewers, group: group.trim() });
+    // The text as edited here, under the picked prompt's identity (its
+    // title names the agent tab when the PR already has a review task).
+    const used = prompt
+      ? { ...prompt, body: promptText }
+      : { id: "review-pr:custom", title: t("reviewPr.title"), body: promptText, builtin: false, enabled: true, modified: false, labels: [CODE_REVIEW_LABEL], forReview: true };
+    // The slot the launcher was opened from; a placement that names
+    // another project (the dialog switched) simply does not apply.
+    const place = useUI.getState().reviewPrSeed?.place;
+    close();
+    startPrReview({ projectId: project.id, number, where, clis: reviewers, prompt: used, name, group, place, branch: branchName });
   }
 
   const label = "w-16 shrink-0 pt-1 text-[12.5px] text-[var(--color-fg-dim)]";
@@ -192,7 +186,7 @@ export function ReviewPrDialog() {
   return (
     <AppDialog
       open={open && !settingsOpen}
-      onOpenChange={(v) => { if (!v && !busy) close(); }}
+      onOpenChange={(v) => { if (!v) close(); }}
       title={t("reviewPr.title")}
       className="max-w-3xl"
       onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
@@ -204,7 +198,7 @@ export function ReviewPrDialog() {
             <select
               data-testid="review-pr-project"
               value={projectId ?? ""}
-              onChange={e => { setProjectId(e.target.value); setErr(null); }}
+              onChange={e => setProjectId(e.target.value)}
               className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-[13px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent-soft)]"
             >
               {gitProjects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -219,8 +213,8 @@ export function ReviewPrDialog() {
               ref={inputRef}
               data-testid="review-pr-input"
               value={query}
-              onChange={e => { setQuery(e.target.value); setErr(null); }}
-              onKeyDown={e => { if (e.key === "Enter" && canStart) { e.preventDefault(); void start(); } }}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter" && canStart) { e.preventDefault(); start(); } }}
               placeholder={t("reviewPr.placeholder")}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent-soft)]"
@@ -246,7 +240,6 @@ export function ReviewPrDialog() {
                     key={pr.number}
                     type="button"
                     data-testid="review-pr-row"
-                    disabled={busy}
                     onClick={() => setQuery(String(pr.number))}
                     className={cn(
                       "flex min-w-0 items-baseline gap-2 rounded-md px-2 py-1 text-left text-[12.5px] hover:bg-[var(--color-hover)]",
@@ -303,7 +296,7 @@ export function ReviewPrDialog() {
                 data-testid="review-pr-name"
                 value={name}
                 onChange={e => setName(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter" && canStart) { e.preventDefault(); void start(); } }}
+                onKeyDown={e => { if (e.key === "Enter" && canStart) { e.preventDefault(); start(); } }}
                 placeholder={branchName ?? t("reviewPr.namePlaceholder")}
                 autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
                 className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent-soft)]"
@@ -315,7 +308,7 @@ export function ReviewPrDialog() {
                 data-testid="review-pr-group"
                 value={group}
                 onChange={e => setGroup(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter" && canStart) { e.preventDefault(); void start(); } }}
+                onKeyDown={e => { if (e.key === "Enter" && canStart) { e.preventDefault(); start(); } }}
                 placeholder={t("reviewPr.groupPlaceholder")}
                 autoComplete="off" spellCheck={false}
                 className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 text-[12.5px] text-[var(--color-fg)] outline-none focus:border-[var(--color-accent-soft)]"
@@ -325,14 +318,19 @@ export function ReviewPrDialog() {
         )}
 
         <div className="flex items-start gap-2.5">
-          <span className={label}>{t("reviewPr.agent")}</span>
-          {/* The New Task dialog's picker, so the two read the same. */}
-          <AgentPills
-            testId="review-pr-agents"
-            choices={choices}
-            value={agent?.id ?? ""}
-            onChange={setCli}
-          />
+          <span className={label}>{t("reviewPr.agents")}</span>
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+            {/* The New Task dialog's picker, with as many as wanted. */}
+            <AgentPills
+              testId="review-pr-agents"
+              choices={choices}
+              value={reviewers}
+              onChange={id => setClis(reviewers.includes(id) ? reviewers.filter(x => x !== id) : [...reviewers, id])}
+            />
+            {reviewers.length > 1 && (
+              <p data-testid="review-pr-agents-hint" className="text-[11.5px] text-[var(--color-fg-faint)]">{t("reviewPr.agentsHint")}</p>
+            )}
+          </div>
         </div>
 
         <div className="flex items-start gap-2.5">
@@ -408,12 +406,10 @@ export function ReviewPrDialog() {
           </div>
         </div>
 
-        {err && <p data-testid="review-pr-error" className="break-words text-[12.5px] text-[var(--color-err)]">{err}</p>}
-
         <div className="flex justify-end">
-          <Button variant="primary" size="sm" data-testid="review-pr-start" disabled={!canStart} onClick={() => void start()}>
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitPullRequest className="h-3.5 w-3.5" />}
-            {busy ? t("reviewPr.starting") : t("reviewPr.start")}
+          <Button variant="primary" size="sm" data-testid="review-pr-start" disabled={!canStart} onClick={start}>
+            <GitPullRequest className="h-3.5 w-3.5" />
+            {t("reviewPr.start")}
           </Button>
         </div>
       </div>

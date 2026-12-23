@@ -53,18 +53,25 @@ export function CreatingTaskPane({ id }: { id: string }) {
           {isError ? t("creating.failed") : t("creating.creating")}
         </span>
         {isError && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-auto"
-            onClick={() => { remove(id); setActive(null); }}
-          >
-            {t("common:dismiss")}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {pending.retry && (
+              <Button variant="secondary" size="sm" data-testid="creating-task-retry" onClick={pending.retry}>
+                {t("common:retry")}
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="creating-task-dismiss"
+              onClick={() => { remove(id); setActive(null); }}
+            >
+              {t("common:dismiss")}
+            </Button>
+          </div>
         )}
       </div>
       {isError && pending.err && (
-        <p className="max-h-[40%] shrink-0 overflow-auto whitespace-pre-wrap break-words border-b border-[var(--color-border-soft)] px-4 py-2 text-[13px] text-[var(--color-err)]">
+        <p data-testid="creating-task-error" className="max-h-[40%] shrink-0 overflow-auto whitespace-pre-wrap break-words border-b border-[var(--color-border-soft)] px-4 py-2 text-[13px] text-[var(--color-err)]">
           {pending.err}
         </p>
       )}

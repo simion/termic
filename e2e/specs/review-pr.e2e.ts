@@ -13,6 +13,7 @@ import {
   archiveTask, clickByText, clickWhenVisible, dismissOverlays, requireTermicApi, runCli,
   setInputValue, snap, waitForAppShell, waitForText, waitGone, waitVisible,
 } from "../helpers.js";
+import { execFileSync } from "node:child_process";
 import { dataDir } from "../../wdio.conf.js";
 
 const DIALOG = '[data-testid="review-pr-dialog"]';
@@ -29,6 +30,13 @@ const openDialog = async () => {
 const closeDialog = async () => {
   await browser.execute(() => window.__termic!.useUI.getState().closeReviewPr());
   await waitGone(DIALOG);
+};
+/** Start a review the fixture's forge cannot answer, and clear it away. */
+const startFailing = async () => {
+  await clickWhenVisible(START);
+  await waitGone(DIALOG);
+  await clickWhenVisible('[data-testid="creating-task-dismiss"]');
+  await waitGone('[data-pending-task-phase]');
 };
 const startDisabled = () => browser.execute((s) => (document.querySelector(s) as HTMLButtonElement).disabled, START);
 const promptIds = () => browser.execute(() =>
@@ -325,9 +333,7 @@ describe("review a PR: the dialog", () => {
     // The choice is remembered when a review is started; the fixture's PR
     // fetch fails, which is fine, the choice is written before it.
     await setInputValue(INPUT, "7");
-    await clickWhenVisible(START);
-    await waitVisible('[data-testid="review-pr-error"]');
-    await closeDialog();
+    await startFailing();
     await openDialog();
     expect(await browser.execute(() =>
       document.querySelector('[data-testid="review-pr-where-main"]')?.getAttribute("aria-checked"))).toBe("true");
@@ -358,16 +364,12 @@ describe("review a PR: the dialog", () => {
     await openDialog();
     await setInputValue(GROUP, "");
     await setInputValue(INPUT, "7");
-    await clickWhenVisible(START);
-    await waitVisible('[data-testid="review-pr-error"]');
-    await closeDialog();
+    await startFailing();
     await openDialog();
     expect((await field(GROUP))?.value).toBe("");
     await setInputValue(GROUP, "PR triage");
     await setInputValue(INPUT, "7");
-    await clickWhenVisible(START);
-    await waitVisible('[data-testid="review-pr-error"]');
-    await closeDialog();
+    await startFailing();
     await openDialog();
     expect((await field(GROUP))?.value).toBe("PR triage");
     // The name is per review: never carried over.
@@ -401,22 +403,131 @@ describe("review a PR: the dialog", () => {
     }
   });
 
-  it("reports a PR the forge cannot answer for, stays open, and makes nothing", async () => {
+  it("closes at once, and says what the forge refused on the task's own screen", async () => {
     const before = await reviewTasks();
     await openDialog();
     await setInputValue(INPUT, "123");
     // Enter starts it, like the button.
     await browser.execute((s) => (document.querySelector(s) as HTMLElement).focus(), INPUT);
     await browser.keys("Enter");
-    await waitVisible('[data-testid="review-pr-error"]');
-    const msg = await browser.execute(() => document.querySelector('[data-testid="review-pr-error"]')?.textContent ?? "");
+    // The dialog does not wait for the forge.
+    await waitGone(DIALOG);
+    await waitVisible('[data-testid="creating-task-error"]');
+    const msg = await browser.execute(() => document.querySelector('[data-testid="creating-task-error"]')?.textContent ?? "");
     expect(msg.length).toBeGreaterThan(0);
     expect(msg).not.toMatch(/^Error:/);
-    expect(await browser.execute((s) => !!document.querySelector(s), DIALOG)).toBe(true);
+    expect(await browser.execute(() => document.querySelector('[data-testid="creating-task-log"]')?.textContent ?? "")).toContain("Fetching the PR");
+    await waitVisible('[data-pending-task-phase="error"]');
     expect(await reviewTasks()).toBe(before);
-    // The box is still editable and the button usable for a retry.
-    expect(await startDisabled()).toBe(false);
     await snap("review-pr-05-forge-error.png");
+    // Trying again fetches again, on the same screen.
+    await clickWhenVisible('[data-testid="creating-task-retry"]');
+    await waitVisible('[data-testid="creating-task-error"]');
+    await clickWhenVisible('[data-testid="creating-task-dismiss"]');
+    await waitGone('[data-pending-task-phase]');
+  });
+});
+
+// The forge is answered here (two IPC calls), everything after it is real:
+// the worktree on the PR's branch, the tabs, the agents and their prompts.
+describe("review a PR: several agents", () => {
+  const BRANCH = "e2e-review-many";
+  const SECOND = "fakeagent-rev2";
+  let taskId = "";
+  let repo = "";
+  const tabs = (): Promise<{ id: string; cli: string; pty: boolean; asked: boolean }[]> => browser.execute((id) => (window.__termic!.useApp.getState().tabs[id] ?? [])
+    .filter((t: any) => t.type === "terminal" && t.cli !== "setup")
+    .map((t: any) => ({ id: t.id as string, cli: t.cli as string, pty: !!t.ptyId, asked: !!t.lastInputAt })), taskId);
+
+  before(async () => {
+    await waitForAppShell();
+    await requireTermicApi();
+    await dismissOverlays();
+    repo = await browser.execute(() => window.__termic!.useApp.getState().projects.find((p: any) => p.name === "fixture-repo")!.root_path as string);
+    execFileSync("git", ["-C", repo, "branch", "-f", BRANCH], { stdio: "ignore" });
+    await browser.execute(async (second, branch) => {
+      const t = window.__termic!;
+      const agents = t.useApp.getState().agents;
+      const fake = agents.find((a: any) => a.id === "fakeagent")!;
+      await t.ipc.agentsSave([...agents.filter((a: any) => a.id !== second), { ...fake, id: second, display_name: "Second reviewer" }]);
+      await t.useApp.getState().loadAll();
+      const w = window as any;
+      // At `fetch`, where a Tauri command leaves the page: the invoke itself
+      // cannot be replaced.
+      const real = window.fetch;
+      const answer = (v: unknown) => new Response(JSON.stringify(v), { headers: { "Tauri-Response": "ok", "content-type": "application/json" } });
+      w.__forge = new Promise<void>(r => (w.__forgeAnswers = r));
+      window.fetch = async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+        const url = String((input as Request).url ?? input);
+        const args = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+        if (url.endsWith("/project_forge_prs") && args.number === 77) {
+          await w.__forge;
+          return answer({ status: "ok", prs: [{ provider: "github", number: 77, title: "Fix login", url: "https://github.com/acme/web/pull/77", body: "", head_ref: branch, author: "alice", cross_repository: false }] });
+        }
+        if (url.endsWith("/project_fetch_pr_branch")) return answer(branch);
+        return real.call(this, input, init);
+      } as typeof window.fetch;
+      w.__forgeRestore = () => { window.fetch = real; };
+    }, SECOND, BRANCH);
+  });
+
+  after(async () => {
+    await browser.execute(() => (window as any).__forgeRestore?.());
+    if (taskId) await archiveTask(taskId);
+    await browser.execute(async (second) => {
+      const t = window.__termic!;
+      localStorage.removeItem("reviewPrLast");
+      await t.ipc.agentsSave(t.useApp.getState().agents.filter((a: any) => a.id !== second));
+      await t.useApp.getState().loadAll();
+    }, SECOND);
+    try { execFileSync("git", ["-C", repo, "branch", "-D", BRANCH], { stdio: "ignore" }); } catch { /* archived with it */ }
+  });
+
+  it("ticks as many agents as wanted, and needs one", async () => {
+    await openDialog();
+    const pill = (cli: string) => `[data-testid="review-pr-agents"] [data-cli="${cli}"]`;
+    const on = () => browser.execute(() => [...document.querySelectorAll('[data-testid="review-pr-agents"] [aria-checked="true"]')].map(b => b.getAttribute("data-cli")));
+    await setInputValue(INPUT, "77");
+    for (const cli of (await on()) as string[]) await clickWhenVisible(pill(cli));
+    expect(await on()).toEqual([]);
+    expect(await startDisabled()).toBe(true);
+    await clickWhenVisible(pill("fakeagent"));
+    expect(await browser.execute(() => !!document.querySelector('[data-testid="review-pr-agents-hint"]'))).toBe(false);
+    await clickWhenVisible(pill(SECOND));
+    await waitVisible('[data-testid="review-pr-agents-hint"]');
+    // Short: the fake agent's plain tty cannot echo a long paste, and without
+    // the echo a prompt is rightly not submitted.
+    await setInputValue('[data-testid="review-pr-text"]', "Check the login change.");
+    expect(new Set(await on())).toEqual(new Set(["fakeagent", SECOND]));
+    await snap("review-pr-08-several-agents.png");
+  });
+
+  it("shows the task being made while the PR is fetched, then a tab per agent, each asked on its own", async () => {
+    await clickWhenVisible(START);
+    await waitGone(DIALOG);
+    await waitVisible('[data-testid="creating-task-log"]');
+    await waitVisible('[data-pending-task-phase="creating"]');
+    await snap("review-pr-09-creating.png");
+    await browser.execute(() => (window as any).__forgeAnswers());
+    taskId = await browser.waitUntil(() => browser.execute((b) =>
+      window.__termic!.useApp.getState().tasks.find((t: any) => !t.archived && t.branch === b)?.id ?? false, BRANCH),
+      { timeout: 20_000, timeoutMsg: "no task on the PR's branch" }) as string;
+    await waitGone('[data-pending-task-phase]');
+    expect(await browser.execute(() => window.__termic!.useApp.getState().activeTaskId)).toBe(taskId);
+    // One worktree, two agents running in it, each given the prompt.
+    await browser.waitUntil(async () => { const all = await tabs(); return all.length === 2 && all.every(x => x.pty && x.asked); },
+      { timeout: 35_000 }).catch(async () => {
+        throw new Error(`not every agent got its prompt: ${JSON.stringify(await tabs())} ${await browser.execute((id) => JSON.stringify((window.__termic!.useApp.getState().tabs[id] ?? []).map((t: any) => ({ ...t, id: undefined }))), taskId)}`);
+      });
+    const all = await tabs();
+    expect(all.map(t => t.cli)).toEqual(["fakeagent", SECOND]);
+    // The task's own agent stays in front.
+    expect(await browser.execute((id) => window.__termic!.useApp.getState().activeTab[id], taskId)).toBe(all[0].id);
+    for (const t of all) {
+      const said = runCli(["--no-launch", "logs", taskId, "--tab", t.id], { TERMIC_DATA_DIR: dataDir });
+      expect(said).toContain("Fix login");
+    }
+    await snap("review-pr-10-tab-per-agent.png");
   });
 });
 

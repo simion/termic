@@ -22,13 +22,16 @@ export interface PendingTask {
   phase: PendingTaskPhase;
   log: string[];
   err: string | null;
+  /** Start over after a failure, with the same choices: offered beside
+   *  Dismiss by a create whose dialog is gone with what was typed in it. */
+  retry?: () => void;
 }
 
 const MAX_LINES = 2000;
 
 interface Store {
   pending: Record<string, PendingTask>;
-  add: (task: { id: string; projectId: string; name: string; cli: string }) => void;
+  add: (task: { id: string; projectId: string; name: string; cli: string; retry?: () => void }) => void;
   appendLine: (id: string, line: string) => void;
   fail: (id: string, err: string) => void;
   remove: (id: string) => void;
@@ -36,8 +39,8 @@ interface Store {
 
 export const usePendingTasks = create<Store>((set) => ({
   pending: {},
-  add: ({ id, projectId, name, cli }) => set(s => ({
-    pending: { ...s.pending, [id]: { id, projectId, name, cli, phase: "creating", log: [], err: null } },
+  add: ({ id, projectId, name, cli, retry }) => set(s => ({
+    pending: { ...s.pending, [id]: { id, projectId, name, cli, phase: "creating", log: [], err: null, retry } },
   })),
   appendLine: (id, line) => set(s => {
     const cur = s.pending[id];

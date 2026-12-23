@@ -34,29 +34,31 @@ export const SPAWN_DEADLINE_MS = 15000;
 export const SETUP_SPAWN_DEADLINE_MS = 90000;
 const POLL_MS = 150;
 
-/** Wait until `taskId`'s default agent tab has a live PTY and its agent is
- *  ready for input, then inject `prompt`. No-op for an empty prompt. */
+/** Wait until `taskId`'s default agent tab (or the tab `tabId`) has a live PTY
+ *  and its agent is ready for input, then inject `prompt`. No-op for an empty
+ *  prompt. */
 export function seedPromptWhenReady(
   taskId: string,
   prompt: string,
   deadlineMs: number = SPAWN_DEADLINE_MS,
+  tabId?: string,
 ): void {
   if (!prompt.trim()) return;
-  const defaultTab = () =>
+  const target = () =>
     (useApp.getState().tabs[taskId] ?? []).find(
-      (t): t is TerminalTab => t.type === "terminal" && !!t.is_default,
+      (t): t is TerminalTab => t.type === "terminal" && (tabId ? t.id === tabId : !!t.is_default),
     );
   void (async () => {
     const deadline = Date.now() + deadlineMs;
-    while (!defaultTab()?.ptyId) {
+    while (!target()?.ptyId) {
       if (Date.now() >= deadline) return;
       await sleep(POLL_MS);
     }
     // Does this agent report its own readiness? If so, waiting for it beats
     // every heuristic, and NOT waiting is what makes this path dangerous.
-    const cli = defaultTab()?.cli;
+    const cli = target()?.cli;
     const hooksOwnReadiness = hooksOwnStartupReadiness(cli && builtinBaseId(cli, useApp.getState().agents), !!cli && useApp.getState().agentHooksInstalled[cli] === true);
-    const outcome = await waitForAgentReady(defaultTab, { hooksOwnReadiness });
+    const outcome = await waitForAgentReady(target, { hooksOwnReadiness });
     if (outcome === "lost") return;
     // The agent reports readiness and never reported it. Something is holding
     // its startup, and the one case measured is claude's trust picker, where
@@ -69,7 +71,7 @@ export function seedPromptWhenReady(
     }
     // Re-read: the tab may have restarted onto a fresh PTY while we
     // waited, so never write the prompt into a stale/dead pty.
-    const still = defaultTab();
+    const still = target();
     if (!still?.ptyId) return;
     // Echo-verify unless the agent already told us it is ready. This is the
     // same protection for agents that report nothing: an input box echoes

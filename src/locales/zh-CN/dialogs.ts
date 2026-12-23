@@ -775,9 +775,11 @@ export default {
     namePlaceholder: "PR 的分支",
     group: "分组",
     groupPlaceholder: "不分组",
-    agent: "智能体",
+    agents: "智能体",
+    agentsHint: "每个智能体在任务中各自的标签页里独立审查，不会被告知其他智能体的存在。",
     start: "开始审查",
     starting: "正在获取 PR…",
+    checkingOut: "正在检出 {{branch}}…",
   },
   race: {
     title: "开始一场智能体竞赛",

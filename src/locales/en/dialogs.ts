@@ -782,9 +782,11 @@ export default {
     namePlaceholder: "The PR branch",
     group: "Group",
     groupPlaceholder: "No group",
-    agent: "Agent",
+    agents: "Agents",
+    agentsHint: "Each one reviews on its own, in its own tab of the task. None is told about the others.",
     start: "Start review",
     starting: "Fetching the PR…",
+    checkingOut: "Checking out {{branch}}…",
   },
   race: {
     title: "Start an agent race",

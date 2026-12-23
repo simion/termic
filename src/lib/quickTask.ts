@@ -175,6 +175,8 @@ export async function createQuickTask(opts: {
   id?: string;
   /** Beside a row or at the top of a group, instead of the bottom. */
   place?: TaskPlacement;
+  /** False: the caller decides whether the task comes to the front. */
+  focus?: boolean;
 }): Promise<Task> {
   const { projectId, mode, cli, name } = opts;
   const trimmedName = name.trim();
@@ -236,7 +238,7 @@ export async function createQuickTask(opts: {
 
   await applyPlacement(projectId, task.id, opts.place);
   await useApp.getState().loadAll();
-  useApp.getState().setActiveTask(task.id);
+  if (opts.focus !== false) useApp.getState().setActiveTask(task.id);
   // Worktrees run their setup script in the background (unfocused) so the
   // main agent keeps focus. Main-checkout tasks have no per-task setup.
   if (mode === "worktree") launchSetupTab(task.id, { focus: false }).catch(() => {});
