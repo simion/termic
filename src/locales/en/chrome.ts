@@ -224,6 +224,10 @@ export default {
     },
     // One entry per tip in lib/guide/tips.ts, by id.
     tips: {
+      updateKeepsAgents: {
+        title: "Updating keeps your agents running",
+        body: "They carry on through the restart, right where they are. Sandboxed and Docker agents stop and resume their conversation. Only an update does this: quitting Termic stops them all.",
+      },
       phoneWaited: {
         title: "This agent waited {{wait}} for you",
         body: "Next time, answer it from your phone. Free for iPhone and Android.",

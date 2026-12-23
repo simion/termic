@@ -20,6 +20,8 @@ import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { useUpdate, readyFor, entryFor, cmpVersion } from "@/store/update";
 import { cn } from "@/lib/utils";
+import { IS_MAC } from "@/lib/platform";
+import { useTip } from "@/lib/guide/useTip";
 import { X, ArrowDownToLine, RotateCw, ArrowRight, Sparkles, Check } from "lucide-react";
 import { releasedAgo, releaseKind } from "@/lib/updateNotice";
 
@@ -45,11 +47,13 @@ export function UpdateCard() {
   // The pointer on "Updated to" holds its countdown, as on the toasts.
   const [held, setHeld] = useState(false);
 
+  const updateAvailable = !!update && update.version !== dismissedVersion;
+  const tip = useTip(IS_MAC && !compact && updateAvailable && installing === null && "updateKeepsAgents");
+
   // Collapsed sidebar → the unified-bar pill owns the surface.
   if (compact) return null;
 
   // ── mode resolution ──────────────────────────────────────────────
-  const updateAvailable = !!update && update.version !== dismissedVersion;
   const whatsNew =
     !update && !!currentVersion && cmpVersion(currentVersion, lastSeenVersion) > 0;
 
@@ -117,6 +121,7 @@ export function UpdateCard() {
         {mode === "update" && (
           <button
             type="button"
+            data-guide={tip}
             onClick={() => void install()}
             disabled={installing !== null}
             title={readyOnQuit ? t("updateCard.onQuit") : undefined}
@@ -183,7 +188,7 @@ export function UpdateCard() {
           <ArrowRight className="h-3 w-3" />
         </button>
         {mode === "update" && (
-          <button type="button" onClick={() => void install()} disabled={installing !== null} title={readyOnQuit ? t("updateCard.onQuit") : undefined} className={cn(cell, "text-[var(--color-accent)]")}>
+          <button type="button" data-guide={tip} onClick={() => void install()} disabled={installing !== null} title={readyOnQuit ? t("updateCard.onQuit") : undefined} className={cn(cell, "text-[var(--color-accent)]")}>
             {installing === null && (<>{ready ? <RotateCw className="h-3.5 w-3.5 shrink-0" /> : <ArrowDownToLine className="h-3.5 w-3.5 shrink-0" />}{ready ? t("updateCard.restartNow") : t("updateCard.updateNow")}</>)}
             {installing === "downloading" && (<><RotateCw className="h-3.5 w-3.5 shrink-0 animate-spin" />{t("updateCard.downloading")}</>)}
             {installing === "installing" && (<><RotateCw className="h-3.5 w-3.5 shrink-0 animate-spin" />{t("updateCard.restarting")}</>)}

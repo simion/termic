@@ -24,6 +24,10 @@ export const TIPS_PER_LAUNCH = 1;
 
 /** In order of precedence. */
 export const TIPS: readonly Tip[] = [
+  // An update is offered: that restarting for it does not cost the running
+  // agents is what decides whether people press it now or put it off. macOS
+  // only, the one platform where it holds for every ordinary terminal.
+  { id: "updateKeepsAgents", side: "right" },
   // The phone app, at the two moments it would have been the answer
   // (lib/phoneTip.ts decides when). One of the two, ever. First: each is a
   // moment that passes, and rarer than anything below. The first points at the

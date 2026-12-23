@@ -212,7 +212,7 @@ export default {
     downloading: "Downloading…",
     restart: "Restart",
     restartNow: "Restart to update",
-    onQuit: "Downloaded. It also installs when you quit Termic.",
+    onQuit: "Downloaded. Quitting Termic installs it too, but stops your agents.",
     restarting: "Restarting…",
   },
   groupActions: {

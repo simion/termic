@@ -217,6 +217,10 @@ export default {
     },
     // lib/guide/tips.ts 中每条提示一项。
     tips: {
+      updateKeepsAgents: {
+        title: "更新时智能体会继续运行",
+        body: "重启期间它们会原样继续工作。沙盒和 Docker 中的智能体会停止，然后恢复对话。只有更新才会这样：退出 Termic 会停止所有智能体。",
+      },
       phoneWaited: {
         title: "这个智能体等了你{{wait}}",
         body: "下次用手机回复它。iPhone 和 Android 均免费。",

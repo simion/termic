@@ -870,6 +870,45 @@ describe("a tip for a moment: an agent waiting", () => {
     await browser.waitUntil(async () => !(await sharing()), { timeout: 8_000, timeoutMsg: "closing the dialog left phones allowed in" });
   });
 
+  it("says once, on the first update offered, that agents keep running through it", async function () {
+    if (process.platform !== "darwin") this.skip();
+    const was = await browser.execute(() => window.__termic!.useUpdate.getState().currentVersion);
+    const offer = (version: string, compact: boolean) => browser.execute((v, c) => {
+      window.__termic!.useApp.setState({ compactSidebar: c });
+      window.__termic!.useUpdate.setState({
+        update: { version: v, currentVersion: "2.0.0", date: new Date().toISOString() } as never,
+        currentVersion: "2.0.0", dismissedVersion: "", ready: { version: v, on_quit: true } as never,
+      });
+    }, version, compact);
+    const button = '[data-guide="updateKeepsAgents"]';
+    try {
+      await blocked(there, null);
+      await fresh();
+      await offer("99.0.0", false);
+      await waitVisible(tip("updateKeepsAgents"));
+      await browser.waitUntil(() => ringHugs(button), { timeout: 5_000, timeoutMsg: "the ring is not round the update button" });
+      await snap("guide-17-update.png");
+      await pressOnCard("guide-tip-ok");
+      await waitGone(TIP);
+      // The next version, in a launch with a tip to spend: nothing.
+      await browser.execute(() => window.__termic!.useGuide.setState({ tipsSpent: 0 }));
+      await offer("99.1.0", false);
+      await browser.waitUntil(async () => ((await present()) as any).updateKeepsAgents === 1, { timeout: 4_000, timeoutMsg: "the update was not offered" });
+      expect(await shownTip()).not.toBe("updateKeepsAgents");
+      // Never seen, with the sidebar collapsed: on the pill.
+      await fresh();
+      await offer("99.0.0", true);
+      await waitVisible(tip("updateKeepsAgents"));
+      await browser.waitUntil(() => ringHugs(button), { timeout: 5_000, timeoutMsg: "the ring is not round the pill" });
+      await snap("guide-18-update-pill.png");
+    } finally {
+      await browser.execute((v) => {
+        window.__termic!.useApp.setState({ compactSidebar: false });
+        window.__termic!.useUpdate.setState({ update: null, ready: null, currentVersion: v });
+      }, was);
+    }
+  });
+
   it("does not say it again when the computer is kept awake, and says it there when that comes first", async function () {
     if (process.platform !== "darwin") this.skip();
     const CUP = '[data-testid="caffeinate-trigger"]';

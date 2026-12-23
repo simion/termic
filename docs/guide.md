@@ -118,6 +118,7 @@ One per launch, in this order of precedence.
 
 | Tip | The situation | Says |
 |---|---|---|
+| `updateKeepsAgents` | an update is offered (macOS), on its Restart or Update button, or the pill with the sidebar collapsed | agents keep running through an update; quitting stops them |
 | `phoneWaited` | the user is back after 5 minutes or more, and an agent had been blocked on them for that long | how long it waited, and that a phone could have answered |
 | `phoneAwake` | the user just asked for the computer to be kept awake | follow it from your phone |
 | `agentWaiting` | an agent has been waiting for 2.5s in a task the user is NOT looking at | click the pill to jump to it |

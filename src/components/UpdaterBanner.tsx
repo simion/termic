@@ -14,6 +14,8 @@ import { useApp } from "@/store/app";
 import { readyFor, useUpdate } from "@/store/update";
 import { automationArmed } from "@/lib/ipc";
 import { betaInfo, isBetaBuild } from "@/lib/build";
+import { IS_MAC } from "@/lib/platform";
+import { useTip } from "@/lib/guide/useTip";
 import { isBetaVersion } from "@/lib/updater";
 import { ArrowDownToLine, RotateCw } from "lucide-react";
 
@@ -27,6 +29,10 @@ export function UpdaterBanner() {
   const currentVersion = useUpdate(s => s.currentVersion);
   const betaBadge = useUpdate(s => s.betaBadge);
   const compact = useApp(s => s.compactSidebar);
+
+  // The same tip as on the sidebar's card, which this pill stands in for.
+  const offered = compact && !!update && update.version !== dismissedVersion && !isBetaBuild();
+  const tip = useTip(IS_MAC && offered && installing === null && "updateKeepsAgents");
 
   // Is this window driven by the e2e automation bridge? If so the DEV pill
   // becomes a red E2E pill so an automated run is never mistaken for a normal
@@ -123,6 +129,7 @@ export function UpdaterBanner() {
   return (
     <button
       type="button"
+      data-guide={tip}
       onClick={() => void install()}
       disabled={installing !== null}
       title={t("updaterBanner.updateTo", { version: update.version, current: update.currentVersion })}

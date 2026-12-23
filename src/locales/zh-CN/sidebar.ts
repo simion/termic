@@ -212,7 +212,7 @@ export default {
     downloading: "正在下载…",
     restart: "重启",
     restartNow: "重启以更新",
-    onQuit: "已下载。退出 Termic 时也会自动安装。",
+    onQuit: "已下载。退出 Termic 也会安装，但会停止你的智能体。",
     restarting: "正在重启…",
   },
   groupActions: {

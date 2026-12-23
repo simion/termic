@@ -64,6 +64,7 @@ until `make e2e` is green and this file reflects it.
 | ✅ Agent working | After a real submit, the agent enters the working state | `agent.e2e.ts` |
 | ✅ Terminal IME routing | Synthetic DOM events preserve Korean edits and preceding text, including input before a prior keyup; composition commits, direct input and paste arrive once through the PTY | `agent.e2e.ts` |
 | ✅ Agent attention | An agent you are not viewing flags completion (unread/done) when it finishes | `agent.e2e.ts` |
+| ✅ Update keeps agents tip | The first update offered says once, on its button, that agents keep running through it; never again for the next version (macOS) | `guide.e2e.ts` |
 | ✅ CLI phone pairing | Over the real control socket: `phone pair` sends the link and its QR, a phone using it ends the wait and shows in `phone list`; a caller that hangs up withdraws the link and puts phone access back; the CLI refuses to pair with no terminal; rename, off, on and unpair by name | `remote.e2e.ts` |
 | ✅ CLI caffeinate | The real sidecar turns it on for a time, with the display, and off again, and the mug follows | `caffeinate.e2e.ts` |
 | ✅ CLI tabs (unit) | `termic tab` on an UNMOUNTED task keeps every persisted agent and its session id, does not steal the default-target role, and a shell tab does not strand the task agentless | `store/cliTab.integration.test.ts` |
