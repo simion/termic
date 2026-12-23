@@ -32090,6 +32090,8 @@ fn focused_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
 
 pub fn run() {
     if caffeinate::run_guard_if_requested() { return; }
+    #[cfg(target_os = "macos")]
+    if voice_audio::run_tap_if_requested() { return; }
     #[cfg(unix)]
     if pty_handoff::hold_if_requested() { return; }
     let _ = BOOT.set(Instant::now());

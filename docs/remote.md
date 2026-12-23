@@ -1013,7 +1013,7 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   is the Mac's default input; the old default comes back at the end
   unless the user picked another device meanwhile.
 - **Claude's voice on a call** comes from Claude Code's own processes
-  (`voice_audio::ClaudeVoice`): a Core Audio process tap of the PTY's
+  (`voice_audio::Tap`, a child process running `ClaudeVoice`): a Core Audio process tap of the PTY's
   process tree (refreshed every 250 ms, as a helper that plays may start
   later), muted on the Mac while tapped, read through a private aggregate
   device clocked by the Mac's speakers. The Mac's default output and
@@ -1024,6 +1024,17 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   A tap takes about a second to start; it opens when Claude Code starts
   listening, before Claude first speaks. `a_tap_hears_one_process_and_only_it`
   (ignored; plays a sound) checks it end to end against `say`.
+- **The capture is a process of its own** (`--termic-voice-tap <pids>`, 16 kHz
+  PCM on its stdout), so it can be killed. While macOS asks "would like
+  access to record your system audio", every Core Audio call on the tap
+  blocks until someone answers, `AudioDeviceStop` included. In Termic's own
+  process that hung the call's thread for good: the caller, away from the
+  Mac, heard nothing, the call never ended, and every later one was refused
+  until a restart. With no "ok" from the capture in 6 s the call ends and the
+  phone is told to allow it at the Mac.
+- **A phone takes over from itself** (`claim`): one closed mid-call is back
+  before the Mac has noticed it left. Its old session is hung up first, and
+  says nothing to the phone. Another phone is refused, by name.
 - **The microphone permission** is Termic's own: Claude Code runs under
   Termic, so macOS asks about Termic the first time it records. Left to
   the first dictation, that prompt sits on a Mac nobody is at and Claude

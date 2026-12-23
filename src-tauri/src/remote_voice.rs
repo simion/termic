@@ -21,7 +21,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use termic_remote::screen::{voice_of, AgentVoice, Screen};
@@ -36,8 +36,53 @@ pub(super) enum Stop {
     Cancel,
 }
 
+/// A voice session, as another one that wants its place sees it.
+struct Talk {
+    /// The phone's id and name.
+    client: String,
+    name: String,
+    stop: mpsc::Sender<Stop>,
+    /// The same phone started another: this one ends without a word, or its
+    /// "ended" would end the new one on the phone.
+    replaced: AtomicBool,
+}
+#[derive(Default)]
+struct Slot(Mutex<Option<Arc<Talk>>>, Condvar);
 /// The one voice session on this computer.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+static ACTIVE: LazyLock<Slot> = LazyLock::new(Slot::default);
+
+/// Holds the slot, and frees it however the session ends.
+struct Claim<'a>(&'a Slot);
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        *self.0 .0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.0 .1.notify_all();
+    }
+}
+
+/// Take the slot. A phone takes over from itself: it was closed or lost its
+/// network mid-call, and is back before this computer noticed. From another
+/// phone it is refused.
+fn claim(slot: &Slot, talk: Arc<Talk>, wait: Duration) -> Result<Claim<'_>, String> {
+    let mut held = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+    let until = Instant::now() + wait;
+    while let Some(old) = held.clone() {
+        if old.client != talk.client {
+            return Err(format!("{} is already talking to an agent on this Mac", old.name));
+        }
+        if !old.replaced.swap(true, Ordering::SeqCst) {
+            let _ = old.stop.send(Stop::Cancel);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("the last call on this Mac is still ending, try again in a moment".into());
+        }
+        held = slot.1.wait_timeout(held, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    *held = Some(talk);
+    drop(held);
+    Ok(Claim(slot))
+}
 /// Microphone samples the session got, and their peak: in the debug log
 /// at its end, the first thing to look at when Claude heard nothing.
 static HEARD: AtomicU64 = AtomicU64::new(0);
@@ -145,15 +190,28 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
         }
         _ => {}
     }
-    if ACTIVE.swap(true, Ordering::SeqCst) {
-        return state("error", Some("someone is already talking to an agent on this Mac".into()));
-    }
     let (tx, rx) = mpsc::channel();
+    let talk = Arc::new(Talk { client: s.client.id.clone(), name: s.client.name.clone(), stop: tx.clone(), replaced: AtomicBool::new(false) });
     *s.voice.lock().unwrap() = Some(tx);
     let s = s.clone();
     let call = mode == "call";
     let (task, tab) = (task.to_string(), tab.map(str::to_string));
     std::thread::spawn(move || {
+        // Hanging up the call before it takes up to four seconds.
+        let held = match claim(&ACTIVE, talk.clone(), Duration::from_secs(10)) {
+            Ok(c) => c,
+            Err(e) => {
+                dlog(&format!("[voice] {}: {e}", s.client.name));
+                if !talk.replaced.load(Ordering::SeqCst) {
+                    *s.voice.lock().unwrap() = None;
+                }
+                return send(&s, ServerMsg::VoiceState { state: "error".into(), message: Some(e) });
+            }
+        };
+        // Hung up, or gone, while waiting for the one before.
+        if !matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            return;
+        }
         dlog(&format!("[voice] {} {} in {task_id}", s.client.name, if call { "calls" } else { "dictates" }));
         HEARD.store(0, Ordering::Relaxed);
         PEAK.store(0, Ordering::Relaxed);
@@ -181,8 +239,14 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
             SAID.load(Ordering::Relaxed) as f64 / 16000.0,
             SAID_PEAK.load(Ordering::Relaxed)
         ));
-        *s.voice.lock().unwrap() = None;
-        ACTIVE.store(false, Ordering::SeqCst);
+        let replaced = talk.replaced.load(Ordering::SeqCst);
+        if !replaced {
+            *s.voice.lock().unwrap() = None;
+        }
+        drop(held);
+        if replaced {
+            return dlog("[voice] the same phone started another");
+        }
         match r {
             Ok(()) => send(&s, ServerMsg::VoiceState { state: "ended".into(), message: None }),
             Err(e) => {
@@ -479,7 +543,7 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
     // Claude's voice, from Claude Code's processes: opened once one of them
     // has audio, and again when that set changes (a helper that plays).
     #[cfg(target_os = "macos")]
-    let mut claude: Option<crate::voice_audio::ClaudeVoice> = None;
+    let mut claude: Option<crate::voice_audio::Tap> = None;
     #[cfg(target_os = "macos")]
     let mut last_procs = Instant::now() - Duration::from_secs(1);
     // A call already running at the desk opened the Mac's own microphone and
@@ -514,6 +578,9 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
     }
     send(s, ServerMsg::VoiceState { state: "live".into(), message: None });
     let mut last_look = Instant::now();
+    // Why the call ends before anyone hung up; the agent's is hung up too.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut failed: Option<String> = None;
     loop {
         match rx.recv_timeout(Duration::from_millis(40)) {
             Ok(_) | Err(RecvTimeoutError::Disconnected) => break,
@@ -523,15 +590,20 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
         {
             if last_procs.elapsed() >= Duration::from_millis(250) {
                 last_procs = Instant::now();
-                let procs = crate::voice_audio::audio_processes(&tree(s.host.pty_pid(pty)));
-                if !procs.is_empty() && claude.as_ref().map(|c| &c.procs) != Some(&procs) {
+                let pids = tree(s.host.pty_pid(pty));
+                let procs = crate::voice_audio::audio_processes(&pids);
+                // Again for a process it does not hear yet; one that left
+                // needs nothing, and reopening costs a gap in the voice.
+                let hears = claude.as_mut().is_some_and(|c| c.alive() && procs.iter().all(|p| c.procs.contains(p)));
+                if !procs.is_empty() && !hears {
                     // The old tap goes first: one tap of a process at a time.
                     drop(claude.take());
-                    match crate::voice_audio::ClaudeVoice::open(procs) {
+                    match crate::voice_audio::Tap::open(&pids, procs) {
                         Ok(c) => claude = Some(c),
                         Err(e) => {
                             dlog(&format!("[voice] tap: {e}"));
-                            return Err(e);
+                            failed = Some(e);
+                            break;
                         }
                     }
                 }
@@ -560,7 +632,7 @@ fn run_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -
     while live.look(s).in_call && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// A PTY's root and everything under it: where Claude Code's sound plays.
@@ -589,6 +661,45 @@ mod tests {
         assert_eq!(spoken("What is it", ""), "What is it");
         // The placeholder went when the first word came.
         assert_eq!(spoken("What", "Try \"fix lint\""), "What");
+    }
+}
+
+mod slot {
+    use super::*;
+
+    fn talk(client: &str) -> (Arc<Talk>, mpsc::Receiver<Stop>) {
+        let (stop, rx) = mpsc::channel();
+        (Arc::new(Talk { client: client.into(), name: format!("{client}'s phone"), stop, replaced: AtomicBool::new(false) }), rx)
+    }
+
+    /// Closed mid-call and opened again: the phone was refused by its own
+    /// call, which this computer had not given up on yet.
+    #[test]
+    fn a_phone_takes_over_from_itself_and_another_is_refused() {
+        let slot = Slot::default();
+        let (first, rx) = talk("alice");
+        let held = claim(&slot, first.clone(), Duration::ZERO).ok().unwrap();
+        let e = claim(&slot, talk("bob").0, Duration::ZERO).err().unwrap();
+        assert!(e.starts_with("alice's phone is already talking"), "{e}");
+        assert!(!first.replaced.load(Ordering::SeqCst), "bob ended nothing");
+        std::thread::scope(|t| {
+            t.spawn(move || {
+                assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Stop::Cancel)), "told to hang up");
+                drop(held);
+            });
+            assert!(claim(&slot, talk("alice").0, Duration::from_secs(5)).is_ok());
+        });
+        assert!(first.replaced.load(Ordering::SeqCst), "and says nothing more to the phone");
+        assert!(claim(&slot, talk("bob").0, Duration::ZERO).is_ok(), "free once it ends");
+    }
+
+    /// One that will not end does not keep the phone waiting for ever.
+    #[test]
+    fn a_session_that_never_ends_is_an_answer_not_a_hang() {
+        let slot = Slot::default();
+        let _held = claim(&slot, talk("alice").0, Duration::ZERO).ok().unwrap();
+        let e = claim(&slot, talk("alice").0, Duration::from_millis(50)).err().unwrap();
+        assert!(e.contains("still ending"), "{e}");
     }
 }
 

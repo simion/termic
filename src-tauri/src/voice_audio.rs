@@ -262,7 +262,6 @@ mod mac {
     /// Claude Code's voice, taken from its processes and muted on the Mac
     /// while this lives (a private tap through a private aggregate device).
     pub struct ClaudeVoice {
-        pub procs: Vec<u32>,
         tap: u32,
         agg: u32,
         io: *mut c_void,
@@ -311,7 +310,7 @@ mod mac {
                 }
                 (tap, uuid)
             };
-            let mut me = ClaudeVoice { procs, tap, agg: 0, io: std::ptr::null_mut(), heard: std::ptr::null(), rate: 48000.0, rest: Vec::new(), pos: 0.0 };
+            let mut me = ClaudeVoice { tap, agg: 0, io: std::ptr::null_mut(), heard: std::ptr::null(), rate: 48000.0, rest: Vec::new(), pos: 0.0 };
             let mut f = Asbd::default();
             let mut size = std::mem::size_of::<Asbd>() as u32;
             if unsafe { AudioObjectGetPropertyData(tap, &addr(cc(b"tfmt")), 0, std::ptr::null(), &mut size, &mut f as *mut _ as *mut c_void) } == 0 && f.rate > 0.0 {
@@ -376,6 +375,136 @@ mod mac {
 
     fn heard_proc() -> IoProc {
         heard
+    }
+
+    /// This binary, run as the capture process: `--termic-voice-tap <pid>...`.
+    const TAP_ARG: &str = "--termic-voice-tap";
+
+    /// The capture process's whole life: "ok" (or why not) on a line, then
+    /// the voice as 16 kHz i16 until stdin or stdout closes. It never tears
+    /// CoreAudio down: dying does that, and cannot deadlock.
+    pub fn run_tap_if_requested() -> bool {
+        use std::io::{Read, Write};
+        let mut args = std::env::args().skip(1);
+        if args.next().as_deref() != Some(TAP_ARG) {
+            return false;
+        }
+        let pids: Vec<u32> = args.filter_map(|a| a.parse().ok()).collect();
+        // Termic went (or crashed): so does this.
+        std::thread::spawn(|| {
+            let _ = std::io::stdin().read(&mut [0u8; 1]);
+            unsafe { libc::_exit(0) }
+        });
+        let mut out = std::io::stdout();
+        let mut voice = match ClaudeVoice::open(audio_processes(&pids)) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = writeln!(out, "{e}").and_then(|_| out.flush());
+                unsafe { libc::_exit(1) }
+            }
+        };
+        let mut sent = writeln!(out, "ok").and_then(|_| out.flush());
+        while sent.is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let pcm = voice.take();
+            if !pcm.is_empty() {
+                let bytes: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+                sent = out.write_all(&bytes).and_then(|_| out.flush());
+            }
+        }
+        unsafe { libc::_exit(0) }
+    }
+
+    /// The agent's voice, captured by a process of its own. While macOS asks
+    /// whether Termic may record system audio, every CoreAudio call about the
+    /// tap waits for the answer, closing it included, and whoever is on the
+    /// phone is not at the Mac to give it. In this process that hung the
+    /// call's thread for good: a silent call, then every later one refused.
+    /// A child is killed.
+    pub struct Tap {
+        pub procs: Vec<u32>,
+        child: std::process::Child,
+        heard: std::sync::Arc<Mutex<Vec<i16>>>,
+    }
+
+    impl Tap {
+        /// `pids`: the agent's processes; `procs`: their audio objects.
+        pub fn open(pids: &[u32], procs: Vec<u32>) -> Result<Tap, String> {
+            use std::io::{BufRead, Read};
+            use std::process::Stdio;
+            let mut child = std::process::Command::new(tap_binary()?)
+                .arg(TAP_ARG)
+                .args(pids.iter().map(u32::to_string))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("could not start the call's sound: {e}"))?;
+            let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
+            let heard = std::sync::Arc::new(Mutex::new(Vec::new()));
+            // Owned from here: an early return kills it.
+            let tap = Tap { procs, child, heard: heard.clone() };
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut first = String::new();
+                let _ = out.read_line(&mut first);
+                let ok = first.trim() == "ok";
+                let _ = tx.send(first.trim().to_string());
+                let mut buf = [0u8; 4096];
+                let mut odd: Option<u8> = None;
+                while ok {
+                    let n = match out.read(&mut buf) {
+                        Ok(n) if n > 0 => n,
+                        _ => break,
+                    };
+                    let bytes: Vec<u8> = odd.take().into_iter().chain(buf[..n].iter().copied()).collect();
+                    if bytes.len() % 2 == 1 {
+                        odd = bytes.last().copied();
+                    }
+                    heard.lock().unwrap().extend(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
+                }
+            });
+            match rx.recv_timeout(std::time::Duration::from_secs(6)) {
+                Ok(m) if m == "ok" => Ok(tap),
+                Ok(m) if !m.is_empty() => Err(m),
+                _ => Err(ASKING.into()),
+            }
+        }
+
+        /// What the agent said since the last call, at 16 kHz.
+        pub fn take(&mut self) -> Vec<i16> {
+            std::mem::take(&mut *self.heard.lock().unwrap())
+        }
+
+        /// Still capturing: false once its process has died.
+        pub fn alive(&mut self) -> bool {
+            matches!(self.child.try_wait(), Ok(None))
+        }
+
+        #[cfg(test)]
+        pub fn pid(&self) -> u32 {
+            self.child.id()
+        }
+    }
+
+    impl Drop for Tap {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// No answer in time (it takes about a second) is macOS asking. The phone
+    /// knows "record system audio" and says what to do at the Mac.
+    const ASKING: &str = "your Mac is asking to let Termic record system audio: allow it there, then call again";
+
+    fn tap_binary() -> Result<std::path::PathBuf, String> {
+        // The test binary has no such mode: the app's own, built beside it.
+        if cfg!(test) {
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            return me.ancestors().nth(2).map(|d| d.join("termic")).ok_or_else(|| "no target directory".into());
+        }
+        std::env::current_exe().map_err(|e| e.to_string())
     }
 
     impl Drop for ClaudeVoice {
@@ -643,7 +772,7 @@ fn a_tap_hears_one_process_and_only_it() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert!(!procs.is_empty(), "say never got an audio object");
-    let mut voice = ClaudeVoice::open(procs).unwrap();
+    let mut voice = Tap::open(&[player.id()], procs).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1500));
     let pcm = voice.take();
     let peak = pcm.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
@@ -653,6 +782,40 @@ fn a_tap_hears_one_process_and_only_it() {
     // Code starts listening, well before Claude first speaks.
     assert!(pcm.len() > 4000, "some speech, past the tap's start");
     assert!(peak > 1000, "the sound, not silence");
+}
+
+/// The reported hang: the agent's players come and go mid-call, and closing
+/// the capture then never returned. Every round must, and a capture process
+/// that is itself stuck must not hold the call either. Ignored as above.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore]
+fn closing_the_capture_always_returns_while_players_come_and_go() {
+    use std::time::{Duration, Instant};
+    let say = |t: &str| std::process::Command::new("/usr/bin/say").arg(t).spawn().unwrap();
+    let mut heard = 0;
+    for round in 0..15u64 {
+        let mut players = vec![say("One, two, three, four, five."), say("Six, seven, eight.")];
+        std::thread::sleep(Duration::from_millis(400));
+        let pids: Vec<u32> = players.iter().map(|p| p.id()).collect();
+        let mut tap = Tap::open(&pids, audio_processes(&pids)).unwrap();
+        std::thread::sleep(Duration::from_millis(900 + round * 40));
+        // One leaves as the capture closes, the moment it hung.
+        let _ = players[1].kill();
+        heard += usize::from(tap.take().iter().any(|v| v.unsigned_abs() > 300));
+        if round % 5 == 4 {
+            unsafe { libc::kill(tap.pid() as i32, libc::SIGSTOP) };
+        }
+        let t = Instant::now();
+        drop(tap);
+        assert!(t.elapsed() < Duration::from_secs(1), "round {round}: closing took {:?}", t.elapsed());
+        for mut p in players {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
+    }
+    eprintln!("heard speech in {heard} of 15 rounds");
+    assert!(heard >= 12, "heard only {heard} of 15");
 }
 
 /// A session Termic never ended (quit or crash: no Drop) leaves the Mac's
