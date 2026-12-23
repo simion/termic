@@ -667,6 +667,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
 mod slot {
     use super::*;
 
