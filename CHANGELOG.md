@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.6.10] - 2026-12-23
+## [2.6.11] - 2026-12-23
 
 See and mute your calls from the sidebar, and your window opens where you left it.
 
