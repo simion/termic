@@ -22,10 +22,14 @@
 // time, bump the count here and say which clock it outlasts.
 
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const SPECS = path.join(__dirname, "specs");
+/** The suite's own specs: a scratch one git ignores is nobody else's. */
+const specFiles = () => execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "."], { cwd: SPECS, encoding: "utf8" })
+  .split("\n").filter(f => f.endsWith(".e2e.ts"));
 
 /** Fixed waits we have accepted, and the clock each file is outlasting. */
 const ALLOWED: Record<string, { count: number; why: string }> = {
@@ -116,7 +120,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
 
 function pauseCounts(): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const name of readdirSync(SPECS).filter(f => f.endsWith(".e2e.ts"))) {
+  for (const name of specFiles()) {
     const n = (readFileSync(path.join(SPECS, name), "utf8").match(/browser\.pause\(/g) ?? []).length;
     if (n > 0) out[name] = n;
   }
@@ -145,7 +149,7 @@ describe("element commands in the e2e suite", () => {
   it("has none beyond the ones recorded here", () => {
     const found: Record<string, number> = {};
     const where: string[] = [];
-    for (const name of readdirSync(SPECS).filter(f => f.endsWith(".e2e.ts"))) {
+    for (const name of specFiles()) {
       readFileSync(path.join(SPECS, name), "utf8").split("\n").forEach((line, i) => {
         const code = line.trim();
         if (code.startsWith("*") || code.startsWith("//")) return;
@@ -190,7 +194,7 @@ describe("fixed waits in the e2e suite", () => {
 
   it("keeps every fixed wait next to a comment saying why", () => {
     const naked: string[] = [];
-    for (const name of readdirSync(SPECS).filter(f => f.endsWith(".e2e.ts"))) {
+    for (const name of specFiles()) {
       const lines = readFileSync(path.join(SPECS, name), "utf8").split("\n");
       lines.forEach((line, i) => {
         if (!line.includes("browser.pause(")) return;

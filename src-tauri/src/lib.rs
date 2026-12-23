@@ -2980,7 +2980,28 @@ fn sort_tasks(list: &mut [Task]) {
 /// else and save without a lock, and a copy loaded before a role switch or a
 /// revoke would otherwise put the old role, allows or Keychain block back on
 /// a running agent. The writers that own those fields use `save_task_held`.
+///
+/// Archiving is kept the same way: a copy loaded before it (a tab, a PR
+/// status, a session id being saved) would otherwise bring the task back,
+/// with its worktree gone. Only `save_task_restored` undoes it.
 fn save_task(w: &Task) -> Result<()> {
+    let _guard = task_rmw_lock().lock();
+    match load_task_in(&w.profile, &w.id) {
+        Some(disk) => {
+            let mut next = keep_live_fields(w, &disk);
+            if disk.archived && !next.archived {
+                next.archived = true;
+                next.archived_at = disk.archived_at;
+            }
+            write_task(&next)
+        }
+        None => write_task(w),
+    }
+}
+
+/// `save_task` for a restore, the one writer that takes a task out of the
+/// archive.
+fn save_task_restored(w: &Task) -> Result<()> {
     let _guard = task_rmw_lock().lock();
     match load_task_in(&w.profile, &w.id) {
         Some(disk) => write_task(&keep_live_fields(w, &disk)),
@@ -15171,7 +15192,7 @@ fn task_restore_sync(app: AppHandle, id: String) -> Result<Task, String> {
         rehome_ports_if_stolen(&mut list[idx], &snapshot, current_port_range());
         list[idx].archived = false;
         list[idx].archived_at = None;
-        save_task(&list[idx]).map_err(|e| e.to_string())?;
+        save_task_restored(&list[idx]).map_err(|e| e.to_string())?;
         if let Ok(pdir) = profile_dir(&list[idx].profile) {
             let _ = customizations::reconcile_customizations(&pdir, Path::new(&list[idx].path), effective_customization_mode(&proj), &list[idx].cli);
         }
@@ -15372,7 +15393,7 @@ fn task_restore_sync(app: AppHandle, id: String) -> Result<Task, String> {
     rehome_ports_if_stolen(&mut list[idx], &snapshot, current_port_range());
     list[idx].archived = false;
     list[idx].archived_at = None;
-    save_task(&list[idx]).map_err(|e| e.to_string())?;
+    save_task_restored(&list[idx]).map_err(|e| e.to_string())?;
     drop(port_guard);
     let task = list[idx].clone();
 
@@ -34180,6 +34201,37 @@ mod tests {
             let back = crate::load_tasks_in(&ProfileId::Slug("home".into()));
             assert_eq!(back.len(), 1);
             assert_eq!(back[0].name, "renamed");
+        });
+    }
+
+    #[test]
+    fn a_stale_save_cannot_take_a_task_out_of_the_archive() {
+        // A tab or a PR status loaded just before the archive and saved just
+        // after it: the task came back, with its worktree gone.
+        with_scratch_data_dir(|data| {
+            crate::profiles::save_registry(data, &two_profile_registry()).unwrap();
+            crate::save_task(&a_task("t1", ProfileId::Root)).unwrap();
+            let load = || crate::load_task_in(&ProfileId::Root, "t1").unwrap();
+            let mut stale = load();
+
+            let mut gone = load();
+            gone.archived = true;
+            gone.archived_at = Some("2026-01-02T03:04:05Z".into());
+            crate::save_task(&gone).unwrap();
+
+            stale.pr_number = Some(7);
+            crate::save_task(&stale).unwrap();
+            let now = load();
+            assert!(now.archived, "still archived");
+            assert_eq!(now.archived_at.as_deref(), Some("2026-01-02T03:04:05Z"));
+            assert_eq!(now.pr_number, Some(7), "and the late writer's own change kept");
+
+            // Restore is the one that may.
+            let mut back = load();
+            back.archived = false;
+            back.archived_at = None;
+            crate::save_task_restored(&back).unwrap();
+            assert!(!load().archived);
         });
     }
 

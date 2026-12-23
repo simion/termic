@@ -234,7 +234,8 @@ fn sync(server: &str) -> Result<bool, String> {
         crate::save_projects(&projects).map_err(|e| e.to_string())?;
     }
     for t in &changed_tasks {
-        crate::save_task(t).map_err(|e| e.to_string())?;
+        // Live on the box is live here, archived before or not.
+        if t.archived { crate::save_task(t) } else { crate::save_task_restored(t) }.map_err(|e| e.to_string())?;
     }
     synced().lock().unwrap().insert(server.to_string());
     // The agents' hooks on the box (once a run), from a folder exec may use.

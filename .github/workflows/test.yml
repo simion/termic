@@ -161,7 +161,10 @@ jobs:
     # required check yet — it's here to surface flakiness so we can harden it
     # before gating merges on it. Screenshots are skipped in CI (CI=true).
     name: E2E (WebdriverIO, macOS)
-    runs-on: macos-26
+    # Intel, not macos-26: arm64 macOS runners run out, and a job that gets
+    # none within 15 minutes is cancelled and reported as a FAILED run, which
+    # held v2.6.8 for hours with every test passing. Same OS and WebKit.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
