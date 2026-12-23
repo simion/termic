@@ -183,7 +183,8 @@ jobs:
       - name: Run e2e suite
         # A hang otherwise runs to the 6h job default and, being cancelled
         # rather than failed, uploads none of the evidence below.
-        timeout-minutes: 75
+        # 56 minutes on the Intel runner.
+        timeout-minutes: 110
         env:
           TERMIC_E2E_FAIL_CAPTURE: "1"
           TERMIC_E2E_TIMING: "1"

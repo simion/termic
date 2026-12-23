@@ -1242,10 +1242,12 @@ describe("LAN pairing", () => {
       const renderers = await browser.execute(() => {
         const canvas = (el: Element | null) => !!el?.querySelector(".xterm-screen canvas");
         const local = document.querySelector("[data-terminal-host]");
-        return { local: local ? canvas(local) : null, remote: canvas(document.querySelector('[data-testid="remote-terminal"]')) };
+        // No local pane to compare with: what this machine can draw. The
+        // Intel CI runner has no GPU, so its terminals are all DOM.
+        const webgl = !!document.createElement("canvas").getContext("webgl2");
+        return { local: local ? canvas(local) : webgl, remote: canvas(document.querySelector('[data-testid="remote-terminal"]')) };
       });
-      if (renderers.local !== null) expect(renderers.remote).toBe(renderers.local);
-      else expect(renderers.remote).toBe(true);
+      expect(renderers.remote).toBe(renderers.local);
       // An OSC 52 copy from the other machine (what Claude sends for a
       // selection) lands on THIS clipboard. Claude also runs pbcopy, but on
       // the machine it runs on, so over a pairing OSC 52 is the only way.

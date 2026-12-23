@@ -1226,11 +1226,13 @@ describe("settings rail", () => {
     await clickRail("General");
     await clickRail("Appearance");
     await waitForText("Terminal font");
-    const canvasesOnArrival = await browser.execute(
+    // The terminal, not its canvas: with no GPU (the Intel CI runner) xterm
+    // draws in the DOM and there is none.
+    const terminalsOnArrival = await browser.execute(
       () =>
-        document.querySelectorAll('[data-testid="settings-pane"] canvas').length,
+        document.querySelectorAll('[data-testid="settings-pane"] .xterm-screen').length,
     );
-    expect(canvasesOnArrival).toBe(0);
+    expect(terminalsOnArrival).toBe(0);
 
     await browser.execute(() => {
       const btn = document.querySelector('[data-testid="terminal-preview-start"]');
@@ -1241,7 +1243,7 @@ describe("settings rail", () => {
       async () =>
         (await browser.execute(
           () =>
-            document.querySelectorAll('[data-testid="settings-pane"] canvas')
+            document.querySelectorAll('[data-testid="settings-pane"] .xterm-screen')
               .length,
         )) > 0,
       // 30s, not 10: mounting a terminal is a PTY spawn plus a WebGL context,
@@ -1259,7 +1261,7 @@ describe("settings rail", () => {
       async () =>
         (await browser.execute(
           () =>
-            document.querySelectorAll('[data-testid="settings-pane"] canvas')
+            document.querySelectorAll('[data-testid="settings-pane"] .xterm-screen')
               .length,
         )) > 0,
       { timeout: 10_000, timeoutMsg: "preview did not re-mount when armed" },
