@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag like `v0.3.1` (driven by `make release BUMP=patch|minor|major`).
-# Parallel platform builds (Mac universal on macos-26-intel, Linux AppImage on
+# Parallel platform builds (Mac universal on macos-26, Linux AppImage on
 # ubuntu-latest), both ed25519-signed for the in-app updater. The release
 # job stitches everything into one GitHub Release; downstream jobs bump:
 #   * simion/homebrew-tap        (Casks/termic.rb gets version + mac sha)
@@ -73,7 +73,7 @@ jobs:
 
   # ─── Apple Silicon (arm64) ─────────────────────────────────────────
   # ─── Universal macOS build (arm64 + x86_64 fused) ─────────────────
-  # Single job on macos-26-intel: installs both rust targets,
+  # Single job on macos-26 (arm runner): installs both rust targets,
   # passes --target universal-apple-darwin to tauri, which builds
   # both arches in-house and lipo's them into one fat Mach-O. Output
   # is a single Termic_<v>_universal.dmg + Termic.app.tar.gz that
@@ -163,9 +163,10 @@ jobs:
 
   build-mac:
     needs: [validate, server-bins, server-bins-mac]
-    # Intel, as server-bins-mac above and for the same reason: v2.6.9 waited
-    # an hour for an arm64 machine and never got one. Slower, same output.
-    runs-on: macos-26-intel
+    # arm64, although those run out (release-retry.yml asks again). On
+    # macos-26-intel this job took 2.5 hours against 25 minutes (v2.6.10):
+    # slow, not hung, so do not cancel one that is still compiling.
+    runs-on: macos-26
     outputs:
       version:   ${{ steps.meta.outputs.version }}
       dmg_name:  ${{ steps.meta.outputs.dmg_name }}
