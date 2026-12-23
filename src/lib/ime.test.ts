@@ -360,6 +360,37 @@ describe("setupImeReplacementBridge", () => {
     host.remove();
   });
 
+  it("keeps keys xterm sends on keypress (capitals, spaces) out of the textarea", () => {
+    const host = document.createElement("div");
+    const ta = document.createElement("textarea");
+    ta.className = "xterm-helper-textarea";
+    host.appendChild(ta);
+    const off = setupImeReplacementBridge(host, () => "p", vi.fn());
+    const press = () => {
+      const e = new KeyboardEvent("keypress", { key: "N", cancelable: true });
+      ta.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press()).toBe(true);
+    off();
+    expect(press()).toBe(false);
+  });
+
+  it("hides a compositionend that had no start from xterm, which would send the whole textarea", () => {
+    const host = document.createElement("div");
+    const ta = document.createElement("textarea");
+    ta.className = "xterm-helper-textarea";
+    host.appendChild(ta);
+    const xterm = vi.fn();
+    ta.addEventListener("compositionend", xterm);
+    setupImeReplacementBridge(host, () => "p", vi.fn());
+    ta.dispatchEvent(new Event("compositionend"));
+    expect(xterm).not.toHaveBeenCalled();
+    ta.dispatchEvent(new Event("compositionstart"));
+    ta.dispatchEvent(new Event("compositionend"));
+    expect(xterm).toHaveBeenCalledTimes(1);
+  });
+
   it("stops forwarding after cleanup", () => {
     const { host, ta } = mountTerminal();
     const write = vi.fn();

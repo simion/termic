@@ -13,6 +13,7 @@
 
 import { onClaimTerminal } from "@/lib/claimTerminal";
 import { useArchivingTasks } from "@/store/archivingTasks";
+import { setupImeReplacementBridge } from "@/lib/ime";
 import { terminalKeysAfter, terminalKeysBefore } from "@/lib/terminalKeys";
 import { builtinBaseId } from "@/lib/agents";
 import * as ipc from "@/lib/ipc";
@@ -338,6 +339,8 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
       if (isTerminalReply(data)) return;
       void remoteTermInput(machineId, b64encode(data)).catch(() => {});
     });
+    const disposeImeBridge = setupImeReplacementBridge(box, () => machineId, (id, bytes) =>
+      void remoteTermInput(id, b64encode(new TextDecoder().decode(new Uint8Array(bytes)))).catch(() => {}));
     // Only Continue here (the overlay) takes the size back once another
     // screen has it: a click anywhere did before, and two focused screens
     // traded the size on every touch.
@@ -372,6 +375,7 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
       continueHere.current = null;
       unclaim();
       sub.dispose();
+      disposeImeBridge();
       disposeCopyOnSelect();
       if (reopening.current) reopening.current = false;
       else void remoteTermClose(machineId).catch(() => {});

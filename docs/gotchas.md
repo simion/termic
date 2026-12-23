@@ -114,6 +114,20 @@ exposed the bug in a previously working Termic window. Compare builds after
 resetting that state and type jamo; a different app ID or pasted text is not
 an equivalent test.
 
+## A prompt typed in capitals was sent again, whole
+
+xterm sends A-Z and space on `keypress` and does not cancel it, so the
+browser also inserts them into xterm's hidden textarea. Backspace never
+removes them. The textarea then holds the whole line, in normal mode, not
+only in screen-reader mode, and a `compositionend` with no
+`compositionstart` makes xterm send all of it. Lowercase is cancelled on
+`keydown`, so only capitals showed it.
+
+`src/lib/ime.ts` cancels the `keypress` default and hides an unpaired
+`compositionend`. Reproduced in Playwright WebKit with a synthetic
+`compositionend`; which app or input source sends it in the wild is not
+known.
+
 ## Two `invoke`s in a row are not two writes in a row
 
 `ipc.ptyWrite` is ordered per PTY (`src/lib/orderedSend.ts`), and has to be.

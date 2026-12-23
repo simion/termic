@@ -107,7 +107,9 @@ export function setupImeReplacementBridge(
     nativeComposition = "active";
     imeKeyDown = false;
   };
-  const onCompositionEnd = () => {
+  const onCompositionEnd = (e: Event) => {
+    // An end with no start: xterm would send the whole box from position 0.
+    if (nativeComposition !== "active") { e.stopImmediatePropagation(); return; }
     // Final input may have isComposing=false; xterm still owns it (#38).
     nativeComposition = "pending";
   };
@@ -122,6 +124,12 @@ export function setupImeReplacementBridge(
   // as insertText, which xterm then sends a second time (#507).
   const onPaste = (e: Event) => { e.preventDefault(); resyncSoon(); };
   ta.addEventListener("paste", onPaste, true);
+  // xterm sends capitals and spaces on keypress but lets the browser insert
+  // them here too, and Backspace never removes them. The box then holds the
+  // whole line typed in capitals, ready to be sent again by any composition
+  // event that reads it. xterm has already sent the key, so keep it out.
+  const onKeypress = (e: Event) => e.preventDefault();
+  ta.addEventListener("keypress", onKeypress, true);
   ta.addEventListener("blur", resyncSoon, true);
   return () => {
     ta.removeEventListener("input", onInput, true);
@@ -130,6 +138,7 @@ export function setupImeReplacementBridge(
     ta.removeEventListener("compositionstart", onCompositionStart, true);
     ta.removeEventListener("compositionend", onCompositionEnd, true);
     ta.removeEventListener("paste", onPaste, true);
+    ta.removeEventListener("keypress", onKeypress, true);
     ta.removeEventListener("blur", resyncSoon, true);
   };
 }
