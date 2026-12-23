@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag like `v0.3.1` (driven by `make release BUMP=patch|minor|major`).
-# Parallel platform builds (Mac universal on macos-26, Linux AppImage on
+# Parallel platform builds (Mac universal on macos-26-intel, Linux AppImage on
 # ubuntu-latest), both ed25519-signed for the in-app updater. The release
 # job stitches everything into one GitHub Release; downstream jobs bump:
 #   * simion/homebrew-tap        (Casks/termic.rb gets version + mac sha)
@@ -73,7 +73,7 @@ jobs:
 
   # ─── Apple Silicon (arm64) ─────────────────────────────────────────
   # ─── Universal macOS build (arm64 + x86_64 fused) ─────────────────
-  # Single job on macos-26 (arm runner): installs both rust targets,
+  # Single job on macos-26-intel: installs both rust targets,
   # passes --target universal-apple-darwin to tauri, which builds
   # both arches in-house and lipo's them into one fat Mach-O. Output
   # is a single Termic_<v>_universal.dmg + Termic.app.tar.gz that
@@ -90,14 +90,10 @@ jobs:
   # so backward compat is unaffected. See tauri-apps/tauri#14477.
   #
   # Why universal-in-one-job instead of two:
-  #   - No dependency on macos-13 (Intel) runners which were queue-
-  #     stuck routinely on the free tier.
   #   - One artifact to publish + one sha in the cask + one updater
   #     URL (the tauri-plugin-updater dispatches on the running
   #     arch's platform key, but both keys point at the same .tar.gz
   #     since macOS unpacks the slice it needs).
-  #   - ~2x build time on a single runner vs. parallel, but much less
-  #     than waiting for an Intel runner to come available.
   # termic-server, the small daemon Settings > Remote > Add a server
   # installs on a Linux box (docs/remote.md). Built once here, static musl
   # for x86_64 and aarch64, and bundled by every build-* job: the app ships
@@ -167,7 +163,9 @@ jobs:
 
   build-mac:
     needs: [validate, server-bins, server-bins-mac]
-    runs-on: macos-26
+    # Intel, as server-bins-mac above and for the same reason: v2.6.9 waited
+    # an hour for an arm64 machine and never got one. Slower, same output.
+    runs-on: macos-26-intel
     outputs:
       version:   ${{ steps.meta.outputs.version }}
       dmg_name:  ${{ steps.meta.outputs.dmg_name }}
@@ -213,7 +211,7 @@ jobs:
             src-tauri/target
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-${{ runner.os }}-universal-${{ hashFiles('src-tauri/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-universal-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci
       - name: Configure Apple signing & notarization
         id: signing
