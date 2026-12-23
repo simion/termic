@@ -320,6 +320,7 @@ describe("MCP endpoint: files, discovery, and the Phase A boundary", () => {
       // #380: recurring schedules, the `termic schedule` verbs.
       "schedule_list", "schedule_show", "schedule_set", "schedule_run", "schedule_delete",
       "peer_call", "peer_list", "peer_pair", "peer_unpair", "peer_rename", "peer_connect",
+      "caffeinate", "app_update",
     ]);
     // Consent surface: destructive verbs are annotated for clients.
     const archive = a.result.tools.find((t: any) => t.name === "task_archive");

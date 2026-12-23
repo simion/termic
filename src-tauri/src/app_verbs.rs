@@ -11,15 +11,12 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use termic_proto::{self as proto, Command, ErrorCode, PhoneOp, Reply, ReplyData, Request, StreamEvent};
 
-pub(crate) fn handle(req: &Request, host: &dyn CliHost, sink: &mut dyn EventSink) -> Reply {
-    let Some(app) = host.app() else {
-        return Reply::err(&req.id, ErrorCode::Unsupported, "not available in this app");
-    };
+pub(crate) fn handle(req: &Request, app: &AppHandle, host: &dyn CliHost, sink: &mut dyn EventSink) -> Reply {
     let done = match &req.cmd {
-        Command::Update { download } => update(&req.id, &app, *download, sink).map(ReplyData::Update),
-        Command::Restart { commit } => restart(&app, host, *commit).map(ReplyData::Restart),
-        Command::Caffeinate { set } => caffeinate(&app, set.as_ref()).map(ReplyData::Caffeinate),
-        Command::Phone { op } => phone(&req.id, &app, host, op, sink).map(ReplyData::Phones),
+        Command::Update { download } => update(&req.id, app, *download, sink).map(ReplyData::Update),
+        Command::Restart { commit } => restart(app, host, *commit).map(ReplyData::Restart),
+        Command::Caffeinate { set } => caffeinate(app, set.as_ref()).map(ReplyData::Caffeinate),
+        Command::Phone { op } => phone(&req.id, app, host, op, sink).map(ReplyData::Phones),
         _ => Err("not an app verb".into()),
     };
     match done {

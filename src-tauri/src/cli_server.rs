@@ -460,11 +460,7 @@ fn serve_conn_as(stream: LocalStream, host: Arc<dyn CliHost>, caller: &Caller) {
             host.quit_app();
         }
         if RESTART_AFTER_REPLY.with(|f| f.replace(false)) {
-            if let Some(app) = host.app() {
-                if let Err(e) = crate::updates::restart_now(&app) {
-                    crate::dlog(&format!("[restart] from the CLI failed: {e}"));
-                }
-            }
+            host.restart_app();
         }
         if !wrote {
             return;
@@ -847,11 +843,17 @@ pub(crate) trait CliHost: Send + Sync {
     fn peers(&self) -> Option<Arc<crate::peers::Node>> {
         None
     }
-    /// The running app, for the verbs about the app itself (`app_verbs`).
-    /// None in test hosts.
-    fn app(&self) -> Option<tauri::AppHandle> {
+    /// The verbs about the app itself (`app_verbs`). None in test hosts.
+    ///
+    /// Behind the trait, and not a call from `dispatch`, so the unit test
+    /// binary links none of it: the dialog and updater code it reaches needs
+    /// the app's manifest on Windows, and without one the whole test binary
+    /// fails to load (STATUS_ENTRYPOINT_NOT_FOUND).
+    fn app_verb(&self, _req: &Request, _sink: &mut dyn EventSink) -> Option<Reply> {
         None
     }
+    /// `restart`, once its reply is on the wire.
+    fn restart_app(&self) {}
 }
 
 #[derive(Debug, Clone)]
@@ -1026,7 +1028,8 @@ pub(crate) fn dispatch_authenticated(
             }
         }
         Command::Update { .. } | Command::Restart { .. } | Command::Caffeinate { .. } | Command::Phone { .. } => {
-            crate::app_verbs::handle(req, host, sink)
+            host.app_verb(req, sink)
+                .unwrap_or_else(|| Reply::err(&req.id, ErrorCode::Unsupported, "not available in this app"))
         }
         // Unauthenticated verbs never reach dispatch via the socket
         // path; via MCP they are not tools, so any arrival is a caller
@@ -6442,8 +6445,13 @@ impl CliHost for TauriHost {
     fn peers(&self) -> Option<Arc<crate::peers::Node>> {
         crate::peers::node()
     }
-    fn app(&self) -> Option<tauri::AppHandle> {
-        Some(self.app.clone())
+    fn app_verb(&self, req: &Request, sink: &mut dyn EventSink) -> Option<Reply> {
+        Some(crate::app_verbs::handle(req, &self.app, self, sink))
+    }
+    fn restart_app(&self) {
+        if let Err(e) = crate::updates::restart_now(&self.app) {
+            crate::dlog(&format!("[restart] from the CLI failed: {e}"));
+        }
     }
 }
 

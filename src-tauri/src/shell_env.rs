@@ -582,8 +582,23 @@ fn probe_once() -> Option<LoginEnv> {
     #[cfg(not(windows))]
     {
         let probed = probe_login_shell().filter(|v| !v.is_empty())?;
+        for (f, e) in unreadable_rc_files(std::path::Path::new(&account_home())) {
+            crate::dlog(&format!("[shell-env] cannot read {f} ({e}): what it sets is missing from every terminal's setup"));
+        }
         Some(env_from_probe(&probed))
     }
+}
+
+/// Shell startup files that exist and cannot be read. The shell skips them
+/// without a word, so this is the only trace. On macOS the usual reason is a
+/// symlink into iCloud Drive, Documents or Desktop with that access denied.
+#[cfg(not(windows))]
+fn unreadable_rc_files(home: &std::path::Path) -> Vec<(&'static str, std::io::Error)> {
+    [".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"]
+        .into_iter()
+        .filter(|f| home.join(f).symlink_metadata().is_ok())
+        .filter_map(|f| std::fs::read(home.join(f)).err().map(|e| (f, e)))
+        .collect()
 }
 
 /// The env served before any probe succeeds: the inherited PATH from a
@@ -614,16 +629,19 @@ fn env_from_probe(probed: &[(String, String)]) -> LoginEnv {
 
     // PATH: a terminal launch already inherited the full login PATH (and may
     // carry session-specific additions), so keep it. A GUI launch gets a bare
-    // launchd PATH → use the probed one, or the static fallback.
+    // launchd PATH → use the probed one, or the static fallback. The usual
+    // install dirs go last either way: a shell that may not READ its rc (one
+    // kept in iCloud Drive, with that access denied to Termic) still exits 0,
+    // with a PATH that has no agent on it.
     let path = if from_terminal && !bare_path.is_empty() {
         bare_path.clone()
     } else {
         probed
             .iter()
             .find(|(k, _)| k == "PATH")
-            .map(|(_, v)| v.clone())
+            .map(|(_, v)| v.as_str())
             .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| fallback_path(&bare_path))
+            .map_or_else(|| fallback_path(&bare_path), fallback_path)
     };
 
     // Inject the rc delta. From a terminal the session is authoritative, so
@@ -1047,6 +1065,24 @@ fn fallback_extras(home: &str, user: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reported case: ~/.zshrc and ~/.zprofile are links into iCloud
+    /// Drive, which macOS did not let Termic read. zsh skips them and exits 0.
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_that_could_not_read_its_rc_still_finds_the_agents() {
+        let system = "/usr/local/bin:/usr/bin:/bin";
+        let probed = fallback_path(system);
+        assert!(probed.starts_with(system), "the shell's own order wins");
+        let home = account_home();
+        assert!(path_dirs(&probed).contains(&std::path::PathBuf::from(format!("{home}/.local/bin"))));
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".zprofile"), "export A=1").unwrap();
+        std::os::unix::fs::symlink("/nonexistent/zshrc", dir.path().join(".zshrc")).unwrap();
+        let names: Vec<_> = unreadable_rc_files(dir.path()).into_iter().map(|(f, _)| f).collect();
+        assert_eq!(names, [".zshrc"], "a missing file is not a problem, an unreadable one is");
+    }
 
     #[test]
     fn exe_candidates_follow_pathext_and_skip_the_bare_shim() {
