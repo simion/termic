@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.6.8] - 2026-12-23
+## [2.6.9] - 2026-12-23
 
 See and mute your calls from the sidebar, and your window opens where you left it.
 
@@ -28,6 +28,7 @@ See and mute your calls from the sidebar, and your window opens where you left i
 - The pull request card says "Commented" when a GitHub pull request has been reviewed with comments only, as review bots do. (#283)
 
 ### Bug fixes
+- A prompt typed in capitals is no longer sent again, whole, while you type. Backspace did not remove it from the copy that was sent.
 - An archived task no longer comes back by itself, with its folder gone, when something else about it was being saved at that moment.
 - An agent's notification reaches your phone even when the window of its task's profile is closed. Before, it was lost.
 - Tapping a notification sent by Codex opens its task on the phone. If you added Termic to Codex before, add it again once in Settings > MCP & CLI.
