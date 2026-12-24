@@ -6,6 +6,12 @@ import {
   setupImeReplacementBridge,
 } from "@/lib/ime";
 
+const platform = vi.hoisted(() => ({ mac: true }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
+  get IS_MAC() { return platform.mac; },
+}));
+
 const DEL = 0x7f;
 const enc = (s: string) => Array.from(new TextEncoder().encode(s));
 
@@ -374,6 +380,25 @@ describe("setupImeReplacementBridge", () => {
     expect(press()).toBe(true);
     off();
     expect(press()).toBe(false);
+  });
+
+  it("leaves a ⌘ keypress alone, or WKWebView never runs the menu's Paste for ⌘V", () => {
+    const { host, ta } = mountTerminal();
+    const dispose = setupImeReplacementBridge(host, () => PID, vi.fn());
+    const press = (init: KeyboardEventInit) => {
+      const e = new KeyboardEvent("keypress", { bubbles: true, cancelable: true, ...init });
+      ta.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press({ key: "v", metaKey: true })).toBe(false);
+    expect(press({ key: "V", metaKey: true, shiftKey: true })).toBe(false);
+    expect(press({ key: "V", shiftKey: true })).toBe(true);
+    expect(press({ key: " " })).toBe(true);
+    // Elsewhere metaKey is Win / Super, and no menu is waiting for the key.
+    platform.mac = false;
+    try { expect(press({ key: "v", metaKey: true })).toBe(true); } finally { platform.mac = true; }
+    dispose();
+    host.remove();
   });
 
   it("hides a compositionend that had no start from xterm, which would send the whole textarea", () => {
