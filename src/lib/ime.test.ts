@@ -6,6 +6,12 @@ import {
   setupImeReplacementBridge,
 } from "@/lib/ime";
 
+const platform = vi.hoisted(() => ({ mac: true }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
+  get IS_MAC() { return platform.mac; },
+}));
+
 const DEL = 0x7f;
 const enc = (s: string) => Array.from(new TextEncoder().encode(s));
 
@@ -388,6 +394,9 @@ describe("setupImeReplacementBridge", () => {
     expect(press({ key: "V", metaKey: true, shiftKey: true })).toBe(false);
     expect(press({ key: "V", shiftKey: true })).toBe(true);
     expect(press({ key: " " })).toBe(true);
+    // Elsewhere metaKey is Win / Super, and no menu is waiting for the key.
+    platform.mac = false;
+    try { expect(press({ key: "v", metaKey: true })).toBe(true); } finally { platform.mac = true; }
     dispose();
     host.remove();
   });

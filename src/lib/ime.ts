@@ -3,6 +3,8 @@
 // Native composition, including its trailing commit, stays with xterm.
 // See docs/gotchas.md for the failure sequence.
 
+import { IS_MAC } from "@/lib/platform";
+
 const DEL = 0x7f;
 
 // xterm handles insertText, paste and line breaks separately. These events
@@ -130,7 +132,8 @@ export function setupImeReplacementBridge(
   // event that reads it. xterm has already sent the key, so keep it out.
   // Not with ⌘ held: WKWebView hands a ⌘ key to the app menu only if the page
   // leaves its keypress alone, and cancelling it killed ⌘V in the terminal.
-  const onKeypress = (e: Event) => { if (!(e as KeyboardEvent).metaKey) e.preventDefault(); };
+  // macOS only: elsewhere metaKey is the Win / Super key.
+  const onKeypress = (e: Event) => { if (!(IS_MAC && (e as KeyboardEvent).metaKey)) e.preventDefault(); };
   ta.addEventListener("keypress", onKeypress, true);
   ta.addEventListener("blur", resyncSoon, true);
   return () => {

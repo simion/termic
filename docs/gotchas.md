@@ -128,7 +128,7 @@ only in screen-reader mode, and a `compositionend` with no
 `compositionend`; which app or input source sends it in the wild is not
 known.
 
-The `keypress` is left alone while ⌘ is held. On macOS, WKWebView passes a ⌘
+On macOS the `keypress` is left alone while ⌘ is held. WKWebView passes a ⌘
 key on to the app menu only when the page did not cancel it, so cancelling
 every `keypress` stopped ⌘V in the terminal (2.6.9 to 2.6.11), and with it
 dictation apps such as Wispr Flow, which insert their text by pressing ⌘V.
