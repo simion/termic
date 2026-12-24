@@ -128,6 +128,15 @@ only in screen-reader mode, and a `compositionend` with no
 `compositionend`; which app or input source sends it in the wild is not
 known.
 
+The `keypress` is left alone while ⌘ is held. On macOS, WKWebView passes a ⌘
+key on to the app menu only when the page did not cancel it, so cancelling
+every `keypress` stopped ⌘V in the terminal (2.6.9 to 2.6.11), and with it
+dictation apps such as Wispr Flow, which insert their text by pressing ⌘V.
+Checked in a bare WKWebView with a Paste menu item: it runs with no guard,
+does not run when every `keypress` is cancelled, and runs again when only ⌘
+is let through. A synthetic DOM event cannot show this, because it never
+reaches the menu.
+
 ## Two `invoke`s in a row are not two writes in a row
 
 `ipc.ptyWrite` is ordered per PTY (`src/lib/orderedSend.ts`), and has to be.

@@ -376,6 +376,22 @@ describe("setupImeReplacementBridge", () => {
     expect(press()).toBe(false);
   });
 
+  it("leaves a ⌘ keypress alone, or WKWebView never runs the menu's Paste for ⌘V", () => {
+    const { host, ta } = mountTerminal();
+    const dispose = setupImeReplacementBridge(host, () => PID, vi.fn());
+    const press = (init: KeyboardEventInit) => {
+      const e = new KeyboardEvent("keypress", { bubbles: true, cancelable: true, ...init });
+      ta.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press({ key: "v", metaKey: true })).toBe(false);
+    expect(press({ key: "V", metaKey: true, shiftKey: true })).toBe(false);
+    expect(press({ key: "V", shiftKey: true })).toBe(true);
+    expect(press({ key: " " })).toBe(true);
+    dispose();
+    host.remove();
+  });
+
   it("hides a compositionend that had no start from xterm, which would send the whole textarea", () => {
     const host = document.createElement("div");
     const ta = document.createElement("textarea");

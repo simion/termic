@@ -128,7 +128,9 @@ export function setupImeReplacementBridge(
   // them here too, and Backspace never removes them. The box then holds the
   // whole line typed in capitals, ready to be sent again by any composition
   // event that reads it. xterm has already sent the key, so keep it out.
-  const onKeypress = (e: Event) => e.preventDefault();
+  // Not with ⌘ held: WKWebView hands a ⌘ key to the app menu only if the page
+  // leaves its keypress alone, and cancelling it killed ⌘V in the terminal.
+  const onKeypress = (e: Event) => { if (!(e as KeyboardEvent).metaKey) e.preventDefault(); };
   ta.addEventListener("keypress", onKeypress, true);
   ta.addEventListener("blur", resyncSoon, true);
   return () => {
