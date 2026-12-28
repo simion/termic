@@ -96,7 +96,10 @@ describe("idle build-folder cleanup", () => {
   it("opening a freed task with no setup script says so, and clears the marker", async () => {
     await ensureActiveTask(taskId);
     await waitForText(`Build folders in ${NAME} were freed`);
-    await browser.waitUntil(() => !read().artifacts_freed_at, { timeout: 8_000, timeoutMsg: "marker never cleared" });
+    // 15s, matching the other waits in this file: on a loaded CI runner the
+    // mark-active IPC roundtrip (a blocking disk write) can lag behind a
+    // PTY spawn, and 8s flaked under that load (#523 follow-up).
+    await browser.waitUntil(() => !read().artifacts_freed_at, { timeout: 15_000, timeoutMsg: "marker never cleared" });
     expect(read().last_active_at).toBeTruthy();
     expect(await browser.execute(
       (id) => (window.__termic!.useApp.getState().tabs[id] ?? []).some((t: any) => t.runTab?.kind === "setup"),
@@ -129,6 +132,9 @@ describe("idle build-folder cleanup", () => {
       ),
       { timeout: 15_000, timeoutMsg: "opening the freed task did not start its setup script" },
     );
-    await browser.waitUntil(() => !read().artifacts_freed_at, { timeout: 8_000, timeoutMsg: "marker never cleared" });
+    // 15s, matching the other waits in this file: on a loaded CI runner the
+    // mark-active IPC roundtrip (a blocking disk write) can lag behind a
+    // PTY spawn, and 8s flaked under that load (#523 follow-up).
+    await browser.waitUntil(() => !read().artifacts_freed_at, { timeout: 15_000, timeoutMsg: "marker never cleared" });
   });
 });

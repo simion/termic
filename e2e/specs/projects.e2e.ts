@@ -2464,6 +2464,15 @@ describe("multi main checkout (New Task dialog)", () => {
       (row.querySelector('[data-testid="edit-member-include"]') as HTMLElement).click();
     }, name);
     await clickRow("alpha");
+    // Wait for the include-toggle's re-render before querying alpha's row
+    // again: without it, the two toggles fired back-to-back can race on a
+    // slower CI runner and leave the wrong member checked (#523 follow-up).
+    await browser.waitUntil(
+      async () => (await browser.execute(() =>
+        document.querySelector('[data-testid="edit-member-row"][data-member-name="alpha"]')
+          ?.getAttribute("data-member-checked"))) === "true",
+      { timeout: 5_000, timeoutMsg: "the alpha row never checked" },
+    );
     // Pin the add's mode explicitly — the app-wide member-mode memory is
     // order-dependent across the spec, so force Worktree either way.
     await browser.execute(() => {
@@ -2473,6 +2482,12 @@ describe("multi main checkout (New Task dialog)", () => {
       ) as HTMLButtonElement;
       btn.click();
     });
+    await browser.waitUntil(
+      async () => (await browser.execute(() =>
+        document.querySelector('[data-testid="edit-member-row"][data-member-name="alpha"]')
+          ?.getAttribute("data-member-mode"))) === "worktree",
+      { timeout: 5_000, timeoutMsg: "alpha never flipped to worktree mode" },
+    );
     await clickRow("beta");
     // Colon, not an em dash: CLAUDE.md bans em dashes in user-visible text,
     // and this string arrived with one.
