@@ -6,6 +6,7 @@
 // and mounting all of them to read their text would fire every page's IPC.
 // Each catalog block belongs to one page, which is what a hit routes to.
 
+import { IS_MAC } from "@/lib/platform";
 import type { View } from "@/store/app";
 
 export type SettingsTab = NonNullable<View["settingsTab"]>;
@@ -27,6 +28,10 @@ const BLOCKS: Record<string, Record<string, SettingsTab>> = {
   secrets: { manage: "secrets" },
 };
 
+/** Mirrors ShortcutsSection's HIDDEN_ON_MAC: these rows don't render on
+ *  macOS, so a search hit for them would route to nothing. */
+const HIDDEN_ON_MAC = new Set(["terminalCopy", "terminalPaste"]);
+
 /** Catalog markup -> what the reader sees: `{{x}}` placeholders become an
  *  ellipsis, `<0>`/`<strong>` Trans tags drop. */
 export function plain(s: string): string {
@@ -47,7 +52,11 @@ export function buildIndex(bundle: Bundle): SearchEntry[] {
       out.push({ tab, text, key });
     } else if (node && typeof node === "object") {
       // a plural set reads as one setting: keep its _other form
-      for (const [k, v] of Object.entries(node)) if (!/_(zero|one|two|few|many)$/.test(k)) walk(v, `${key}.${k}`, tab);
+      for (const [k, v] of Object.entries(node)) {
+        if (/_(zero|one|two|few|many)$/.test(k)) continue;
+        if (IS_MAC && key === "settings:shortcuts.defs" && HIDDEN_ON_MAC.has(k)) continue;
+        walk(v, `${key}.${k}`, tab);
+      }
     }
   };
   for (const [ns, blocks] of Object.entries(BLOCKS)) {

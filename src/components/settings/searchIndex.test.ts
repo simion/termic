@@ -1,8 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import en from "@/locales/en";
-import { buildIndex, plain, search, snippet } from "./searchIndex";
 
-const index = buildIndex(ns => (en as unknown as Record<string, Record<string, unknown>>)[ns]);
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
+  get IS_MAC() { return platform.mac; },
+}));
+
+const { buildIndex, plain, search, snippet } = await import("./searchIndex");
+
+const bundle = (ns: string) => (en as unknown as Record<string, Record<string, unknown>>)[ns];
+const index = buildIndex(bundle);
 
 describe("settings search index", () => {
   it("strips placeholders and Trans tags", () => {
@@ -17,6 +25,18 @@ describe("settings search index", () => {
 
   it("leaves out text no settings page shows", () => {
     expect(index.some(e => e.key.startsWith("settings:rail") || e.key.startsWith("remote:sidebar"))).toBe(false);
+  });
+
+  it("leaves out terminal copy/paste shortcuts on macOS, where that row doesn't render", () => {
+    platform.mac = true;
+    const macIndex = buildIndex(bundle);
+    expect(macIndex.some(e => e.key.startsWith("settings:shortcuts.defs.terminalCopy"))).toBe(false);
+    expect(macIndex.some(e => e.key.startsWith("settings:shortcuts.defs.terminalPaste"))).toBe(false);
+    expect(macIndex.some(e => e.key.startsWith("settings:shortcuts.defs.toggleTerminal"))).toBe(true);
+    platform.mac = false;
+    const otherIndex = buildIndex(bundle);
+    expect(otherIndex.some(e => e.key.startsWith("settings:shortcuts.defs.terminalCopy"))).toBe(true);
+    expect(otherIndex.some(e => e.key.startsWith("settings:shortcuts.defs.terminalPaste"))).toBe(true);
   });
 
   it("folds plural pairs into one entry", () => {

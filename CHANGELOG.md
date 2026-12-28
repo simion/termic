@@ -4,7 +4,7 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.6.11] - 2026-12-23
+## [2.6.12] - 2026-12-28
 
 See and mute your calls from the sidebar, and your window opens where you left it.
 
@@ -46,6 +46,7 @@ See and mute your calls from the sidebar, and your window opens where you left i
 - Linux: the minimize, maximize and close buttons are back under niri, sway, i3 and river, which draw none of their own.
 - A Markdown note with a header block or lines such as "Status: done" is no longer shown as YAML. (#517)
 - A syntax picked for a shared scratchpad is now remembered.
+- Settings search no longer suggests "Paste into terminal" on a Mac, where that shortcut doesn't exist. (#523)
 
 ## [2.6.3] - 2026-12-22
 
