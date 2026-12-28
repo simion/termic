@@ -75,17 +75,21 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
       + "need the footer's 2s poll (and the popover's 1.5s) to run at least once",
   },
   "settings.e2e.ts": {
-    count: 2,
-    why: "AgentsSection writes its copy 500ms after an edit and the timer outlives "
-      + "the page, so the next case has to start past it; and a negative: a held "
-      + "\"Updated to\" row must NOT go when its 10 s countdown would have run out",
+    count: 1,
+    why: "a negative: a held \"Updated to\" row must NOT go when its 10 s "
+      + "countdown would have run out",
+  },
+  "settings-agents.e2e.ts": {
+    count: 1,
+    why: "AgentsSection writes its copy 500ms after an edit and the timer "
+      + "outlives the page, so the next case has to start past it",
   },
   "sidebar-filter.e2e.ts": {
     count: 2,
     why: "two negatives: the paused project filter's slashed icon must NOT open "
       + "the bar, and a bar a query closed must NOT reopen when the query clears",
   },
-  "tabs-layout.e2e.ts": {
+  "tabs-layout-chrome.e2e.ts": {
     count: 4,
     why: "four 'the walk did not move' negatives (a plain Tab, Settings open, the "
       + "gesture switched off, the old Ctrl-Tab after a rebind). The switch is "
