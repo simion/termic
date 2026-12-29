@@ -105,7 +105,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
       + "change must NOT undo one opened here",
   },
   "remote.e2e.ts": {
-    count: 5,
+    count: 6,
     why: "negatives: a resync of the box must not undo a pin and a name the "
       + "desktop set, so the store is read after the resync window; an optional "
       + "server update must NOT restart the box, and a newer box must NOT be "
@@ -113,7 +113,9 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
       + "A focus on a terminal sized elsewhere must NOT take its size back (that "
       + "ping-ponged two windows); nothing fires for a reclaim that never happens. "
       + "A terminal closed offline is killed after remote_client's 1.5 s KILL_GRACE, "
-      + "which the spec outlasts before reconnecting",
+      + "which the spec outlasts before reconnecting. "
+      + "A turn that ends while the phone's app is in the background must NOT be "
+      + "read by its open chat: two turns of the host's 1 s chat loop",
   },
   "task.e2e.ts": {
     count: 2,

@@ -169,8 +169,8 @@ export function aggregateTabsState(term: TerminalTab[]): "working" | "waiting" |
 /** Aggregate one state per LIVE task, matching the sidebar's own signal
  *  (lib/waitingAgents.ts): a tab blocked on the user (attention) wins,
  *  then working, then a finished turn (done), else idle. A task with no
- *  terminal tabs reports "inactive" rather than being omitted, so the
- *  CLI can say "no agent open" instead of "unknown". */
+ *  terminal tabs, or a stopped one, reports "inactive" rather than being
+ *  omitted, so the CLI can say "no agent open" instead of "unknown". */
 export function computeAgentStates(s: AppState = useApp.getState(), machines: MachineView[] = useRemote.getState().machines): Record<string, TaskAgentState> {
   const states: Record<string, TaskAgentState> = {};
   for (const task of s.tasks) {
@@ -209,7 +209,15 @@ export function computeAgentStates(s: AppState = useApp.getState(), machines: Ma
       };
       continue;
     }
-    const state = aggregateTabsState(term);
+    // Stopped (`stopTask`): it left `mountedTasks` and nothing runs in its
+    // tabs, which stay only so it can resume. Reporting that as "idle" left a
+    // phone's list offering Stop for an agent already gone. A task that is
+    // starting has no PTY yet either, but is mounted, and stays "idle": a
+    // `wait` must not read a spawn as an agent that went away. Only "idle"
+    // gives way: a status set by hand on a stopped task is still a status.
+    const aggregate = aggregateTabsState(term);
+    const stopped = !s.mountedTasks.has(task.id) && !term.some(t => t.ptyId);
+    const state = aggregate === "idle" && stopped ? "inactive" : aggregate;
     const queued = term.reduce((n, t) => n + (t.queue?.length ?? 0), 0);
     const capable = term.some(t => workDoneCapable(t.cli, s.agents));
     const tab_states = term.filter(t => !t.paneId).map(t => computeTabState(t, s.agents));
@@ -266,7 +274,7 @@ export function initAgentStatePush(): () => void {
   // drag, a pref, a selection) used to arm the timer and rebuild the whole
   // payload just to find it unchanged.
   const unsub = useApp.subscribe((s, prev) => {
-    if (s.tabs === prev.tabs && s.tasks === prev.tasks && s.agents === prev.agents) return;
+    if (s.tabs === prev.tabs && s.tasks === prev.tasks && s.agents === prev.agents && s.mountedTasks === prev.mountedTasks) return;
     schedule();
   });
   // A server task's state moves on the box.

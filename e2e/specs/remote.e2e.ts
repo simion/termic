@@ -41,7 +41,7 @@ function parseLink(link: string) {
 
 /** A fake phone connecting with a pairing link. Resolves once welcomed,
  *  with a promise that settles when the app closes the connection. */
-function phone(link: string, id: string, name: string) {
+function phone(link: string, id: string, name: string, caps: string[] = []) {
   const l = parseLink(link);
   return new Promise<{ welcome: any; closed: Promise<number>; close(): void; send(m: object): void; seen: any[] }>((resolve, reject) => {
     const ws = new WebSocket(`ws://${l.hosts[0]}/termic-peer/v1/stream`);
@@ -58,7 +58,7 @@ function phone(link: string, id: string, name: string) {
         tx = key(l.key, s, "c2s", l.id, id);
         rx = key(l.key, s, "s2c", l.id, id);
         ws.send(Buffer.concat([salt, Buffer.from(id, "hex")]));
-        ws.send(seal(tx, 0, { t: "hello", v: 1, name, kind: "phone", caps: [], os: "ios", app_version: "9.9.9" }));
+        ws.send(seal(tx, 0, { t: "hello", v: 1, name, kind: "phone", caps, os: "ios", app_version: "9.9.9" }));
         return;
       }
       const m = open(rx!, rn++, f);
@@ -415,6 +415,64 @@ describe("Phones and servers", () => {
       return !s.mountedTasks.has(t) && s.activeTaskId !== t && !(s.tabs[t] ?? []).some((x: any) => x.ptyId);
     }, task), { timeout: 10_000, timeoutMsg: "the task was not stopped here" });
     await cliRpc({ cmd: "archive", task: "outside-stop", force: true });
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
+    await waitVisible('[data-testid="mobile-section"]');
+  });
+
+  it("tells a phone that a stopped agent is not running, and stays right on its next connection", async () => {
+    // Its tab stays for the resume, and the task was reported "idle": the
+    // phone's list went on offering Stop for an agent already gone.
+    const task = await openTask("phone-stop");
+    await waitForAgentPty(task);
+    const p = await phone(link, phoneId, "My iPhone", ["tasks"]);
+    const row = (from: { seen: any[] }) => from.seen.filter(m => m.t === "tasks").at(-1)?.tasks.find((r: any) => r.id === task);
+    await browser.waitUntil(() => row(p)?.tabs?.some((t: any) => t.live), { timeout: 10_000, timeoutMsg: "the phone never saw it running" });
+    expect(row(p).state).not.toBe("inactive");
+    p.send({ t: "call", id: "stop-1", req: { id: "stop-1", cmd: "stop", task } });
+    await browser.waitUntil(() => p.seen.some(m => m.t === "reply" && m.id === "stop-1"), { timeout: 15_000, timeoutMsg: "no answer to the stop" });
+    expect(p.seen.find(m => m.t === "reply" && m.id === "stop-1").reply).toMatchObject({ ok: true });
+    await browser.waitUntil(() => row(p)?.state === "inactive", { timeout: 10_000, timeoutMsg: `the phone still reads ${row(p)?.state}` });
+    // Not a passing state: a later list says the same.
+    const again = await phone(link, phoneId, "My iPhone", ["tasks"]);
+    await browser.waitUntil(() => !!row(again), { timeout: 10_000, timeoutMsg: "no list on the next connection" });
+    expect(row(again).state).toBe("inactive");
+    p.close(); again.close();
+    await cliRpc({ cmd: "archive", task: "phone-stop", force: true });
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
+    await waitVisible('[data-testid="mobile-section"]');
+  });
+
+  it("reads what an agent finishes while a phone has its chat open, and only while the app is in front", async () => {
+    const task = await openTask("phone-reads");
+    await waitForAgentPty(task);
+    await browser.execute(() => window.__termic!.useApp.getState().setActiveTask(null));
+    const finish = () => browser.execute((t) => {
+      const s = window.__termic!.useApp.getState();
+      const tab = s.tabs[t].find((x: any) => x.type === "terminal")!;
+      s.patchTab(t, tab.id, { workState: "done", workDoneAt: Date.now() });
+    }, task);
+    const work = () => browser.execute((t) => (window.__termic!.useApp.getState().tabs[t].find((x: any) => x.type === "terminal") as any).workState, task);
+    const p = await phone(link, phoneId, "My iPhone", ["tasks", "notice"]);
+    // Finished before the visit: opening the chat reads it.
+    await finish();
+    expect(await work()).toBe("done");
+    p.send({ t: "chat_open", task });
+    await browser.waitUntil(async () => await work() === "idle", { timeout: 5_000, timeoutMsg: "opening the chat did not read it" });
+    // Finishes while it is on screen there, with no new words in the chat.
+    await finish();
+    await browser.waitUntil(async () => await work() === "idle", { timeout: 5_000, timeoutMsg: "a finish under the phone's eyes stayed unread" });
+    // The app in the background with the chat still open: nobody read it.
+    p.send({ t: "away" });
+    p.send({ t: "ping" });
+    await browser.waitUntil(() => p.seen.some(m => m.t === "pong"), { timeout: 5_000, timeoutMsg: "no answer after away" });
+    await finish();
+    // Outlasts two turns of the host's 1 s chat loop (chat_loop): it must NOT clear.
+    await browser.pause(2_500);
+    expect(await work()).toBe("done");
+    p.send({ t: "back" });
+    await browser.waitUntil(async () => await work() === "idle", { timeout: 5_000, timeoutMsg: "coming back did not read it" });
+    p.close();
+    await cliRpc({ cmd: "archive", task: "phone-reads", force: true });
     await browser.execute(() => window.__termic!.useApp.getState().openSettings("mobile"));
     await waitVisible('[data-testid="mobile-section"]');
   });

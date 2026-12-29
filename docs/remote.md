@@ -127,6 +127,13 @@ Three rules keep it cheap:
 
 ### What a task row carries
 
+`state` is `inactive` for a stopped task too, though it keeps its tab for
+the resume (`computeAgentStates`): reported "idle", a phone went on
+offering Stop. One that is starting has no PTY yet either, but is mounted,
+and stays `idle`. `since_ms` is kept per CONNECTION: the same finished turn
+carries another stamp on the next one, so a client must not use it to
+recognise a turn across a reconnect.
+
 `id, name, project, agent, branch, state, tabs, diff, created,
 is_main_checkout`, plus `since_ms` (when the state last changed),
 `activity` (while working: the agent's status line) and `question` (while
@@ -173,7 +180,9 @@ the client's last list into `prev[drop..drop+keep]` followed by `turns`
 (`wire::chat_delta`; the window slides and the last turn grows, so it is
 usually one or two turns). The first one carries the whole list; one that
 does not fit the client's list makes it send `chat_open` again, as a
-reconnect does. `chat_close`, or another `chat_open`, ends it. Before,
+reconnect does. `chat_close`, or another `chat_open`, ends it. An open chat
+is a visit: opening it marks the task read, and so does each later finish
+while a phone app that takes notices is in front (not after `away`). Before,
 the phone asked for the whole `transcript` every 5 s while an agent
 worked: 100-250 KB each time for a long session, which used up the relay's
 hourly budget in about 25 minutes and queued taps behind it. A client

@@ -411,20 +411,35 @@ fn chat_loop(s: &Session, gen: u64, task: &str, tab: Option<&str>) {
                 if cfg!(debug_assertions) {
                     dlog(&format!("[remote] chat push: {} new of {} turns", rest.len(), turns.len()));
                 }
-                send(s, ServerMsg::Chat { task: task_id, drop, keep, turns: rest, error: None });
+                send(s, ServerMsg::Chat { task: task_id.clone(), drop, keep, turns: rest, error: None });
                 sent = turns;
                 first = false;
                 last_err = None;
             }
             Ok(_) => {}
             Err(e) if last_err.as_ref() != Some(&e) => {
-                send(s, ServerMsg::Chat { task: task_id, drop: 0, keep: sent.len(), turns: Vec::new(), error: Some(e.clone()) });
+                send(s, ServerMsg::Chat { task: task_id.clone(), drop: 0, keep: sent.len(), turns: Vec::new(), error: Some(e.clone()) });
                 last_err = Some(e);
             }
             Err(_) => {}
         }
+        // It finished while on screen there. Its last words usually land
+        // before the hook that says done, so the push above came too early
+        // to clear it, and the task the phone had just watched finish
+        // stayed "done". Notices are registered only while the app is in
+        // front: a chat left open in a pocket reads nothing.
+        if s.notices.lock().unwrap().is_some() && has_done_tab(&s.host.agent_cache().snapshot(), &task_id) {
+            seen_by_remote(s, &task_id);
+        }
         std::thread::sleep(every);
     }
+}
+
+/// Whether a tab of this task shows a finished turn nobody has read.
+fn has_done_tab(snap: &crate::cli_server::AgentSnapshot, task_id: &str) -> bool {
+    snap.states.get(task_id).is_some_and(|st| {
+        st.tab_states.iter().chain(st.pane_tab_states.iter()).any(|t| t.state.as_deref() == Some("done"))
+    })
 }
 
 fn send(s: &Session, msg: ServerMsg) {

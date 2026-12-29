@@ -51,6 +51,7 @@ function statesFor(tabs: Record<string, Tab[]>) {
   useApp.setState({
     tasks: Object.keys(tabs).map(id => task(id)),
     tabs,
+    mountedTasks: new Set(Object.keys(tabs)),
   });
   return computeAgentStates();
 }
@@ -79,6 +80,33 @@ describe("computeAgentStates aggregation", () => {
     expect(s.dormant).toEqual({
       state: "inactive", tabs: 0, queued: 0, capable: false, tab_states: [], hydrated: true, props: [],
     });
+  });
+
+  it("reports a stopped task as 'inactive' though it keeps its tab", () => {
+    // Running, then stopped: the tab stays so it can resume. A phone's list
+    // read "idle" here and went on offering Stop.
+    const running = { stopped: [term({ ptyId: "p1", workState: "working" })] };
+    expect(statesFor(running).stopped.state).toBe("working");
+    useApp.getState().stopTask("stopped");
+    const s = computeAgentStates().stopped;
+    expect(s.state).toBe("inactive");
+    expect(s.tabs).toBe(1);
+    expect(s.tab_states[0].live).toBe(false);
+  });
+
+  it("a stopped agent's question goes with it", () => {
+    statesFor({ asked: [term({ ptyId: "p1", unread: { reason: "attention" } })] });
+    useApp.getState().stopTask("asked");
+    expect(computeAgentStates().asked.state).toBe("inactive");
+  });
+
+  it("a task that is starting (mounted, no PTY yet) is not 'inactive'", () => {
+    expect(statesFor({ starting: [term({})] }).starting.state).toBe("idle");
+  });
+
+  it("a status set by hand on a stopped task still shows", () => {
+    useApp.setState({ tasks: [task("marked")], tabs: { marked: [term({ workState: "done" })] }, mountedTasks: new Set() });
+    expect(computeAgentStates().marked.state).toBe("done");
   });
 
   it("marks a task the UI has never loaded as unhydrated, not as empty", () => {

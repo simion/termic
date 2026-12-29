@@ -1114,13 +1114,14 @@ export const useApp = create<AppState>((set, get) => ({
       mounted.delete(taskId);
       // The unmount kills the PTYs; clear the fields that imply a live
       // one. Broadcast targets tabs by `ptyId`, and a stale "working"
-      // workState would spin the sidebar indicator forever. CLI-queued
+      // workState would spin the sidebar indicator forever; a question it
+      // was asking went with it, so its "Needs you" goes too. CLI-queued
       // prompts fail fast: nothing will drain a stopped task's queue,
       // and a pending `send --wait` must get its exit 9 now, not hang.
       const cleared = failCliQueuedPromptsInTabs(
         (s.tabs[taskId] ?? []).map(t =>
           t.type === "terminal"
-            ? { ...t, ptyId: undefined, lastInputAt: null, lastOutputAt: null, firstOutputAt: null, agentReadyAt: null, workState: undefined }
+            ? { ...t, ptyId: undefined, lastInputAt: null, lastOutputAt: null, firstOutputAt: null, agentReadyAt: null, workState: undefined, unread: null }
             : t,
         ),
         "the task was stopped before the queued prompt delivered",
