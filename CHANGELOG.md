@@ -4,6 +4,18 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.13] - 2026-12-30
+
+Slash commands and goals now show in the phone's chat, with their results.
+
+### Features
+- Phone: slash commands, skills and `!` commands you send to Claude Code now show in the chat with what they printed, such as "Goal cleared" after `/goal clear`. The chat also says when a goal is achieved.
+
+### Bug fixes
+- Phone: a task you stopped no longer shows as idle with a Stop button, and `termic list` now says it is inactive.
+- Phone: an agent that finishes while you have its chat open is marked as read right away.
+- Phone: dictating to Claude Code works again. It failed with "Claude Code is not at its prompt" when the session had a name.
+
 ## [2.6.12] - 2026-12-28
 
 See and mute your calls from the sidebar, and your window opens where you left it.
