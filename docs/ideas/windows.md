@@ -17,7 +17,7 @@ grep for the symbol next to it.
   Seatbelt mode reads as Off (done).
 - Closing the window quits. The app draws its own title bar (done:
   `WindowControls`, no native frame).
-- Experimental: no Authenticode signing, and the release's Windows job stays
+- Experimental: Authenticode signing off until its secrets exist, and the release's Windows job stays
   out of the release job's `needs` (done: `build-windows` / `release-windows`
   in `release.yml`), until someone decides Windows is supported.
 
@@ -156,9 +156,10 @@ that pin the unix layouts are `#[cfg(unix)]`
     Defender or the indexer on a fresh `.git`, or a handle termic itself
     keeps; `handle.exe` on a Windows machine would tell which.
 - **Release.** Done: `build-windows` and `release-windows` in `release.yml`.
-  Left: Authenticode signing
-  (Azure Trusted Signing through `bundle.windows.signCommand`) or accept the
-  SmartScreen warning, and a real update from one release to the next
+  Authenticode signing is wired (Artifact Signing through
+  `bundle.windows.signCommand`, see [../windows.md](../windows.md) "Code
+  signing"). Left: an Artifact Signing account and its secrets, and a real
+  update from one release to the next
   observed on a Windows machine (does the app come back after the passive
   install).
 
