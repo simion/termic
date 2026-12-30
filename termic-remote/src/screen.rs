@@ -26,15 +26,16 @@ pub fn render(bytes: &[u8], rows: u16, cols: u16) -> Vec<String> {
 /// A screen kept live from every byte of a PTY's output. Claude Code draws
 /// only the cells that changed, so once its last full frame has left the
 /// retained output, a replayed tail shows little more than its level meter.
-pub struct Screen(vt100::Parser);
+pub struct Screen(vt100::Parser, Repeats);
 
 impl Screen {
     pub fn new(rows: u16, cols: u16) -> Screen {
-        Screen(vt100::Parser::new(rows.max(2), cols.max(10), 0))
+        Screen(vt100::Parser::new(rows.max(2), cols.max(10), 0), Repeats::default())
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.0.process(bytes);
+        let bytes = self.1.expand(bytes);
+        self.0.process(&bytes);
     }
 
     pub fn resize(&mut self, rows: u16, cols: u16) {
@@ -48,6 +49,94 @@ impl Screen {
     pub fn lines(&self) -> Vec<String> {
         let cols = self.0.screen().size().1;
         self.0.screen().rows(0, cols).map(|r| r.trim_end().to_string()).collect()
+    }
+}
+
+/// Writes out REP (`CSI n b`, the last character n more times), which vt100
+/// ignores. Claude Code draws its rules with it since 2.1.35x: the one above
+/// its input box came out as a single dash and the session's name, so the
+/// box was not found and dictation answered "not at its prompt". Kept
+/// between calls: a sequence can be split over two reads.
+#[derive(Default)]
+struct Repeats {
+    state: Esc,
+    /// The escape sequence being read, passed on once it is known not to be REP.
+    held: Vec<u8>,
+    /// The last character printed, as UTF-8.
+    last: Vec<u8>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Esc {
+    #[default]
+    Text,
+    Start,
+    Csi,
+    /// An OSC, DCS or the like: its text is not printed.
+    Str,
+}
+
+impl Repeats {
+    /// No screen is wider: a bogus count must not fill the memory.
+    const MOST: usize = 1000;
+
+    fn expand(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(bytes.len() + 64);
+        for &b in bytes {
+            if b == 0x1b {
+                out.append(&mut self.held);
+                self.held.push(b);
+                self.state = Esc::Start;
+                continue;
+            }
+            match self.state {
+                Esc::Text => {
+                    if b & 0xc0 == 0x80 {
+                        self.last.push(b);
+                    } else if b >= 0x20 && b != 0x7f {
+                        self.last.clear();
+                        self.last.push(b);
+                    }
+                    out.push(b);
+                }
+                Esc::Start => {
+                    self.held.push(b);
+                    self.state = match b {
+                        b'[' => Esc::Csi,
+                        b']' | b'P' | b'_' | b'^' | b'X' => Esc::Str,
+                        0x20..=0x2f => Esc::Start,
+                        _ => Esc::Text,
+                    };
+                    if self.state != Esc::Csi {
+                        out.append(&mut self.held);
+                    }
+                }
+                Esc::Csi => {
+                    self.held.push(b);
+                    if !(0x40..=0x7e).contains(&b) {
+                        continue;
+                    }
+                    self.state = Esc::Text;
+                    let n = &self.held[2..self.held.len() - 1];
+                    if b == b'b' && n.iter().all(u8::is_ascii_digit) {
+                        let n = std::str::from_utf8(n).ok().and_then(|n| n.parse().ok()).unwrap_or(1usize);
+                        for _ in 0..n.clamp(1, Self::MOST) {
+                            out.extend_from_slice(&self.last);
+                        }
+                        self.held.clear();
+                    } else {
+                        out.append(&mut self.held);
+                    }
+                }
+                Esc::Str => {
+                    out.push(b);
+                    if b == 0x07 {
+                        self.state = Esc::Text;
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -1398,6 +1487,26 @@ to settings.json)
         assert_eq!(claude_voice(&open).input.as_deref(), Some(""));
         // The meter drawn at the start of an empty box.
         assert_eq!(claude_voice(&screen("listening…", &["❯ ▆"], "")).input.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_repeated_character_is_drawn_as_many_times() {
+        // Claude Code's box with a named session: both rules use REP.
+        let frame = "\x1b[2J\x1b[2H\x1b[38;2;136;136;136m─\x1b[17b my-task ─\r\x1b[B\x1b[m❯ hi\r\x1b[B\x1b[38;2;136;136;136m─\x1b[28b─\x1b[m";
+        let lines = render(frame.as_bytes(), 6, 30);
+        assert_eq!(lines[1], format!("{} my-task ─", "─".repeat(18)));
+        assert_eq!(lines[3], "─".repeat(30));
+        assert_eq!(claude_voice(&lines).input.as_deref(), Some("hi"));
+        // Split anywhere, it is the same screen.
+        for cut in 1..frame.len() {
+            let mut s = Screen::new(6, 30);
+            s.feed(&frame.as_bytes()[..cut]);
+            s.feed(&frame.as_bytes()[cut..]);
+            assert_eq!(s.lines(), lines, "cut at {cut}");
+        }
+        // A title's or a link's text is not the last character, no count is one.
+        assert_eq!(render(b"a\x1b]0;title\x07\x1b[2b\x1b]8;;\x1b\\\x1b[b", 2, 20)[0], "aaaa");
+        assert_eq!(render(b"\x1b[5bok", 2, 20)[0], "ok");
     }
 
     #[test]
