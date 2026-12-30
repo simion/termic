@@ -84,6 +84,13 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
     // A tool call's place in `out`, by its id, for its result to land on.
     let mut calls: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut results: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The slash command (its place in `out`) its output lands on.
+    let mut command: Option<usize> = None;
+    // `/goal clear` was just drawn from the goal's own status.
+    let mut cleared = false;
+    // The goal last cleared or met: Claude writes its status again when it
+    // resumes or compacts, and it ended once.
+    let mut goal_over: Option<String> = None;
     // Claude's own "send the user this file" calls.
     let mut sends: std::collections::HashSet<String> = std::collections::HashSet::new();
     let sent = |queue: &mut Vec<(String, Option<String>)>, text: &str| {
@@ -151,6 +158,42 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
         }
         let kind = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
         let ts = v.get("timestamp").and_then(|t| t.as_str()).map(str::to_string);
+        // Commands Claude runs itself (`/rename`, `/goal clear`) are "user"
+        // or "system" lines, whichever (measured on 2.1.358: both).
+        if kind == "system" {
+            let text = v.get("content").and_then(|c| c.as_str()).unwrap_or("");
+            match v.get("subtype").and_then(|t| t.as_str()) {
+                Some("local_command") => {
+                    command_line(&mut out, &mut command, &mut cleared, text, &ts);
+                }
+                Some("informational") => {
+                    if let Some(name) = text.strip_prefix("Unknown command: ") {
+                        push_turn(&mut out, "user", name.to_string(), None, ts, Some("Unknown command".into()));
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        // How a goal ended. Cleared mid-turn, this is the only record of it;
+        // cleared while idle, the command's own lines follow.
+        if let Some(g) = v.get("attachment").filter(|a| kind == "attachment" && a.get("type").and_then(|t| t.as_str()) == Some("goal_status")) {
+            let goal = g.get("condition").and_then(|c| c.as_str()).unwrap_or("").to_string();
+            let is = |k: &str| g.get(k).and_then(|m| m.as_bool()) == Some(true);
+            if !is("met") {
+                goal_over = None;
+            } else if goal_over.as_ref() != Some(&goal) {
+                if is("sentinel") {
+                    push_turn(&mut out, "user", "/goal clear".into(), None, ts, bounded(&format!("Goal cleared: {goal}")));
+                    cleared = true;
+                } else {
+                    let why = g.get("reason").and_then(|r| r.as_str()).and_then(bounded);
+                    push_turn(&mut out, "tool", "Goal achieved".into(), Some("Goal".into()), ts, why);
+                }
+                goal_over = Some(goal);
+            }
+            continue;
+        }
         // A prompt sent while Claude is still mid-turn is not a user line:
         // Claude records it as a queued_command attachment and folds it into
         // the next tool result. It is still the person's words.
@@ -179,15 +222,10 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
         };
         match content {
             serde_json::Value::String(text) => {
-                // `/goal ship it` on an idle Claude: the goal is only in the
-                // command's output. Mid-turn it is a queued "Goal set: ..."
-                // prompt, so this is the same turn, in the same words.
-                if let Some(goal) = text.strip_prefix("<local-command-stdout>").and_then(|t| t.strip_suffix("</local-command-stdout>")).filter(|t| kind == "user" && t.starts_with("Goal set: ")) {
-                    push(&mut out, kind, goal.to_string(), None, None);
+                if kind == "user" && command_line(&mut out, &mut command, &mut cleared, text, &ts) {
                     continue;
                 }
-                // Claude records slash commands and local-command echoes as
-                // user lines wrapped in tags; they are not the person's words.
+                // What Claude wraps in tags is not the person's words.
                 if kind == "user" && (injected(text) || echo(&mut spoken, text)) {
                     continue;
                 }
@@ -202,6 +240,9 @@ fn parse_claude_all(jsonl: &str) -> Vec<Turn> {
                     match b.get("type").and_then(|t| t.as_str()) {
                         Some("text") => {
                             let text = b.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                            if kind == "user" && command_line(&mut out, &mut command, &mut cleared, &text, &ts) {
+                                continue;
+                            }
                             if kind == "user" && (injected(&text) || echo(&mut spoken, &text)) {
                                 continue;
                             }
@@ -305,8 +346,89 @@ fn agent_report(text: &str) -> Option<String> {
     (!report.is_empty()).then_some(report)
 }
 
-/// Text Claude records as a user line that is not the person's words: slash
-/// commands, local-command echoes, reminders, background-task notices.
+/// What is between `<tag>` and `</tag>`.
+fn tagged<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let rest = &text[text.find(&format!("<{tag}>"))? + tag.len() + 2..];
+    Some(&rest[..rest.find(&format!("</{tag}>"))?])
+}
+
+/// A line Claude writes for a slash command, a skill or a `!` command, or for
+/// what one printed. The command is the person's turn, as they typed it, and
+/// its output that turn's `detail`. `at`: where the last command is, for its
+/// output. `cleared`: the goal's own status already drew a `/goal clear`,
+/// which this command's lines may repeat. False when the line is none of these.
+fn command_line(out: &mut Vec<Turn>, at: &mut Option<usize>, cleared: &mut bool, text: &str, ts: &Option<String>) -> bool {
+    let typed = if text.starts_with("<command-") {
+        tagged(text, "command-name").map(|name| format!("{name} {}", tagged(text, "command-args").unwrap_or("")).trim().to_string())
+    } else if text.starts_with("<bash-input>") {
+        tagged(text, "bash-input").map(|c| format!("!{}", c.trim()))
+    } else {
+        None
+    };
+    if let Some(typed) = typed.filter(|t| !t.is_empty()) {
+        let again = std::mem::take(cleared)
+            && out.last().is_some_and(|t| t.role == "user" && t.text == "/goal clear")
+            && matches!(typed.as_str(), "/goal clear" | "/goal stop" | "/goal off" | "/goal reset" | "/goal none" | "/goal cancel");
+        if again {
+            if let Some(t) = out.last_mut() {
+                t.text = typed;
+            }
+        } else {
+            push_turn(out, "user", typed, None, ts.clone(), None);
+        }
+        *at = out.len().checked_sub(1);
+        return true;
+    }
+    let printed: Vec<&str> = ["local-command-stdout", "local-command-stderr", "bash-stdout", "bash-stderr"]
+        .iter()
+        .filter(|tag| text.starts_with("<local-command-std") || text.starts_with("<bash-std") && tag.starts_with("bash"))
+        .filter_map(|tag| tagged(text, tag))
+        .collect();
+    if printed.is_empty() {
+        return false;
+    }
+    let printed = plain(&printed.join("\n")).replace("(ctrl+o to see full summary)", "");
+    let printed = printed.trim_matches(['\n', '\r']).trim_end();
+    let goal = printed.trim().starts_with("Goal set: ");
+    match at.take().and_then(|i| out.get_mut(i)) {
+        // Mid-turn a goal is a queued "Goal set: ..." prompt: the same words
+        // here, so it is the same turn to a client.
+        Some(t) if goal => t.text = printed.trim().to_string(),
+        Some(t) => t.detail = bounded(printed).or(t.detail.take()),
+        None if goal => push_turn(out, "user", printed.to_string(), None, ts.clone(), None),
+        None => {}
+    }
+    true
+}
+
+/// Whether a turn is a command (`/rename x`, `!ls`), not words: never a name
+/// for the task. A path (`/tmp/a is empty`) is words.
+pub fn is_command(text: &str) -> bool {
+    let first = text.split_whitespace().next().unwrap_or("");
+    first.starts_with('!')
+        || first.strip_prefix('/').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.')))
+}
+
+/// `s` without its terminal colours (`ESC [ ... m` and the like).
+fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+        } else if chars.next() == Some('[') {
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Text Claude records as a user line that is not the person's words:
+/// leftover command tags, reminders, background-task notices.
 fn injected(text: &str) -> bool {
     ["<command-", "<local-command", "<system-reminder>", "<task-notification>", "[Request interrupted by user"].iter().any(|p| text.starts_with(p))
 }
@@ -1420,6 +1542,63 @@ text(result);"#;
         assert!(last_quiz(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"no"}]}}"#).is_none());
     }
 
+    /// (role, text, detail) of each turn.
+    fn lines(log: &[&str]) -> Vec<(String, String, String)> {
+        parse_claude_jsonl(&log.join("\n")).into_iter().map(|t| (t.role, t.text, t.detail.unwrap_or_default())).collect()
+    }
+    fn line(role: &str, text: &str, detail: &str) -> (String, String, String) {
+        (role.into(), text.into(), detail.into())
+    }
+
+    #[test]
+    fn slash_commands_are_the_persons_turns_with_what_they_printed() {
+        let got = lines(&[
+            r#"{"type":"system","subtype":"local_command","isMeta":false,"content":"<command-name>/rename</command-name>\n            <command-message>rename</command-message>\n            <command-args>my task</command-args>"}"#,
+            r#"{"type":"system","subtype":"local_command","isMeta":false,"content":"<local-command-stdout>Session renamed to: my task</local-command-stdout>"}"#,
+            r#"{"type":"user","isMeta":true,"message":{"content":"<local-command-caveat>The command below was run directly.</local-command-caveat>"}}"#,
+            r#"{"type":"user","message":{"content":"<command-name>/compact</command-name>\n<command-args></command-args>"}}"#,
+            r#"{"type":"user","message":{"content":"<local-command-stdout>\u001b[2mCompacted (ctrl+o to see full summary)\u001b[22m</local-command-stdout>"}}"#,
+            r#"{"type":"system","subtype":"informational","content":"Unknown command: /nope"}"#,
+            r#"{"type":"system","subtype":"informational","content":"Something else"}"#,
+            r#"{"type":"user","message":{"content":"<command-message>tidy</command-message>\n<command-name>/tidy</command-name>\n<command-args>the docs</command-args>"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}"#,
+            r#"{"type":"user","message":{"content":"<bash-input>ls</bash-input>"}}"#,
+            r#"{"type":"user","message":{"content":"<bash-stdout>a.js\nb.js</bash-stdout><bash-stderr></bash-stderr>"}}"#,
+            r#"{"type":"system","subtype":"local_command","content":"<command-name>/clear</command-name>\n<command-args></command-args>"}"#,
+            r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout></local-command-stdout>"}"#,
+        ]);
+        assert_eq!(got, [
+            line("user", "/rename my task", "Session renamed to: my task"),
+            line("user", "/compact", "Compacted"),
+            line("user", "/nope", "Unknown command"),
+            line("user", "/tidy the docs", ""),
+            line("assistant", "On it.", ""),
+            line("user", "!ls", "a.js\nb.js"),
+            line("user", "/clear", ""),
+        ]);
+        assert!(got.iter().filter(|l| l.0 == "user").all(|l| is_command(&l.1)));
+        assert!(!is_command("/tmp/a.txt is empty") && !is_command("fix the bug") && !is_command("/"));
+    }
+
+    #[test]
+    fn a_goal_ends_once_cleared_or_met() {
+        let set = r#"{"type":"attachment","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"ship it"}}"#;
+        let cleared = r#"{"type":"attachment","attachment":{"type":"goal_status","met":true,"sentinel":true,"condition":"ship it"}}"#;
+        let met = r#"{"type":"attachment","attachment":{"type":"goal_status","met":true,"condition":"ship it","reason":"It shipped."}}"#;
+        let cmd = r#"{"type":"system","subtype":"local_command","content":"<command-name>/goal</command-name>\n<command-args>clear</command-args>"}"#;
+        let said = r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Goal cleared: ship it</local-command-stdout>"}"#;
+        let none = r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>No goal set</local-command-stdout>"}"#;
+        let clear = line("user", "/goal clear", "Goal cleared: ship it");
+        // Mid-turn: the status is all there is.
+        assert_eq!(lines(&[set, cleared]), [clear.clone()]);
+        // Idle: the command's own lines follow it, one turn all the same.
+        assert_eq!(lines(&[set, cleared, cmd, said]), [clear.clone()]);
+        assert_eq!(lines(&[set, cleared, cmd, said, cmd, none])[1], line("user", "/goal clear", "No goal set"));
+        // Met, and written again on a resume.
+        assert_eq!(lines(&[set, met, met]), [line("tool", "Goal achieved", "It shipped.")]);
+        assert_eq!(lines(&[set, met, set, cleared]).len(), 2);
+    }
+
     #[test]
     fn a_goal_set_on_an_idle_claude_is_the_persons_turn() {
         let log = [
@@ -1452,6 +1631,7 @@ text(result);"#;
                 ("user".into(), "fix the login bug".into(), None),
                 ("assistant".into(), "Looking at it.".into(), None),
                 ("tool".into(), "grep -rn login src".into(), Some("Bash".into())),
+                ("user".into(), "/clear".into(), None),
                 ("assistant".into(), "Fixed.".into(), None),
             ]
         );

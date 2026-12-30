@@ -237,7 +237,14 @@ and write_file `Content`), else what the call returned (Claude's
 tool_result by `tool_use_id`; Codex's function_call_output or
 custom_tool_call_output by `call_id`, a string or `input_text` items,
 its "Output:" header dropped; agy's result step, type 132, call id at
-`[5,4,1]` and the terminal's output at `[140,2,3,10,3,4]`). A server task's log is on the
+`[5,4,1]` and the terminal's output at `[140,2,3,10,3,4]`). A slash command, a skill or a `!`
+command is a user turn as it was typed (`/rename x`, `!ls`), with what it
+printed as its `detail`; Claude writes them as "user" or "system" lines,
+and records nothing for one it runs mid-turn (`/rename`) or one that only
+opens a panel (a bare `/goal`, `/usage`): the phone opens the terminal for
+those. `/goal x` is the turn "Goal set: x" (Claude's own words when it is
+queued), a cleared goal is `/goal clear` and a met one the tool turn
+`Goal`, both from the `goal_status` line. A server task's log is on the
 box, so the desktop reads it there through `exec` (`task_host.rs`, as
 `termic result` does): Claude's file, and Codex's rollout found by a
 script on the box (`CODEX_ROLLOUT_SH`, the same lookup as below).
