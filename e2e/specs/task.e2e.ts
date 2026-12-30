@@ -3048,8 +3048,10 @@ describe("agent race", () => {
 
     // Start → the dialog closes and a 2-racer cohort under `uiName` is recorded.
     await clickStart();
+    // It stays up while the worktrees are cut, one after the other: 1-2 s
+    // apiece on a desk, and past 10 s in all on CI's Intel Macs.
     await browser.waitUntil(async () => (await dialogOpen()) === false, {
-      timeout: 10_000,
+      timeout: 40_000,
       timeoutMsg: "race dialog did not close after Start",
     });
     const ids = (await browser.execute((nm) => {
