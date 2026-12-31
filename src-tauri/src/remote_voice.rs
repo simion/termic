@@ -197,6 +197,8 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
     let call = mode == "call";
     let (task, tab) = (task.to_string(), tab.map(str::to_string));
     std::thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        let _awake = crate::voice_audio::Awake::hold();
         // Hanging up the call before it takes up to four seconds.
         let held = match claim(&ACTIVE, talk.clone(), Duration::from_secs(10)) {
             Ok(c) => c,
@@ -430,6 +432,10 @@ fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Sto
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if text.is_empty() {
+        // Spaces Claude Code took as typed read as an empty box.
+        s.host.pty_input(pty, CLEAR)?;
     }
     empty_box(s, pty, live)?;
     if matches!(stop, Stop::Keep) {

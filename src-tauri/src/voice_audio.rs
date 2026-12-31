@@ -120,6 +120,27 @@ mod mac {
         || get_default(DEFAULT_IN)
     }
 
+    /// Exact timers while a voice session runs. With the Mac locked, or no
+    /// Termic window in view, macOS naps the app and stretches its timers: the
+    /// 40 ms repeat of the held key came every 235 ms, Claude Code took it for
+    /// typed spaces and never opened the microphone. A phone talks to a Mac
+    /// nobody is at, so that is the usual case.
+    pub struct Awake(objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>);
+    impl Awake {
+        pub fn hold() -> Awake {
+            use objc2_foundation::{ns_string, NSActivityOptions, NSProcessInfo};
+            Awake(NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
+                ns_string!("A phone is talking to an agent"),
+            ))
+        }
+    }
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            unsafe { objc2_foundation::NSProcessInfo::processInfo().endActivity(&self.0) };
+        }
+    }
+
     pub struct Defaults {
         dev: u32,
         was: Vec<(u32, u32)>,

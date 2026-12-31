@@ -1077,6 +1077,12 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   with `done`. The phone sends it (hold to talk: release sends, sliding
   left past 90 pt cancels) or puts it in its composer (tap, tap again:
   the user sends).
+- **A session holds an `NSProcessInfo` activity** (`voice_audio::Awake`,
+  user initiated and latency critical). With the screen locked, or no
+  Termic window in view, macOS naps the app and stretches its timers: the
+  40 ms repeat was measured at 235 ms (47 ms with the activity), so
+  Claude Code read typed spaces, not a held key, and never opened the
+  microphone ("Claude Code heard nothing").
 - **A call** types `/voice call` (Claude Code's echo-cancelled two-way
   mode), streams Claude's voice (the tap, above) back to the phone, and hangs up
   with ctrl+x h when the phone does. The phone runs iOS voice processing,
