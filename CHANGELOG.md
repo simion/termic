@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.14] - 2026-12-31
+
+Dictating from your phone works while your Mac is locked.
+
+### Bug fixes
+- Phone: dictating to Claude Code works while the Mac is locked or Termic is out of view. macOS slowed Termic down to save power, so Claude Code never started listening and the phone said it heard nothing.
+
 ## [2.6.13] - 2026-12-30
 
 Slash commands and goals now show in the phone's chat, with their results.

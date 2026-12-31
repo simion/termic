@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.6.14",
+      "date": "2026-12-31",
+      "summary": "Dictating from your phone works while your Mac is locked."
+    },
+    {
       "version": "2.6.13",
       "date": "2026-12-30",
       "summary": "Slash commands and goals now show in the phone's chat, with their results."
