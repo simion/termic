@@ -17,10 +17,9 @@ hand-written PR meets: somebody drove the change in the running app before the
 PR went up. See [Agent-written PRs](#agent-written-prs).
 
 > **Contributor License Agreement.** By opening a pull request you agree
-> to the terms in [CLA.md](./CLA.md). It's a standard inbound-CLA that
-> lets the project relicense in the future (e.g. dual-license a paid
-> edition) without having to track down every past contributor. Your
-> existing contributions stay AGPL-3.0 regardless.
+> to the terms in [CLA.md](./CLA.md). It lets the
+> project offer a commercial license alongside the open source one, never
+> instead of it, without having to track down every past contributor.
 
 ## Quick start
 
@@ -367,9 +366,9 @@ In addition, by submitting a pull request you agree to the
 [Termic Contributor License Agreement](./CLA.md). The CLA grants the
 maintainer the right to relicense contributions under other terms in
 the future (for example, to offer a commercial license to companies
-that cannot accept AGPL obligations). Your contribution will always
-remain available under AGPL-3.0-or-later in the public project; the CLA
-only adds the option to also offer it under other terms.
+that cannot accept AGPL obligations). Every public release containing
+your contribution must also be available under AGPL-3.0-or-later or
+another OSI-approved license.
 
 Signing is one-click via the [CLA Assistant](https://cla-assistant.io/)
 bot, which will comment on your first pull request. See [CLA.md](./CLA.md)

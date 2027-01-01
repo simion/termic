@@ -59,9 +59,26 @@ commercial or proprietary licenses, now or in the future.
 This clause exists so the Project can offer dual licensing (for example,
 a commercial license for organizations that cannot accept AGPL
 obligations) without requiring renegotiation with every past
-contributor. Your Contribution will always remain available under
-AGPL-3.0-or-later in the public Project; this clause grants the
-Maintainer the additional ability to offer it under other terms.
+contributor.
+
+In return, the Maintainer commits that every publicly distributed
+release that includes Your Contribution, or a work derived from it, will
+also be publicly available, with its complete source code, under
+AGPL-3.0-or-later or another license approved by the Open Source
+Initiative. Other terms may be offered in addition to that license,
+never instead of it.
+
+If the Maintainer breaches this commitment and does not cure the breach
+within 60 days of written notice, the Maintainer's right to license Your
+Contribution under any other terms ends. Licenses already granted to
+third parties before then are not affected.
+
+This commitment does not prevent the Maintainer from charging for
+services, such as hosted relay access, or from offering separate software
+that does not include Your Contribution under other terms.
+
+This commitment binds anyone to whom the Maintainer transfers these
+rights, and also covers Contributions made before it was added.
 
 ## 5. Your Representations
 

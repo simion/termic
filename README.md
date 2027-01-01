@@ -668,10 +668,10 @@ Also sponsoring: [Sage Haven](https://sagehaven.ai), [Vyttle](https://vyttle.com
 
 ## License
 
-[AGPL-3.0-or-later](./LICENSE). Fork it, modify it, build a derivative —
-the only string is that derivatives stay AGPL too. The "open core that
-quietly went proprietary" pattern can't happen with this license, which
-is most of the point.
+[AGPL-3.0-or-later](./LICENSE). Fork it, modify it, build a derivative:
+if you distribute it, it stays AGPL too. The maintainer is bound as well:
+under the [CLA](./CLA.md), every public release containing contributors'
+code must also be available under an open source license.
 
 ---
 
