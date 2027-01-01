@@ -16,10 +16,6 @@ export const MACHINE_COLOR: Record<MachineKind, string> = {
 
 export const MACHINE_ICON = { server: Server, computer: Monitor } as const;
 
-/** The machine's colour as a background wash, over the surface it sits on. */
-export const machineTint = (kind: MachineKind, percent: number) =>
-  `color-mix(in srgb, ${MACHINE_COLOR[kind]} ${percent}%, var(--color-bg-1))`;
-
 export function MachineBadge({ machineId }: { machineId: string }) {
   const { t } = useTranslation("remote");
   // Two primitives, not the machine: its task list changes all the time.
@@ -32,7 +28,7 @@ export function MachineBadge({ machineId }: { machineId: string }) {
       data-testid="machine-badge"
       data-kind={kind}
       className="inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5 self-center rounded-md border px-2 py-0.5 text-[12.5px] leading-tight"
-      style={{ borderColor: MACHINE_COLOR[kind], background: machineTint(kind, 22) }}
+      style={{ borderColor: MACHINE_COLOR[kind], background: `color-mix(in srgb, ${MACHINE_COLOR[kind]} 22%, var(--color-bg-1))` }}
     >
       <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: MACHINE_COLOR[kind] }} />
       <span className="truncate font-medium text-[var(--color-fg)]">{name}</span>

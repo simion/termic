@@ -37,7 +37,7 @@ import {
   b64decodeBytes, b64encode, remoteCall, remoteTermClose, remoteTermOpen, remoteTermInput, remoteTermSize,
   req, useMachine, useRemote, isTerminalReply, type RemoteTask, type TermEvent,
 } from "@/lib/remote";
-import { MACHINE_COLOR, MACHINE_ICON, machineTint } from "./MachineBadge";
+import { MACHINE_COLOR, MACHINE_ICON } from "./MachineBadge";
 import { StateGlyph } from "./RemoteMachines";
 
 
@@ -82,11 +82,11 @@ export function RemoteTaskView({ machineId, taskId }: { machineId: string; taskI
   const tabId = (picked && tabs.some(x => x.id === picked) ? picked : null) ?? tabs.find(x => x.is_default)?.id ?? null;
 
   return (
-    <div data-testid="remote-task-view" data-task={task.id} className="flex h-full min-h-0 flex-col border-2" style={{ borderColor: color }}>
+    <div data-testid="remote-task-view" data-task={task.id} className="flex h-full min-h-0 flex-col">
       {/* The task, and where it runs: the one thing a remote view must never
-          leave out, so nobody types into the wrong computer. Framed and
-          tinted in the machine's colour, which no local task has. */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3" style={{ borderColor: color, background: machineTint(machine.kind, 16) }}>
+          leave out, so nobody types into the wrong computer. The
+          top bar's badge says it too, in the machine's colour. */}
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--color-border-soft)] bg-[var(--color-bg-1)] px-3">
         <span className={cn("shrink-0", CLI_BRAND_COLOR[icon])}><CliIcon cli={icon} className="h-4 w-4" /></span>
         <span className="truncate text-[14px] font-medium text-[var(--color-fg)]">{task.name}</span>
         <StateGlyph state={task.state} delegated={task.tabs.find(x => x.delegated)?.delegated} />

@@ -1236,20 +1236,13 @@ describe("LAN pairing", () => {
       const chrome = await browser.execute(() => {
         const shown = (s: string) => { const e = document.querySelector(s) as HTMLElement | null; return !!e && e.getClientRects().length > 0; };
         const badge = document.querySelector('[data-testid="task-breadcrumb"] [data-testid="machine-badge"]') as HTMLElement | null;
-        const probe = document.createElement("i");
-        probe.style.color = "var(--color-palette-blue)";
-        document.body.append(probe);
-        const blue = getComputedStyle(probe).color;
-        probe.remove();
         return {
-          kind: badge?.dataset.kind, text: badge?.textContent, blue,
-          frame: getComputedStyle(document.querySelector('[data-testid="remote-task-view"]')!).borderTopColor,
+          kind: badge?.dataset.kind, text: badge?.textContent,
           archive: shown('[data-testid="archive-task"]'), panel: shown('[data-testid="toggle-right-panel"]'),
         };
       });
       expect(chrome.kind).toBe("computer");
       expect(chrome.text).toContain(remote.name);
-      expect(chrome.frame).toBe(chrome.blue);
       expect([chrome.archive, chrome.panel]).toEqual([false, false]);
       // The terminal received the other machine's backlog, at its size.
       // Asserted on the event, not on painted rows: xterm paints nothing in
