@@ -8,18 +8,31 @@ on:
   # Manual, for hunting flakes: the only honest way to tell a flaky case from
   # a broken one is to run the same commit several times, and without this the
   # alternative is empty commits. windows.yml already carries it.
+  #
+  # With `specs` only the macOS e2e job runs, on four runners, each repeating
+  # just those files: minutes instead of the whole suite's 75.
+  #   gh workflow run test.yml -f specs=settings -f repeat=5
   workflow_dispatch:
+    inputs:
+      specs:
+        description: "Spec files to repeat on macOS, comma separated (empty: everything, once)"
+        default: ""
+      repeat:
+        description: "Times each runner repeats them"
+        default: "3"
 
 # A newer push supersedes the run still going for the same branch or PR:
 # its results would be stale on arrival, and the three e2e jobs hold a
 # macOS, a Linux and (in windows.yml) a Windows runner for ~20 minutes.
 concurrency:
-  group: tests-${{ github.ref }}
+  # A hunt by `specs` gets its own group: a push must not cancel it.
+  group: tests-${{ github.ref }}${{ inputs.specs && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
   typescript:
     name: TypeScript (Vitest)
+    if: ${{ !inputs.specs }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +50,7 @@ jobs:
 
   rust:
     name: Rust (cargo test)
+    if: ${{ !inputs.specs }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +77,7 @@ jobs:
     # is checked on all three platforms: this, the macOS job below, and the
     # Windows job in windows.yml. Reporting, not gating, like the other two.
     name: E2E (WebdriverIO, Linux)
+    if: ${{ !inputs.specs }}
     runs-on: ubuntu-22.04
     continue-on-error: true
     timeout-minutes: 90
@@ -165,6 +180,10 @@ jobs:
     # none within 15 minutes is cancelled and reported as a FAILED run, which
     # held v2.6.8 for hours with every test passing. Same OS and WebKit.
     runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: ${{ fromJSON(inputs.specs && '[1,2,3,4]' || '[1]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -188,7 +207,13 @@ jobs:
         env:
           TERMIC_E2E_FAIL_CAPTURE: "1"
           TERMIC_E2E_TIMING: "1"
-        run: npm run test:e2e
+          TERMIC_E2E_SPECS: ${{ inputs.specs }}
+          REPEAT: ${{ inputs.specs && inputs.repeat || '1' }}
+        # Every repeat runs, whatever the ones before it did.
+        run: |
+          failed=0
+          for i in $(seq 1 "$REPEAT"); do npm run test:e2e || failed=1; done
+          exit $failed
       - name: Slowest e2e cases
         if: always()
         run: node scripts/e2e-slowest.mjs
@@ -199,7 +224,7 @@ jobs:
       # LaunchServices store and failed the step with EACCES, so a failing
       # run uploaded NOTHING (not the log, not the screenshots).
       - name: Collect the debug log
-        if: failure()
+        if: failure() || inputs.specs
         run: |
           mkdir -p .e2e/artifacts
           cp "${TMPDIR%/}/termic-debug.log" .e2e/artifacts/ 2>/dev/null || true
@@ -218,10 +243,10 @@ jobs:
           ls -la .e2e/artifacts || true
 
       - name: Upload artifacts on failure
-        if: failure()
+        if: failure() || inputs.specs
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-artifacts
+          name: e2e-artifacts${{ inputs.specs && format('-{0}', matrix.copy) || '' }}
           path: |
             .e2e/artifacts
           if-no-files-found: ignore

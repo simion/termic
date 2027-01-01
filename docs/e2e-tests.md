@@ -212,29 +212,33 @@ The kill and the `specFileRetries: 1` that used to recover from it are gone.
 the file fails in a second rather than 60s each. A frozen app now fails the
 run, which is the point: read the `FAIL-*-sample-*.txt` artifacts.
 
-**The freeze that is left** is in `settings.e2e.ts`, on the Intel runner, in
+**The stall that is left** is in `settings.e2e.ts`, on the Intel runner, in
 most runs of December 2026. It is not the one above, and the cause is not
-known. What is:
+known yet. What is:
 
-- The page is not frozen. In run 53117044372 the screenshot taken during the
-  "freeze" shows what the SECOND case asked for, so scripts still run and the
-  page still paints. It is the answers that do not reach the driver in time.
-- The samples (52710614329, 53008611660, 53117044372) show the app,
-  WebContent and GPU process idle. WebKit was retrying a lost WebGL context
-  (`maybeRestoreContextSoon`) in all three. xterm asks for that restore.
-  `terminalRenderer.ts` stops it for a live context (313f1eb6) and for the
-  canvas left behind when xterm throws halfway through its setup, which is
-  what a machine with no GPU does and which the first fix missed. Whether the
-  retry has anything to do with the answers is not proven.
-- In both app samples the runner's icon service had not answered a
-  synchronous call either, so the machine itself may be struggling.
+- It ends by itself. In run 53125753267 the page was silent for over a minute,
+  then answered in 1.3 s, then in 6 ms, on a machine about 70% idle. The
+  harness took it for dead and killed it, which failed the 13 cases after it.
+  `afterTest` now asks again and kills only an app that still does not answer.
+- Every sample before that run was taken too late. The screenshot before it
+  waits for the app's main thread, so the idle app in all of them (52710614329,
+  53008611660, 53117044372, 53125753267) is the app AFTER the stall and says
+  nothing about it.
+- macOS's icon service does not answer there. AppKit loads the Share menu's
+  services once at launch, off the main thread, and in three samples that
+  call was still waiting more than two minutes later. Measured locally: it
+  takes 20 ms, and nothing in this spec asks for it again.
 - Not App Nap by itself, at least on Apple silicon: the transparent e2e window
   answered in about 10 ms for 7 minutes (2027-01-01).
 
-`FAIL-*-freeze.txt` is there to settle it: how late four answers come, what
-`taskinfo` says macOS is doing to the app and WebContent, the load, and
-runningboardd's log. Read it first the next time, and do not rerun the job to
-get past it.
+On macOS CI `watchForStalls` (`wdio.conf.ts`) asks the page every half second
+and samples the app, WebKit and the icon service once it has been silent for
+3 s, so `STALL-*.txt` shows the stall itself; the log says which case and how
+long. To chase it without the whole suite:
+
+```sh
+gh workflow run test.yml -f specs=settings -f repeat=5   # 4 runners, 5 times each
+```
 
 `board.e2e.ts` and `windowless.e2e.ts` still sweep a task name their `before`
 creates, since a run killed mid-file leaves it live in the profile.

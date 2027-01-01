@@ -1,9 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { createConnection, createServer } from "node:net";
+import { promisify } from "node:util";
 
 // End-to-end config for the termic app. WebdriverIO drives the REAL macOS
 // WKWebView window via @wdio/tauri-service's embedded WebDriver provider
@@ -40,6 +41,7 @@ const artifactsDir = path.join(repoRoot, ".e2e", "artifacts");
 
 /** The macOS runner's WebKit freeze: see "The macOS CI freeze" in
  *  docs/e2e-tests.md. A spec file that hit it is rerun once in a fresh app. */
+const execFileAsync = promisify(execFile);
 const macCi = process.platform === "darwin" && !!process.env.CI;
 
 /** Whether the page still answers a trivial script within `ms`. */
@@ -299,6 +301,11 @@ export const config: WebdriverIO.Config = {
     if (want) await browser.setWindowSize(Number(want[1]), Number(want[2]));
     const vp = await browser.execute(() => `${window.innerWidth}x${window.innerHeight} on ${screen.width}x${screen.height}`);
     console.log(`[e2e] viewport ${vp}`);
+    if (watchStalls) stallWatch = watchForStalls();
+  },
+  async after() {
+    stallWatchOver = true;
+    await stallWatch;
   },
   // Windows only: a page whose window is not the foreground one gets no
   // focus/blur events from el.focus()/el.blur(), so every blur-commit case
@@ -306,6 +313,7 @@ export const config: WebdriverIO.Config = {
   // what took the foreground is not established, so say when it happens,
   // and take it back so the cases after it test the app, not the desktop.
   async beforeTest(test) {
+    currentCase = test.title;
     if (process.platform !== "win32") return;
     const focused = await browser.execute(() => document.hasFocus()).catch(() => null);
     if (focused !== false) return;
@@ -346,28 +354,26 @@ export const config: WebdriverIO.Config = {
           writeFileSync(path.join(artifactsDir, `FAIL-${slug}.txt`), String(text));
         } catch { /* app gone */ }
       } else if (process.platform === "darwin") {
-        // Frozen: every thread of the app and of WebKit's WebContent and GPU
-        // processes, since the thread that would log why is the stuck one.
-        // Awaited by every case that runs into the freeze, so the next one
-        // does not kill the app while this is still asking it questions.
+        // Nothing synchronous in here: a case that timed out is not waited
+        // for, so the next one is already running in this process, and a
+        // blocked event loop fails it too (run 53125753267).
         freezeRecorded ??= freezeReport().then(text => writeFileSync(path.join(artifactsDir, `FAIL-${slug}-freeze.txt`), text));
         await freezeRecorded;
-        for (const [tag, pattern] of [["app", appBinary], ["webkit", "com.apple.WebKit.(WebContent|GPU)"]]) {
-          for (const pid of pids(pattern)) {
-            try { execFileSync("sample", [pid, "2", "-file", path.join(artifactsDir, `FAIL-${slug}-sample-${tag}-${pid}.txt`)], { timeout: 30_000, stdio: "ignore" }); } catch { /* gone */ }
-          }
-        }
       }
     }
-    // A frozen app on the macOS runner never comes back, and each case left
-    // would wait out its full 60s on it. Killing it fails them in a second.
-    // Not retried: the freeze it was built for needed one app living through
-    // the whole suite, which onWorkerEnd now prevents, so a freeze here is
-    // news (docs/e2e-tests.md).
+    // An app that never comes back would cost each case left its full 60s, so
+    // it is killed and they fail in a second. One that DID come back is not:
+    // the case it stalled has failed, and the rest still get to run. In run
+    // 53125753267 it was answering again in 6 ms when it was killed, which is
+    // what failed the 13 cases after it.
     if (macCi && frozen) {
-      console.log(`[e2e] app frozen after "${test.title}", killing it`);
-      for (const pid of pids(appBinary)) {
-        try { process.kill(Number(pid), "SIGKILL"); } catch { /* gone */ }
+      if (await pageAnswers(10_000)) {
+        console.log(`[e2e] the page stalled in "${test.title}" and answers again`);
+      } else {
+        console.log(`[e2e] app frozen after "${test.title}", killing it`);
+        for (const pid of pids(appBinary)) {
+          try { process.kill(Number(pid), "SIGKILL"); } catch { /* gone */ }
+        }
       }
     }
     if (!process.env.TERMIC_E2E_TIMING) return;
@@ -379,36 +385,73 @@ export const config: WebdriverIO.Config = {
 /** Once per spec file (a worker each): it takes up to a minute. */
 let freezeRecorded: Promise<void> | undefined;
 
-/** What the samples cannot say about a macOS page that stopped answering. In
- *  run 53117044372 the page had run the script and painted its result, so the
- *  ANSWERS were missing. Are they late or lost, is macOS holding the app back
- *  (App Nap, a suspended WebContent), or is the whole machine busy? */
+/** What the samples cannot say about a macOS page that stopped answering:
+ *  whether it answers by now, what macOS is doing to the app (App Nap, a
+ *  suspended WebContent), and whether the whole machine is busy. */
 async function freezeReport(): Promise<string> {
   const out: string[] = [];
-  // Past the WebDriver session, one script at a time: a late answer shows its
-  // delay, a lost one runs into the timeout.
+  // One script at a time: a late answer shows its delay, a lost one runs into
+  // the timeout.
   for (let i = 0; i < 4; i++) {
     const start = Date.now();
-    const answer = await fetch(`http://127.0.0.1:${browser.options.port ?? 4445}/wdio/eval`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        script: "arguments[arguments.length - 1]({ ok: true, value: [document.visibilityState, document.hasFocus(), Math.round(performance.now())] })",
-        timeout_ms: 10_000,
-      }),
-      signal: AbortSignal.timeout(12_000),
-    }).then(r => r.text(), e => String(e));
+    const answer = await askPage(10_000);
     out.push(`eval ${i}: ${Date.now() - start}ms ${answer}`);
   }
-  const run = (cmd: string, args: string[]) => {
-    try { out.push(`\n$ ${cmd} ${args.join(" ")}\n${execFileSync(cmd, args, { encoding: "utf8", timeout: 20_000, maxBuffer: 1 << 26 }).slice(-60_000)}`); }
-    catch (e) { out.push(`\n$ ${cmd} ${args.join(" ")}\n${String(e).slice(0, 300)}`); }
+  const run = async (cmd: string, args: string[]) => {
+    const text = await execFileAsync(cmd, args, { timeout: 20_000, maxBuffer: 1 << 26 }).then(r => r.stdout.slice(-60_000), e => String(e).slice(0, 300));
+    out.push(`\n$ ${cmd} ${args.join(" ")}\n${text}`);
   };
-  for (const pid of [...pids(appBinary), ...pids("com.apple.WebKit.WebContent")]) run("sudo", ["-n", "taskinfo", pid]);
-  run("top", ["-l", "2", "-n", "15", "-o", "cpu", "-stats", "pid,command,cpu,state,time"]);
+  for (const pid of [...pids(appBinary), ...pids("com.apple.WebKit.WebContent")]) await run("sudo", ["-n", "taskinfo", pid]);
+  await run("top", ["-l", "2", "-n", "15", "-o", "cpu", "-stats", "pid,command,cpu,state,time"]);
   // Who suspended or throttled what: runningboardd decides both.
-  run("log", ["show", "--last", "3m", "--style", "compact", "--predicate", 'process == "runningboardd" AND (eventMessage CONTAINS[c] "termic" OR eventMessage CONTAINS "WebContent")']);
+  await run("log", ["show", "--last", "3m", "--style", "compact", "--predicate", 'process == "runningboardd" AND (eventMessage CONTAINS[c] "termic" OR eventMessage CONTAINS "WebContent")']);
   return out.join("\n");
+}
+
+/** One script past the WebDriver session, so it never queues behind a case. */
+function askPage(ms: number): Promise<string> {
+  return fetch(`http://127.0.0.1:${browser.options.port ?? 4445}/wdio/eval`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      script: "arguments[arguments.length - 1]({ ok: true, value: [document.visibilityState, document.hasFocus(), Math.round(performance.now())] })",
+      timeout_ms: ms,
+    }),
+    signal: AbortSignal.timeout(ms + 2_000),
+  }).then(r => r.text(), e => String((e as Error).cause ?? e));
+}
+
+const watchStalls = process.platform === "darwin" && !!process.env.TERMIC_E2E_FAIL_CAPTURE;
+let currentCase = "";
+let stallWatch: Promise<void> | undefined;
+let stallWatchOver = false;
+
+/** Sample every process that could be the stuck one WHILE the page is not
+ *  answering (macOS CI). After a failed case is too late: every sample taken
+ *  there showed an idle app, because the screenshot before it waits for the
+ *  app's main thread, so the stall was already over. */
+async function watchForStalls(): Promise<void> {
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+  let sampled = 0;
+  while (!stallWatchOver) {
+    const start = Date.now();
+    let answered = false;
+    const ask = askPage(90_000).finally(() => { answered = true; });
+    while (!answered && Date.now() - start < 3_000) await sleep(50);
+    if (!answered && sampled < 3) {
+      const at = `STALL-${start}-${currentCase.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 60)}`;
+      const targets = [["app", appBinary], ["webkit", "com.apple.WebKit.(WebContent|GPU)"], ["icons", "iconservicesd|iconservicesagent"]]
+        .flatMap(([tag, pattern]) => pids(pattern).map(pid => [tag, pid]));
+      sampled++;
+      console.log(`[e2e] the page has not answered for 3s in "${currentCase}", sampling ${targets.map(t => t.join(" ")).join(", ")}`);
+      await Promise.all(targets.map(([tag, pid]) =>
+        execFileAsync("sudo", ["-n", "sample", pid, "2", "-file", path.join(artifactsDir, `${at}-${tag}-${pid}.txt`)], { timeout: 30_000 }).catch(() => undefined)));
+    }
+    const answer = await ask;
+    const took = Date.now() - start;
+    if (took > 3_000) console.log(`[e2e] the page took ${took}ms to answer in "${currentCase}": ${answer.slice(0, 200)}`);
+    await sleep(500);
+  }
 }
 
 /** Title and process of the Windows foreground window, for a lost-focus report. */
