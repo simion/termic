@@ -151,19 +151,21 @@ export async function confirmAndArchive(w: Task, opts?: { quiet?: boolean }): Pr
 
 /** How many files each task's worktrees hold that git has no commit of: what
  *  an archive throws away. A main checkout stays on disk, and so do the live
- *  repos a multi-repo task links to (`repo_root`), so those have none. A
- *  status that fails or takes too long is left out rather than holding the
- *  dialog; its message says uncommitted work goes either way. */
-async function uncommittedFiles(tasks: Task[]): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  const all = Promise.all(tasks.filter(w => !w.is_main_checkout).map(async w => {
+ *  repos a multi-repo task links to (`repo_root`), so those have none.
+ *
+ *  Fills `out` as answers come (null: git could not say) and resolves once all
+ *  have. A task not in it yet is still being asked about, and the dialog says
+ *  so: left out, work about to be thrown away would read as safely committed. */
+type Uncommitted = Map<string, number | null>;
+async function uncommittedFiles(tasks: Task[], out: Uncommitted): Promise<void> {
+  await Promise.all(tasks.map(async w => {
+    if (w.is_main_checkout) { out.set(w.id, 0); return; }
     const st = await taskGitStatus(w.id).catch(() => null);
-    const n = (st?.repos ?? []).filter(r => r.kind !== "repo_root").reduce((sum, r) => sum + r.changed, 0);
-    if (n) out.set(w.id, n);
+    out.set(w.id, st && st.repos.filter(r => r.kind !== "repo_root").reduce((sum, r) => sum + r.changed, 0));
   }));
-  await Promise.race([all, new Promise(r => setTimeout(r, 1500))]);
-  return out;
 }
+
+const ARCHIVE_MANY_KEY = "archive-many";
 
 /** Confirm + archive several tasks, with ONE dialog for all of them (the
  *  sidebar's multi-selection). Always asks, "confirm before archiving" off or
@@ -181,21 +183,36 @@ export async function confirmAndArchiveMany(tasks: Task[]): Promise<boolean> {
 
   const prefs = usePrefs.getState();
   const mains = list.filter(w => w.is_main_checkout).length;
-  const dirty = await uncommittedFiles(list);
+  const dirty: Uncommitted = new Map();
+  const counted = uncommittedFiles(list, dirty);
+  // Usually all in by then, and the dialog opens complete. A slow git does
+  // not hold it: what is missing says so, and is filled in when it lands.
+  await Promise.race([counted, new Promise(r => setTimeout(r, 1500))]);
+  const dirtyNote = (w: Task) => {
+    const n = dirty.get(w.id);
+    if (n === undefined) return i18n.t("backend:archiveTask.manyChecking");
+    if (n === null) return i18n.t("backend:archiveTask.manyUnchecked");
+    return n ? i18n.t("backend:archiveTask.manyDirty", { count: n }) : "";
+  };
+  // The names, with what makes one worth a second look beside it.
+  const preview = () => list.map(w => {
+    const notes = [
+      dirtyNote(w),
+      openPrArchiveWarning(w.id) ? (w.pr_number ? `PR #${w.pr_number}` : "PR") : "",
+    ].filter(Boolean).join(", ");
+    const label = taskLabel(w, prefs.useBranchAsTaskName);
+    return notes ? `${label}  (${notes})` : label;
+  }).join("\n");
+  // A macrotask later, as askConfirm opens it: an answer in between would
+  // find no dialog to fill in.
+  if (dirty.size < list.length) void counted.then(() => setTimeout(() => useUI.getState().setConfirmPreview(ARCHIVE_MANY_KEY, preview()), 0));
   const parts = [i18n.t("backend:archiveTask.manyMessage")];
   if (mains) parts.push(i18n.t("backend:archiveTask.manyMains", { count: mains }));
   const res = await useUI.getState().askConfirm({
     title: i18n.t("backend:archiveTask.manyTitle", { count: list.length }),
     message: parts.join(" "),
-    // The names, with what makes one worth a second look beside it.
-    preview: list.map(w => {
-      const notes = [
-        dirty.has(w.id) ? i18n.t("backend:archiveTask.manyDirty", { count: dirty.get(w.id) }) : "",
-        openPrArchiveWarning(w.id) ? (w.pr_number ? `PR #${w.pr_number}` : "PR") : "",
-      ].filter(Boolean).join(", ");
-      const label = taskLabel(w, prefs.useBranchAsTaskName);
-      return notes ? `${label}  (${notes})` : label;
-    }).join("\n"),
+    key: ARCHIVE_MANY_KEY,
+    preview: preview(),
     confirmLabel: i18n.t("backend:archiveTask.manyConfirm", { count: list.length }),
     destructive: false,
     // Nothing but main checkouts has no worktree branch to offer.

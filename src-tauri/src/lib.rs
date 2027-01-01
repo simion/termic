@@ -860,6 +860,20 @@ pub struct Task {
     /// The next open re-runs the setup script (or toasts) and clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifacts_freed_at: Option<String>,
+    /// What this copy held when it was read from disk or last saved. IN-MEMORY
+    /// ONLY. `save_task` writes the fields that changed since, and nothing
+    /// else, so two writers of one record cannot undo each other.
+    #[serde(skip)]
+    pub(crate) synced: TaskSynced,
+}
+
+/// See `Task::synced`. Each copy owns its own: a clone taken before a save
+/// must still know what IT was read as.
+#[derive(Debug, Default)]
+pub(crate) struct TaskSynced(parking_lot::Mutex<Option<std::sync::Arc<str>>>);
+
+impl Clone for TaskSynced {
+    fn clone(&self) -> Self { Self(parking_lot::Mutex::new(self.0.lock().clone())) }
 }
 
 /// See `Task::created_by`.
@@ -2661,8 +2675,14 @@ fn task_dir_scans() -> u64 {
 pub(crate) fn load_task_in(profile: &ProfileId, task_id: &str) -> Option<Task> {
     if !secrets::id_ok(task_id) { return None; }
     let f = tasks_dir_in(profile).ok()?.join(format!("{task_id}.json"));
-    let mut t: Task = serde_json::from_str(&fs::read_to_string(f).ok()?).ok()?;
+    parse_task(fs::read_to_string(f).ok()?, profile)
+}
+
+/// A record as read from its file, remembering what was read.
+fn parse_task(json: String, profile: &ProfileId) -> Option<Task> {
+    let mut t: Task = serde_json::from_str(&json).ok()?;
     t.profile = profile.clone();
+    *t.synced.0.lock() = Some(json.into());
     Some(t)
 }
 
@@ -2680,8 +2700,7 @@ fn load_tasks_in(id: &ProfileId) -> Vec<Task> {
             // Only real task records: skip write_atomic staging files, .DS_Store, etc.
             if path.extension().and_then(|e| e.to_str()) != Some("json") { continue; }
             if let Ok(s) = fs::read_to_string(&path) {
-                if let Ok(mut w) = serde_json::from_str::<Task>(&s) {
-                    w.profile = id.clone();
+                if let Some(w) = parse_task(s, id) {
                     out.push(w);
                 }
             }
@@ -2975,11 +2994,15 @@ fn sort_tasks(list: &mut [Task]) {
 /// profile, so a mutate-and-save round trip lands where it started without the
 /// caller having to know which window it is serving.
 ///
-/// The fields the broker reads per request (`keep_live_fields`) are carried
-/// over from the file, never from `w`: most writers load, change something
-/// else and save without a lock, and a copy loaded before a role switch or a
-/// revoke would otherwise put the old role, allows or Keychain block back on
-/// a running agent. The writers that own those fields use `save_task_held`.
+/// Most writers load, change something and save without a lock, so another
+/// writer's save can land in between. Only the fields THIS copy changed since
+/// it was read are written (`onto_disk`); everything else stays as the file
+/// has it. Writing the whole copy back undid whatever landed in between: a
+/// spawn count saved over a cleared `artifacts_freed_at` brought it back.
+///
+/// The fields the broker reads per request (`keep_live_fields`) come from the
+/// file even when changed here: the writers that own them use
+/// `save_task_held`.
 ///
 /// Archiving is kept the same way: a copy loaded before it (a tab, a PR
 /// status, a session id being saved) would otherwise bring the task back,
@@ -2988,15 +3011,16 @@ fn save_task(w: &Task) -> Result<()> {
     let _guard = task_rmw_lock().lock();
     match load_task_in(&w.profile, &w.id) {
         Some(disk) => {
-            let mut next = keep_live_fields(w, &disk);
+            let mut next = keep_live_fields(&onto_disk(w, &disk)?, &disk);
             if disk.archived && !next.archived {
                 next.archived = true;
                 next.archived_at = disk.archived_at;
             }
-            write_task(&next)
+            write_task(&next)?;
         }
-        None => write_task(w),
+        None => write_task(w)?,
     }
+    note_synced(w)
 }
 
 /// `save_task` for a restore, the one writer that takes a task out of the
@@ -3004,15 +3028,45 @@ fn save_task(w: &Task) -> Result<()> {
 fn save_task_restored(w: &Task) -> Result<()> {
     let _guard = task_rmw_lock().lock();
     match load_task_in(&w.profile, &w.id) {
-        Some(disk) => write_task(&keep_live_fields(w, &disk)),
-        None => write_task(w),
+        Some(disk) => write_task(&keep_live_fields(&onto_disk(w, &disk)?, &disk))?,
+        None => write_task(w)?,
     }
+    note_synced(w)
+}
+
+/// `disk` with the fields `w` changed since it was read or last saved. A `w`
+/// built in memory was never read, and is taken whole.
+fn onto_disk(w: &Task, disk: &Task) -> Result<Task> {
+    let Some(read) = w.synced.0.lock().clone() else { return Ok(w.clone()) };
+    // Through `Task`, so a field the file leaves out compares as its default.
+    let read = serde_json::to_value(serde_json::from_str::<Task>(&read)?)?;
+    let (mine, mut next) = (serde_json::to_value(w)?, serde_json::to_value(disk)?);
+    let (Some(read), Some(mine), Some(out)) = (read.as_object(), mine.as_object(), next.as_object_mut()) else {
+        return Ok(w.clone());
+    };
+    for k in read.keys().chain(mine.keys()) {
+        match (read.get(k), mine.get(k)) {
+            (a, b) if a == b => {}
+            (_, Some(v)) => { out.insert(k.clone(), v.clone()); }
+            (_, None) => { out.remove(k); }
+        }
+    }
+    let mut next: Task = serde_json::from_value(next)?;
+    next.profile = w.profile.clone();
+    Ok(next)
+}
+
+/// What `w` holds is saved: its next save writes what changes from here.
+fn note_synced(w: &Task) -> Result<()> {
+    *w.synced.0.lock() = Some(serde_json::to_string(w)?.into());
+    Ok(())
 }
 
 /// `save_task` for a writer that owns a live field: it held `task_rmw_lock`
 /// across its own load, so `w` is fresh and is written as is.
 fn save_task_held(w: &Task, _held: &parking_lot::MutexGuard<'_, ()>) -> Result<()> {
-    write_task(w)
+    write_task(w)?;
+    note_synced(w)
 }
 
 /// `w` with every field the broker reads live (`broker::live_view`: the
@@ -9040,6 +9094,7 @@ async fn task_open_repo(
         schedule: None,
         last_active_at: None,
         artifacts_freed_at: None,
+        synced: Default::default(),
     };
     task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
@@ -9529,6 +9584,7 @@ fn task_import_worktree(
         schedule: None,
         last_active_at: None,
         artifacts_freed_at: None,
+        synced: Default::default(),
     };
     task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
@@ -10101,6 +10157,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         schedule: None,
         last_active_at: None,
         artifacts_freed_at: None,
+        synced: Default::default(),
     };
     task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
@@ -10627,6 +10684,7 @@ fn task_create_multi_sync(app: AppHandle, mut args: CreateMultiArgs) -> Result<T
         schedule: None,
         last_active_at: None,
         artifacts_freed_at: None,
+        synced: Default::default(),
     };
     task.auto_name = auto_name::is_placeholder(&task.name, &task.cli);
     // a picked role only sticks where the Keychain block applies; no pick
@@ -34232,6 +34290,49 @@ mod tests {
             back.archived_at = None;
             crate::save_task_restored(&back).unwrap();
             assert!(!load().archived);
+        });
+    }
+
+    #[test]
+    fn two_writers_of_one_task_both_land() {
+        // Opening a freed task clears its marker while the agent's spawn is
+        // being counted: the later save must not bring the marker back.
+        with_scratch_data_dir(|data| {
+            crate::profiles::save_registry(data, &two_profile_registry()).unwrap();
+            let mut t = a_task("t1", ProfileId::Root);
+            t.artifacts_freed_at = Some("2026-01-02T03:04:05Z".into());
+            crate::save_task(&t).unwrap();
+            let load = || crate::load_task_in(&ProfileId::Root, "t1").unwrap();
+            let (mut opened, mut spawned) = (load(), load());
+
+            opened.artifacts_freed_at = None;
+            opened.last_active_at = Some("2026-02-02T00:00:00Z".into());
+            crate::save_task(&opened).unwrap();
+            spawned.spawn_count = 1;
+            crate::save_task(&spawned).unwrap();
+
+            let now = load();
+            assert_eq!(now.artifacts_freed_at, None, "a late save put the marker back");
+            assert_eq!(now.last_active_at.as_deref(), Some("2026-02-02T00:00:00Z"));
+            assert_eq!(now.spawn_count, 1);
+        });
+    }
+
+    #[test]
+    fn a_copy_saved_twice_writes_a_change_and_then_its_undoing() {
+        with_scratch_data_dir(|data| {
+            crate::profiles::save_registry(data, &two_profile_registry()).unwrap();
+            crate::save_task(&a_task("t1", ProfileId::Root)).unwrap();
+            let load = || crate::load_task_in(&ProfileId::Root, "t1").unwrap();
+            let (mut t, mut other) = (load(), load());
+            t.pinned = true;
+            crate::save_task(&t).unwrap();
+            other.pr_number = Some(7);
+            crate::save_task(&other).unwrap();
+            t.pinned = false;
+            crate::save_task(&t).unwrap();
+            assert!(!load().pinned);
+            assert_eq!(load().pr_number, Some(7), "and nothing it never changed");
         });
     }
 

@@ -296,6 +296,19 @@ describe("loadTerminalRenderer context-loss recovery", () => {
     r.dispose();
   });
 
+  it("never lets xterm ask WebKit to restore the context it is dropping", () => {
+    const r = loadTerminalRenderer(makeTerm());
+    const { canvas } = current();
+    // xterm's own listener, which was there first and calls preventDefault().
+    const xterm = vi.fn((e: Event) => e.preventDefault());
+    canvas.addEventListener("webglcontextlost", xterm);
+    const lost = new Event("webglcontextlost", { cancelable: true });
+    canvas.dispatchEvent(lost);
+    expect(xterm).not.toHaveBeenCalled();
+    expect(lost.defaultPrevented).toBe(false);
+    r.dispose();
+  });
+
   it("counts one dead context once, however many ways it is reported", () => {
     const term = makeTerm();
     const r = loadTerminalRenderer(term);

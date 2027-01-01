@@ -20,6 +20,7 @@ import { isGhLogin, roleSecrets, useShellRoles } from "@/lib/shellSecrets";
 import { useSecrets } from "@/store/secrets";
 import { roleColour } from "@/lib/secretsUi";
 import { useServerDetectedClis } from "@/lib/remote";
+import { keepPaletteFocus } from "@/lib/paletteFocus";
 
 const NO_CLOSED_TABS: ClosedTabEntry[] = [];
 
@@ -94,6 +95,7 @@ export function NewTabPalette() {
   // them, so agents keep their 1-9 (docs/sandbox.md "Shells").
   const [roleMode, setRoleMode] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -403,6 +405,7 @@ export function NewTabPalette() {
           data-testid="new-tab-palette"
           style={{ background: "color-mix(in srgb, var(--color-bg-1) 88%, transparent)" }}
           className="termic-pop fixed left-1/2 top-[14vh] z-50 w-[min(520px,94vw)] -translate-x-1/2 overflow-hidden rounded-xl border border-[var(--color-border)] shadow-2xl outline-none backdrop-blur-lg"
+          onFocusOutside={(e) => keepPaletteFocus(e, open, inputRef.current)}
           onKeyDown={onKeyDown}
         >
           <Dialog.Title className="sr-only">{t("newTabPalette.srTitle")}</Dialog.Title>
@@ -411,6 +414,7 @@ export function NewTabPalette() {
           <div className="flex items-center gap-2.5 border-b border-[var(--color-border)] px-3.5 py-3">
             <Search className="h-4 w-4 shrink-0 text-[var(--color-fg-faint)]" />
             <input
+              ref={inputRef}
               value={query}
               onChange={e => setQuery(e.target.value)}
               spellCheck={false}

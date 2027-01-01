@@ -254,6 +254,10 @@ half way, not only when it passed.
 
 ## Debugging a failing spec
 
+Find the cause and fix it, in the app or in the spec. Never a longer timeout, a
+retry, a sleep or a skip in its place: see "A failing test gets fixed, never
+worked around" in CLAUDE.md, with two real bugs that were once called flakes.
+
 - **See what's actually on screen:** the spec should `saveScreenshot` into
   `.e2e/artifacts/`; open it. A blank white window ⇒ the about:blank build
   issue above.

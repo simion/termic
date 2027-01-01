@@ -478,6 +478,8 @@ interface UIState {
     (req: ConfirmRequest): Promise<boolean | ConfirmResult>;
   };
   resolveConfirm: (ok: boolean, checked?: boolean, dontAskAgain?: boolean) => void;
+  /** Replace the preview of the confirm with this key, if it is the one up. */
+  setConfirmPreview: (key: string, preview: string) => void;
   /** Take back a keyed confirm the asker no longer wants answered (its pane
    *  unmounted, its task was archived, or it is about to ask again). Resolves
    *  the pending promise as "cancelled" and closes the modal. Safe to call
@@ -799,6 +801,8 @@ export const useUI = create<UIState>((set, get) => ({
     if (c) c.resolve(confirmAnswer(c.req, ok, !!checked, !!dontAskAgain));
     set({ confirm: null });
   },
+  setConfirmPreview: (key, preview) => set(s =>
+    s.confirm?.req.key === key ? { confirm: { ...s.confirm, req: { ...s.confirm.req, preview } } } : s),
   withdrawConfirm: (key) => {
     const c = useUI.getState().confirm;
     if (c?.req.key === key) {

@@ -257,11 +257,17 @@ export function loadTerminalRenderer(term: Terminal, log?: RendererLog): { dispo
     const { signal } = canvasWatch;
     // A dropped addon's canvas still reports (dropAddon releases its context,
     // which fires one last loss); only the live one is news.
-    canvas.addEventListener("webglcontextlost", () => {
+    // Capture, so it runs before xterm's own listener, and that one never runs:
+    // its preventDefault() asks WebKit to restore THIS context, which we are
+    // about to drop. With the GPU gone WebKit then retries once a second for
+    // as long as the page lives, each try blocking the main thread, for a
+    // canvas nobody draws on.
+    canvas.addEventListener("webglcontextlost", (e) => {
+      e.stopImmediatePropagation();
       if (a !== addon) return;
       note("webglcontextlost");
       recoverFromContextLoss(a);
-    }, { signal });
+    }, { signal, capture: true });
     canvas.addEventListener("webglcontextrestored", () => {
       if (a !== addon) return;
       // Healthy-looking and blank. See the note above.

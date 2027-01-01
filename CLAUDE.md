@@ -42,6 +42,19 @@ Performance: `make perf` runs the nightly suite (startup, memory) and the local-
 
 **When you implement or modify ANY functionality that could regress, run the relevant tests before committing and keep them green** — not just UI. Logic/Rust: `npm test` + `cargo test`. Behavior/flows: `make e2e` (rebuilds the `--features e2e` binary + runs the suite). Add or update the spec/test that covers what you changed — a change and its test land in the same commit. The suite is a maintained asset: authoring rules live in the **`e2e` skill**, the coverage map + roadmap in [docs/e2e-coverage.md](docs/e2e-coverage.md). Each spec should cover a feature with several cases (happy path + edge/negative + state transitions), not just one, so it actually catches regressions.
 
+### A failing test gets fixed, never worked around
+
+**When you find a failing test, yours or not, here or only in CI, find out why and fix the cause.** "Flaky" is not a cause. Do not rerun until it is green, raise its timeout, add a retry or a sleep, loosen the assertion, skip it, or leave it for the next person. Read the error and the CI artifacts (`gh run download <run>`) before changing anything.
+
+A test that fails now and then is usually right about the app. `build-dirs.e2e.ts` failed with "marker never cleared", and its wait went from 8 to 15 seconds "for a loaded runner". The marker had been cleared, and a second writer saving an older copy of the task put it back: real data loss, for every user, hidden by the longer wait. The bulk-archive case that "flaked" was a dialog leaving out the uncommitted-work warning whenever git was slow.
+
+- The app is wrong: fix the app, and add a unit test that fails without the fix.
+- The test is wrong: fix what it assumes (a GPU, a fast disk, another spec's leftovers), and say in the commit what was wrong.
+- A wait may be raised only when you have measured the thing it waits for and it does finish, just later. Say the number.
+- Cannot tell yet: capture what is missing (log it, upload it as an artifact), tell the maintainer, and keep the failure visible.
+
+One failure often causes the next ones in the same file. Start at the first.
+
 ### Green suites are not a manual test, and you cannot run one
 
 **Before you open a PR, ask the user whether they have manually tested the change** — in those words, before opening it, not after. The PR is what the question gates.

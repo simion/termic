@@ -4198,8 +4198,13 @@ describe("task multi-selection", () => {
     }, label);
 
     await open();
-    expect((await browser.execute(() => document.querySelector('[data-testid="confirm-preview"]')!.textContent ?? "")).split("\n").map(x => x.trim()).filter(Boolean).sort())
-      .toEqual(["bulk-one", "bulk-two  (not committed: 1)"]);
+    // A slow git leaves a row on "checking" and the dialog fills it in.
+    const preview = async () => (await browser.execute(() => document.querySelector('[data-testid="confirm-preview"]')!.textContent ?? ""))
+      .split("\n").map(x => x.trim()).filter(Boolean).sort();
+    await browser.waitUntil(async () => !(await preview()).some(l => l.includes("checking")), {
+      timeout: 30_000, timeoutMsg: "the dialog never said what is uncommitted",
+    });
+    expect(await preview()).toEqual(["bulk-one", "bulk-two  (not committed: 1)"]);
     await snap("task-multi-05-archive-dialog.png");
     await press("Cancel");
     await waitGone('[data-testid="confirm-preview"]');

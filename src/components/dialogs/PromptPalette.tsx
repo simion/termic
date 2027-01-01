@@ -15,6 +15,7 @@ import { useApp } from "@/store/app";
 import { usePromptLibrary, promptTitle, type Prompt } from "@/store/prompts";
 import { fireOrPickDestination } from "@/lib/promptFire";
 import { fuzzyMatch, Highlighted } from "@/lib/fuzzy";
+import { keepPaletteFocus } from "@/lib/paletteFocus";
 import { useTranslation } from "react-i18next";
 
 export function PromptPalette() {
@@ -29,6 +30,7 @@ export function PromptPalette() {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -111,6 +113,7 @@ export function PromptPalette() {
           }}
           style={{ background: "color-mix(in srgb, var(--color-bg-1) 86%, transparent)" }}
           className="termic-pop fixed left-1/2 top-[14vh] z-50 w-[min(480px,92vw)] -translate-x-1/2 overflow-hidden rounded-xl border border-[var(--color-border)] shadow-2xl outline-none backdrop-blur-lg"
+          onFocusOutside={(e) => keepPaletteFocus(e, useUI.getState().promptPaletteOpen, inputRef.current)}
           onKeyDown={onKeyDown}
         >
           <Dialog.Title className="sr-only">{t("promptPalette.srTitle")}</Dialog.Title>
@@ -118,6 +121,7 @@ export function PromptPalette() {
           <div className="flex items-center gap-2 border-b border-[var(--color-border)] px-3 py-2.5">
             <Search className="h-4 w-4 shrink-0 text-[var(--color-fg-faint)]" />
             <input
+              ref={inputRef}
               value={query}
               onChange={e => setQuery(e.target.value)}
               spellCheck={false}

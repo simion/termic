@@ -212,6 +212,17 @@ The kill and the `specFileRetries: 1` that used to recover from it are gone.
 the file fails in a second rather than 60s each. A frozen app now fails the
 run, which is the point: read the `FAIL-*-sample-*.txt` artifacts.
 
+**The freeze that is left** is in `settings.e2e.ts`, on the Intel runner, in
+most runs of December 2026. It is not the one above: in samples from two runs
+(52710614329, 53008611660) the app, WebContent and GPU process were all
+idle, yet no script sent to the page was ever answered. The one thing both had
+running was `WebGLRenderingContextBase::maybeRestoreContextSoon`, WebKit
+retrying a lost WebGL context on a machine with no GPU. xterm asks for that
+restore even for a context termic drops, so `terminalRenderer.ts` now stops the
+event before xterm sees it. That the retry loop CAUSES the freeze is not
+proven: if `settings.e2e.ts` freezes again without that frame in its samples,
+look elsewhere.
+
 `board.e2e.ts` and `windowless.e2e.ts` still sweep a task name their `before`
 creates, since a run killed mid-file leaves it live in the profile.
 

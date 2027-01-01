@@ -47,7 +47,10 @@ export function ConfirmDialog() {
       setChecked(false);
     }
     setShowEveryTime(true);
-  }, [confirm]);
+    // Per request (`resolve` is its own), not per update of one: a preview
+    // filled in later must not untick what the user ticked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirm?.resolve]);
 
   // ⏎ confirms, Esc cancels. Esc is already handled by Radix Dialog's
   // onOpenChange (false), but the Enter handler is ours.

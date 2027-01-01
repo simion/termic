@@ -26,6 +26,8 @@ export default {
     manyMessage:
       "Easy to get back: the tasks stay in History and their branches stay in git. This removes their worktree folders from disk and ends their running agents. Anything not committed in them is lost.",
     manyDirty: "not committed: {{count}}",
+    manyChecking: "checking for uncommitted files",
+    manyUnchecked: "could not check for uncommitted files",
     manyMains_one: "One is the project's main checkout: only its entry goes, the repo on disk is not touched.",
     manyMains_other: "{{count}} are main checkouts: only their entries go, the repos on disk are not touched.",
     manyConfirm: "Archive {{count}}",

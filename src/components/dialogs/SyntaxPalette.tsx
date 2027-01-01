@@ -28,6 +28,7 @@ import { isMarkdownPath } from "@/lib/markdownPaths";
 import { scratchTargetId } from "@/lib/scratchTabs";
 import { fuzzyMatch, Highlighted } from "@/lib/fuzzy";
 import type { EditTab, ExternalTab, ScratchTab } from "@/lib/types";
+import { keepPaletteFocus } from "@/lib/paletteFocus";
 
 /** One row per language: the registry name IS the label, and the registry's
  *  aliases are extra fuzzy-search terms that are never displayed. */
@@ -154,10 +155,7 @@ export function SyntaxPalette() {
         <Dialog.Content
           data-testid="syntax-palette"
           onOpenAutoFocus={() => { returnFocusRef.current = (document.activeElement as HTMLElement) ?? null; }}
-          // Focus moving out is not a click outside. Picking Markdown swaps in
-          // another editor, which takes focus once it has loaded: a picker
-          // opened again by then closed by itself (a slow Windows machine).
-          onFocusOutside={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
+          onFocusOutside={(e) => keepPaletteFocus(e, open, inputRef.current)}
           onCloseAutoFocus={(e) => {
             // Hand focus back where it came from (the editor, usually) rather
             // than letting it fall to <body> — same dance as PromptPalette.

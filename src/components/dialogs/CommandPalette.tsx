@@ -46,6 +46,7 @@ import { cn } from "@/lib/utils";
 import { taskLabel } from "@/lib/taskLabel";
 import { reportBug } from "@/lib/reportBug";
 import { setTreeFold } from "@/lib/treeFold";
+import { keepPaletteFocus } from "@/lib/paletteFocus";
 
 // New-issue page for the project repo. Opened via the OS browser (open_path).
 
@@ -151,6 +152,7 @@ export function CommandPalette() {
   // Element focused before the palette opened — the terminal (main / split /
   // aux), an input, whatever. Restored on close so focus doesn't fall to
   // <body>. Captured in onOpenAutoFocus (before Radix moves focus inward).
+  const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   // The ORIGINAL theme while the Change-theme submenu is previewing live.
   // null when no preview is active (never entered, or committed). Set means
@@ -900,6 +902,7 @@ export function CommandPalette() {
           // through — the strong backdrop-blur keeps it readable.
           style={{ background: "color-mix(in srgb, var(--color-bg-1) 86%, transparent)" }}
           className="termic-pop fixed left-1/2 top-[14vh] z-50 w-[min(620px,92vw)] -translate-x-1/2 overflow-hidden rounded-xl border border-[var(--color-border)] shadow-2xl outline-none backdrop-blur-lg"
+          onFocusOutside={(e) => keepPaletteFocus(e, useUI.getState().commandPaletteOpen, inputRef.current)}
           onKeyDown={onKeyDown}
         >
           <Dialog.Title className="sr-only">{t("commandPalette.srTitle")}</Dialog.Title>
@@ -918,6 +921,7 @@ export function CommandPalette() {
               <Search className="h-4 w-4 shrink-0 text-[var(--color-fg-faint)]" />
             )}
             <input
+              ref={inputRef}
               // No `autoFocus` — React's autofocus would fire before our
               // onOpenAutoFocus capture and clobber the return-focus element.
               // Radix focuses this input (first focusable) right after capture.

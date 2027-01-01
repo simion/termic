@@ -37,6 +37,7 @@ import * as ipc from "@/lib/ipc";
 import { useApp } from "@/store/app";
 import { padHandler } from "@/lib/scratchCli";
 import { registerLivePad } from "@/lib/scratchLive";
+import { restoreScratchTabs } from "@/lib/scratchTabs";
 import type { ScratchTab } from "@/lib/types";
 
 const TASK = "task-1";
@@ -63,6 +64,17 @@ describe("pad new", () => {
     expect(useApp.getState().activeTab[TASK]).toBe("agent-tab");
     expect(ipc.scratchWrite).toHaveBeenCalledWith(TASK, pad.scratchId, "# Results\n");
     expect(ipc.scratchSetMeta).toHaveBeenCalledWith(TASK, pad.scratchId, { title: "findings" });
+  });
+
+  it("is one tab when the task, still opening, restored the pad first", async () => {
+    useApp.setState({ tabs: { [TASK]: [] }, activeTab: { [TASK]: "agent-tab" } });
+    // restoreScratchTabs lists the file the moment it is written, untitled.
+    vi.mocked(ipc.scratchWrite).mockImplementationOnce(async (_task, id) => {
+      vi.mocked(ipc.scratchList).mockResolvedValueOnce([rec(id, "")]);
+      await restoreScratchTabs(TASK);
+    });
+    const r = await padHandler({ taskId: TASK, op: "new", title: "Throwaway", content: "x\n" });
+    expect(pads().map(p => [p.scratchId, p.title, p.customTitle])).toEqual([[r.pads[0].id, "Throwaway", true]]);
   });
 
   it("names an untitled pad after its text", async () => {

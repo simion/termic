@@ -159,14 +159,20 @@ async function createPad(taskId: string, title: string | null, content: string, 
   const hostTaskId = (!isGlobal && !isProject && !isProfile) ? taskId : useApp.getState().activeTaskId;
   const tabsLoaded = hostTaskId ? useApp.getState().tabs[hostTaskId] !== undefined : false;
   if (hostTaskId && tabsLoaded) {
-    useApp.getState().addTab(
-      hostTaskId,
-      {
-        ...scratchTab({ id, title: shown, ...(syntax ? { syntax } : {}), scope, projectId, targetId: taskId }),
-        ...(fixed ? { customTitle: true } : {}),
-      },
-      { focus: false },
-    );
+    // The file is written before the tab opens, so a task being opened right
+    // now may have restored this pad already (restoreScratchTabs), maybe
+    // before it had its title. One pad, one tab.
+    const restored = openPads(taskId).get(id);
+    const named = { ...(syntax ? { syntax } : {}), ...(fixed ? { customTitle: true } : {}) };
+    if (restored) {
+      useApp.getState().patchTab(hostTaskId, restored.id, { ...(shown ? { title: shown } : {}), ...named });
+    } else {
+      useApp.getState().addTab(
+        hostTaskId,
+        { ...scratchTab({ id, title: shown, scope, projectId, targetId: taskId }), ...named },
+        { focus: false },
+      );
+    }
     markPadUnseen(hostTaskId, id);
   }
   return { id, title: shown, ...(syntax ? { syntax } : {}), open: tabsLoaded };

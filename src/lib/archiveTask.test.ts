@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   setBusy: vi.fn(),
   pushToast: vi.fn(),
   setView: vi.fn(),
+  setConfirmPreview: vi.fn(),
   setConfirmBeforeArchiveTask: vi.fn(),
   setArchiveDeleteBranch: vi.fn(),
   state: { activeTaskId: null as string | null, tasks: [] as unknown[] },
@@ -35,7 +36,7 @@ vi.mock("@/store/app", () => ({
 // The real ui/prefs stores touch `document` on import (theme application),
 // which the node test environment has no answer for.
 vi.mock("@/store/ui", () => ({
-  useUI: { getState: () => ({ askConfirm: h.askConfirm, setBusy: h.setBusy, pushToast: h.pushToast }) },
+  useUI: { getState: () => ({ askConfirm: h.askConfirm, setBusy: h.setBusy, pushToast: h.pushToast, setConfirmPreview: h.setConfirmPreview }) },
 }));
 vi.mock("@/store/prefs", () => ({
   usePrefs: {
@@ -406,8 +407,31 @@ describe("confirmAndArchiveMany", () => {
       return { repos: [{ kind: "worktree", changed: 3 }, { kind: "repo_root", changed: 9 }] };
     });
     await confirmAndArchiveMany(three());
-    expect(h.askConfirm.mock.calls[0][0].preview).toBe("one  (not committed: 3)\ntwo\nmain");
+    expect(h.askConfirm.mock.calls[0][0].preview).toBe("one  (not committed: 3)\ntwo  (could not check for uncommitted files)\nmain");
     expect(h.taskGitStatus.mock.calls.map(c => c[0])).toEqual(["a", "b"]);
+  });
+
+  it("says it is still checking when git is slow, and fills the answer in", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer!: (v: unknown) => void;
+      h.taskGitStatus.mockImplementation((id: string) =>
+        id === "b" ? new Promise(r => { answer = r; }) : Promise.resolve({ repos: [] }));
+      let close!: (v: unknown) => void;
+      h.askConfirm.mockReturnValue(new Promise(r => { close = r; }));
+      h.setConfirmPreview.mockReset();
+      const done = confirmAndArchiveMany(three());
+      await vi.advanceTimersByTimeAsync(1_500);
+      const req = h.askConfirm.mock.calls[0][0];
+      expect(req.preview).toBe("one\ntwo  (checking for uncommitted files)\nmain");
+      answer({ repos: [{ kind: "worktree", changed: 2 }] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.setConfirmPreview).toHaveBeenCalledWith(req.key, "one\ntwo  (not committed: 2)\nmain");
+      close({ confirmed: false, checked: false, dontAskAgain: false });
+      expect(await done).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("offers no branch box when they are all main checkouts", async () => {
