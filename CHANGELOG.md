@@ -4,6 +4,22 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.16] - 2027-01-01
+
+Dictate to and call Claude Code on your servers, even ones with no microphone.
+
+### Features
+- Phone: dictating to Claude Code and calling it now work for agents on a Linux server added to Termic, with no microphone or speaker needed there. The server updates itself. Claude Code sessions already running on it need one restart.
+
+### Bug fixes
+- A change to a task could be undone when two parts of Termic saved it at the same moment.
+- Archiving several tasks at once no longer leaves out the uncommitted work warning when git is slow.
+- Git, GitHub and Docker commands no longer stall now and then while Termic is busy.
+- Settings no longer slows the whole app down after jumping to a setting.
+- The command palette and the new tab and prompt palettes no longer close by themselves while an editor finishes loading.
+- A paired computer's terminal keeps the keyboard when you take it back with Continue here.
+- A scratchpad an agent creates while its task is opening no longer gets two tabs.
+
 ## [2.6.15] - 2027-01-01
 
 Permission prompts on your phone show the command again.

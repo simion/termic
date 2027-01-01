@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.6.16",
+      "date": "2027-01-01",
+      "summary": "Dictate to and call Claude Code on your servers, even ones with no microphone."
+    },
+    {
       "version": "2.6.15",
       "date": "2027-01-01",
       "summary": "Permission prompts on your phone show the command again."
