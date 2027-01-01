@@ -213,15 +213,28 @@ the file fails in a second rather than 60s each. A frozen app now fails the
 run, which is the point: read the `FAIL-*-sample-*.txt` artifacts.
 
 **The freeze that is left** is in `settings.e2e.ts`, on the Intel runner, in
-most runs of December 2026. It is not the one above: in samples from two runs
-(52710614329, 53008611660) the app, WebContent and GPU process were all
-idle, yet no script sent to the page was ever answered. The one thing both had
-running was `WebGLRenderingContextBase::maybeRestoreContextSoon`, WebKit
-retrying a lost WebGL context on a machine with no GPU. xterm asks for that
-restore even for a context termic drops, so `terminalRenderer.ts` now stops the
-event before xterm sees it. That the retry loop CAUSES the freeze is not
-proven: if `settings.e2e.ts` freezes again without that frame in its samples,
-look elsewhere.
+most runs of December 2026. It is not the one above, and the cause is not
+known. What is:
+
+- The page is not frozen. In run 53117044372 the screenshot taken during the
+  "freeze" shows what the SECOND case asked for, so scripts still run and the
+  page still paints. It is the answers that do not reach the driver in time.
+- The samples (52710614329, 53008611660, 53117044372) show the app,
+  WebContent and GPU process idle. WebKit was retrying a lost WebGL context
+  (`maybeRestoreContextSoon`) in all three. xterm asks for that restore.
+  `terminalRenderer.ts` stops it for a live context (313f1eb6) and for the
+  canvas left behind when xterm throws halfway through its setup, which is
+  what a machine with no GPU does and which the first fix missed. Whether the
+  retry has anything to do with the answers is not proven.
+- In both app samples the runner's icon service had not answered a
+  synchronous call either, so the machine itself may be struggling.
+- Not App Nap by itself, at least on Apple silicon: the transparent e2e window
+  answered in about 10 ms for 7 minutes (2027-01-01).
+
+`FAIL-*-freeze.txt` is there to settle it: how late four answers come, what
+`taskinfo` says macOS is doing to the app and WebContent, the load, and
+runningboardd's log. Read it first the next time, and do not rerun the job to
+get past it.
 
 `board.e2e.ts` and `windowless.e2e.ts` still sweep a task name their `before`
 creates, since a run killed mid-file leaves it live in the profile.

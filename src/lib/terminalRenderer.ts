@@ -357,6 +357,9 @@ export function loadTerminalRenderer(term: Terminal, log?: RendererLog): { dispo
   const releaseLeakedCanvases = (prior: Set<HTMLCanvasElement>) => {
     for (const c of screenCanvases()) {
       if (prior.has(c)) continue;
+      // xterm's loss listener is already on it, and asks WebKit to restore the
+      // context, which retries for as long as the page lives (see watchCanvas).
+      c.addEventListener("webglcontextlost", e => e.stopImmediatePropagation(), { capture: true });
       try {
         (c.getContext("webgl2") as WebGL2RenderingContext | null)
           ?.getExtension("WEBGL_lose_context")?.loseContext();

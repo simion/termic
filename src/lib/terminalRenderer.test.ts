@@ -469,6 +469,25 @@ describe("loadTerminalRenderer context-loss recovery", () => {
       r.dispose();
     });
 
+    it("never lets a leaked canvas ask WebKit to restore its context", () => {
+      const { term, screen } = makeScreenTerm();
+      const leaked = leakyCanvas(() => {});
+      // The half-built renderer's own listener, on before its init threw.
+      const xterm = vi.fn((e: Event) => e.preventDefault());
+      leaked.addEventListener("webglcontextlost", xterm);
+      term.loadAddon.mockImplementationOnce(() => {
+        screen.appendChild(leaked);
+        throw new Error("value must not be falsy");
+      });
+      const r = loadTerminalRenderer(term);
+      // Later than the release: WebKit reports a loss from a queued task.
+      const lost = new Event("webglcontextlost", { cancelable: true });
+      leaked.dispatchEvent(lost);
+      expect(xterm).not.toHaveBeenCalled();
+      expect(lost.defaultPrevented).toBe(false);
+      r.dispose();
+    });
+
     it("leaves pre-existing screen canvases alone", () => {
       const { term, screen } = makeScreenTerm();
       const preexisting = document.createElement("canvas");

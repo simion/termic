@@ -348,6 +348,10 @@ export const config: WebdriverIO.Config = {
       } else if (process.platform === "darwin") {
         // Frozen: every thread of the app and of WebKit's WebContent and GPU
         // processes, since the thread that would log why is the stuck one.
+        // Awaited by every case that runs into the freeze, so the next one
+        // does not kill the app while this is still asking it questions.
+        freezeRecorded ??= freezeReport().then(text => writeFileSync(path.join(artifactsDir, `FAIL-${slug}-freeze.txt`), text));
+        await freezeRecorded;
         for (const [tag, pattern] of [["app", appBinary], ["webkit", "com.apple.WebKit.(WebContent|GPU)"]]) {
           for (const pid of pids(pattern)) {
             try { execFileSync("sample", [pid, "2", "-file", path.join(artifactsDir, `FAIL-${slug}-sample-${tag}-${pid}.txt`)], { timeout: 30_000, stdio: "ignore" }); } catch { /* gone */ }
@@ -371,6 +375,41 @@ export const config: WebdriverIO.Config = {
     appendFileSync(timingLog, `${String(ms).padStart(7)}  ${test.parent} > ${test.title}\n`);
   },
 };
+
+/** Once per spec file (a worker each): it takes up to a minute. */
+let freezeRecorded: Promise<void> | undefined;
+
+/** What the samples cannot say about a macOS page that stopped answering. In
+ *  run 53117044372 the page had run the script and painted its result, so the
+ *  ANSWERS were missing. Are they late or lost, is macOS holding the app back
+ *  (App Nap, a suspended WebContent), or is the whole machine busy? */
+async function freezeReport(): Promise<string> {
+  const out: string[] = [];
+  // Past the WebDriver session, one script at a time: a late answer shows its
+  // delay, a lost one runs into the timeout.
+  for (let i = 0; i < 4; i++) {
+    const start = Date.now();
+    const answer = await fetch(`http://127.0.0.1:${browser.options.port ?? 4445}/wdio/eval`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        script: "arguments[arguments.length - 1]({ ok: true, value: [document.visibilityState, document.hasFocus(), Math.round(performance.now())] })",
+        timeout_ms: 10_000,
+      }),
+      signal: AbortSignal.timeout(12_000),
+    }).then(r => r.text(), e => String(e));
+    out.push(`eval ${i}: ${Date.now() - start}ms ${answer}`);
+  }
+  const run = (cmd: string, args: string[]) => {
+    try { out.push(`\n$ ${cmd} ${args.join(" ")}\n${execFileSync(cmd, args, { encoding: "utf8", timeout: 20_000, maxBuffer: 1 << 26 }).slice(-60_000)}`); }
+    catch (e) { out.push(`\n$ ${cmd} ${args.join(" ")}\n${String(e).slice(0, 300)}`); }
+  };
+  for (const pid of [...pids(appBinary), ...pids("com.apple.WebKit.WebContent")]) run("sudo", ["-n", "taskinfo", pid]);
+  run("top", ["-l", "2", "-n", "15", "-o", "cpu", "-stats", "pid,command,cpu,state,time"]);
+  // Who suspended or throttled what: runningboardd decides both.
+  run("log", ["show", "--last", "3m", "--style", "compact", "--predicate", 'process == "runningboardd" AND (eventMessage CONTAINS[c] "termic" OR eventMessage CONTAINS "WebContent")']);
+  return out.join("\n");
+}
 
 /** Title and process of the Windows foreground window, for a lost-focus report. */
 function foregroundWindow(): string {
