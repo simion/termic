@@ -443,10 +443,15 @@ async function watchForStalls(): Promise<void> {
     const silent = !answered;
     if (silent && sampled < 3) {
       const at = `STALL-${start}-${currentCase.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 60)}`;
-      const targets = [["app", appBinary], ["webkit", "com.apple.WebKit.(WebContent|GPU)"], ["icons", "iconservicesd|iconservicesagent"]]
+      const targets = [["app", appBinary], ["webkit", "com.apple.WebKit.(WebContent|GPU)"], ["icons", "iconservicesd|iconservicesagent"],
+        // What the app waits for when its main thread sits in a CAFenceHandle.
+        ["windowserver", "WindowServer"]]
         .flatMap(([tag, pattern]) => pids(pattern).map(pid => [tag, pid]));
       sampled++;
       console.log(`[e2e] the page has not answered for 3s in "${currentCase}", sampling ${targets.map(t => t.join(" ")).join(", ")}`);
+      // Is the machine itself out of CPU, and who has it?
+      void execFileAsync("top", ["-l", "2", "-s", "1", "-n", "12", "-o", "cpu", "-stats", "pid,command,cpu,mem,state"], { timeout: 30_000 })
+        .then(r => writeFileSync(path.join(artifactsDir, `${at}-top.txt`), r.stdout)).catch(() => undefined);
       await Promise.all(targets.map(([tag, pid]) =>
         execFileAsync("sudo", ["-n", "sample", pid, "2", "-file", path.join(artifactsDir, `${at}-${tag}-${pid}.txt`)], { timeout: 30_000 }).catch(() => undefined)));
     }
