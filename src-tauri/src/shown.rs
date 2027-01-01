@@ -12,12 +12,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use termic_remote::wire::{Turn, TurnFile};
 
-pub const MAX_FILE: u64 = 20 * 1024 * 1024;
+/// A phone holds a file whole in memory, a video goes to its disk piece by
+/// piece (and only once it is tapped), so a video may be bigger.
+const MAX_FILE: u64 = 20 * 1024 * 1024;
+const MAX_VIDEO: u64 = 100 * 1024 * 1024;
 pub const MAX_PER_CALL: usize = 10;
 pub const CAPTION_CHARS: usize = 500;
 /// The oldest go past either.
 const KEEP_FILES: usize = 100;
-const KEEP_BYTES: u64 = 200 * 1024 * 1024;
+const KEEP_BYTES: u64 = 400 * 1024 * 1024;
 /// One answer to a client: small, so a big file leaves room for the rest of
 /// the connection's traffic between its pieces.
 pub const CHUNK: usize = 192 * 1024;
@@ -80,12 +83,17 @@ pub fn mime_of(name: &str) -> &'static str {
         Some("pdf") => "application/pdf",
         Some("html" | "htm") => "text/html",
         Some("md" | "txt" | "log" | "json" | "csv" | "yaml" | "yml" | "toml" | "diff" | "patch") => "text/plain",
-        Some("mp4") => "video/mp4",
+        Some("mp4" | "m4v") => "video/mp4",
         Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
         Some("zip") => "application/zip",
         _ => "application/octet-stream",
     }
 }
+
+fn max_of(name: &str) -> u64 { if mime_of(name).starts_with("video/") { MAX_VIDEO } else { MAX_FILE } }
+
+fn too_big(src: &Path, max: u64) -> String { format!("{} is over {} MB", src.display(), max / 1024 / 1024) }
 
 /// The file on disk: its id alone, so a name can hold anything.
 fn blob(dir: &Path, id: &str) -> PathBuf { dir.join(format!("{id}.bin")) }
@@ -93,28 +101,42 @@ fn blob(dir: &Path, id: &str) -> PathBuf { dir.join(format!("{id}.bin")) }
 fn add_in(root: &Path, task: &str, id: &str, src: &Path, caption: &str, at: String, from_chat: bool) -> Result<Item, String> {
     use std::io::Read as _;
     let shown = src.display();
+    let name: String = src.file_name().map(|n| n.to_string_lossy().chars().filter(|c| !c.is_control()).take(120).collect()).unwrap_or_default();
+    // By the whole name: a long one is cut before its extension.
+    let whole = src.to_string_lossy();
+    let max = max_of(&whole);
     // Opened once: what is measured is what is copied.
     let f = std::fs::File::open(src).map_err(|e| format!("cannot read {shown}: {e}"))?;
     let meta = f.metadata().map_err(|e| format!("cannot read {shown}: {e}"))?;
     if !meta.is_file() { return Err(format!("{shown} is not a file")); }
-    if meta.len() > MAX_FILE { return Err(format!("{shown} is over {} MB", MAX_FILE / 1024 / 1024)); }
-    let mut bytes = Vec::new();
-    f.take(MAX_FILE + 1).read_to_end(&mut bytes).map_err(|e| format!("cannot read {shown}: {e}"))?;
-    if bytes.is_empty() { return Err(format!("{shown} is empty")); }
-    if bytes.len() as u64 > MAX_FILE { return Err(format!("{shown} is over {} MB", MAX_FILE / 1024 / 1024)); }
-    let name: String = src.file_name().map(|n| n.to_string_lossy().chars().filter(|c| !c.is_control()).take(120).collect()).unwrap_or_default();
+    if meta.len() > max { return Err(too_big(src, max)); }
+    if meta.len() == 0 { return Err(format!("{shown} is empty")); }
+    let dir = dir_in(root, task)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Straight to its place, never whole in memory. It can still be growing
+    // (a recording), so the limit holds for the copy too.
+    let to = blob(&dir, id);
+    let copied = std::fs::File::create(&to).and_then(|mut out| std::io::copy(&mut f.take(max + 1), &mut out));
+    let size = match copied {
+        Ok(n) if n > 0 && n <= max => n,
+        other => {
+            let _ = std::fs::remove_file(&to);
+            return Err(match other {
+                Ok(0) => format!("{shown} is empty"),
+                Ok(_) => too_big(src, max),
+                Err(e) => format!("cannot copy {shown}: {e}"),
+            });
+        }
+    };
     let item = Item {
         id: id.into(),
-        mime: mime_of(&name).into(),
+        mime: mime_of(&whole).into(),
         name,
-        size: bytes.len() as u64,
+        size,
         caption: caption.trim().chars().take(CAPTION_CHARS).collect(),
         at,
         from_chat,
     };
-    let dir = dir_in(root, task)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(blob(&dir, id), &bytes).map_err(|e| e.to_string())?;
     let mut ix = index_in(&dir);
     ix.items.push(item.clone());
     ix.hidden = false;
@@ -136,7 +158,8 @@ pub fn add(task: &str, files: &[PathBuf], caption: &str) -> Result<Vec<Item>, St
         let m = std::fs::metadata(f).map_err(|e| format!("cannot read {}: {e}", f.display()))?;
         if !m.is_file() { return Err(format!("{} is not a file", f.display())); }
         if m.len() == 0 { return Err(format!("{} is empty", f.display())); }
-        if m.len() > MAX_FILE { return Err(format!("{} is over {} MB", f.display(), MAX_FILE / 1024 / 1024)); }
+        let max = max_of(&f.to_string_lossy());
+        if m.len() > max { return Err(too_big(f, max)); }
     }
     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let out = files.iter().map(|f| add_in(&root, task, &uuid::Uuid::new_v4().to_string(), f, caption, at.clone(), false)).collect::<Result<Vec<_>, _>>()?;
@@ -342,7 +365,14 @@ mod tests {
         let big = d.path().join("big.bin");
         std::fs::File::create(&big).unwrap().set_len(MAX_FILE + 1).unwrap();
         assert!(go(&big).unwrap_err().contains("20 MB"));
+        // A video may be bigger, up to its own limit.
+        let sized = |name: &str, n: u64| { let p = d.path().join(name); std::fs::File::create(&p).unwrap().set_len(n).unwrap(); p };
+        assert!(go(&sized("long.mov", MAX_VIDEO + 1)).unwrap_err().contains("100 MB"));
         assert!(index_in(&root.join("t")).items.is_empty());
+        assert!(!blob(&root.join("t"), "x").exists(), "nothing of a refused file stays");
+        let (size, mime) = go(&sized("run.WEBM", MAX_FILE + 1)).map(|i| (i.size, i.mime)).unwrap();
+        assert_eq!((size, mime.as_str()), (MAX_FILE + 1, "video/webm"));
+        assert_eq!(blob(&root.join("t"), "x").metadata().unwrap().len(), MAX_FILE + 1);
     }
 
     #[test]

@@ -862,7 +862,8 @@ remembered. A phone may; a paired computer may not (`drive_denied`).
 `termic show <file>... --caption "..."` / MCP `show_user` (cli_server.rs
 `handle_show`, shown.rs): an agent shows the user files. Each is COPIED into
 `<global dir>/shown/<task id>/` (a temporary screenshot is overwritten by the
-next), at most 100 files or 200 MB per task, oldest out, gone with a hard
+next), 20 MB each or 100 MB for a video (a phone holds other files whole in
+memory), at most 100 files or 400 MB per task, oldest out, gone with a hard
 delete. The desktop draws them in the task's Shown tab; phones are told as
 `termic notify` tells them (never past a delay of the user's).
 
@@ -875,6 +876,10 @@ delete. The desktop draws them in the task's Shown tab; phones are told as
   and come as `{"t":"file_data","id","data","size"}`, 192 KB a piece, the
   client asking for the next one. By ID, looked up in the task's index: no
   message carries a path, in either direction.
+- **Videos** (mp4, mov, webm) are cards in the chat. Before a tap the phone
+  asks only for the pieces with the index and the first frame, its thumbnail
+  (`file_get` answers from any `at`); tapped, it fetches the rest to disk and
+  plays it full screen.
 - **`show` itself is refused to phones and paired computers** (`drive_denied`):
   it reads a path on this machine. A caged agent cannot run it (no control
   socket), and a path out of a caged or Docker task's transcript is never
@@ -886,6 +891,8 @@ delete. The desktop draws them in the task's Shown tab; phones are told as
   Checked against a real Claude, with and without it. Other agents' hooks do
   not print it yet.
 - Server tasks: not yet. termic-server drops the files from its transcripts.
+  Nor can an agent there show one: a server has no `termic show`, and Claude
+  Code 2.1.358 offers no `SendUserFile` on a box.
 
 ## Agents notifying the user
 

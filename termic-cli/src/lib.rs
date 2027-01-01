@@ -1532,7 +1532,7 @@ Each file is copied, so a temporary one may be deleted or overwritten right \
 after. It appears in the task's Shown tab in Termic and in the chat on the \
 user's phone. Phones are told once this computer has gone unused for the delay \
 the user set.\n\n\
-Limits: 10 files a call, 20 MB each, 30 calls in 10 minutes per task.\n\n\
+Limits: 10 files a call, 20 MB each (a video 100 MB), 30 calls in 10 minutes per task.\n\n\
 Exit codes: 0 ok, 1 error, 4 app not running, 5 CLI disabled, 6 refused, \
 8 connection lost."
     )]

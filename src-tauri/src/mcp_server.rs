@@ -1799,7 +1799,7 @@ const TOOLS: &[ToolDef] = &[
         cli_verb: "show",
         description: "Show the user files: a screenshot of the UI you changed, a chart, a rendered page, a PDF. Use it whenever they would want to SEE the result rather than read about it, and whenever they ask for a picture. Not for working files or every intermediate version. Each file is copied (a temporary one may go right after) and appears in the task's Shown tab and in the chat on the user's phone.",
         params: &[
-            ParamDef { name: "files", json_type: "array", required: true, description: "Paths, absolute or relative to the task's folder. 1 to 10, 20 MB each.", cli_flag: Some("files") },
+            ParamDef { name: "files", json_type: "array", required: true, description: "Paths, absolute or relative to the task's folder. 1 to 10, 20 MB each (a video 100 MB).", cli_flag: Some("files") },
             ParamDef { name: "caption", json_type: "string", required: false, description: "One line saying what it is.", cli_flag: Some("--caption") },
             ParamDef { name: "task", json_type: "string", required: false, description: "Omitted: your own task.", cli_flag: Some("--task") },
             P_PROJECT,
