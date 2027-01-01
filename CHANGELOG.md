@@ -4,55 +4,25 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
-## [2.6.17] - 2027-01-01
+## [2.6.18] - 2027-01-01
 
-Agents can show you videos up to 100 MB.
-
-### Improvements
-- An agent can show you a video of up to 100 MB, such as a longer screen recording. The limit was 20 MB, and still is for other files. WebM and M4V files now count as videos too.
-
-## [2.6.16] - 2027-01-01
-
-Dictate to and call Claude Code on your servers, even ones with no microphone.
+Talk to agents on your servers, and always see which computer you are on.
 
 ### Features
 - Phone: dictating to Claude Code and calling it now work for agents on a Linux server added to Termic, with no microphone or speaker needed there. The server updates itself. Claude Code sessions already running on it need one restart.
+- Phone: slash commands, skills and `!` commands you send to Claude Code show in the chat with what they printed, and the chat says when a goal is achieved.
+- A task on a server or a paired computer now shows that machine's name in a badge at the top. Servers are purple and paired computers blue, in the sidebar too.
+- An agent can show you a video of up to 100 MB, WebM and M4V included.
 
 ### Bug fixes
+- With a paired computer's task open, the top bar and the right panel no longer show the task on this computer, where Archive and Run would have acted on it.
+- Phone: dictating works while the Mac is locked or Termic is out of view, and when the Claude Code session has a name.
+- Phone: a permission prompt always shows the command it asks about, complete.
+- Phone: a task you stopped shows as stopped, and an agent that finishes while you watch is marked as read right away.
 - A change to a task could be undone when two parts of Termic saved it at the same moment.
 - Archiving several tasks at once no longer leaves out the uncommitted work warning when git is slow.
-- Git, GitHub and Docker commands no longer stall now and then while Termic is busy.
-- Settings no longer slows the whole app down after jumping to a setting.
-- The command palette and the new tab and prompt palettes no longer close by themselves while an editor finishes loading.
-- A paired computer's terminal keeps the keyboard when you take it back with Continue here.
-- A scratchpad an agent creates while its task is opening no longer gets two tabs.
-
-## [2.6.15] - 2027-01-01
-
-Permission prompts on your phone show the command again.
-
-### Bug fixes
-- Phone: when Claude Code warns about a command before running it, the phone shows that command. It asked you to approve without saying what.
-- Phone: a long command in a permission prompt no longer loses a `|` or `>` at the start of a line.
-
-## [2.6.14] - 2026-12-31
-
-Dictating from your phone works while your Mac is locked.
-
-### Bug fixes
-- Phone: dictating to Claude Code works while the Mac is locked or Termic is out of view. macOS slowed Termic down to save power, so Claude Code never started listening and the phone said it heard nothing.
-
-## [2.6.13] - 2026-12-30
-
-Slash commands and goals now show in the phone's chat, with their results.
-
-### Features
-- Phone: slash commands, skills and `!` commands you send to Claude Code now show in the chat with what they printed, such as "Goal cleared" after `/goal clear`. The chat also says when a goal is achieved.
-
-### Bug fixes
-- Phone: a task you stopped no longer shows as idle with a Stop button, and `termic list` now says it is inactive.
-- Phone: an agent that finishes while you have its chat open is marked as read right away.
-- Phone: dictating to Claude Code works again. It failed with "Claude Code is not at its prompt" when the session had a name.
+- Termic no longer stalls now and then while running Git, GitHub or Docker commands, or after jumping to a setting.
+- Palettes no longer close by themselves while an editor loads, Continue here keeps the keyboard in the terminal, and a scratchpad an agent creates no longer opens twice.
 
 ## [2.6.12] - 2026-12-28
 

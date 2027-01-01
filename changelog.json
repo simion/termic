@@ -1,29 +1,9 @@
 {
   "versions": [
     {
-      "version": "2.6.17",
+      "version": "2.6.18",
       "date": "2027-01-01",
-      "summary": "Agents can show you videos up to 100 MB."
-    },
-    {
-      "version": "2.6.16",
-      "date": "2027-01-01",
-      "summary": "Dictate to and call Claude Code on your servers, even ones with no microphone."
-    },
-    {
-      "version": "2.6.15",
-      "date": "2027-01-01",
-      "summary": "Permission prompts on your phone show the command again."
-    },
-    {
-      "version": "2.6.14",
-      "date": "2026-12-31",
-      "summary": "Dictating from your phone works while your Mac is locked."
-    },
-    {
-      "version": "2.6.13",
-      "date": "2026-12-30",
-      "summary": "Slash commands and goals now show in the phone's chat, with their results."
+      "summary": "Talk to agents on your servers, and always see which computer you are on."
     },
     {
       "version": "2.6.12",
