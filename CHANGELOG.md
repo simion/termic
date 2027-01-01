@@ -4,6 +4,14 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.15] - 2027-01-01
+
+Permission prompts on your phone show the command again.
+
+### Bug fixes
+- Phone: when Claude Code warns about a command before running it, the phone shows that command. It asked you to approve without saying what.
+- Phone: a long command in a permission prompt no longer loses a `|` or `>` at the start of a line.
+
 ## [2.6.14] - 2026-12-31
 
 Dictating from your phone works while your Mac is locked.

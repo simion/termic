@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.6.15",
+      "date": "2027-01-01",
+      "summary": "Permission prompts on your phone show the command again."
+    },
+    {
       "version": "2.6.14",
       "date": "2026-12-31",
       "summary": "Dictating from your phone works while your Mac is locked."
