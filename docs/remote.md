@@ -396,7 +396,13 @@ under REMOTE in the sidebar (`RemoteMachines.tsx`), from their own store
 slice: a remote update never re-renders a local row, and an unchanged
 machine list is never written. A remote task opens over the main area
 (`RemoteTaskView.tsx`) as its terminal, focused, under one header that
-says where it runs ("On <machine>") and offers Archive. Nothing else on
+says where it runs ("On <machine>") and offers Archive. The view is framed
+in the machine's colour, the top bar names the machine instead of the local
+task (whose Run and Archive would act on something not on screen), and the
+right panel hides, mounted, until you are back. Servers are purple with a
+server icon, paired computers blue with a monitor, in the sidebar too; a
+server task carries its server's badge in the top bar
+(`MachineBadge.tsx`). Nothing else on
 purpose: the phone's question card, transcript and composer stand in
 for a keyboard, and a desktop has one, so here they would only repeat
 what the agent's own screen already shows. A Reply-only pair shows no

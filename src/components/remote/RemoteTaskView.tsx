@@ -23,7 +23,7 @@ import { create } from "zustand";
 import { useTranslation } from "react-i18next";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Archive, Monitor, Play, Server, SquareTerminal, X, MonitorSmartphone } from "lucide-react";
+import { Archive, Play, SquareTerminal, X, MonitorSmartphone } from "lucide-react";
 import { useApp } from "@/store/app";
 import { CliIcon, CLI_BRAND_COLOR, resolveIconId } from "@/icons/cli";
 import { Button } from "@/components/ui/Button";
@@ -37,6 +37,7 @@ import {
   b64decodeBytes, b64encode, remoteCall, remoteTermClose, remoteTermOpen, remoteTermInput, remoteTermSize,
   req, useMachine, useRemote, isTerminalReply, type RemoteTask, type TermEvent,
 } from "@/lib/remote";
+import { MACHINE_COLOR, MACHINE_ICON, machineTint } from "./MachineBadge";
 import { StateGlyph } from "./RemoteMachines";
 
 
@@ -74,25 +75,25 @@ export function RemoteTaskView({ machineId, taskId }: { machineId: string; taskI
       ? <Gone message={t("task.gone", { machine: machine.name })} onClose={close} />
       : <Gone message={t("task.offline", { machine: machine.name })} onClose={close} />;
   }
-  const MIcon = machine.kind === "server" ? Server : Monitor;
+  const MIcon = MACHINE_ICON[machine.kind];
+  const color = MACHINE_COLOR[machine.kind];
   const icon = resolveIconId(task.agent, []);
   const tabs = task.tabs ?? [];
   const tabId = (picked && tabs.some(x => x.id === picked) ? picked : null) ?? tabs.find(x => x.is_default)?.id ?? null;
 
   return (
-    <div data-testid="remote-task-view" data-task={task.id} className="flex h-full min-h-0 flex-col">
+    <div data-testid="remote-task-view" data-task={task.id} className="flex h-full min-h-0 flex-col border-2" style={{ borderColor: color }}>
       {/* The task, and where it runs: the one thing a remote view must never
-          leave out, so nobody types into the wrong computer. A server task
-          sits under the app's own top bar (name, Archive, Run), so it gets
-          only the "On <server>" mark, at the end of its tab strip. */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--color-border-soft)] bg-[var(--color-bg-1)] px-3">
+          leave out, so nobody types into the wrong computer. Framed and
+          tinted in the machine's colour, which no local task has. */}
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3" style={{ borderColor: color, background: machineTint(machine.kind, 16) }}>
         <span className={cn("shrink-0", CLI_BRAND_COLOR[icon])}><CliIcon cli={icon} className="h-4 w-4" /></span>
         <span className="truncate text-[14px] font-medium text-[var(--color-fg)]">{task.name}</span>
         <StateGlyph state={task.state} delegated={task.tabs.find(x => x.delegated)?.delegated} />
         <span className="shrink-0 text-[12px] text-[var(--color-fg-faint)]">{t(`states.${task.state}`, { defaultValue: task.state })}</span>
         <span className="mx-1 h-4 w-px shrink-0 bg-[var(--color-border-soft)]" />
-        <MIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-fg-dim)]" />
-        <span data-testid="remote-task-location" className="shrink-0 text-[12.5px] text-[var(--color-fg-dim)]">{t("task.on", { machine: machine.name })}</span>
+        <MIcon className="h-4 w-4 shrink-0" style={{ color }} />
+        <span data-testid="remote-task-location" className="shrink-0 text-[13px] font-medium text-[var(--color-fg)]">{t("task.on", { machine: machine.name })}</span>
         <span className={cn("inline-block h-1.5 w-1.5 shrink-0 rounded-full", online ? "bg-[var(--color-ok)]" : "bg-[var(--color-fg-faint)]")} />
         <span className="truncate text-[12.5px] text-[var(--color-fg-faint)]">{task.project}{task.branch ? ` · ${task.branch}` : ""}</span>
         <div className="ml-auto flex shrink-0 items-center gap-1">

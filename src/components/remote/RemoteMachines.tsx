@@ -6,6 +6,7 @@
 // Reads only the remote store's slice: a remote update never re-renders a
 // local row, and a local change never re-renders these.
 
+import { MACHINE_ICON, type MachineKind } from "./MachineBadge";
 import { claimTerminal } from "@/lib/claimTerminal";
 import { invoke } from "@tauri-apps/api/core";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -63,8 +64,9 @@ export function SidebarSectionHeader({ testId, icon, label, badge, badgeTitle, f
 }
 
 /** A machine's connection, as its icon's colour: green, amber, faded. */
-const statusIcon = (state: string) =>
-  state === "online" ? "text-[var(--color-ok)]" : state === "connecting" ? "text-[var(--color-warn)]" : "text-[var(--color-fg-faint)] opacity-60";
+/** Online, a machine's icon wears its kind's colour (MachineBadge). */
+const statusIcon = (state: string, kind: MachineKind) =>
+  state === "online" ? (kind === "server" ? "text-[var(--color-palette-purple)]" : "text-[var(--color-palette-blue)]") : state === "connecting" ? "text-[var(--color-warn)]" : "text-[var(--color-fg-faint)] opacity-60";
 
 const stateLabel = (state: string, t: (k: string) => string) =>
   state === "connecting" ? t("sidebar.connecting") : state === "disconnected" ? t("sidebar.disconnected") : t("sidebar.offline");
@@ -454,7 +456,7 @@ const ServerBlock = memo(function ServerBlock({ m, projects, renderProject, isAc
       className={cn("group flex h-8 select-none items-center justify-between rounded-md pl-1 pr-0.5 text-[13px] font-medium text-[var(--color-fg-dim)] hover:bg-[var(--color-hover)]", !online && "opacity-70")}>
       <button type="button" onClick={() => (off ? connectAndOpen(m) : toggle(m.id))} aria-expanded={!folded && !off} className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left">
         {folded || off ? <ChevronRight className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
-        <Server data-testid={`server-icon-${m.id}`} className={cn("h-4 w-4 shrink-0", statusIcon(m.state))} />
+        <Server data-testid={`server-icon-${m.id}`} className={cn("h-4 w-4 shrink-0", statusIcon(m.state, m.kind))} />
         <span className="truncate text-[var(--color-fg)]">{m.name}</span>
         {!online && <span className="truncate text-[11.5px] text-[var(--color-fg-faint)]">{stateLabel(m.state, t)}</span>}
         {online && waiting > 0 && <span className="flex items-center gap-0.5 px-1 text-[11px] tabular-nums text-[var(--color-warn)]"><Bell className="h-3 w-3" />{waiting}</span>}
@@ -545,7 +547,7 @@ const MachineSection = memo(function MachineSection({ m: all }: { m: MachineView
     ? <RemoteProjectRows key={`p:${b.project.name}`} m={m} project={b.project} />
     : <RemoteFolder key={`f:${b.folder.id}`} m={m} folder={b.folder} projects={b.projects} />;
 
-  const Icon = m.kind === "server" ? Server : Monitor;
+  const Icon = MACHINE_ICON[m.kind];
   return (
     <div data-testid={`remote-machine-${m.id}`} data-state={m.state}>
       <MachineContextMenu m={m}>
@@ -564,7 +566,7 @@ const MachineSection = memo(function MachineSection({ m: all }: { m: MachineView
           aria-expanded={showRows}
         >
           {folded || !online ? <ChevronRight className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
-          <Icon className={cn("h-4 w-4 shrink-0", statusIcon(m.state))} />
+          <Icon data-testid={`machine-icon-${m.id}`} className={cn("h-4 w-4 shrink-0", statusIcon(m.state, m.kind))} />
           <span className="truncate text-[var(--color-fg)]">{m.name}</span>
           {!online && (
             <span className="truncate text-[11px] font-normal normal-case tracking-normal text-[var(--color-fg-faint)]">

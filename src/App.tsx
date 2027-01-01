@@ -31,6 +31,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { UnifiedBar } from "@/components/UnifiedBar";
 import { WindowResizeEdges } from "@/components/WindowResizeEdges";
 import { MainArea } from "@/components/task/MainArea";
+import { useRemote } from "@/lib/remote";
 import { RightPanel } from "@/components/task/RightPanel";
 import { RaceBoard } from "@/components/task/RaceBoard";
 // Off the launch path: Settings is an overlay nobody sees at first paint, and
@@ -298,6 +299,10 @@ export function App() {
   const sidebarWidth = useApp(s => s.sidebarWidth);
   const rightPanelWidth = useApp(s => s.rightPanelWidth);
   const showRP = !!activeTask && !hideRP;
+  // Another computer's task covers the main area: the local task's files
+  // beside it would read as that computer's. Hidden, not unmounted, because
+  // its footer terminals end with it.
+  const remoteOpen = useRemote(s => !!s.open);
   // Sidebar / right panel widths use CSS `clamp(MIN, PREFERRED, vw-CAP)`:
   //   - PREFERRED is whatever the user manually dragged to (their ceiling).
   //   - vw-CAP kicks in when the viewport shrinks below `preferred / cap%`,
@@ -313,7 +318,7 @@ export function App() {
     ? "56px"
     : `clamp(160px, ${sidebarWidth}px, 33vw)`;
   const rpCol = `clamp(220px, ${rightPanelWidth}px, 35vw)`;
-  const cols = showRP
+  const cols = showRP && !remoteOpen
     ? `${sbCol} 1fr ${rpCol}`
     : `${sbCol} 1fr`;
 
@@ -349,7 +354,11 @@ export function App() {
             <RaceBoard />
             <ErrorBoundary label="MainArea"><MainArea /></ErrorBoundary>
           </main>
-          {showRP && <ErrorBoundary label="RightPanel"><RightPanel /></ErrorBoundary>}
+          {showRP && (
+            <div className={remoteOpen ? "hidden" : "contents"}>
+              <ErrorBoundary label="RightPanel"><RightPanel /></ErrorBoundary>
+            </div>
+          )}
         </div>
       </div>
       {showSettings && (

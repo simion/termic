@@ -221,6 +221,8 @@ export default {
     newOnServer: "新建",
     terminal: "终端",
     on: "位于 {{machine}}",
+    kindServer: "服务器",
+    kindComputer: "已配对的电脑",
     close: "关闭",
     archive: "归档",
     archiveTitle: "归档 {{machine}} 上的「{{task}}」?",

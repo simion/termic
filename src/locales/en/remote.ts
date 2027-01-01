@@ -222,6 +222,8 @@ export default {
     newOnServer: "New",
     terminal: "Terminal",
     on: "On {{machine}}",
+    kindServer: "Server",
+    kindComputer: "Paired computer",
     close: "Close",
     archive: "Archive",
     archiveTitle: "Archive \"{{task}}\" on {{machine}}?",

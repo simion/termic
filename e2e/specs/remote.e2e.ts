@@ -1124,6 +1124,8 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
     await typeIntoAgent(task, "typed here\r");
     await browser.waitUntil(async () => (await deskLogs()).includes("box says: typed here"),
       { timeout: 20_000, timeoutMsg: "keys typed into the terminal never reached the agent on the box" });
+    // The top bar says it runs on a server, in a server's own mark.
+    expect(await browser.execute(() => (document.querySelector('[data-testid="task-breadcrumb"] [data-testid="machine-badge"]') as HTMLElement | null)?.dataset.kind)).toBe("server");
     await snap("remote-local-server-task.png");
     // Open with: an editor opens the worktree ON THE BOX over SSH (its
     // Remote-SSH URL), not a local folder. The e2e build records the URL.

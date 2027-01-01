@@ -48,6 +48,7 @@ import { usePrefs, resolveTheme } from "@/store/prefs";
 import { bindingGlyphs, bindingText } from "@/lib/shortcuts";
 import { useIsFullscreen } from "@/hooks/useIsFullscreen";
 import { RunControls } from "@/components/task/RunControls";
+import { MachineBadge } from "@/components/remote/MachineBadge";
 import { CommandPaletteButton } from "@/components/CommandPaletteButton";
 import { cn } from "@/lib/utils";
 import { IS_MAC, DRAWS_WINDOW_CONTROLS, appRegionStyle, kbd } from "@/lib/platform";
@@ -72,7 +73,16 @@ export function UnifiedBar() {
   const compact = useApp(s => s.compactSidebar);
   const toggleCompact = useApp(s => s.toggleCompactSidebar);
   const toggleRP = useApp(s => s.toggleRightPanel);
-  const task = useActiveTask();
+  const activeTask = useActiveTask();
+  // A task on another computer, open over the local one (RemoteTaskView).
+  // The bar is about what is on screen, so the local task's name, Run and
+  // Archive leave it: they would act on a task you are not looking at.
+  const remoteOpen = useRemote(s => s.open);
+  const remoteTask = useRemote(s => {
+    const x = s.open && s.machines.find(m => m.id === s.open!.machine)?.tasks.find(y => y.id === s.open!.task);
+    return x ? `${x.project} / ${x.name}` : "";
+  });
+  const task = remoteOpen ? null : activeTask;
   const proj = useApp(s => task ? s.projects.find(p => p.id === task.project_id) : null);
   const openSettings = useApp(s => s.openSettings);
   const enabledPrompts = usePromptLibrary(s => s.prompts).filter(p => p.enabled);
@@ -217,8 +227,14 @@ export function UnifiedBar() {
 
       {/* Breadcrumbs / title — text doesn't select on drag (matches AppKit title bar). */}
       <div data-testid="task-breadcrumb" className="ml-2 flex min-w-0 flex-1 select-none items-baseline gap-2 text-[14px]">
-        {task && proj ? (
+        {remoteOpen ? (
           <>
+            <MachineBadge machineId={remoteOpen.machine} />
+            <span className="min-w-0 truncate text-[var(--color-fg)]">{remoteTask}</span>
+          </>
+        ) : task && proj ? (
+          <>
+            {proj.server && <MachineBadge machineId={proj.server} />}
             {/* One line always: the project name truncates instead of wrapping. */}
             <span className="min-w-0 max-w-[40%] truncate text-[var(--color-fg-faint)]">{proj.name}</span>
             <span className="shrink-0 text-[var(--color-fg-faint)]">/</span>
