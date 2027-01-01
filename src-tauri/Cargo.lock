@@ -6162,7 +6162,7 @@ dependencies = [
 
 [[package]]
 name = "termic"
-version = "2.6.18"
+version = "2.6.19-beta"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

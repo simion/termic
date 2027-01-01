@@ -4,6 +4,17 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.19-beta] - 2027-01-01
+
+Your phone connects straight to your server, with your computer off.
+
+### Features
+- Connect your phone straight to a server you added to Termic, so its agents stay in reach with your computer closed or offline. On the phone: under Servers, tap "Connect this phone directly". On the computer: the server's menu, Connect your phone. On the server: `termic-server pair`. Chat, answers, notifications, and starting and stopping agents work; new tasks still need the computer.
+- It connects directly on the same network or through your VPN, and from anywhere with Termic Remote Pro. The server listens for phones only while one is paired with it, and starts again by itself after a reboot.
+
+### Bug fixes
+- Phone: several questions at once from Claude Code 2.1.358 show as one card again.
+
 ## [2.6.18] - 2027-01-01
 
 Talk to agents on your servers, and always see which computer you are on.
