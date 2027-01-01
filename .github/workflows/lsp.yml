@@ -33,12 +33,16 @@ concurrency:
 
 jobs:
   servers:
-    name: download + drive real servers (macos-26)
+    name: download + drive real servers (macOS)
 
     # Cron is upstream-only, so forks stop getting nightly failure mail.
     # Manual dispatch stays open everywhere.
     if: github.event_name == 'workflow_dispatch' || github.repository == 'simion/termic'
-    runs-on: macos-26
+    # Intel, not macos-26: arm64 runners run out, and a job that gets none in
+    # 15 minutes is cancelled and the night reads as failed (three nights in
+    # December 2026, with no step run). It drives the x64 builds of the same
+    # releases; the arm64 ones come from the same manifest.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

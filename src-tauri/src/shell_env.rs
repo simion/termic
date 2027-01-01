@@ -957,6 +957,19 @@ pub fn which(bin: &str) -> Option<std::path::PathBuf> {
     which_in(bin, &resolved_path())
 }
 
+/// The program for a background command that also sets `PATH`: `bin` as the
+/// absolute file `PATH` finds, or `bin` itself when nothing does.
+///
+/// Rust starts a bare name with a changed `PATH` through `fork()`, and a path
+/// through `posix_spawn`. On macOS `fork()` holds the memory allocator's locks
+/// while it copies the process, so every other thread that allocates waits,
+/// the main one included. A burst of git calls stopped the app for 7 to 17
+/// seconds on the Intel CI runner (docs/gotchas.md "A bare program name plus
+/// PATH forks the app").
+pub fn spawn_program(bin: &str) -> std::ffi::OsString {
+    if cfg!(windows) { bin.into() } else { resolve_program(bin, &resolved_path()).into() }
+}
+
 /// The well-known tool dirs, resolved against this account. The one
 /// source of truth for "where a CLI is likely installed": the PATH
 /// fallback unions these in, and CLI detection probes them directly when

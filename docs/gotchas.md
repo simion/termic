@@ -1754,3 +1754,18 @@ everything that needs the main thread, IPC and script answers included, came
 10 to 90 seconds late (run 53135162212: 17 of 20 passes over `settings.e2e.ts`,
 14 of them starting in the case right after the jump, and all 49 samples taken
 during a stall in that call).
+
+## A bare program name plus PATH forks the app
+
+`Command::new("git").env("PATH", ...)` does not use `posix_spawn`: std falls
+back to `fork()` when the program is a bare name and `PATH` is changed. On
+macOS `fork()` holds the allocator's locks while it copies the process, and an
+app with WebKit in it is a big one, so every thread that allocates stops with
+it, the main thread included. A new multi-repo task runs dozens of git calls
+at once, and on the Intel CI runner the app then answered nothing for 7 to 17
+seconds (run 53145962430; git was running in all 24 readable samples). Apple's
+git was not affected, since `git_program` already ran that one by path:
+Homebrew's was.
+
+Give anything that runs often `shell_env::spawn_program(name)`.
+`no_fork_tests` in lib.rs counts the forks.

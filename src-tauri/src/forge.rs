@@ -387,7 +387,7 @@ fn run_bounded(bin: &str, args: &[&str], cwd: Option<&Path>, timeout: std::time:
 const MAX_OUTPUT: u64 = 32 * 1024 * 1024;
 
 fn cli_command(bin: &str, args: &[&str], cwd: Option<&Path>) -> std::process::Command {
-    let mut cmd = crate::proc_ctl::command(bin);
+    let mut cmd = crate::proc_ctl::command(shell_env::spawn_program(bin));
     cmd.args(args)
         // Login-shell PATH so the CLI can find its own helpers (git,
         // credential managers) even when termic launched from Finder.

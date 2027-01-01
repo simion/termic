@@ -3582,8 +3582,9 @@ fn git_command() -> std::process::Command {
 /// is a shim that asks `xcrun` for the real git on every call: 12.5 ms a
 /// call against 4.2 ms for the binary it finds, and termic runs git on every
 /// poll, create and diff. So ask once and run that one: the same binary,
-/// config and helpers. Any other git on PATH (Homebrew's, say) is left be.
-fn git_program() -> &'static std::ffi::OsStr {
+/// config and helpers. Any other git on PATH (Homebrew's, say) runs by its
+/// own path, never by name (`shell_env::spawn_program`).
+fn git_program() -> std::ffi::OsString {
     #[cfg(target_os = "macos")]
     {
         static REAL: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
@@ -3594,10 +3595,10 @@ fn git_program() -> &'static std::ffi::OsStr {
             real_git_behind_shim()
         });
         if let Some(p) = real {
-            return p.as_os_str();
+            return p.as_os_str().to_owned();
         }
     }
-    std::ffi::OsStr::new("git")
+    shell_env::spawn_program("git")
 }
 
 #[cfg(target_os = "macos")]
@@ -5009,6 +5010,56 @@ impl Serialize for PtyChunk {
         let mut st = s.serialize_struct("PtyChunk", 1)?;
         st.serialize_field("b64", &base64::engine::general_purpose::STANDARD.encode(&self.data))?;
         st.end()
+    }
+}
+
+/// git, gh and docker run on timers and in bursts, and a `fork()` of the app
+/// stops every thread that allocates (`shell_env::spawn_program`).
+#[cfg(all(test, unix))]
+mod no_fork_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    // The prepare handler runs on the thread that forks, so other tests
+    // forking in parallel never show here. `posix_spawn` does not call it.
+    thread_local!(static FORKS: Cell<u32> = const { Cell::new(0) });
+    extern "C" fn forked() { let _ = FORKS.try_with(|f| f.set(f.get() + 1)); }
+
+    fn forks_in(run: impl FnOnce()) -> u32 {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| assert_eq!(unsafe { libc::pthread_atfork(Some(forked), None, None) }, 0));
+        FORKS.set(0);
+        run();
+        FORKS.get()
+    }
+
+    #[test]
+    fn the_count_sees_a_bare_name_with_path_fork() {
+        let n = forks_in(|| {
+            let _ = crate::proc_ctl::command("true").env("PATH", "/usr/bin:/bin").output();
+        });
+        assert_eq!(n, 1, "without this the tests below prove nothing");
+    }
+
+    #[test]
+    fn a_git_call_does_not_fork_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(forks_in(|| { git(&["--version"], dir.path()).unwrap(); }), 0);
+    }
+
+    #[test]
+    fn a_program_found_on_path_is_run_by_its_file() {
+        let sh = shell_env::spawn_program("sh");
+        assert!(Path::new(&sh).is_absolute(), "{sh:?}");
+        let n = forks_in(|| {
+            let _ = crate::proc_ctl::command(&sh).args(["-c", ":"]).env("PATH", shell_env::resolved_path()).output();
+        });
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn a_program_found_nowhere_keeps_its_name() {
+        assert_eq!(shell_env::spawn_program("termic-no-such-tool"), "termic-no-such-tool");
     }
 }
 
