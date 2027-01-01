@@ -113,7 +113,7 @@ export function GeneralSection() {
     if (!settingsHighlight) return;
     const id = settingsHighlight;
     useApp.getState().clearSettingsHighlight();
-    document.getElementById(`setting-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    document.getElementById(`setting-${id}`)?.scrollIntoView({ block: "center" });
     setFlashId(id);
     const t = window.setTimeout(() => setFlashId(f => (f === id ? null : f)), 1600);
     return () => window.clearTimeout(t);

@@ -453,7 +453,7 @@ export function AgentsSection() {
           // rAF is frozen on an occluded window (docs/gotchas.md).
           window.setTimeout(() => {
             document.querySelector(`[data-agent-card="${CSS.escape(id)}"] [data-testid="agent-state"]`)
-              ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              ?.scrollIntoView({ block: "start" });
           }, 60);
         }}
       />
@@ -928,7 +928,7 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
     if (accountHighlight !== `${agent.id}:credentials`) return;
     clearHighlight();
     const raf = window.requestAnimationFrame(() =>
-      document.getElementById(`agent-credentials-${agent.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+      document.getElementById(`agent-credentials-${agent.id}`)?.scrollIntoView({ block: "center" }));
     setCredentialsFlash(true);
     const th = window.setTimeout(() => setCredentialsFlash(false), 1600);
     return () => { window.clearTimeout(th); window.cancelAnimationFrame(raf); };

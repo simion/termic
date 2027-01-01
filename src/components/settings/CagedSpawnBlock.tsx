@@ -47,7 +47,7 @@ export function CagedSpawnBlock({ settings, patch }: {
     if (highlight !== "caged-spawn") return;
     useApp.getState().clearSettingsHighlight();
     const raf = window.requestAnimationFrame(() =>
-      document.getElementById("caged-spawn")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      document.getElementById("caged-spawn")?.scrollIntoView({ block: "start" }));
     return () => window.cancelAnimationFrame(raf);
   }, [highlight]);
 

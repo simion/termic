@@ -212,24 +212,13 @@ The kill and the `specFileRetries: 1` that used to recover from it are gone.
 the file fails in a second rather than 60s each. A frozen app now fails the
 run, which is the point: read the `FAIL-*-sample-*.txt` artifacts.
 
-**The stall that is left** is in `settings.e2e.ts`, on the Intel runner, in
-most runs of December 2026. It is not the one above, and the cause is not
-known yet. What is:
-
-- It ends by itself. In run 53125753267 the page was silent for over a minute,
-  then answered in 1.3 s, then in 6 ms, on a machine about 70% idle. The
-  harness took it for dead and killed it, which failed the 13 cases after it.
-  `afterTest` now asks again and kills only an app that still does not answer.
-- Every sample before that run was taken too late. The screenshot before it
-  waits for the app's main thread, so the idle app in all of them (52710614329,
-  53008611660, 53117044372, 53125753267) is the app AFTER the stall and says
-  nothing about it.
-- macOS's icon service does not answer there. AppKit loads the Share menu's
-  services once at launch, off the main thread, and in three samples that
-  call was still waiting more than two minutes later. Measured locally: it
-  takes 20 ms, and nothing in this spec asks for it again.
-- Not App Nap by itself, at least on Apple silicon: the transparent e2e window
-  answered in about 10 ms for 7 minutes (2027-01-01).
+**The stall in `settings.e2e.ts`** (Intel runner, most runs of December 2026)
+is the same wait in `displayDidRefresh`, in a fresh app. It starts right after
+a native smooth scroll whose page is closed under it (docs/gotchas.md "No
+native smooth scrolling"), which the app no longer does. It took this long to
+see because it ends by itself and every sample was taken after it: the
+screenshot before the sample waits for the app's main thread, so the app looked
+idle, and the harness then killed an app that had come back.
 
 On macOS CI `watchForStalls` (`wdio.conf.ts`) asks the page every half second
 and samples the app, WebKit and the icon service once it has been silent for

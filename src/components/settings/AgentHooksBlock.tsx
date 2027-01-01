@@ -83,7 +83,7 @@ export function AgentHooksBlock({ onSelectAgent }: {
     setExpanded(true);
     const raf = window.requestAnimationFrame(() =>
       document.getElementById(`setting-${AGENT_HOOKS_HIGHLIGHT}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        ?.scrollIntoView({ block: "start" }));
     setFlash(true);
     const th = window.setTimeout(() => setFlash(false), 1600);
     return () => { window.clearTimeout(th); window.cancelAnimationFrame(raf); };

@@ -1739,3 +1739,18 @@ logged `sent 1, got 0` for 20 s. `direct::run` ticks it once before the
 loop. The throwaway test program hid this by capping every wait at 1 s for
 an unrelated reason. Test: `this_side_sends_its_checks_without_waiting_for_the_phone`
 (0 checks in 3 s without the tick, 4 with it).
+
+## No native smooth scrolling
+
+Jump with `scrollIntoView({ block })` or `scrollTo({ top })`, never
+`behavior: "smooth"`. `src/lib/smoothScrollGuard.test.ts` enforces it.
+
+On macOS WebKit animates a smooth scroll on its scrolling thread, and while it
+counts anything as scrolling, the app's MAIN thread waits on that thread at
+every display refresh (`RemoteScrollingCoordinatorProxyMac::displayDidRefresh`).
+On the Intel CI runner, jumping to a setting and then opening another Settings
+page left it waiting like that for minutes: the page kept painting, but
+everything that needs the main thread, IPC and script answers included, came
+10 to 90 seconds late (run 53135162212: 17 of 20 passes over `settings.e2e.ts`,
+14 of them starting in the case right after the jump, and all 49 samples taken
+during a stall in that call).

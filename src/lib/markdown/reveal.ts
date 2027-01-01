@@ -13,9 +13,8 @@ const timers = new WeakMap<HTMLElement, number>();
 export function flashTo(scroller: HTMLElement | null, el: HTMLElement): void {
   revealInDetails(el);
   if (scroller) {
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTo({ top: Math.max(0, top - scroller.clientHeight * 0.3), behavior: reduce ? "auto" : "smooth" });
+    scroller.scrollTo({ top: Math.max(0, top - scroller.clientHeight * 0.3) });
   }
   el.classList.remove(FLASH_CLASS);
   void el.offsetWidth; // restart the animation on a second jump to the same block
