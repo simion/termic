@@ -998,13 +998,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.build-windows.outputs.version }}
         run: |
-          gh release upload "v${VERSION}" --repo "${{ github.repository }}" \
+          # GitHub answers a 500 now and then. One on the notes, the last
+          # call here, left Windows out of 2.6.17's update manifest.
+          # --clobber: a second try finds the first one's files.
+          again() { for n in 1 2 3 4; do "$@" && return 0; sleep $((n * 10)); done; return 1; }
+          again gh release upload "v${VERSION}" --repo "${{ github.repository }}" --clobber \
             windows/*-setup.exe windows/*-setup.exe.sig
-          gh release view "v${VERSION}" --repo "${{ github.repository }}" --json body -q .body > notes.md
+          again gh release view "v${VERSION}" --repo "${{ github.repository }}" --json body -q .body > notes.md
           cat >> notes.md <<'NOTE'
           - **Windows** (x64, experimental): download the `-setup.exe` below and run it. It is not code-signed yet, so SmartScreen asks first: More info, then Run anyway. The sandbox is Docker only on Windows.
           NOTE
-          gh release edit "v${VERSION}" --repo "${{ github.repository }}" --notes-file notes.md
+          again gh release edit "v${VERSION}" --repo "${{ github.repository }}" --notes-file notes.md ||
+            echo "::warning::the release notes lack the Windows line; the installer is up"
 
   # ─── Bump the Homebrew cask ────────────────────────────────────────
   bump-tap:
