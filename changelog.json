@@ -1,6 +1,11 @@
 {
   "versions": [
     {
+      "version": "2.6.17",
+      "date": "2027-01-01",
+      "summary": "Agents can show you videos up to 100 MB."
+    },
+    {
       "version": "2.6.16",
       "date": "2027-01-01",
       "summary": "Dictate to and call Claude Code on your servers, even ones with no microphone."

@@ -4,6 +4,13 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.17] - 2027-01-01
+
+Agents can show you videos up to 100 MB.
+
+### Improvements
+- An agent can show you a video of up to 100 MB, such as a longer screen recording. The limit was 20 MB, and still is for other files. WebM and M4V files now count as videos too.
+
 ## [2.6.16] - 2027-01-01
 
 Dictate to and call Claude Code on your servers, even ones with no microphone.
