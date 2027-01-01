@@ -438,7 +438,10 @@ async function watchForStalls(): Promise<void> {
     let answered = false;
     const ask = askPage(90_000).finally(() => { answered = true; });
     while (!answered && Date.now() - start < 3_000) await sleep(50);
-    if (!answered && sampled < 3) {
+    // Not the time below: a spec that blocks this process (execFileSync) makes
+    // a page that answered at once look slow.
+    const silent = !answered;
+    if (silent && sampled < 3) {
       const at = `STALL-${start}-${currentCase.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 60)}`;
       const targets = [["app", appBinary], ["webkit", "com.apple.WebKit.(WebContent|GPU)"], ["icons", "iconservicesd|iconservicesagent"]]
         .flatMap(([tag, pattern]) => pids(pattern).map(pid => [tag, pid]));
@@ -449,7 +452,7 @@ async function watchForStalls(): Promise<void> {
     }
     const answer = await ask;
     const took = Date.now() - start;
-    if (took > 3_000) console.log(`[e2e] the page took ${took}ms to answer in "${currentCase}": ${answer.slice(0, 200)}`);
+    if (silent) console.log(`[e2e] the page took ${took}ms to answer in "${currentCase}": ${answer.slice(0, 200)}`);
     await sleep(500);
   }
 }

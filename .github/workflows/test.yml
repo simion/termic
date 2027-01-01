@@ -175,7 +175,8 @@ jobs:
     # (docs/e2e-tests.md + the `e2e` skill). macOS-only (WKWebView). NOT a
     # required check yet — it's here to surface flakiness so we can harden it
     # before gating merges on it. Screenshots are skipped in CI (CI=true).
-    name: E2E (WebdriverIO, macOS)
+    # Spelled with the matrix, or GitHub appends " (1)" to every normal run.
+    name: ${{ inputs.specs && format('E2E (WebdriverIO, macOS) {0}', matrix.copy) || 'E2E (WebdriverIO, macOS)' }}
     # Intel, not macos-26: arm64 macOS runners run out, and a job that gets
     # none within 15 minutes is cancelled and reported as a FAILED run, which
     # held v2.6.8 for hours with every test passing. Same OS and WebKit.
@@ -241,6 +242,16 @@ jobs:
           # A startup panic (exit 101) only says "crashed" in the wdio output.
           cp .e2e/profile/logs/panic.log* .e2e/artifacts/ 2>/dev/null || true
           ls -la .e2e/artifacts || true
+
+      # A stall the run survived is the next flake, so its samples are kept too.
+      - name: Keep the samples of a stall in a passing run
+        if: success() && !inputs.specs
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-stalls
+          path: .e2e/artifacts/STALL-*
+          if-no-files-found: ignore
+          include-hidden-files: true
 
       - name: Upload artifacts on failure
         if: failure() || inputs.specs
