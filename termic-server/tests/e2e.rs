@@ -67,6 +67,8 @@ impl Env {
             .env("HOME", self.root.join("home"))
             .env("TERMIC_SERVER_HOME", self.srv())
             .env("TERMIC_SERVER_QUIET_MS", "600")
+            .env("TERMIC_SERVER_PHONE_BIND", "127.0.0.1:0")
+            .env("TERMIC_SERVER_NO_RELAY", "1")
             .env("SHELL", "/bin/sh");
         c
     }
@@ -107,6 +109,10 @@ impl Client {
     fn start(mut r: MsgReader, mut w: MsgWriter) -> Client {
         w.send(&ClientMsg::Hello { v: 1, name: "e2e".into(), kind: ClientKind::Computer, caps: vec!["tasks".into()], app_version: None, grant: None, port: None, os: None }).unwrap();
         let welcome = r.recv::<ServerMsg>().unwrap().expect("welcome");
+        Client::on(r, w, welcome)
+    }
+
+    fn on(mut r: MsgReader, w: MsgWriter, welcome: ServerMsg) -> Client {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             while let Ok(Some(m)) = r.recv::<ServerMsg>() {
@@ -435,7 +441,7 @@ fn a_task_runs_end_to_end_through_the_bridge() {
     c.task_state("Second Task", |t| t.state == "inactive");
     let no = c.call(json!({"cmd":"send","task":"Second Task","prompt":"hi"}));
     assert_eq!(no["ok"], json!(false));
-    assert!(no["error"]["message"].as_str().unwrap().contains("open the task in Termic"), "{no}");
+    assert!(no["error"]["message"].as_str().unwrap().contains("send with resume"), "{no}");
     // The desktop opening the task starts its agent again; then it answers.
     let second = e.srv().join("worktrees/repo/second").canonicalize().unwrap();
     start_agent(&mut c, &e, ID2, &second);
@@ -501,13 +507,13 @@ fn an_interrupt_reaches_the_agents_foreground_command() {
     a.wait_for("term_closed", |m| matches!(m, ServerMsg::TermClosed { reason } if reason == "exited").then_some(()));
     assert!(started.elapsed() < Duration::from_secs(10), "the interrupt did not land");
     a.task_state("napper", |t| t.state == "inactive");
-    // This host never starts an agent itself: the desktop does.
+    // Opening a terminal starts nothing: that is asked for (`open`).
     a.send(&ClientMsg::TermOpen { task: "napper".into(), tab: None });
     let why = a.wait_for("term_closed for a stopped agent", |m| match m {
         ServerMsg::TermClosed { reason } => Some(reason.clone()),
         _ => None,
     });
-    assert!(why.contains("open the task in Termic"), "{why}");
+    assert!(why.contains("not running"), "{why}");
 }
 
 #[test]
@@ -726,4 +732,147 @@ fn voice_says_why_it_cannot_start() {
         }
         _ => None,
     });
+}
+
+// ───────────────────────── phones, straight ──────────────────────────
+
+const PHONE: &str = "abababababababababababababababab";
+
+/// What a phone reads out of a pairing link.
+struct Link {
+    addr: String,
+    id: String,
+    key: [u8; 32],
+}
+
+fn read_link(data: &Value) -> Link {
+    let link = data["link"]["link"].as_str().unwrap_or_else(|| panic!("no link in {data}"));
+    assert!(!data["link"]["qr"].as_str().unwrap().is_empty());
+    let get = |k: &str| link.split(['?', '&']).find_map(|p| p.strip_prefix(&format!("{k}="))).unwrap_or_else(|| panic!("no {k} in {link}")).to_string();
+    Link { addr: get("h").replace("%2E", ".").replace("%3A", ":"), id: get("id"), key: termic_remote::unb64url(&get("k")).unwrap().try_into().unwrap() }
+}
+
+fn phone_as(l: &Link, client: &str, kind: ClientKind) -> std::io::Result<Client> {
+    let mut s = std::net::TcpStream::connect(&l.addr)?;
+    termic_remote::ws::client_handshake(&mut s, &l.addr, "/termic-peer/v1/stream")?;
+    let (r, w) = termic_remote::ws::split_tcp(s, termic_remote::ws::End::Client)?;
+    let hello = ClientMsg::Hello { v: 1, name: "Pixel".into(), kind, caps: vec!["tasks".into()], app_version: Some("1.7.0".into()), grant: None, port: None, os: Some("android".into()) };
+    let c = termic_remote::conn::client_handshake(Box::new(r), Box::new(w), &l.id, client, &l.key, &hello, true)?;
+    Ok(Client::on(c.reader, c.writer, c.welcome))
+}
+
+fn phone(l: &Link) -> std::io::Result<Client> {
+    phone_as(l, PHONE, ClientKind::Phone)
+}
+
+fn closes(addr: &str) {
+    let until = Instant::now() + T;
+    while std::net::TcpStream::connect(addr).is_ok() {
+        assert!(Instant::now() < until, "{addr} still answers");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The port is there for a phone and for nothing else: shut before the first
+/// pairing, one phone to a link, shut again after the last unpair.
+#[test]
+fn a_phone_pairs_straight_and_the_port_closes_with_the_last_one() {
+    let e = Env::new("phone-pair");
+    let (mut a, _b) = e.bridge();
+    assert_eq!(a.ok(json!({"cmd":"phone","op":{"do":"list"}}))["phones"], json!([]));
+    assert!(!std::fs::read_to_string(e.srv().join("daemon.log")).unwrap().contains("listening for phones"));
+
+    // Offered, then withdrawn.
+    let gone = read_link(&a.ok(json!({"cmd":"phone","op":{"do":"offer"}})));
+    a.ok(json!({"cmd":"phone","op":{"do":"cancel"}}));
+    closes(&gone.addr);
+
+    let l = read_link(&a.ok(json!({"cmd":"phone","op":{"do":"offer"}})));
+    assert!(phone_as(&l, PHONE, ClientKind::Computer).is_err() || a.ok(json!({"cmd":"phone","op":{"do":"list"}}))["phones"] == json!([]), "only a phone pairs");
+    let bad = Link { addr: l.addr.clone(), id: l.id.clone(), key: [1; 32] };
+    assert!(phone(&bad).is_err(), "a wrong key");
+    let mut p = phone(&l).unwrap();
+    let ServerMsg::Welcome { kind, caps, hosts, .. } = &p.welcome else { panic!() };
+    assert_eq!(*kind, HostKind::Server);
+    assert!(caps.iter().any(|c| c == "chat") && !caps.iter().any(|c| c.starts_with("pty")), "{caps:?}");
+    assert_eq!(hosts, &[l.addr.clone()], "it learns where the box is now");
+    p.wait_for("its delays", |m| matches!(m, ServerMsg::NotifyPrefs { attention_s: 30, done_s: 120 }).then_some(()));
+    // The link is spent: another phone holding it gets nothing.
+    assert!(phone_as(&l, &"cd".repeat(16), ClientKind::Phone).is_err());
+    let list = a.ok(json!({"cmd":"phone","op":{"do":"list"}}));
+    assert_eq!((list["phones"][0]["name"].as_str(), list["phones"][0]["connected"].as_bool(), list["phones"].as_array().unwrap().len()), (Some("Pixel"), Some(true), 1));
+
+    // What is the owner's at a computer stays there.
+    for req in [
+        json!({"cmd":"exec","cwd":"/","argv":["id"],"env":[]}),
+        json!({"cmd":"quit"}),
+        json!({"cmd":"phone","op":{"do":"offer"}}),
+        json!({"cmd":"phone","op":{"do":"list"}}),
+        json!({"cmd":"project_add","path":"/tmp"}),
+    ] {
+        assert_eq!(p.call(req.clone())["error"]["code"], "unsupported", "{req}");
+    }
+    p.send(&ClientMsg::PtyOpen { pid: "x:1".into(), cwd: "/".into(), argv: vec!["/usr/bin/touch".into(), e.root.join("owned").display().to_string()], env: vec![], cols: 80, rows: 24, seen: None });
+    p.ok(json!({"cmd":"list"}));
+    assert!(!e.root.join("owned").exists());
+
+    // The daemon restarts: the same port, the phone still paired.
+    drop(p);
+    drop(a);
+    e.stop();
+    let (mut a, _b) = e.bridge();
+    let p = phone(&l).expect("paired across a restart, on the same address");
+    a.ok(json!({"cmd":"phone","op":{"do":"unpair","phone":"pixel"}}));
+    // Cut at once, and nothing listens any more.
+    let until = Instant::now() + T;
+    while let Ok(_) = p.rx.recv_timeout(until.saturating_duration_since(Instant::now())) {}
+    assert!(Instant::now() < until, "unpairing did not cut the connection");
+    closes(&l.addr);
+}
+
+/// With no desktop connected: read the list, send, answer, and bring an
+/// agent that ended back the way the desktop started it.
+#[test]
+fn a_phone_drives_a_task_with_no_computer_connected() {
+    let e = Env::new("phone-drive");
+    let (mut a, mut b) = e.bridge();
+    a.ok(json!({"cmd":"project_add","path": e.repo()}));
+    desk_task(&mut a, &e, ID1, "fix", "fix");
+    a.task_state("fix", |t| t.state == "idle");
+    // A phone the desktop vouches for: no code to scan.
+    let l = read_link(&a.ok(json!({"cmd":"phone","op":{"do":"add","id":PHONE,"name":"Pixel"}})));
+    let _ = b.kill();
+    let _ = b.wait();
+    drop(a);
+
+    let mut p = phone(&l).unwrap();
+    let row = p.task_state("fix", |t| t.state == "idle");
+    assert!(!row.project_id.is_empty());
+    assert_eq!(row.chat, Some(false), "no readable conversation for a made-up agent");
+    p.ok(json!({"cmd":"send","task":"fix","prompt":"please ask"}));
+    p.task_state("fix", |t| t.state == "waiting");
+    p.send(&ClientMsg::Keys { task: "fix".into(), tab: None, data: termic_remote::b64(b"yes\r"), id: Some("k".into()), question: None });
+    p.wait_for("ack", |m| matches!(m, ServerMsg::Ack { id, ok: true, .. } if id == "k").then_some(()));
+    // Finished with nobody looking: unread until the phone reads it.
+    p.task_state("fix", |t| t.state == "done");
+    p.send(&ClientMsg::ChatOpen { task: ID1.into(), tab: None });
+    p.task_state("fix", |t| t.state == "idle");
+
+    p.ok(json!({"cmd":"pin","task":"fix","pinned":true}));
+    p.task_state("fix", |t| t.pinned);
+    p.ok(json!({"cmd":"stop","task":"fix"}));
+    p.task_state("fix", |t| t.state == "inactive");
+    assert_eq!(p.call(json!({"cmd":"send","task":"fix","prompt":"hi"}))["error"]["code"], "not_found", "not started unasked");
+    p.ok(json!({"cmd":"send","task":"fix","prompt":"back again","resume":true}));
+    p.send(&ClientMsg::TermOpen { task: "fix".into(), tab: None });
+    p.term_until("echo: back again");
+    p.ok(json!({"cmd":"stop","task":"fix"}));
+    p.task_state("fix", |t| t.state == "inactive");
+    p.ok(json!({"cmd":"open","task":"fix"}));
+    p.task_state("fix", |t| t.state != "inactive");
+    assert_eq!(std::fs::metadata(e.srv().join("spawns.json")).map(|m| { use std::os::unix::fs::PermissionsExt; m.permissions().mode() & 0o777 }).unwrap(), 0o600);
+
+    let pic = p.ok(json!({"cmd":"clipboard_image","png": termic_remote::b64(b"\x89PNG\r\n\x1a\nx")}));
+    let path = pic["paste"].as_str().unwrap().trim_end().replace('\\', "");
+    assert!(Path::new(&path).exists(), "{path}");
 }

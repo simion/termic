@@ -1,37 +1,15 @@
-//! Entitlement tokens (docs/remote.md, Push and Relay): what a phone sends
-//! in `push_reg` to say its person may use termic.dev's push and relay.
-//! Checked offline here, as the phone and termic.dev check it.
-//!
-//! ```text
-//! token   = b64url(payload_json) "." b64url(ed25519 signature over the b64url payload bytes)
-//! payload = { "sub": "...", "ent": ["relay","push"], "exp": <unix seconds>, "prod": "..." }
-//! ```
-//!
-//! Valid = the signature checks AND `exp` is in the future AND `ent` holds
-//! the feature.
+//! Entitlement tokens (docs/remote.md, Push and Relay). The check itself is
+//! `termic_remote::entitlement`, shared with termic-server; this wraps it so
+//! tests trust one test keypair of their own.
 
-use serde::Deserialize;
-
-/// termic.dev's ed25519 public key (raw 32 bytes, base64url).
-pub(crate) const ENT_PUBLIC_KEY: &str = "XR-JQ5AidZgpV81fnUS5OeDkI_K99ArQ079FacPdRrc";
-
-pub(crate) const PUSH: &str = "push";
-pub(crate) const RELAY: &str = "relay";
-
-#[derive(Deserialize)]
-struct Payload {
-    #[serde(default)]
-    ent: Vec<String>,
-    exp: i64,
-}
+#[cfg(test)]
+pub(crate) use termic_remote::entitlement::PUBLIC_KEY as ENT_PUBLIC_KEY;
+pub(crate) use termic_remote::entitlement::{PUSH, RELAY};
+use termic_remote::entitlement::{expiry_with, now_s};
 
 /// Whether `token` grants `feature` now.
 pub(crate) fn valid(token: &str, feature: &str) -> bool {
     expiry(token, feature).is_some_and(|exp| exp > now_s())
-}
-
-pub(crate) fn now_s() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// When `token` stops granting `feature`, expired or not; None when it is
@@ -42,21 +20,12 @@ pub(crate) fn expiry(token: &str, feature: &str) -> Option<i64> {
     #[cfg(test)]
     return expiry_with(token, feature, ring::signature::KeyPair::public_key(tests::test_keypair()).as_ref());
     #[cfg(not(test))]
-    expiry_with(token, feature, &termic_remote::unb64url(ENT_PUBLIC_KEY)?)
+    expiry_with(token, feature, &termic_remote::unb64url(termic_remote::entitlement::PUBLIC_KEY)?)
 }
 
 #[cfg(test)]
 pub(crate) fn valid_with(token: &str, feature: &str, public_key: &[u8], now_s: i64) -> bool {
     expiry_with(token, feature, public_key).is_some_and(|exp| exp > now_s)
-}
-
-fn expiry_with(token: &str, feature: &str, public_key: &[u8]) -> Option<i64> {
-    let (payload_b64, sig_b64) = token.trim().split_once('.')?;
-    let sig = termic_remote::unb64url(sig_b64)?;
-    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key);
-    key.verify(payload_b64.as_bytes(), &sig).ok()?;
-    let p = termic_remote::unb64url(payload_b64).and_then(|b| serde_json::from_slice::<Payload>(&b).ok())?;
-    p.ent.iter().any(|e| e == feature).then_some(p.exp)
 }
 
 #[cfg(test)]

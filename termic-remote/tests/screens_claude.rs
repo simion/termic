@@ -241,6 +241,42 @@ fn ask_user_question_quiz_first_item() {
     assert!(quiz.items[1].multi);
 }
 
+/// The bar as Claude Code 2.1.358 draws it: no arrows or boxes, a tick after
+/// an answered header.
+#[test]
+fn ask_user_question_quiz_with_the_plain_tab_bar() {
+    let screen = |bar: &str| {
+        s(&[
+            "❯ Ask me two questions",
+            "",
+            "──────────────────────────────────────────────────────",
+            bar,
+            "",
+            "  Which colour: red, green or blue?",
+            "  ❯ 1. red",
+            "       Red",
+            "    2. green",
+            "       Green",
+            "    3. blue",
+            "       Blue",
+            "    4. Type something else",
+            "",
+            "  ←/→ to switch · enter to select · esc to cancel",
+            "",
+            "──────────────────────────────────────────── direct ─",
+        ])
+    };
+    let bar = screen("  Ask  Colour   Toppings   Submit");
+    assert_eq!(quiz_tabs(&bar), Some(vec![(false, "Colour".to_string()), (false, "Toppings".to_string())]));
+    assert_eq!(quiz_tabs(&screen("  Ask  Colour ✔   Two words   Submit")), Some(vec![(true, "Colour".to_string()), (false, "Two words".to_string())]));
+    let mut q = question(&bar).expect("a question");
+    assert_eq!(q.title, "Which colour: red, green or blue?");
+    attach_quiz(&mut q, &bar, colour_and_toppings());
+    assert_eq!(q.quiz.expect("the quiz attaches").items.len(), 2);
+    // The same words in an agent's prose, with no rule over them.
+    assert_eq!(quiz_tabs(&s(&["Then:", "  Ask  Colour   Submit"])), None);
+}
+
 /// The same quiz after the first answer: the multi-select item, its rows
 /// "[ ] cheese", and only the items still to answer.
 #[test]

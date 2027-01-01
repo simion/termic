@@ -40,7 +40,8 @@ To run it on real machines and check it by hand: [remote-testing.md](remote-test
 | The desktop as host: the `/stream` route, sessions, snapshots, terminal, answers | `src-tauri/src/remote_server.rs`, routed in `peers.rs` |
 | Phones and the QR pairing, live-connection registry, `--peer` over the stream | `src-tauri/src/peers.rs` |
 | The desktop as client: links to paired computers and servers, server setup (probe, trust, install) | `src-tauri/src/remote_client.rs` |
-| Encrypted push to away phones, entitlement check, the relay client | `src-tauri/src/push.rs`, `entitlement.rs`, `relay.rs` |
+| Encrypted push to away phones, entitlement check, the relay client | `termic-remote/src/{push,entitlement,relay}.rs`, and the desktop's use of them in `src-tauri/src/` under the same names |
+| A phone straight to a server | `termic-server/src/phones.rs`, `spawns.rs`; `ServerPhoneDialog.tsx` |
 | The direct path (WebRTC over the relay's setup) | `src-tauri/src/direct.rs` |
 | Desktop UI | `src/components/remote/*`, `src/components/settings/RemoteSection.tsx`, `src/lib/remote.ts` |
 | Headless host | `termic-server/` |
@@ -623,10 +624,10 @@ agent engine was removed):
   laptop's server projects are read-only, so nothing piles up to merge.
   What stays per desktop is how it is viewed: collapsed folders, the
   open task, tabs, splits.
-- **Not a goal: a phone without a desktop.** Adding a server, projects
-  and tasks stay desktop actions, so the desktop owns the task engine.
-  A phone straight to a box is an idea:
-  [ideas/phone-to-server.md](ideas/phone-to-server.md).
+- **The desktop owns the task engine.** Adding a server, projects and
+  tasks stay desktop actions. A phone may connect to a box with no
+  desktop around ("A phone straight to a server" below), and then drives
+  the tasks that are there.
 Opening one shows the server's terminal in the main area (one at a time:
 a connection carries one terminal); its row's state and fade come from
 the server's rows (`data-remote-state`); New task on its project opens
@@ -780,6 +781,83 @@ to an older server sees no `resize` and draws at the server's 120x40.
 Its session takes any connected reader and writer
 (`session::serve_conn`) and its id is 32 hex, so a phone can later pair
 with a server directly (docs/plans/remote-control.md, step 3).
+
+## A phone straight to a server
+
+A phone paired with a server itself: the laptop can be closed, off or
+elsewhere. To the phone the server is one more computer in its list
+(`Welcome.kind` `server`), speaking the same sealed stream as a desktop.
+Code: `termic-server/src/phones.rs` (who is paired, the port, the relay,
+pushes), `spawns.rs` (starting an agent again), `session.rs` (the phone's
+session), and in `termic-remote` what it shares with the desktop: `net.rs`,
+`relay.rs`, `pairing.rs`, `push.rs`, `entitlement.rs`.
+
+**Three ways to pair**, all ending in the same record:
+
+- **On the phone**, in the list of machines under a computer's tasks:
+  "Connect this phone directly" on a server's row. The phone asks the
+  desktop (`server_phone`), which asks the server over its ssh link
+  (`phone add`, with the phone's own id), and the link that comes back is
+  used at once. No code to scan: both hops are already proven, and a phone
+  can only ask for itself (`run_stream_call` takes the id from the
+  connection, never from the request).
+- **On the desktop**, the server's menu > Connect your phone
+  (`ServerPhoneDialog.tsx`, `phone offer`): a QR code good once, for five
+  minutes, and the phones the server has, with Unpair.
+- **On the server**, `termic-server pair` prints the code; `phones` lists,
+  `unpair <phone>` removes. For a server with no desktop at hand.
+
+The link is the desktop's plus `r=`, where the server waits on the relay,
+so a phone with Termic Remote Pro can make even its first connection from
+another network.
+
+**How the phone reaches it.** At home or over a VPN: straight to the
+server's addresses, free. Anywhere else: the relay, which the server dials
+OUT to, so no port is opened on a router. Container bridges (`docker0`,
+`br-<12 hex>`, `veth*`, ...) are left out of the addresses
+(`net::container_interface`): a box with a dozen Docker networks would
+offer a dozen dead ones. There is no direct path (WebRTC) to a server.
+
+**What listens, and when.** A TCP port (the first free from 23620, then
+kept in `phones.json`) on every interface, only while a phone is paired or
+a code is on offer; it closes with the last unpair. It answers the
+stream's WebSocket upgrade and nothing else, and a connection that does
+not prove a pair key within 10 s is dropped. `phones.json` is 0600. A
+firewall on the server has to let that port in for the home path; the
+relay needs nothing.
+
+**What a phone may do there** (`phone_may`): list, read, send, answer,
+open the terminal, start, stop, rename, pin, archive, send pictures. Not
+`exec`, projects, `quit`, other phones, or terminals of its own. Not yet:
+new tasks, groups, voice, attachments and videos an agent shows.
+
+**Starting an agent with no desktop.** Only the desktop knows how an agent
+is started, so the server keeps the last start of every `<task>:agent`
+(`spawns.json`, 0600: argv, folder, environment) and replays it, with the
+one change that continues the conversation: Claude's `--session-id` becomes
+`--resume` once that session exists. Codex, Antigravity and OpenCode
+continue "the latest in this folder", so only in a worktree of the task's
+own; in a shared checkout they start fresh. A task never started since the
+server learned this says so.
+
+**After a reboot** nothing but ssh used to start the daemon, which would
+leave a paired phone with nothing to reach. While a phone is paired the
+user's own crontab holds one `@reboot` line, marked as termic-server's and
+removed with the last phone. No cron: it is logged, and the phone waits
+for the next desktop connection.
+
+**Notifications** are sent by the server itself (`announce`), by the same
+sealed push as the desktop's: a question after it has stood for 3 s, a
+finish after 10 s, to phones with Pro that do not have the app in front.
+A phone paired with a desktop too would hear of everything twice, so a
+desktop tells each server which phones it notifies itself (`phone covers`,
+on every connect and change), and the server stays silent about those
+while that desktop answers: it waits up to 25 s to hear from it, since a
+laptop whose lid just closed still looks connected.
+
+Tests: `termic-server/tests/e2e.rs` (pairing, the port, what is refused,
+driving a task with no desktop) and `remote.e2e.ts` (the dialog). Test
+seams: `TERMIC_SERVER_PHONE_BIND=127.0.0.1:0`, `TERMIC_SERVER_NO_RELAY=1`.
 
 ## Push
 
@@ -942,7 +1020,7 @@ sealed handshake runs end to end, exactly as on the LAN.
   A free phone gets nothing through the relay: it checks each phone's
   token as it connects. Re-checked when sharing is switched, when a phone
   pairs or is unpaired, when a phone registers, and on every 25 s ping.
-- **What the desktop does** (src-tauri/src/relay.rs): keeps one control
+- **What the host does** (termic-remote/src/relay.rs, shared by the desktop and termic-server): keeps one control
   socket open to `wss://relay-eu-central.termic.dev/v1/host?addr=A`,
   where A is 16 random bytes (base64url) made once and saved in
   `peers.json` `relay_addr`, never the instance id. It pings every 25 s
@@ -1220,10 +1298,11 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   Windows' built-in OpenSSH for servers; servers themselves run Linux or
   macOS (`termic-server` is unix only). Details in
   [windows.md](windows.md); compiled for Windows, not yet driven on one.
-- A phone reaches the desktop only. The desktop relays a server
-  project's task to it (state, transcript, terminal, keys; the server's
-  connection carries one terminal at a time, so the phone and the desktop
-  opening different server tasks take turns), not a paired computer's.
+- On a server a phone starts no tasks and makes no groups ("A phone
+  straight to a server"). Through the desktop it drives a server's tasks
+  too (state, transcript, terminal, keys; the server's connection carries
+  one terminal at a time, so the phone and the desktop opening different
+  server tasks take turns), not a paired computer's.
 - Push and the relay need an entitlement on a paired phone; without one
   the phone notices changes only while open, and only on a network where
   it reaches the computer directly.

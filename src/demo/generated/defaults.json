@@ -650,6 +650,12 @@
  "server_discover_repos": [],
  "server_install": "",
  "server_paste_image": "",
+ "server_phone_offer": {
+  "link": "",
+  "svg": "",
+  "expires_at_ms": 0,
+  "addresses": []
+ },
  "server_probe": {
   "reached": false,
   "error": null,

@@ -93,7 +93,7 @@ tauri-plugin-deep-link = "2"
 # Wire types + framing for the CLI control socket (cli_server.rs). The
 # same crate termic-cli links, so server and client cannot drift.
 termic-proto = { path = "../termic-proto" }
-termic-remote = { path = "../termic-remote" }
+termic-remote = { path = "../termic-remote", features = ["relay"] }
 # The phone pairing QR code (peers.rs), drawn as SVG; no image crates.
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # canonicalize() without Windows' `\\?\` verbatim prefix, which cmd.exe (and

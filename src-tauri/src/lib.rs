@@ -32800,6 +32800,7 @@ pub fn run() {
             peers::peer_unpair,
             peers::peer_refresh,
             peers::phone_pair_start,
+            peers::server_phone_offer,
             peers::phone_pair_cancel,
             peers::phone_unpair,
             peers::phone_rename,

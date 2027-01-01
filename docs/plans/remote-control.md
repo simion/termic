@@ -59,24 +59,13 @@ Reaching the computer away from home needs the same network or the user's
 own VPN (Tailscale is what the QR dialog suggests). The phone tries every
 address in the pairing link at once and keeps the first that answers.
 
-### 3. A phone pairing straight with a server
+### 3. New tasks on a server from the phone
 
-A phone controlling a termic-server box with no desktop involved. The
-server already speaks the phone's messages; termic-server.md keeps the
-session transport-agnostic and the server id link-compatible for this.
-What it adds, all in termic-server:
-
-- `termic-server pair`: a one-time key, the box's LAN and Tailscale
-  addresses, the same pairing link as the desktop's, printed as a QR code
-  in the terminal (scanned over ssh).
-- `~/.termic-server/phones.json` (0600): paired phones (client id, name,
-  key) and codes not used yet, flock-guarded since the CLI and the daemon
-  both write it. `termic-server phones` lists them, `unpair` removes one
-  and cuts its live connection.
-- A TCP listener for the sealed stream, **up only while a phone is paired
-  or a code is on offer**, so a server nobody paired a phone with still
-  has no open port.
-- The phone hides what a server does not have (pins, task groups).
+A phone connects to a termic-server box directly (docs/remote.md, "A phone
+straight to a server") and drives the tasks that are there. What is left is
+creating one: the desktop's rules for it (agent registry, worktree, setup)
+live in the desktop, so either they are carried to the box or shared as a
+crate.
 
 ## Not decided: a relay
 

@@ -519,9 +519,13 @@ pub fn question(lines: &[String]) -> Option<Question> {
     Some(Question { id, kind: kind.into(), title, body, options, quiz: None })
 }
 
-/// Claude's AskUserQuestion tab bar, `←  ☐ Food  ☒ Drink  ✔ Submit  →`:
-/// each question's header and whether it is answered, Submit left out.
+/// Claude's AskUserQuestion tab bar, `←  ☐ Food  ☒ Drink  ✔ Submit  →`, or
+/// since 2.1.358 `Ask  Food ✔   Drink   Submit`: each question's header and
+/// whether it is answered, Submit left out.
 pub fn quiz_tabs(lines: &[String]) -> Option<Vec<(bool, String)>> {
+    if let Some(tabs) = quiz_tabs_plain(lines) {
+        return Some(tabs);
+    }
     let bar = lines.iter().map(|l| l.trim()).find(|l| l.starts_with('←') && l.ends_with('→') && l.contains("Submit"))?;
     let inner = bar.trim_start_matches('←').trim_end_matches('→');
     let tabs: Vec<(bool, String)> = inner
@@ -536,6 +540,24 @@ pub fn quiz_tabs(lines: &[String]) -> Option<Vec<(bool, String)>> {
                 '☒' => Some((true, name)),
                 _ => None,
             }
+        })
+        .collect();
+    (!tabs.is_empty()).then_some(tabs)
+}
+
+/// The bar of 2.1.358 on, under a rule: a padded cell per question, answered
+/// ones ending in a tick.
+fn quiz_tabs_plain(lines: &[String]) -> Option<Vec<(bool, String)>> {
+    let at = lines.iter().rposition(|l| l.trim_start().starts_with("Ask  ") && l.trim_end().ends_with("  Submit"))?;
+    if !lines[..at].iter().rev().find(|l| !l.trim().is_empty())?.trim().starts_with('─') {
+        return None;
+    }
+    let cells: Vec<&str> = lines[at].split("  ").map(str::trim).filter(|c| !c.is_empty()).collect();
+    let tabs: Vec<(bool, String)> = cells[1..cells.len() - 1]
+        .iter()
+        .map(|c| match c.strip_suffix('✔') {
+            Some(h) => (true, h.trim_end().to_string()),
+            None => (false, c.to_string()),
         })
         .collect();
     (!tabs.is_empty()).then_some(tabs)

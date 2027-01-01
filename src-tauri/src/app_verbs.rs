@@ -139,6 +139,7 @@ fn phone(id: &str, app: &AppHandle, host: &dyn CliHost, op: &PhoneOp, sink: &mut
             }
             return Ok(proto::PhonesData { paired: Some(paired?), ..phones(&node) });
         }
+        PhoneOp::Offer | PhoneOp::Cancel | PhoneOp::Add { .. } | PhoneOp::Covers { .. } => return Err("that is for a server; this is a computer".into()),
     }
     Ok(phones(&node))
 }
@@ -183,6 +184,7 @@ fn phones(node: &Arc<Node>) -> proto::PhonesData {
             id: p.id, name: p.name, connected: p.connected, os: p.os, app_version: p.app_version, last_seen_ms: p.last_seen_ms,
         }).collect(),
         paired: None,
+        link: None,
     }
 }
 

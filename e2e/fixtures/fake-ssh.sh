@@ -19,4 +19,5 @@ fi
 while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
 shift 2
 mkdir -p "$TERMIC_E2E_LOCAL_BOX"
-exec env HOME="$TERMIC_E2E_LOCAL_BOX" PATH="$TERMIC_E2E_SERVER_DIR:$PATH" SHELL=/bin/sh /bin/sh -c "$*"
+# Its port for phones is a free loopback one, and it dials no relay.
+exec env TERMIC_SERVER_PHONE_BIND=127.0.0.1:0 TERMIC_SERVER_NO_RELAY=1 HOME="$TERMIC_E2E_LOCAL_BOX" PATH="$TERMIC_E2E_SERVER_DIR:$PATH" SHELL=/bin/sh /bin/sh -c "$*"

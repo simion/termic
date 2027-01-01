@@ -2,8 +2,10 @@
 
 mod daemon;
 mod detect;
+mod phones;
 mod pty;
 mod session;
+mod spawns;
 mod state;
 mod util;
 mod verbs;
@@ -28,7 +30,7 @@ const START_WAIT: Duration = Duration::from_secs(5);
 const STOP_WAIT: Duration = Duration::from_secs(10);
 /// Concurrent client connections.
 const MAX_CONNS: usize = 64;
-const USAGE: &str = "usage: termic-server <bridge|daemon|status|stop|version>";
+const USAGE: &str = "usage: termic-server <bridge|daemon|status|stop|pair|phones|unpair <phone>|version>";
 
 fn main() {
     let cmd = std::env::args().nth(1).unwrap_or_default();
@@ -37,6 +39,12 @@ fn main() {
         "daemon" => run_daemon(),
         "status" => status(),
         "stop" => stop(),
+        "pair" => pair(),
+        "phones" => phones_cmd(termic_proto::PhoneOp::List),
+        "unpair" => match std::env::args().nth(2) {
+            Some(phone) => phones_cmd(termic_proto::PhoneOp::Unpair { phone }),
+            None => fail("name the phone; `termic-server phones` lists them"),
+        },
         "version" | "--version" | "-V" => {
             println!("termic-server {}", crate::util::version());
             0
@@ -147,6 +155,10 @@ fn run_daemon() -> i32 {
         });
     }
 
+    if let Err(e) = phones::refresh(&d) {
+        util::log(&format!("phones cannot connect: {e}"));
+    }
+
     let conns = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -241,22 +253,9 @@ fn peer_uid(s: &UnixStream) -> Option<libc::uid_t> {
 
 /// What ssh runs: connect stdio to the daemon, starting it if needed.
 fn bridge() -> i32 {
-    let dir = util::data_dir();
-    if let Err(e) = util::ensure_private_dir(&dir) {
-        return fail(e);
-    }
-    let sock = util::sock_path(&dir);
-    let stream = match UnixStream::connect(&sock) {
+    let stream = match daemon_stream() {
         Ok(s) => s,
-        Err(_) => {
-            if let Err(e) = start_daemon(&dir) {
-                return fail(format!("could not start the daemon: {e}"));
-            }
-            match wait_for_socket(&sock) {
-                Some(s) => s,
-                None => return fail(format!("the daemon did not start; see {}", util::log_path(&dir).display())),
-            }
-        }
+        Err(e) => return fail(e),
     };
     let Ok(mut up) = stream.try_clone() else { return fail("socket clone failed") };
     let mut down = stream;
@@ -271,6 +270,108 @@ fn bridge() -> i32 {
     });
     pump(&mut down, &mut *stdout);
     0
+}
+
+/// The daemon's socket, starting it if needed.
+fn daemon_stream() -> Result<UnixStream, String> {
+    let dir = util::data_dir();
+    util::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
+    let sock = util::sock_path(&dir);
+    if let Ok(s) = UnixStream::connect(&sock) {
+        return Ok(s);
+    }
+    start_daemon(&dir).map_err(|e| format!("could not start the daemon: {e}"))?;
+    wait_for_socket(&sock).ok_or_else(|| format!("the daemon did not start; see {}", util::log_path(&dir).display()))
+}
+
+// ───────────────────────────── phones ────────────────────────────────
+
+/// One `phone` verb on the running daemon, as its desktop client asks it.
+struct Ask {
+    r: termic_remote::conn::MsgReader,
+    w: termic_remote::conn::MsgWriter,
+}
+
+impl Ask {
+    fn open() -> Result<Ask, String> {
+        use termic_remote::wire::{ClientKind, ClientMsg, ServerMsg};
+        let s = daemon_stream()?;
+        let r = s.try_clone().map_err(|e| e.to_string())?;
+        let mut a = Ask {
+            r: termic_remote::conn::MsgReader::plain(Box::new(termic_remote::framed::FramedReader(r))),
+            w: termic_remote::conn::MsgWriter::plain(Box::new(termic_remote::framed::FramedWriter(s))),
+        };
+        a.w.send(&ClientMsg::Hello { v: termic_remote::wire::VERSION, name: "termic-server".into(), kind: ClientKind::Other, caps: vec![], app_version: None, grant: None, port: None, os: None })
+            .map_err(|e| e.to_string())?;
+        match a.r.recv::<ServerMsg>() {
+            Ok(Some(ServerMsg::Welcome { .. })) => Ok(a),
+            _ => Err("the daemon did not answer".into()),
+        }
+    }
+
+    fn phone(&mut self, op: termic_proto::PhoneOp) -> Result<termic_proto::PhonesData, String> {
+        use termic_remote::wire::{ClientMsg, ServerMsg};
+        let req = serde_json::json!({ "id": "1", "cmd": "phone", "op": op });
+        self.w.send(&ClientMsg::Call { id: "1".into(), req, proto: None }).map_err(|e| e.to_string())?;
+        while let Ok(Some(m)) = self.r.recv::<ServerMsg>() {
+            let ServerMsg::Reply { reply, .. } = m else { continue };
+            let r: termic_proto::Reply = serde_json::from_value(reply).map_err(|e| e.to_string())?;
+            return match (r.data, r.error) {
+                (Some(termic_proto::ReplyData::Phones(d)), _) => Ok(d),
+                (_, Some(e)) => Err(e.message),
+                _ => Err("unexpected answer from the daemon".into()),
+            };
+        }
+        Err("the daemon went away (an older build may be running: `termic-server stop`, then again)".into())
+    }
+}
+
+fn phones_cmd(op: termic_proto::PhoneOp) -> i32 {
+    match Ask::open().and_then(|mut a| a.phone(op)) {
+        Ok(d) if d.phones.is_empty() => println!("no phone is paired with this server; `termic-server pair` pairs one"),
+        Ok(d) => {
+            for p in d.phones {
+                println!("{}  {}  {}", p.id, p.name, if p.connected { "connected" } else { "not connected" });
+            }
+        }
+        Err(e) => return fail(e),
+    }
+    0
+}
+
+/// Pair a phone from the box's own shell: a QR code, then wait for it.
+fn pair() -> i32 {
+    use std::io::IsTerminal;
+    // The link is a key: for a person's eyes, not a log or a script.
+    if !std::io::stdout().is_terminal() {
+        return fail("`pair` shows a key that controls this server, so it only prints to a terminal");
+    }
+    let run = || -> Result<String, String> {
+        let mut a = Ask::open()?;
+        let before: Vec<String> = a.phone(termic_proto::PhoneOp::List)?.phones.into_iter().map(|p| p.id).collect();
+        let link = a.phone(termic_proto::PhoneOp::Offer)?.link.ok_or("no link")?;
+        for l in link.qr.lines() {
+            println!("\x1b[30;107m{l}\x1b[0m");
+        }
+        println!("Scan it with Termic Remote, or open this on the phone (it is a key, good once, for 5 minutes):\n{}\n", link.link);
+        println!("While a phone is paired, this server starts by itself after a reboot (a line in your crontab).");
+        let until = Instant::now() + phones::PAIR_TTL;
+        while Instant::now() < until {
+            // Someone is watching this, for minutes at most.
+            std::thread::sleep(Duration::from_secs(1));
+            if let Some(p) = a.phone(termic_proto::PhoneOp::List)?.phones.into_iter().find(|p| p.connected && !before.contains(&p.id)) {
+                return Ok(p.name);
+            }
+        }
+        Err("no phone used the link, and it has expired".into())
+    };
+    match run() {
+        Ok(name) => {
+            println!("Paired with {name}.");
+            0
+        }
+        Err(e) => fail(e),
+    }
 }
 
 /// Copy until EOF or an error, forwarding each read at once. Not

@@ -1021,6 +1021,32 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
     await waitVisible('[data-testid="new-project-path"]');
     await browser.keys("Escape");
     await waitGone('[data-testid="new-project-path"]');
+    // Connect your phone: the SERVER's own link, so the phone that scans it
+    // is on the box, not on this computer, and stays when this one leaves.
+    await openServerMenu();
+    await clickPresent('[data-testid="server-menu-phone"]');
+    await waitVisible('[data-testid="server-phone-qr"]');
+    await snap("remote-server-phone-qr.png");
+    const serverLink = await browser.execute(() => document.querySelector('[data-testid="server-phone-qr"]')!.getAttribute("data-link")!);
+    const straightId = crypto.randomBytes(16).toString("hex");
+    const straight = await phone(serverLink, straightId, "Box iPhone", ["tasks"]);
+    expect(straight.welcome.kind).toBe("server");
+    await waitVisible('[data-testid="server-phone-paired"]');
+    await snap("remote-server-phone-paired.png");
+    expect((await status()).phones.some((p: any) => p.id === straightId)).toBe(false);
+    await clickPresent('[data-testid="server-phone-done"]');
+    await waitGone('[data-testid="server-phone-paired"]');
+    // Unpaired there: its live connection is cut at once.
+    await openServerMenu();
+    await clickPresent('[data-testid="server-menu-phone"]');
+    await waitVisible(`[data-testid="server-phone-row-${straightId}"]`);
+    await browser.execute((id) => (document.querySelector(`[data-testid="server-phone-row-${id}"] [data-testid="server-phone-unpair"]`) as HTMLElement).click(), straightId);
+    await waitVisible('[data-testid="confirm-ok"]');
+    await clickPresent('[data-testid="confirm-ok"]');
+    await straight.closed;
+    await waitGone(`[data-testid="server-phone-row-${straightId}"]`);
+    await browser.keys("Escape");
+    await waitGone('[data-testid="server-phone-qr"]');
     // Disconnect: the row stays, reads "Disconnected", its projects fold
     // away and no link runs; Connect brings it back online with them.
     await openServerMenu();

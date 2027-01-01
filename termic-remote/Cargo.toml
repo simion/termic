@@ -20,6 +20,17 @@ vt100 = "0.15"
 # Bundled: no system library to find on a server or a Windows desktop.
 rusqlite = { version = "0.32", features = ["bundled"] }
 
+# The relay client (relay.rs). The crypto provider and the trust store are the
+# host's: a desktop brings its OS's, termic-server the roots compiled in.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"], optional = true }
+
+[features]
+relay = ["dep:rustls"]
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+
 [target.'cfg(unix)'.dependencies]
 # ptsname (pty.rs): the slave path agent hooks write to, on the desktop and on a box.
 libc = "0.2"

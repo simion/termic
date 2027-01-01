@@ -25,6 +25,12 @@
 
 pub mod compat;
 pub mod conn;
+pub mod entitlement;
+pub mod net;
+pub mod pairing;
+pub mod push;
+#[cfg(feature = "relay")]
+pub mod relay;
 pub mod pty;
 pub mod framed;
 pub mod noise;

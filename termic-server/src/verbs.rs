@@ -47,10 +47,9 @@ fn handle(d: &Arc<Daemon>, req: Request) -> Result<ReplyData, Fail> {
             }
             check_tab(tab.as_deref())?;
             let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
-            // resume / fresh / now: the desktop starts agents and types at
-            // once; a running agent is all this host can send to.
-            let _ = (resume, fresh, now);
-            send(d, &t, prompt, wait, timeout_ms)
+            // `now` is how it always is here: typed at once, no queue.
+            let _ = now;
+            send(d, &t, prompt, wait, timeout_ms, if fresh { Some(true) } else { resume.then_some(false) })
         }
         Command::Wait { task, project, timeout_ms, tab, cwd } => {
             check_tab(tab.as_deref())?;
@@ -70,6 +69,23 @@ fn handle(d: &Arc<Daemon>, req: Request) -> Result<ReplyData, Fail> {
             let project = d.st.lock().unwrap().project_name(&t.project_id);
             Ok(ReplyData::Stop(proto::StopData { task_id: t.id, name: t.name, project, stopped_agents: stopped }))
         }
+        Command::Open { task, project, tab, cwd } => {
+            check_tab(tab.as_deref())?;
+            let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
+            d.start_agent(&t, false).map_err(|e| fail(ErrorCode::NotFound, e))?;
+            Ok(ReplyData::Status(StatusData { task: status(d, &t) }))
+        }
+        Command::Pin { task, project, pinned, cwd } => {
+            let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
+            organise(d, &t, "pinned", serde_json::Value::Bool(pinned));
+            Ok(ReplyData::Status(StatusData { task: status(d, &t) }))
+        }
+        Command::ClipboardImage { png, .. } => {
+            let bytes = termic_remote::unb64(&png).ok_or_else(|| fail(ErrorCode::BadRequest, "not base64"))?;
+            let path = save_picture(&d.dir, &bytes).map_err(|e| fail(ErrorCode::Internal, e))?;
+            Ok(ReplyData::ClipboardImage(proto::ClipboardImageData { paste: paste_text(&path) }))
+        }
+        Command::Phone { op } => crate::phones::run(d, op).map(ReplyData::Phones).map_err(|e| fail(ErrorCode::BadRequest, e)),
         Command::Rename { task, project, name, cwd } => {
             let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
             rename(d, &t, &name)
@@ -245,17 +261,28 @@ fn status(d: &Daemon, t: &TaskRec) -> TaskStatus {
 
 // ───────────────────────────── send / wait ───────────────────────────
 
-/// Type a prompt into the task's agent at once. Only a running one: the
-/// desktop starts agents (resuming their session), so one that is not
-/// running is started by opening the task in Termic.
-fn send(d: &Arc<Daemon>, t: &TaskRec, prompt: String, wait: bool, timeout_ms: Option<u64>) -> Result<ReplyData, Fail> {
+/// Type a prompt into the task's agent at once. `start`: when none runs,
+/// start it first, continuing its conversation (false) or a new one (true).
+fn send(d: &Arc<Daemon>, t: &TaskRec, prompt: String, wait: bool, timeout_ms: Option<u64>, start: Option<bool>) -> Result<ReplyData, Fail> {
     if prompt.trim().is_empty() {
         return Err(fail(ErrorCode::BadRequest, "nothing to send: the prompt is empty"));
     }
     if prompt.len() > MAX_PROMPT {
         return Err(fail(ErrorCode::BadRequest, "the prompt is too long (256 KiB at most)"));
     }
-    let pty = d.agent_pty(&t.id).ok_or_else(|| fail(ErrorCode::NotFound, format!("{}'s agent is not running; open the task in Termic to start it", t.name)))?;
+    let pty = match (d.agent_pty(&t.id), start) {
+        (Some(p), _) => p,
+        (None, None) => return Err(fail(ErrorCode::NotFound, format!("{}'s agent is not running; send with resume to start it", t.name))),
+        (None, Some(fresh)) => {
+            let p = d.start_agent(t, fresh).map_err(|e| fail(ErrorCode::NotFound, e))?;
+            // The phone offers a fresh start on this word.
+            d.wait_ready(&p).map_err(|_| fail(ErrorCode::Internal, if fresh { "the agent ended as it started".to_string() } else { "its last conversation could not be resumed; send with fresh to start a new one".to_string() }))?;
+            if let Some(q) = d.question_now(&t.id) {
+                return Err(fail(ErrorCode::Conflict, format!("the agent started and is asking first: {}. Answer it, then send again", q.title)));
+            }
+            p
+        }
+    };
     d.type_prompt(pty, prompt);
     let mode = send_mode::DELIVERED;
     let wait = wait.then(|| wait_settled(d, &t.id, timeout_ms));
@@ -324,9 +351,76 @@ fn rename(d: &Arc<Daemon>, t: &TaskRec, name: &str) -> Result<ReplyData, Fail> {
     Ok(ReplyData::Rename(RenameData { task: summary(d, &renamed, false), old_name: t.name.clone() }))
 }
 
-/// The newest Claude transcript for a task's directory.
-pub fn claude_transcript(t: &TaskRec) -> Option<std::path::PathBuf> {
-    let dir = util::home().join(".claude").join("projects").join(termic_remote::transcript::claude_project_dir_name(&t.path));
+/// Set one of the desktops' ways of filing a task (task_put `org`), newer
+/// than what any of them holds, or none would take it.
+fn organise(d: &Arc<Daemon>, t: &TaskRec, key: &str, value: serde_json::Value) {
+    {
+        let mut st = d.st.lock().unwrap();
+        let Some(x) = st.tasks.iter_mut().find(|x| x.id == t.id) else { return };
+        if !x.org.is_object() {
+            x.org = serde_json::json!({ "name": x.name });
+        }
+        if let Some(o) = x.org.as_object_mut() {
+            o.insert(key.into(), value);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+            o.insert("at".into(), now.into());
+        }
+        d.save(&st);
+    }
+    d.bump();
+}
+
+/// Pictures a phone sent, for an agent here to read by path. Kept a week.
+const PICTURE_AGE: Duration = Duration::from_secs(7 * 86_400);
+
+fn save_picture(dir: &std::path::Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let ext = match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xFF, 0xD8, 0xFF, ..] => "jpg",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        // The desktop's words: the phone asks with no picture to learn that
+        // pictures are kept as files here.
+        _ => return Err("clipboard did not hold a PNG, JPEG, GIF or WebP".into()),
+    };
+    let dir = dir.join("pasted");
+    util::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
+    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if f.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|a| a > PICTURE_AGE)) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+    let path = dir.join(format!("pasted-{}-{}.{ext}", util::now_secs(), util::hex(&util::random_bytes::<4>())));
+    util::write_private(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// A path as typed into an agent, then a space: escaped as a file dragged
+/// into a terminal is, which the agent turns into an attachment.
+fn paste_text(path: &std::path::Path) -> String {
+    let mut out = String::new();
+    for c in path.to_string_lossy().chars() {
+        if !(c.is_ascii_alphanumeric() || "._/-".contains(c)) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push(' ');
+    out
+}
+
+/// A task's Claude transcript: in the project's own folder, which every
+/// session there shares, the one its agent was started with; otherwise (and
+/// when that is not known) the newest for its folder.
+pub fn claude_transcript(d: &Daemon, t: &TaskRec) -> Option<std::path::PathBuf> {
+    let last = d.spawns.get(&t.id);
+    let dir = crate::spawns::claude_dir(last.as_ref().map(|s| s.env.as_slice()).unwrap_or_default(), &t.path);
+    if t.is_main_checkout {
+        if let Some(id) = last.as_ref().and_then(crate::spawns::claude_session) {
+            // Not written yet: nothing said, rather than another task's words.
+            return Some(dir.join(format!("{id}.jsonl"))).filter(|f| f.exists());
+        }
+    }
     std::fs::read_dir(dir)
         .ok()?
         .flatten()
@@ -452,6 +546,19 @@ fn project_remove(d: &Arc<Daemon>, name: &str) -> Result<ReplyData, Fail> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_picture_is_kept_by_what_it_is_and_pasted_escaped() {
+        let dir = std::env::temp_dir().join(format!("ts pic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = super::save_picture(&dir, &[0xFF, 0xD8, 0xFF, 0xE0, 1]).unwrap();
+        assert!(p.to_string_lossy().ends_with(".jpg"));
+        assert!(super::paste_text(&p).contains("ts\\ pic-") && super::paste_text(&p).ends_with(".jpg "));
+        // The phone matches these words (TaskDetail.tsx KEEPS_FILES).
+        assert!(super::save_picture(&dir, &[0, 0, 0]).unwrap_err().contains("PNG, JPEG, GIF or WebP"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn last_assistant_text_skips_sidechains_and_tool_only_turns() {
         let j = [

@@ -321,6 +321,7 @@ function MachineMenuItems({ m, Item, Sep }: { m: MachineView; Item: MenuItem; Se
   return (
     <>
       {server && online && <Item testId="server-menu-add-project" onSelect={() => useUI.getState().openNewProject(m.id)}>{t("sidebar.addProject")}</Item>}
+      {server && online && <Item testId="server-menu-phone" onSelect={() => setDialog({ serverPhone: m.id })}>{t("sidebar.connectPhone")}</Item>}
       {!online && !off && <Item testId="server-menu-reconnect" onSelect={() => void remoteReconnect()}>{t("sidebar.reconnect")}</Item>}
       {off
         ? <Item testId="machine-menu-connect" onSelect={() => switchTo(true)}>{t("sidebar.connect")}</Item>

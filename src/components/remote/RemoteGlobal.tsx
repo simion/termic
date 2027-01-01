@@ -1,5 +1,5 @@
 // Remote control's app-wide pieces, mounted once: the store's subscription
-// to the backend, the three dialogs, and the "a phone was paired" notice.
+// to the backend, the dialogs, and the "a phone was paired" notice.
 // The notice fires on every new pairing, dialog open or not, as an OS
 // notification: a photographed QR code is the threat, and a pairing the
 // person did not make has to be visible after the fact.
@@ -13,6 +13,7 @@ import { useUI } from "@/store/ui";
 import { PHONE_PAIRED_EVENT, startRemote, useRemote } from "@/lib/remote";
 import { ConnectPhoneDialog } from "./ConnectPhoneDialog";
 import { AddServerDialog } from "./AddServerDialog";
+import { ServerPhoneDialog } from "./ServerPhoneDialog";
 import { NewRemoteTaskDialog } from "./NewRemoteTaskDialog";
 
 export function RemoteGlobal() {
@@ -36,6 +37,7 @@ export function RemoteGlobal() {
   return (
     <>
       <ConnectPhoneDialog />
+      <ServerPhoneDialog />
       <AddServerDialog />
       <NewRemoteTaskDialog />
     </>

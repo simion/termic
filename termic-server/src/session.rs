@@ -14,26 +14,25 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use termic_proto::{ErrorCode, Reply, Request};
+use termic_proto::{Command, ErrorCode, PhoneOp, Reply, ReplyData, Request};
 use termic_remote::conn::{MsgReader, MsgWriter};
 use termic_remote::framed::{FramedReader, FramedWriter};
 use termic_remote::outbox::Outbox;
 use termic_remote::wire::{self, caps, ClientMsg, HostKind, ServerMsg, TaskRow};
 
 use crate::daemon::Daemon;
+use crate::phones::{self, Desk};
 use crate::pty::{self, Pty, TapMsg};
 use crate::util;
 use crate::verbs;
 use crate::voice::{self, Voice};
 
 /// Clients ping every 20 s; this much silence means the other end is gone.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 /// Calls in flight per connection.
 const MAX_CALLS: usize = 32;
 /// Keystrokes per message.
 const MAX_KEYS: usize = 64 * 1024;
-/// `pty_open` PTYs the daemon keeps running at once, across connections.
-const MAX_PTYS: usize = 64;
 
 #[derive(Clone)]
 struct Term {
@@ -46,14 +45,22 @@ struct Term {
 
 struct Session {
     d: Arc<Daemon>,
-    out: Outbox,
+    out: Arc<Outbox>,
     term: Mutex<Option<Term>>,
     gen: AtomicU64,
     calls: AtomicUsize,
     done: AtomicBool,
     /// The daemon's `pty_open` PTYs this connection watches: id -> (PTY,
     /// tap). Dropped with the connection; the PTYs keep running.
-    taps: Mutex<std::collections::HashMap<String, (Arc<pty::Pty>, u64)>>,
+    taps: Arc<Mutex<std::collections::HashMap<String, (Arc<pty::Pty>, u64)>>>,
+    /// A desktop, as pushes see it (phones.rs). None for a phone.
+    desk: Option<Arc<Desk>>,
+    /// The phone this is, and its connection.
+    phone: Option<(String, u64)>,
+    /// Which `chat_open` is current; 0 for none.
+    chat: AtomicU64,
+    /// A phone whose app is in the background.
+    away: AtomicBool,
     /// Its voice session (voice.rs), ended with the connection.
     voice: Mutex<Option<Voice>>,
 }
@@ -68,42 +75,64 @@ pub fn serve(d: Arc<Daemon>, stream: UnixStream) {
     let mut reader = MsgReader::plain(Box::new(FramedReader(stream)));
     let writer = MsgWriter::plain(Box::new(FramedWriter(wstream)));
     let Ok(Some(hello @ ClientMsg::Hello { .. })) = reader.recv::<ClientMsg>() else { return };
-    serve_conn(d, reader, writer, hello, Box::new(move || {
+    serve_conn(d, reader, writer, hello, None, Arc::new(move || {
         let _ = kill.shutdown(std::net::Shutdown::Both);
     }));
 }
 
-/// Serve one client whose hello has been read, over any transport. The
-/// unix socket above is the only one today; the reader and writer are
-/// `termic_remote::conn`'s, so a sealed stream (`conn::host_handshake`,
-/// which returns the hello it checked) plugs in here unchanged: that is
-/// how a phone could later pair with a server directly
-/// (docs/remote.md, "Not done"). `kill` cuts the transport when the
-/// session ends, so a blocked writer never outlives it.
-pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, hello: ClientMsg, kill: Box<dyn FnOnce() + Send>) {
+/// Serve one client whose hello has been read, over any transport: the unix
+/// socket above, or the sealed stream a phone comes in on (phones.rs), which
+/// names the `phone` (id, name) it proved to be. `kill` cuts the transport
+/// when the session ends, so a blocked writer never outlives it.
+pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, hello: ClientMsg, phone: Option<(String, String)>, kill: Arc<dyn Fn() + Send + Sync>) {
     let ClientMsg::Hello { name, caps, .. } = hello else { return };
+    let name = phone.as_ref().map(|p| p.1.clone()).unwrap_or(name);
     let wants_tasks = caps.iter().any(|c| c == caps::TASKS);
+    let mut offers = vec![caps::CALL, caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::RESIZE];
+    if phone.is_some() {
+        offers.extend([caps::NOISE, caps::CHAT, caps::AWAY, caps::RTT]);
+    } else {
+        offers.extend([caps::PTY, caps::PTY_KEEP]);
+        offers.extend(voice::available().then_some(caps::PTY_VOICE));
+    }
     let welcome = ServerMsg::Welcome {
         v: wire::VERSION,
         id: d.id.clone(),
         name: d.name.clone(),
         version: crate::util::version(),
         kind: HostKind::Server,
-        caps: [caps::CALL, caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::RESIZE, caps::PTY, caps::PTY_KEEP]
-            .into_iter()
-            .chain(voice::available().then_some(caps::PTY_VOICE))
-            .map(String::from)
-            .collect(),
+        caps: offers.into_iter().map(String::from).collect(),
         grant: Some("drive".into()),
         needs: Some(termic_remote::compat::REQUIRES_DESKTOP.into()),
-        // A server is reached by its configured address, not discovered.
-        hosts: Vec::new(),
+        // A phone saves where this box is now, so a new address from the
+        // router does not strand it. A desktop has ssh's.
+        hosts: if phone.is_some() { d.phones.addresses() } else { Vec::new() },
     };
     if writer.send(&welcome).is_err() {
         return;
     }
-    util::log(&format!("client connected: {name}"));
+    if let Some((id, _)) = &phone {
+        let (attention_s, done_s) = d.phones.prefs(id);
+        if writer.send(&ServerMsg::NotifyPrefs { attention_s, done_s }).is_err() {
+            return;
+        }
+        if phones::relay_message(&d).is_some_and(|m| writer.send(&m).is_err()) {
+            return;
+        }
+    }
+    util::log(&format!("{} connected: {name}", if phone.is_some() { "phone" } else { "client" }));
     let (out, rx) = Outbox::new();
+    let out = Arc::new(out);
+    let phone = phone.map(|(id, _)| {
+        let (kill, out) = (kill.clone(), out.clone());
+        let seq = d.phones.online(&id, Box::new(move || kill()), Box::new(move |m| out.send(m)));
+        (id, seq)
+    });
+    let taps = Arc::new(Mutex::new(Default::default()));
+    let desk = phone.is_none().then(|| Arc::new(Desk { taps: Arc::clone(&taps), ..Default::default() }));
+    if let Some(k) = &desk {
+        d.phones.desk(k.clone());
+    }
     let s = Arc::new(Session {
         d: d.clone(),
         out,
@@ -111,7 +140,11 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
         gen: AtomicU64::new(0),
         calls: AtomicUsize::new(0),
         done: AtomicBool::new(false),
-        taps: Mutex::new(Default::default()),
+        taps,
+        desk: desk.clone(),
+        phone,
+        chat: AtomicU64::new(0),
+        away: AtomicBool::new(false),
         voice: Mutex::new(None),
     });
     let writer_thread = {
@@ -124,7 +157,16 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
         std::thread::spawn(move || state_loop(&s))
     });
     while let Ok(Some(msg)) = reader.recv::<ClientMsg>() {
+        if let Some(k) = &desk {
+            *k.heard.lock().unwrap() = Some(std::time::Instant::now());
+        }
         handle(&s, msg);
+    }
+    if let Some(k) = &desk {
+        d.phones.desk_gone(k);
+    }
+    if let Some((_, seq)) = &s.phone {
+        d.phones.offline(*seq);
     }
     s.done.store(true, Ordering::SeqCst);
     close_term(&s);
@@ -169,14 +211,67 @@ fn running(s: &Session, task: &str, tab: Option<&str>) -> Result<(String, String
         return Err(format!("no tab \"{}\": termic-server tasks have one tab, \"agent\"", tab.unwrap_or_default()));
     }
     let t = verbs::resolve(&s.d, Some(task), None, None).map_err(|e| e.1)?;
-    // The desktop starts agents (resuming their session); this host has
-    // no agent table to start one from.
-    let pty = s.d.agent_pty(&t.id).ok_or_else(|| format!("{}'s agent is not running; open the task in Termic to start it", t.name))?;
+    let pty = s.d.agent_pty(&t.id).ok_or_else(|| format!("{}'s agent is not running; start it first", t.name))?;
     Ok((t.id, t.agent, pty))
+}
+
+/// What a phone may ask of this box. It drives the tasks that are here; it
+/// does not run programs, register folders or replace the server.
+fn phone_may(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::List { .. } | Command::Status { .. } | Command::Send { .. } | Command::Wait { .. } | Command::Archive { .. } | Command::Stop { .. } | Command::Open { .. }
+            | Command::Rename { .. } | Command::Pin { .. } | Command::Logs { .. } | Command::Diff { .. } | Command::ProjectList | Command::ClipboardImage { .. }
+    )
+}
+
+fn run_call(s: &Session, r: Request) -> Reply {
+    if s.phone.is_some() && !phone_may(&r.cmd) {
+        return Reply::err(&r.id, ErrorCode::Unsupported, format!("{} cannot do that from a phone yet; use Termic on a computer", s.d.name));
+    }
+    // About this connection, not the box.
+    if let (Command::Phone { op: PhoneOp::Covers { ids } }, Some(k)) = (&r.cmd, &s.desk) {
+        *k.covers.lock().unwrap() = ids.clone();
+        return Reply::ok(&r.id, ReplyData::Phones(Default::default()));
+    }
+    verbs::call(&s.d, r)
 }
 
 fn handle(s: &Arc<Session>, msg: ClientMsg) {
     match msg {
+        // A phone has the tasks' agents, not terminals of its own.
+        ClientMsg::PtyOpen { .. } | ClientMsg::PtyInput { .. } | ClientMsg::PtyResize { .. } | ClientMsg::PtyKill { .. } | ClientMsg::VoiceStart { .. } if s.phone.is_some() => {}
+        ClientMsg::Away {} => {
+            s.away.store(true, Ordering::SeqCst);
+            if let Some((_, seq)) = &s.phone {
+                s.d.phones.set_away(*seq, true);
+            }
+        }
+        ClientMsg::Back {} => {
+            s.away.store(false, Ordering::SeqCst);
+            if let Some((_, seq)) = &s.phone {
+                s.d.phones.set_away(*seq, false);
+            }
+        }
+        ClientMsg::ChatOpen { task, .. } if s.phone.is_some() => {
+            let gen = s.gen.fetch_add(1, Ordering::SeqCst) + 1;
+            s.chat.store(gen, Ordering::SeqCst);
+            let s = s.clone();
+            std::thread::spawn(move || chat_loop(&s, gen, &task));
+        }
+        ClientMsg::ChatClose {} => s.chat.store(0, Ordering::SeqCst),
+        ClientMsg::PushReg { handle, key, ent, .. } => {
+            if let Some((id, _)) = &s.phone {
+                let small = handle.len() <= 4096 && key.len() <= 128 && ent.len() <= 4096;
+                let reg = (small && !(handle.is_empty() && ent.is_empty())).then_some(phones::PushReg { handle, key, ent });
+                s.d.phones.set_push(id, reg);
+            }
+        }
+        ClientMsg::NotifyPrefs { attention_s, done_s } => {
+            if let Some((id, _)) = &s.phone {
+                s.d.phones.set_prefs(id, attention_s, done_s);
+            }
+        }
         ClientMsg::Ping {} => send(s, ServerMsg::Pong {}),
         ClientMsg::Call { id, req, .. } => {
             if s.calls.fetch_add(1, Ordering::SeqCst) >= MAX_CALLS {
@@ -188,7 +283,7 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             let s = s.clone();
             std::thread::spawn(move || {
                 let reply = match serde_json::from_value::<Request>(req) {
-                    Ok(r) => verbs::call(&s.d, r),
+                    Ok(r) => run_call(&s, r),
                     Err(e) => Reply::err(&id, ErrorCode::BadRequest, format!("malformed request: {e}")),
                 };
                 let mut reply = reply;
@@ -276,12 +371,7 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
         // One agent per task here: no tabs to choose between.
         ClientMsg::Transcript { id, task, .. } => {
             // Reading the chat is looking at the task: "done" is seen.
-            if let Ok(t) = verbs::resolve(&s.d, Some(&task), None, None) {
-                if let Some(pty) = s.d.agent_pty(&t.id) {
-                    pty.mark_seen();
-                    s.d.poke();
-                }
-            }
+            seen(s, &task);
             let s = s.clone();
             std::thread::spawn(move || {
                 let msg = match transcript(&s.d, &task) {
@@ -337,6 +427,59 @@ fn voice_start(s: &Arc<Session>, pid: &str, mode: &str) {
     }
 }
 
+/// Someone is reading the task: what it finished is no longer news.
+fn seen(s: &Session, task: &str) {
+    if let Ok(t) = verbs::resolve(&s.d, Some(task), None, None) {
+        if let Some(pty) = s.d.agent_pty(&t.id) {
+            pty.mark_seen();
+            s.d.poke();
+        }
+    }
+}
+
+/// Push a task's turns while it is the chat open on a phone: all of them,
+/// then what changed, so its link carries only changes.
+fn chat_loop(s: &Session, gen: u64, task: &str) {
+    let mut sent: Vec<wire::Turn> = Vec::new();
+    let mut first = true;
+    let mut last_err: Option<String> = None;
+    let mut stamp = None;
+    seen(s, task);
+    while !s.done.load(Ordering::SeqCst) && s.chat.load(Ordering::SeqCst) == gen {
+        // Claude's is one file: unchanged, there is nothing to read again.
+        let now = verbs::resolve(&s.d, Some(task), None, None).ok().filter(|t| t.agent == "claude").and_then(|t| {
+            let f = verbs::claude_transcript(&s.d, &t)?;
+            let m = std::fs::metadata(&f).ok()?;
+            Some((f, m.len(), m.modified().ok()?))
+        });
+        if first || now.is_none() || now != stamp {
+            stamp = now;
+            match transcript(&s.d, task) {
+                Ok((task_id, mut turns)) => {
+                    turns.iter_mut().for_each(|t| t.files.clear());
+                    if first || turns != sent || last_err.is_some() {
+                        let (drop, keep, rest) = wire::chat_delta(&sent, &turns);
+                        send(s, ServerMsg::Chat { task: task_id, drop, keep, turns: rest, error: None });
+                        sent = turns;
+                        first = false;
+                        last_err = None;
+                    }
+                }
+                Err(e) if last_err.as_ref() != Some(&e) => {
+                    send(s, ServerMsg::Chat { task: task.into(), drop: 0, keep: sent.len(), turns: Vec::new(), error: Some(e.clone()) });
+                    last_err = Some(e);
+                }
+                Err(_) => {}
+            }
+        }
+        // It finished while on screen there (not in a pocket): read.
+        if !s.away.load(Ordering::SeqCst) && verbs::resolve(&s.d, Some(task), None, None).is_ok_and(|t| s.d.view_of(&t.id).state == "done") {
+            seen(s, task);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 fn transcript(d: &Daemon, task: &str) -> Result<(String, Vec<wire::Turn>), String> {
     let t = verbs::resolve(d, Some(task), None, None).map_err(|e| e.1)?;
     if matches!(t.agent.as_str(), "codex" | "agy" | "antigravity") {
@@ -353,7 +496,7 @@ fn transcript(d: &Daemon, task: &str) -> Result<(String, Vec<wire::Turn>), Strin
     if t.agent != "claude" {
         return Err("transcripts are available for Claude, Codex and Antigravity tasks".into());
     }
-    let Some(path) = verbs::claude_transcript(&t) else { return Ok((t.id, Vec::new())) };
+    let Some(path) = verbs::claude_transcript(d, &t) else { return Ok((t.id, Vec::new())) };
     // From the end: a phone asks every few seconds while the agent works,
     // and a long session's file runs to hundreds of MB.
     Ok((t.id, termic_remote::transcript::parse_claude_file(path.as_ref()).map_err(|e| e.to_string())?))
@@ -395,41 +538,10 @@ fn pty_open(s: &Arc<Session>, pid: String, cwd: &str, argv: Vec<String>, env: Ve
             return exit(if restarted { wire::PTY_RESTARTED.into() } else { "ended while this computer was away".into() });
         }
         None => {
-            if !verbs::exec_allowed(&s.d, std::path::Path::new(cwd)) {
-                return exit(format!("{cwd} is not inside a project on this server"));
-            }
-            if s.d.ptys.lock().unwrap().len() >= MAX_PTYS {
-                return exit(format!("too many terminals running on this server ({MAX_PTYS})"));
-            }
-            let voice_env = voice::env_for(&argv);
-            let wrapped: Vec<String> = if argv.is_empty() {
-                vec!["/bin/sh".into(), "-c".into(), "exec \"${SHELL:-/bin/sh}\" -l".into()]
-            } else {
-                ["/bin/sh", "-lc", "exec \"$0\" \"$@\""].iter().map(|x| x.to_string()).chain(argv).collect()
-            };
-            let mut env = env;
-            for (k, v) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")] {
-                if !env.iter().any(|(e, _)| e == k) {
-                    env.push((k.into(), v.into()));
-                }
-            }
-            if let Some(v) = voice_env.filter(|v| !env.iter().any(|(k, _)| *k == v.0)) {
-                env.push(v);
-            }
-            // Output after a quiet spell wakes the state monitor, which reads
-            // a desktop-started agent (`<task>:agent`) as it does its own.
-            let d = Arc::downgrade(&s.d);
-            let notify: pty::Notify = Arc::new(move || {
-                if let Some(d) = d.upgrade() {
-                    d.poke();
-                }
-            });
-            let p = match pty::Pty::spawn(&wrapped, cwd, &env, s.d.quiet, notify) {
+            match s.d.spawn_pty(&pid, cwd, argv, env) {
                 Ok(p) => p,
                 Err(e) => return exit(e),
-            };
-            s.d.ptys.lock().unwrap().insert(pid.clone(), p.clone());
-            p
+            }
         }
     };
     drop(opening);
@@ -608,7 +720,10 @@ fn state_loop(s: &Session) {
     let mut last: Option<Vec<TaskRow>> = None;
     let mut seen = s.d.seq();
     while !s.done.load(Ordering::SeqCst) {
-        let rows = s.d.rows();
+        let mut rows = s.d.rows();
+        if s.phone.is_some() {
+            s.d.for_phone(&mut rows);
+        }
         if last.as_ref() != Some(&rows) {
             last = Some(rows.clone());
             send(s, ServerMsg::Tasks { tasks: rows });

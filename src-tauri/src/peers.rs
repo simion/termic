@@ -176,7 +176,7 @@ fn drive_denied(cmd: &Command) -> Option<&'static str> {
         Command::PeerRename { .. } => "peer rename",
         Command::PeerConnect { .. } => "peer connect",
         // Who controls this computer, and the app under its agents.
-        Command::Phone { .. } => "phone",
+        Command::Phone { .. } | Command::ServerPhone { .. } => "phone",
         Command::Update { .. } => "update",
         Command::Restart { .. } => "restart",
         Command::Hello | Command::Raise | Command::OpenUrl { .. } => "this verb",
@@ -2104,6 +2104,7 @@ impl Node {
         if let Some(me) = self.arc() {
             crate::relay::kick(&me);
         }
+        crate::remote_client::covers_changed();
         self.ui.changed();
         Ok(())
     }
@@ -2120,6 +2121,7 @@ impl Node {
             p.push_reg = reg;
             self.save(&s);
         }
+        crate::remote_client::covers_changed();
         if let Some(me) = self.arc() {
             crate::relay::kick(&me);
         }
@@ -2251,6 +2253,19 @@ impl Node {
             .filter(|p| !live.contains(&p.id))
             .filter_map(|p| p.push_reg.clone().filter(|r| !r.handle.is_empty()).map(|r| (p.id.clone(), r)))
             .collect()
+    }
+
+    fn phone_name(&self, id: &str) -> Option<String> {
+        self.store.lock().unwrap().phones.iter().find(|p| p.id == id).map(|p| p.name.clone())
+    }
+
+    /// The phones this computer pushes to while they are away: what a server
+    /// leaves to it (`remote_client::send_covers`).
+    pub(crate) fn pushed_phones(&self) -> Vec<String> {
+        if !(self.enabled)().phones {
+            return Vec::new();
+        }
+        self.store.lock().unwrap().phones.iter().filter(|p| p.push_reg.as_ref().is_some_and(|r| !r.handle.is_empty())).map(|p| p.id.clone()).collect()
     }
 
     /// The relay's on/off rule (docs/remote.md, Relay): sharing is on and
@@ -2543,6 +2558,16 @@ impl Node {
                 report_back_now(cmd, &rec.contacts, self.host.as_ref())
             }
             _ => {
+                // For the asking phone only, whose id and name this
+                // connection proved: never one it names.
+                if let Command::ServerPhone { server } = &cmd {
+                    let name = self.phone_name(&client.id).unwrap_or_else(|| "Phone".into());
+                    return match crate::remote_client::server_phone(server, proto::PhoneOp::Add { id: client.id.clone(), name }) {
+                        // The box's other phones are not this one's business.
+                        Ok(d) => Reply::ok(&req.id, proto::ReplyData::Phones(proto::PhonesData { phones: Vec::new(), ..d })),
+                        Err(e) => Reply::err(&req.id, ErrorCode::Internal, e),
+                    };
+                }
                 // The phone is its owner's: it may switch this computer's
                 // machines, which another computer may not.
                 let verb = drive_denied(&cmd).filter(|_| !matches!(cmd, Command::PeerConnect { .. }));
@@ -2831,30 +2856,9 @@ fn unreachable_msg(name: &str, err: &str) -> String {
     )
 }
 
-/// The phone pairing link the QR code encodes. Read by the phone app;
-/// additive like the stream: unknown
-/// parameters are ignored there.
-///
-/// A web address, not the app's `termic-remote://` scheme: scanned with a
-/// phone camera, it opens Termic Remote when installed (universal links /
-/// app links, verified by termic.dev/.well-known) and termic.dev/remote/pair
-/// otherwise, which opens the app or its store. The app's scanner reads any
-/// link ending in `pair?` with this query, so older apps pair from it too.
-/// Nothing reaches termic.dev when the app opens it; a browser fallback
-/// loads a static page, and the key stays in the query.
-///
-/// `v` link version, `h` addresses to try in order (comma-separated
-/// host:port), `id` this machine's id, `m` its name, `k` the 256-bit key
-/// (base64url), `n` 1: this machine speaks Noise, so the first connection
-/// already does.
+/// This computer's pairing link (a secret: it carries the key).
 fn phone_link(addresses: &[String], id: &str, name: &str, key: &[u8; 32]) -> String {
-    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-    format!(
-        "https://termic.dev/remote/pair?v=1&h={}&id={id}&m={}&n=1&k={}",
-        utf8_percent_encode(&addresses.join(","), NON_ALPHANUMERIC),
-        utf8_percent_encode(name, NON_ALPHANUMERIC),
-        termic_remote::b64url(key),
-    )
+    termic_remote::pairing::link(addresses, id, name, key, None)
 }
 
 /// The link as a QR code for a terminal: two rows of modules a line, dark
@@ -3447,6 +3451,22 @@ pub(crate) async fn peer_unpair(app: tauri::AppHandle, peer: String) -> Result<(
 #[tauri::command]
 pub(crate) fn phone_pair_start(app: tauri::AppHandle) -> Result<PhonePairingView, String> {
     need(&app)?.start_phone_pairing()
+}
+
+/// A pairing link of a server's own, for a phone that reaches it with this
+/// computer off. Withdrawn, and listed, through `remote_call`.
+#[tauri::command]
+pub(crate) async fn server_phone_offer(server: String) -> Result<PhonePairingView, String> {
+    let d = tauri::async_runtime::spawn_blocking(move || crate::remote_client::server_phone(&server, proto::PhoneOp::Offer)).await.map_err(|e| e.to_string())??;
+    let l = d.link.ok_or("the server gave no link")?;
+    let addresses = link_hosts(&l.link);
+    Ok(PhonePairingView { svg: qr_svg(&l.link), link: l.link, expires_at_ms: l.expires_at_ms, addresses })
+}
+
+/// The `h=` of a pairing link.
+fn link_hosts(link: &str) -> Vec<String> {
+    let h = link.split(['?', '&']).find_map(|p| p.strip_prefix("h=")).unwrap_or_default();
+    percent_encoding::percent_decode_str(h).decode_utf8_lossy().split(',').filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
 #[tauri::command]

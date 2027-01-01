@@ -7,57 +7,19 @@
 // kind ("attention" or "done") and an opaque collapse id. The device token
 // itself stays with termic.dev, sealed into the phone's `handle`.
 
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
-use serde::Serialize;
+use termic_remote::push::Body as PushBody;
 
 use crate::peers::PushReg;
-
-const PUSH_URL: &str = "https://api.termic.dev/v1/push";
-
-#[derive(Serialize, Debug, PartialEq)]
-struct PushBody<'a> {
-    handle: &'a str,
-    ent: &'a str,
-    kind: &'a str,
-    collapse: String,
-    /// This computer's id: which of the phone's keys opens `ct`.
-    c: &'a str,
-    ct: String,
-}
-
-/// `b64url(nonce(12) || ChaCha20-Poly1305(key, json) || tag(16))` of
-/// `{"title","body","task"}`: the layout CryptoKit's
-/// `ChaChaPoly.SealedBox(combined:)` reads. None for a damaged key.
-fn seal(key: &[u8], title: &str, body: &str, task: &str) -> Option<String> {
-    let key = LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, key).ok()?);
-    let nonce = crate::peer_crypto::random_bytes::<NONCE_LEN>();
-    let mut buf = serde_json::to_vec(&serde_json::json!({ "title": title, "body": body, "task": task })).ok()?;
-    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut buf).ok()?;
-    let mut out = nonce.to_vec();
-    out.extend_from_slice(&buf);
-    Some(termic_remote::b64url(&out))
-}
-
-/// One collapse id per (phone, task), so a newer push replaces an older one
-/// on the lock screen. Opaque to the relay: it cannot read the task id.
-fn collapse(key: &[u8], task: &str) -> String {
-    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
-    ctx.update(key);
-    ctx.update(task.as_bytes());
-    termic_remote::b64url(ctx.finish().as_ref())[..22].to_string()
-}
 
 /// What to send for one notification: one request per away phone whose
 /// entitlement has "push", by phone id. A phone without one gets nothing.
 fn requests<'a>(targets: &'a [(String, PushReg)], computer: &'a str, title: &str, body: &str, task: &str, attention: bool) -> Vec<(&'a str, &'a str, PushBody<'a>)> {
-    let kind = if attention { "attention" } else { "done" };
     targets
         .iter()
         .filter(|(_, r)| crate::entitlement::valid(&r.ent, crate::entitlement::PUSH))
         .filter_map(|(id, r)| {
-            let key = termic_remote::unb64url(&r.key).filter(|k| k.len() == 32)?;
-            let ct = seal(&key, title, body, task)?;
-            Some((id.as_str(), r.handle.as_str(), PushBody { handle: &r.handle, ent: &r.ent, kind, collapse: collapse(&key, task), c: computer, ct }))
+            let b = termic_remote::push::body(&r.handle, &r.key, &r.ent, computer, title, body, task, attention)?;
+            Some((id.as_str(), r.handle.as_str(), b))
         })
         .collect()
 }
@@ -121,7 +83,7 @@ fn deliver(node: &std::sync::Arc<crate::peers::Node>, targets: &[(String, PushRe
     tauri::async_runtime::spawn(async move {
         let client = reqwest::Client::new();
         for (phone, handle, json) in reqs {
-            match client.post(PUSH_URL).header("content-type", "application/json").body(json).send().await {
+            match client.post(format!("https://{}{}", termic_remote::push::HOST, termic_remote::push::PATH)).header("content-type", "application/json").body(json).send().await {
                 Ok(r) if r.status().is_success() => crate::dlog(&format!("[push] sent to {phone}")),
                 Ok(r) if r.status() == reqwest::StatusCode::GONE => {
                     crate::dlog("[push] a phone's device is gone, dropping its registration");
@@ -263,6 +225,8 @@ fn system_idle_ms() -> Option<u64> {
 mod tests {
     use super::*;
     use crate::entitlement::tests::issue;
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
+    use termic_remote::push::{collapse, seal};
 
     fn open(key: &[u8], ct: &str) -> serde_json::Value {
         let raw = termic_remote::unb64url(ct).unwrap();

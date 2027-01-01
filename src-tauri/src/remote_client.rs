@@ -84,6 +84,8 @@ pub(crate) struct MachineView {
     /// by itself once no agent is mid-turn. Otherwise it is the user's
     /// call (Restart now), and the old build keeps working meanwhile.
     pub update_required: bool,
+    /// Its own id, once it has answered (`LinkState::host_id`).
+    pub host_id: Option<String>,
 }
 
 /// A server, as `servers.json` stores it.
@@ -240,6 +242,7 @@ pub(crate) fn machine_infos() -> Vec<termic_proto::MachineInfo> {
             name: m.name,
             state: m.state,
             error: m.error,
+            host_id: m.host_id,
         })
         .collect()
 }
@@ -294,6 +297,9 @@ struct LinkState {
     state: String,
     error: Option<String>,
     version: Option<String>,
+    /// The id it calls itself (`Welcome.id`), which a phone paired straight
+    /// with a server knows it by. Ours for it is only this computer's record.
+    host_id: Option<String>,
     grant: Option<String>,
     caps: Vec<String>,
     tasks: Vec<TaskRow>,
@@ -354,6 +360,7 @@ impl Link {
         };
         MachineView {
             id: self.id.clone(),
+            host_id: st.host_id.clone(),
             kind: self.kind,
             name: st.name.clone(),
             state: st.state.clone(),
@@ -550,7 +557,7 @@ fn new_link(id: String, kind: MachineKind, name: String, endpoint: Endpoint, off
         id,
         kind,
         endpoint: Mutex::new(endpoint),
-        st: Mutex::new(LinkState { state: if off { "disconnected" } else { "connecting" }.into(), error: None, version: None, grant: None, caps: Vec::new(), tasks: Vec::new(), name, profile, update: None, update_required: false, upgrade_tried: None, restarting: false, tasks_seen: false }),
+        st: Mutex::new(LinkState { state: if off { "disconnected" } else { "connecting" }.into(), error: None, version: None, host_id: None, grant: None, caps: Vec::new(), tasks: Vec::new(), name, profile, update: None, update_required: false, upgrade_tried: None, restarting: false, tasks_seen: false }),
         tx: Mutex::new(None),
         pending: Mutex::new(HashMap::new()),
         term: Mutex::new(None),
@@ -586,8 +593,9 @@ fn run_link(l: Arc<Link>) {
         match connect(&l, &endpoint) {
             Ok((welcome, reader, writer)) => {
                 backoff = BACKOFF_FIRST;
-                if let ServerMsg::Welcome { version, grant, caps, name, .. } = welcome {
+                if let ServerMsg::Welcome { id, version, grant, caps, name, .. } = welcome {
                     let mut st = l.st.lock().unwrap();
+                    st.host_id = Some(id);
                     st.version = Some(version);
                     st.restarting = false;
                     st.grant = grant;
@@ -888,6 +896,7 @@ fn session(l: &Arc<Link>, mut reader: MsgReader, mut writer: MsgWriter) {
     let (tx, rx) = mpsc::channel::<ClientMsg>();
     *l.tx.lock().unwrap() = Some(tx);
     reattach_ptys(l);
+    send_covers(l);
     let writer_thread = std::thread::spawn(move || {
         loop {
             match rx.recv_timeout(PING_EVERY) {
@@ -1033,6 +1042,44 @@ pub(crate) fn call(machine: &str, mut req: Value, timeout: Option<Duration>) -> 
     match answer {
         ServerMsg::Reply { reply, .. } => Ok(reply),
         _ => Err("unexpected answer".into()),
+    }
+}
+
+/// Tell a server which phones this computer notifies itself, so a phone
+/// paired with both hears of a server's task once (termic-server phones.rs).
+/// Its answer is not waited for: an older server refuses, and sends nothing.
+fn send_covers(l: &Arc<Link>) {
+    if l.kind != MachineKind::Server {
+        return;
+    }
+    let Some(ids) = crate::peers::node().map(|n| n.pushed_phones()) else { return };
+    let id = next_id();
+    let req = serde_json::json!({ "id": id, "cmd": "phone", "op": { "do": "covers", "ids": ids } });
+    let _ = l.send(ClientMsg::Call { id, req, proto: None });
+}
+
+/// The phones this computer notifies changed.
+pub(crate) fn covers_changed() {
+    let all: Vec<Arc<Link>> = links().lock().unwrap().values().cloned().collect();
+    all.iter().for_each(send_covers);
+}
+
+/// Phones of a server's own (`phone` on the box): pair one, or withdraw.
+pub(crate) fn server_phone(server: &str, op: termic_proto::PhoneOp) -> Result<termic_proto::PhonesData, String> {
+    let l = link(server)?;
+    let name = l.st.lock().unwrap().name.clone();
+    if l.kind != MachineKind::Server {
+        return Err(format!("{name} is a computer: connect the phone from Termic there"));
+    }
+    let reply = call(server, serde_json::json!({ "cmd": "phone", "op": op }), None)?;
+    let reply: termic_proto::Reply = serde_json::from_value(reply).map_err(|e| e.to_string())?;
+    match (reply.data, reply.error) {
+        (Some(termic_proto::ReplyData::Phones(d)), _) => Ok(d),
+        (_, Some(e)) if e.message.contains("unknown variant") || e.code == termic_proto::ErrorCode::Unsupported => {
+            Err(format!("{name} runs an older termic-server that cannot talk to phones. Restart it from its row in Termic's sidebar to update it, then try again."))
+        }
+        (_, Some(e)) => Err(e.message),
+        _ => Err(format!("{name} gave an answer this Termic does not understand")),
     }
 }
 
@@ -1948,6 +1995,7 @@ mod tests {
     #[test]
     fn a_machine_is_named_by_id_or_by_a_name_only_it_has() {
         let m = |id: &str, name: &str| MachineView {
+            host_id: None,
             id: id.into(), kind: MachineKind::Server, name: name.into(), state: "disconnected".into(), error: None, version: None, grant: None,
             caps: vec![], tasks: vec![], ssh: None, profile: "main".into(), update: None, update_required: false,
         };
@@ -2071,7 +2119,7 @@ mod tests {
             id: "x".into(),
             kind: MachineKind::Server,
             endpoint: Mutex::new(Endpoint::Server(rec)),
-            st: Mutex::new(LinkState { state: "connecting".into(), error: None, version: None, grant: None, caps: Vec::new(), tasks: Vec::new(), name: "nowhere".into(), profile: "main".into(), update: None, update_required: false, upgrade_tried: None, restarting: false, tasks_seen: false }),
+            st: Mutex::new(LinkState { state: "connecting".into(), error: None, version: None, host_id: None, grant: None, caps: Vec::new(), tasks: Vec::new(), name: "nowhere".into(), profile: "main".into(), update: None, update_required: false, upgrade_tried: None, restarting: false, tasks_seen: false }),
             tx: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             term: Mutex::new(None),

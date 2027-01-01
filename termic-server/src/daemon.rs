@@ -28,6 +28,12 @@ const SUBMIT_BEAT: Duration = Duration::from_millis(250);
 /// How much of the ring the screen is rebuilt from.
 const SCREEN_BYTES: usize = 128 * 1024;
 pub const MAX_PROMPT: usize = 256 * 1024;
+/// PTYs running at once, across connections.
+const MAX_PTYS: usize = 64;
+/// How long a started agent may take to draw its prompt, and the quiet that
+/// says it has.
+const READY_WAIT: Duration = Duration::from_secs(25);
+const READY_QUIET: Duration = Duration::from_millis(1200);
 
 
 /// What a client sees of a task's agent, recomputed by the monitor.
@@ -61,6 +67,10 @@ pub struct Daemon {
     /// Held across a `pty_open`'s look-up, spawn and insert, so two
     /// connections opening one claim at once start one process.
     pub opening: Mutex<()>,
+    /// Phones paired straight with this box.
+    pub phones: crate::phones::Phones,
+    /// How each task's agent was last started.
+    pub spawns: crate::spawns::Spawns,
 }
 
 pub type Fail = (termic_proto::ErrorCode, String);
@@ -76,6 +86,8 @@ fn now_ms() -> i64 {
 impl Daemon {
     pub fn new(dir: PathBuf, st: State, quiet: Duration) -> Arc<Daemon> {
         Arc::new(Daemon {
+            phones: crate::phones::Phones::load(&dir),
+            spawns: crate::spawns::Spawns::load(&dir),
             dir,
             id: st.server_id.clone(),
             name: util::hostname(),
@@ -144,7 +156,7 @@ impl Daemon {
     }
 
     /// A task's agent: the PTY the desktop started for it (`<task>:agent`),
-    /// while it runs. The desktop owns agents; this daemon never starts one.
+    /// while it runs.
     pub fn agent_pty(&self, task_id: &str) -> Option<Arc<Pty>> {
         self.ptys.lock().unwrap().get(&format!("{task_id}:agent")).filter(|p| !p.exited()).cloned()
     }
@@ -155,6 +167,87 @@ impl Daemon {
     }
 
     // ───────────────────────── agents ──────────────────────────
+
+    /// Start `argv` on a PTY of this daemon's, under `claim`: what `pty_open`
+    /// does for a desktop, and `start_agent` with none around. Call it with
+    /// `opening` held.
+    pub fn spawn_pty(self: &Arc<Self>, claim: &str, cwd: &str, argv: Vec<String>, mut env: Vec<(String, String)>) -> Result<Arc<Pty>, String> {
+        if !crate::verbs::exec_allowed(self, Path::new(cwd)) {
+            return Err(format!("{cwd} is not inside a project on this server"));
+        }
+        if self.ptys.lock().unwrap().len() >= MAX_PTYS {
+            return Err(format!("too many terminals running on this server ({MAX_PTYS})"));
+        }
+        let agent_of = claim.strip_suffix(":agent").filter(|_| !argv.is_empty());
+        let asked = agent_of.map(|t| (t.to_string(), crate::spawns::Spawn { cwd: cwd.into(), argv: argv.clone(), env: env.clone() }));
+        let voice_env = crate::voice::env_for(&argv);
+        let wrapped: Vec<String> = if argv.is_empty() {
+            vec!["/bin/sh".into(), "-c".into(), "exec \"${SHELL:-/bin/sh}\" -l".into()]
+        } else {
+            ["/bin/sh", "-lc", "exec \"$0\" \"$@\""].iter().map(|x| x.to_string()).chain(argv).collect()
+        };
+        for (k, v) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")] {
+            if !env.iter().any(|(e, _)| e == k) {
+                env.push((k.into(), v.into()));
+            }
+        }
+        if let Some(v) = voice_env.filter(|v| !env.iter().any(|(k, _)| *k == v.0)) {
+            env.push(v);
+        }
+        // Output after a quiet spell wakes the state monitor, which reads a
+        // task's agent (`<task>:agent`).
+        let d = Arc::downgrade(self);
+        let notify: crate::pty::Notify = Arc::new(move || {
+            if let Some(d) = d.upgrade() {
+                d.poke();
+            }
+        });
+        let p = Pty::spawn(&wrapped, cwd, &env, self.quiet, notify)?;
+        self.ptys.lock().unwrap().insert(claim.to_string(), p.clone());
+        if let Some((task, s)) = asked {
+            let known: Vec<String> = self.st.lock().unwrap().tasks.iter().filter(|t| !t.archived).map(|t| t.id.clone()).collect();
+            if known.contains(&task) {
+                self.spawns.put(&task, s, &known);
+            }
+        }
+        Ok(p)
+    }
+
+    /// Start a task's agent again as a desktop last started it, continuing
+    /// its conversation (or not, `fresh`). The running one when there is one.
+    pub fn start_agent(self: &Arc<Self>, t: &TaskRec, fresh: bool) -> Result<Arc<Pty>, String> {
+        let _one = self.opening.lock().unwrap();
+        if let Some(p) = self.agent_pty(&t.id) {
+            return Ok(p);
+        }
+        let s = self.spawns.get(&t.id).ok_or_else(|| format!("{} has not been started on this server since its last update; open it in Termic on a computer once, and it can start from here after that", t.name))?;
+        let argv = crate::spawns::again(t, &s, fresh);
+        let p = self.spawn_pty(&format!("{}:agent", t.id), &s.cwd, argv, s.env)?;
+        util::log(&format!("started {}'s agent{}", t.name, if fresh { " fresh" } else { "" }));
+        self.poke();
+        self.bump();
+        Ok(p)
+    }
+
+    /// Block until an agent just started takes a prompt: its program reads
+    /// pastes and has gone quiet. Err when it ended instead.
+    pub fn wait_ready(&self, p: &Pty) -> Result<(), String> {
+        let (tap, _, rx) = p.subscribe()?;
+        let until = Instant::now() + READY_WAIT;
+        let r = loop {
+            match rx.recv_timeout(READY_QUIET) {
+                Ok(crate::pty::TapMsg::Closed(why)) => break Err(why),
+                Ok(_) if Instant::now() < until => {}
+                // Quiet, or out of time: a program that never turns bracketed
+                // paste on (a plain line reader) is ready as it is.
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !p.bracketed() && Instant::now() < until && p.activity().2.is_none() => {}
+                Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break Ok(()),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Err("exited".into()),
+            }
+        };
+        p.unsubscribe(tap);
+        r.and_then(|()| if p.exited() { Err("exited".into()) } else { Ok(()) })
+    }
 
     /// Type a prompt into a task's agent, off the caller's thread.
     pub fn type_prompt(self: &Arc<Self>, pty: Arc<Pty>, text: String) {
@@ -217,7 +310,7 @@ impl Daemon {
     pub fn monitor(self: Arc<Self>) {
         loop {
             let now = Instant::now();
-            let ids: Vec<String> = self.st.lock().unwrap().tasks.iter().filter(|t| !t.archived).map(|t| t.id.clone()).collect();
+            let tasks: Vec<TaskRec> = self.st.lock().unwrap().tasks.iter().filter(|t| !t.archived).cloned().collect();
             // The desktop starts a task's agent itself (`<task>:agent`, a
             // daemon-owned PTY): its state is read the same way, the floor
             // for when no desktop is attached (docs/remote.md, Servers).
@@ -226,10 +319,12 @@ impl Daemon {
             let mut soonest = |t: Instant| next = Some(next.map_or(t, |n: Instant| n.min(t)));
             let mut changed = false;
             let mut settled = Vec::new();
+            let mut news: Vec<(TaskRec, View, bool)> = Vec::new();
             let mut fresh: HashMap<String, View> = HashMap::new();
             {
                 let old = self.views.lock().unwrap();
-                for id in &ids {
+                for t in &tasks {
+                    let id = &t.id;
                     let (mut v, deadline) = self.compute(desk.get(&format!("{id}:agent")), now);
                     if let Some(d) = deadline {
                         soonest(d);
@@ -241,7 +336,13 @@ impl Daemon {
                             if prev.is_some_and(|o| o.state == "working") {
                                 settled.push(id.clone());
                             }
+                            if let Some(attention) = prev.and_then(|o| crate::phones::worth(&o.state, &v.state)) {
+                                news.push((t.clone(), v.clone(), attention));
+                            }
                         }
+                    }
+                    if let Some(q) = v.question.as_mut() {
+                        self.fill_quiz(t, q, old.get(id).and_then(|o| o.question.as_ref()), desk.get(&format!("{id}:agent")));
                     }
                     if old.get(id) != Some(&v) {
                         changed = true;
@@ -253,6 +354,9 @@ impl Daemon {
                 }
             }
             *self.views.lock().unwrap() = fresh;
+            for (t, v, attention) in news {
+                crate::phones::announce(&self, t, v, attention);
+            }
             // A task that just stopped working has new changes to show.
             for id in settled {
                 self.refresh_diff(&id);
@@ -274,6 +378,27 @@ impl Daemon {
                 }
             }
             *w = false;
+        }
+    }
+
+    /// Claude asking several questions, or a multi-select one: all of them,
+    /// from its transcript, so a phone answers them at once. Read once per
+    /// question on screen (`before` is the one last shown).
+    fn fill_quiz(&self, t: &TaskRec, q: &mut Question, before: Option<&Question>, pty: Option<&Arc<Pty>>) {
+        let Some(pty) = pty.filter(|_| t.agent == "claude") else { return };
+        let (tail, _) = pty.tail(SCREEN_BYTES);
+        let (rows, cols) = pty.size();
+        let lines = screen::render(&tail, rows, cols);
+        if screen::quiz_tabs(&lines).is_none() {
+            return;
+        }
+        if let Some(b) = before.filter(|b| b.id == q.id && b.quiz.is_some()) {
+            q.quiz = b.quiz.clone();
+            return;
+        }
+        let items = crate::verbs::claude_transcript(self, t).and_then(|f| termic_remote::transcript::last_quiz_file(&f).ok().flatten());
+        if let Some(items) = items {
+            screen::attach_quiz(q, &lines, items);
         }
     }
 
@@ -343,6 +468,18 @@ impl Daemon {
             .collect();
         rows.sort_by(|a, b| (&a.project, &a.name).cmp(&(&b.project, &b.name)));
         rows
+    }
+
+    /// What only a phone's list needs: a desktop has its own registry and
+    /// projects for these.
+    pub fn for_phone(&self, rows: &mut [TaskRow]) {
+        let st = self.st.lock().unwrap();
+        for r in rows.iter_mut() {
+            let Some(t) = st.tasks.iter().find(|t| t.id == r.id) else { continue };
+            r.project_id = t.project_id.clone();
+            r.project_order = st.projects.iter().position(|p| p.id == t.project_id).map(|i| i as u32);
+            r.chat = Some(matches!(t.agent.as_str(), "claude" | "codex" | "agy" | "antigravity"));
+        }
     }
 
     /// The question on the agent's screen right now (for stale-answer checks).

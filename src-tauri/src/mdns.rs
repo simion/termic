@@ -549,50 +549,11 @@ fn interface_addrs() -> Vec<Ipv4Addr> {
 /// interfaces without multicast (a VPN tunnel), and leaves out link-local.
 pub(crate) fn reachable_addrs() -> Vec<Ipv4Addr> {
     #[cfg(unix)]
-    let mut all = {
-        let mut out = Vec::new();
-        // SAFETY: as in interface_addrs: read the list, free it once.
-        unsafe {
-            let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-            if libc::getifaddrs(&mut head) == 0 {
-                let mut cur = head;
-                while !cur.is_null() {
-                    let ifa = &*cur;
-                    cur = ifa.ifa_next;
-                    if ifa.ifa_addr.is_null() || (*ifa.ifa_addr).sa_family as i32 != libc::AF_INET {
-                        continue;
-                    }
-                    if ifa.ifa_flags & libc::IFF_UP as u32 == 0 || ifa.ifa_flags & libc::IFF_LOOPBACK as u32 != 0 {
-                        continue;
-                    }
-                    let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-                    if !out.contains(&ip) {
-                        out.push(ip);
-                    }
-                }
-                libc::freeifaddrs(head);
-            }
-        }
-        out
-    };
+    return termic_remote::net::reachable_addrs();
     #[cfg(windows)]
-    let mut all = windows_addrs(false);
+    return termic_remote::net::rank(windows_addrs(false));
     #[cfg(not(any(unix, windows)))]
-    let mut all = interface_addrs();
-    all.retain(|ip| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local());
-    let rank = |ip: &Ipv4Addr| -> u8 {
-        let o = ip.octets();
-        if ip.is_private() {
-            0
-        } else if o[0] == 100 && (64..128).contains(&o[1]) {
-            1
-        } else {
-            2
-        }
-    };
-    all.sort_by_key(rank);
-    all
+    termic_remote::net::rank(interface_addrs())
 }
 
 /// Test seam: confine discovery to the loopback interface. macOS's Local

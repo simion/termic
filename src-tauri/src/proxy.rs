@@ -43,7 +43,7 @@ use crate::dlog;
 use std::collections::HashMap;
 use std::io::{Read, Write, ErrorKind};
 use std::sync::{Mutex, OnceLock};
-use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -54,9 +54,6 @@ use std::time::Duration;
 const ACCEPT_ERROR_BACKOFF_MS: u64 = 200;
 const READ_HEADER_TIMEOUT_MS: u64 = 5_000;
 const CONNECT_UPSTREAM_TIMEOUT_MS: u64 = 8_000;
-/// Head start each resolved address gets before the next one joins the
-/// race (RFC 8305 suggests 250ms).
-const DIAL_STAGGER: Duration = Duration::from_millis(250);
 // Max bytes we'll buffer for the request line + headers before bailing.
 // Real proxy requests are well under 8KB; anything larger is a buggy
 // or malicious client.
@@ -307,37 +304,11 @@ pub fn start(allowed_patterns: Vec<String>, ws_id: String, monitor: bool) -> Res
     Ok(ProxyHandle { port, shutdown, thread: Some(thread), broker })
 }
 
-/// Connect to `host:port`, racing every resolved address instead of
-/// trusting the first. The first is usually IPv6, and on a network with a
-/// dead v6 route it times out while v4 works, which failed every tunnel
-/// the agent opened (Claude reports the 502 as ERR_PROXY_TUNNEL).
-pub(crate) fn dial(host: &str, port: u16, timeout: Duration) -> std::io::Result<TcpStream> {
-    let addrs = (host, port).to_socket_addrs()?;
-    dial_addrs(addrs, timeout).map_err(|e| e.unwrap_or_else(|| std::io::Error::other(format!("no addresses for {host}"))))
-}
-
-/// Happy-eyeballs-lite: each address starts `DIAL_STAGGER` after the last
-/// unless an earlier one already answered. `Err(None)` means no addresses.
-/// A loser that connects after the winner sends into a closed channel and
-/// its stream drops, so it costs one stray connect, nothing more.
-fn dial_addrs(addrs: impl IntoIterator<Item = std::net::SocketAddr>, timeout: Duration) -> Result<TcpStream, Option<std::io::Error>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut last = None;
-    for a in addrs {
-        let tx = tx.clone();
-        thread::spawn(move || { let _ = tx.send(TcpStream::connect_timeout(&a, timeout)); });
-        match rx.recv_timeout(DIAL_STAGGER) {
-            Ok(Ok(s)) => return Ok(s),
-            Ok(Err(e)) => last = Some(e),
-            Err(_) => {}
-        }
-    }
-    drop(tx);
-    for r in rx {
-        match r { Ok(s) => return Ok(s), Err(e) => last = Some(e) }
-    }
-    Err(last)
-}
+/// Connecting by name, racing every resolved address (shared with the relay
+/// client, so it lives in termic-remote).
+pub(crate) use termic_remote::net::dial;
+#[cfg(test)]
+use termic_remote::net::dial_addrs;
 
 // ─── connection handler ──────────────────────────────────────────────
 

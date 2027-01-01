@@ -227,6 +227,17 @@ export const serverInstall = (ssh: string) => invoke<string>("server_install", {
 
 export const phonePairStart = () => invoke<PhonePairingView>("phone_pair_start");
 export const phonePairCancel = () => invoke<void>("phone_pair_cancel");
+/** A server's own pairing link (termic-server phones.rs): the phone then
+ *  reaches the server itself, with this computer off. */
+export const serverPhoneOffer = (server: string) => invoke<PhonePairingView>("server_phone_offer", { server });
+/** A phone paired straight with a server. */
+export interface ServerPhone { id: string; name: string; connected: boolean }
+/** List, unpair or withdraw on a server; answers the phones it has. */
+export async function serverPhones(server: string, op: { do: "list" | "cancel" } | { do: "unpair"; phone: string }): Promise<ServerPhone[]> {
+  const r = await remoteCall(server, { cmd: "phone", op });
+  if (!r.ok) throw new Error(r.error?.message ?? "");
+  return (r.data?.phones ?? []) as ServerPhone[];
+}
 export const phoneUnpair = (id: string) => invoke<void>("phone_unpair", { id });
 /** This Mac's microphone permission, which a phone's voice records through:
  *  "granted" | "denied" | "ask" | "unsupported". `ask` puts up macOS's prompt. */
@@ -375,6 +386,8 @@ interface RemoteStore {
   machines: MachineView[];
   /** The Connect a phone dialog is up. */
   phoneDialog: boolean;
+  /** The server whose "Connect your phone" dialog is up. */
+  serverPhone: string | null;
   /** The Add a server dialog is up. */
   serverDialog: boolean;
   /** The machine whose New task dialog is up. */
@@ -385,7 +398,7 @@ interface RemoteStore {
   newTaskBase: string | null;
   /** New task opens on its Add project field (a server's Add project). */
   newTaskAdding: boolean;
-  setDialog(d: Partial<Pick<RemoteStore, "phoneDialog" | "serverDialog" | "newTaskOn" | "newTaskProject" | "newTaskBase" | "newTaskAdding">>): void;
+  setDialog(d: Partial<Pick<RemoteStore, "phoneDialog" | "serverPhone" | "serverDialog" | "newTaskOn" | "newTaskProject" | "newTaskBase" | "newTaskAdding">>): void;
   /** The remote task shown in the main area, or null. */
   open: OpenRemote | null;
   /** Machines whose sidebar section is folded. */
@@ -466,6 +479,7 @@ function loadFolds(): Record<string, boolean> {
 export const useRemote = create<RemoteStore>((set, get) => ({
   machines: [],
   phoneDialog: false,
+  serverPhone: null,
   serverDialog: false,
   newTaskOn: null,
   newTaskProject: null,

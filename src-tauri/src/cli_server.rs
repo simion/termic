@@ -1027,7 +1027,7 @@ pub(crate) fn dispatch_authenticated(
                 None => Reply::err(&req.id, ErrorCode::Unsupported, "pairing is not available in this app"),
             }
         }
-        Command::Update { .. } | Command::Restart { .. } | Command::Caffeinate { .. } | Command::Phone { .. } => {
+        Command::Update { .. } | Command::Restart { .. } | Command::Caffeinate { .. } | Command::Phone { .. } | Command::ServerPhone { .. } => {
             host.app_verb(req, sink)
                 .unwrap_or_else(|| Reply::err(&req.id, ErrorCode::Unsupported, "not available in this app"))
         }

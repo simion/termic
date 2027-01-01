@@ -1184,6 +1184,10 @@ pub enum Command {
     /// `phone_link` event, then heartbeats until a phone pairs; a caller that
     /// goes away withdraws the link.
     Phone { op: PhoneOp },
+    /// A paired phone asks this computer to pair it straight with one of its
+    /// servers, so it reaches that server with this computer off. Only a
+    /// phone may ask, and only for itself. Answers `Phones` with the link.
+    ServerPhone { server: String },
     /// Put an image (base64 PNG) on this computer's clipboard. A paired
     /// computer sends it before forwarding a Ctrl+V to an agent here, which
     /// then reads the image from the clipboard natively, as a local paste.
@@ -1583,6 +1587,21 @@ pub enum PhoneOp {
     Unpair { phone: String },
     Rename { phone: String, name: String },
     Access { on: bool },
+    /// termic-server only: open a pairing and answer at once with its link
+    /// (`PhonesData::link`), for a desktop to show as a QR code. `Pair` is
+    /// the desktop's, which streams.
+    Offer,
+    /// termic-server only: withdraw that pairing.
+    Cancel,
+    /// termic-server only: pair a phone the asking desktop already knows, by
+    /// the phone's own id, and answer with the link that holds its key. No
+    /// code and no deadline: the phone asked from a connection it already
+    /// proved itself on.
+    Add { id: String, name: String },
+    /// termic-server only: the phones the asking desktop notifies itself, by
+    /// id. While that desktop shows a task, the box leaves the task's pushes
+    /// for these phones to it.
+    Covers { ids: Vec<String> },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1607,6 +1626,9 @@ pub struct PhonesData {
     /// `pair`: the id of the phone that just paired.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paired: Option<String>,
+    /// A termic-server's pairing link (`offer`, `add`, `server_phone`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<PhoneLink>,
 }
 
 /// What a `phone_link` event's `data` holds, as JSON. The link carries a
@@ -1653,6 +1675,11 @@ pub struct MachineInfo {
     /// Why it is offline, in one sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// A server's own id, which a phone paired straight with it knows it by
+    /// (`id` is only this computer's record of it). None until it has
+    /// answered once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
 }
 
 /// One step of a task's plan.

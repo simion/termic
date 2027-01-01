@@ -15,6 +15,11 @@ The CLI verbs about the app itself (`update`, `restart`, `caffeinate`,
 `phone`; protocol v37) are in `app_verbs.rs`. `update` and `caffeinate` are
 MCP tools too; `restart` and `phone` are the person's and are not. A sandboxed
 agent gets none of them, a paired computer or phone only `caffeinate`.
+`server_phone { server }` is a phone's alone: it pairs the asking phone
+straight with that server and answers its link (`PhonesData.link`). The
+window's own way is the command `server_phone_offer(server)`, a link as a QR
+code; listing, unpairing and withdrawing go through `remote_call` with `phone`
+ops (`PhoneOp`, some of them termic-server's only).
 
 Profile customizations use `customizations_open` and
 `customizations_set_enabled { enabled }`, both async commands with blocking
