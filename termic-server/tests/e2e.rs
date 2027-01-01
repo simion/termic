@@ -682,3 +682,48 @@ fn a_turn_typed_by_the_desktop_reads_working() {
     a.send(&ClientMsg::PtyInput { pid: format!("{ID1}:agent"), data: termic_remote::b64(b"nap\r") });
     a.task_state("typed", |t| t.state == "working");
 }
+
+/// Voice where there is nothing to hear it: said on the phone, never silence,
+/// and the connection carries on. (A real dictation and call need Claude Code
+/// and its account: docs/remote-testing.md.)
+#[test]
+fn voice_says_why_it_cannot_start() {
+    let e = Env::new("voice");
+    let (mut a, _bridge) = e.bridge();
+    match &a.welcome {
+        // Only a Linux build that carries the microphone offers it.
+        ServerMsg::Welcome { caps, .. } => assert_eq!(caps.iter().any(|c| c == "pty_voice"), cfg!(voice_plugin), "{caps:?}"),
+        m => panic!("not a welcome: {m:?}"),
+    }
+    let why = |a: &mut Client| {
+        a.wait_for("a voice error", |m| match m {
+            ServerMsg::VoiceState { state, message } if state == "error" => Some(message.clone().unwrap_or_default()),
+            _ => None,
+        })
+    };
+    a.send(&ClientMsg::VoiceStart { task: "nobody:agent".into(), tab: None, mode: "dictate".into() });
+    assert!(why(&mut a).contains("not running"));
+    // A shell never got the device. Twice: a refusal leaves nothing busy.
+    a.ok(json!({"cmd":"project_add","path": e.repo()}));
+    let repo = e.repo().canonicalize().unwrap();
+    a.send(&ClientMsg::PtyOpen { pid: "v1".into(), cwd: repo.display().to_string(), argv: vec![], env: vec![], cols: 80, rows: 24, seen: None });
+    // It starts on its own thread: its prompt says it is there.
+    a.wait_for("the shell", |m| matches!(m, ServerMsg::PtyData { pid, .. } if pid == "v1").then_some(()));
+    for mode in ["dictate", "call"] {
+        a.send(&ClientMsg::VoiceStart { task: "v1".into(), tab: None, mode: mode.into() });
+        let m = why(&mut a);
+        assert!(!m.is_empty() && !m.contains("not running"), "{m}");
+    }
+    // Words and a stop with no session are ignored.
+    a.send(&ClientMsg::VoiceAudio { data: termic_remote::b64(&[0u8; 640]) });
+    a.send(&ClientMsg::VoiceStop { action: "keep".into() });
+    a.send(&ClientMsg::PtyInput { pid: "v1".into(), data: termic_remote::b64(b"echo still-$((1+1))\r") });
+    let mut text = String::new();
+    a.wait_for("the shell still answering", |m| match m {
+        ServerMsg::PtyData { pid, data, .. } if pid == "v1" => {
+            text.push_str(&String::from_utf8_lossy(&termic_remote::unb64(data).unwrap()));
+            text.contains("still-2").then_some(())
+        }
+        _ => None,
+    });
+}

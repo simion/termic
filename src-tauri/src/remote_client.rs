@@ -329,6 +329,8 @@ struct Link {
     pending: Mutex<HashMap<String, mpsc::Sender<ServerMsg>>>,
     /// Where the open terminal's messages go (a Tauri channel).
     term: Mutex<Option<TermSink>>,
+    /// The voice session running on this server (`voice_open`).
+    voice: Mutex<Option<mpsc::Sender<ServerMsg>>>,
     stop: AtomicBool,
     /// Woken to stop, or to reconnect now.
     wake: (Mutex<bool>, Condvar),
@@ -552,6 +554,7 @@ fn new_link(id: String, kind: MachineKind, name: String, endpoint: Endpoint, off
         tx: Mutex::new(None),
         pending: Mutex::new(HashMap::new()),
         term: Mutex::new(None),
+        voice: Mutex::new(None),
         stop: AtomicBool::new(false),
         wake: (Mutex::new(false), Condvar::new()),
         child: Mutex::new(None),
@@ -993,6 +996,11 @@ fn dispatch(l: &Link, m: ServerMsg) {
                 pty_event(&local, PtyEvent::Exit(reason.clone()));
             }
         }
+        ServerMsg::VoiceState { .. } | ServerMsg::VoiceAudio { .. } => {
+            if let Some(tx) = l.voice.lock().unwrap().as_ref() {
+                let _ = tx.send(m);
+            }
+        }
         ServerMsg::Error { message } => dlog(&format!("[remote] {}: {message}", l.id)),
         // The keepalive's answer: a project added on the box some other way
         // (the CLI there) changes no task row, so resync now and then.
@@ -1209,6 +1217,74 @@ fn remote_of(pid: &str) -> Option<(String, String)> {
 pub(crate) fn pty_input(pid: &str, data: &[u8]) -> Result<(), String> {
     let Some((machine, remote)) = remote_of(pid) else { return Ok(()) };
     link(&machine)?.send(ClientMsg::PtyInput { pid: remote, data: termic_remote::b64(data) })
+}
+
+/// The phone's microphone into an agent on a server, and its voice back
+/// (termic-server voice.rs). Dropping it ends the session there.
+pub(crate) struct ServerVoice {
+    link: Arc<Link>,
+    rx: mpsc::Receiver<ServerMsg>,
+}
+
+/// Start one on the server `pid` runs on, and wait until the agent can be
+/// spoken to. "dictate" holds Claude Code's key over there until the drop.
+pub(crate) fn voice_open(pid: &str, mode: &str) -> Result<ServerVoice, String> {
+    let (machine, remote) = remote_of(pid).ok_or("that agent is not running")?;
+    let l = link(&machine)?;
+    if !l.st.lock().unwrap().caps.iter().any(|c| c == wire::caps::PTY_VOICE) {
+        return Err(format!("{} cannot do voice yet: it needs Linux and the newest termic-server (Settings, Servers)", server_name(&machine)));
+    }
+    let (tx, rx) = mpsc::channel();
+    *l.voice.lock().unwrap() = Some(tx);
+    let v = ServerVoice { link: l, rx };
+    v.link.send(ClientMsg::VoiceStart { task: remote, tab: None, mode: mode.into() })?;
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        match v.rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            Ok(ServerMsg::VoiceState { state, .. }) if state == "live" => return Ok(v),
+            Ok(ServerMsg::VoiceState { message, .. }) => return Err(message.unwrap_or_else(|| "the server could not start voice".into())),
+            Ok(_) => {}
+            Err(_) => return Err(format!("{} did not answer", server_name(&machine))),
+        }
+    }
+}
+
+impl ServerVoice {
+    /// The phone's microphone, as it came (16 kHz s16le, base64).
+    pub(crate) fn hear(link: &VoiceLink, data: &str) {
+        let _ = link.0.send(ClientMsg::VoiceAudio { data: data.to_string() });
+    }
+    /// What `hear` needs, for the thread the microphone arrives on.
+    pub(crate) fn mic(&self) -> VoiceLink {
+        VoiceLink(self.link.clone())
+    }
+    /// End a dictation: returns once the words still on their way were heard
+    /// and the key is released there.
+    pub(crate) fn finish(self) {
+        if self.link.send(ClientMsg::VoiceStop { action: "keep".into() }).is_err() {
+            return;
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while let Ok(m) = self.rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            if matches!(m, ServerMsg::VoiceState { .. }) {
+                return;
+            }
+        }
+    }
+    /// The agent's voice since the last call, as the phone plays it.
+    pub(crate) fn take(&self) -> Vec<String> {
+        self.rx.try_iter().filter_map(|m| if let ServerMsg::VoiceAudio { data } = m { Some(data) } else { None }).collect()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct VoiceLink(Arc<Link>);
+
+impl Drop for ServerVoice {
+    fn drop(&mut self) {
+        *self.link.voice.lock().unwrap() = None;
+        let _ = self.link.send(ClientMsg::VoiceStop { action: "cancel".into() });
+    }
 }
 
 pub(crate) fn pty_resize(pid: &str, cols: u16, rows: u16) -> Result<(), String> {
@@ -1999,6 +2075,7 @@ mod tests {
             tx: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             term: Mutex::new(None),
+            voice: Mutex::new(None),
             stop: AtomicBool::new(false),
             wake: (Mutex::new(false), Condvar::new()),
             child: Mutex::new(None),

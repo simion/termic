@@ -17,6 +17,12 @@
 //! call types `/voice live` and hangs up with F7. Codex has a call only (its
 //! `/voice` conversation, which F8 starts and ends), no dictation.
 //!
+//! An agent on a SERVER (docs/remote.md, "Servers") runs on a box with no
+//! sound: termic-server gives its Claude Code a microphone and a speaker of
+//! its own (termic-server voice.rs) and types the held key there. The same
+//! session drives it from here, with the microphone sent to the box
+//! ([`ServerVoice`]) in place of Termic Audio. Claude Code only.
+//!
 //! One at a time on a computer: there is one default input.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,6 +34,7 @@ use termic_remote::screen::{voice_of, AgentVoice, Screen};
 use termic_remote::wire::ServerMsg;
 
 use super::{resolve_pty, send, Session};
+use crate::remote_client::{self, ServerVoice, VoiceLink};
 use crate::dlog;
 
 /// A voice session's stop, from the phone (`voice_stop`) or its going.
@@ -83,6 +90,31 @@ fn claim(slot: &Slot, talk: Arc<Talk>, wait: Duration) -> Result<Claim<'_>, Stri
     drop(held);
     Ok(Claim(slot))
 }
+/// Where the session's microphone goes when its agent is on a server; None
+/// is this Mac's Termic Audio.
+static SERVER_MIC: Mutex<Option<VoiceLink>> = Mutex::new(None);
+
+/// A voice session on a server, with the microphone routed to it.
+struct OnServer(Option<ServerVoice>);
+impl OnServer {
+    fn open(pty: &str, mode: &str) -> Result<OnServer, String> {
+        let v = remote_client::voice_open(pty, mode)?;
+        *SERVER_MIC.lock().unwrap() = Some(v.mic());
+        Ok(OnServer(Some(v)))
+    }
+    /// End a dictation once its last words were heard.
+    fn finish(mut self) {
+        if let Some(v) = self.0.take() {
+            v.finish();
+        }
+    }
+}
+impl Drop for OnServer {
+    fn drop(&mut self) {
+        *SERVER_MIC.lock().unwrap() = None;
+    }
+}
+
 /// Microphone samples the session got, and their peak: in the debug log
 /// at its end, the first thing to look at when Claude heard nothing.
 static HEARD: AtomicU64 = AtomicU64::new(0);
@@ -174,10 +206,15 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
     if agent == Agent::Codex && mode == "dictate" {
         return state("error", Some("Codex has no dictation, only calls".into()));
     }
+    let on_server = tasks.iter().find(|t| t.id == task_id).is_some_and(|t| server_of(s, &t.project_id));
+    if on_server && agent != Agent::Claude {
+        return state("error", Some(format!("{} cannot hear you on a server yet, only Claude Code can", agent.name())));
+    }
     // Off until turned on in Settings > Mobile, which installs Termic Remote
     // Voice; an older copy already there is brought up to date here.
+    // A server has its own, so nothing is needed here for an agent there.
     #[cfg(target_os = "macos")]
-    match crate::voice_audio::voice_device_status() {
+    match if on_server { "on" } else { crate::voice_audio::voice_device_status() } {
         "off" => return state("error", Some("Voice is off on this Mac: turn it on in Termic, Settings > Mobile".into())),
         "update" => {
             // macOS asks for the password on the Mac, in its own dialog.
@@ -228,8 +265,9 @@ pub(super) fn start(s: &Arc<Session>, task: &str, tab: Option<&str>, mode: &str)
                     return Ok(());
                 }
                 Live::open(&s, &pty, woke, agent).and_then(|mut live| match (call, agent) {
+                    (true, _) if on_server => run_server_call(&s, &pty, &mut live, rx),
                     (true, _) => run_call(&s, &pty, &mut live, rx),
-                    (false, Agent::Claude) => run_dictation(&s, &pty, &mut live, rx),
+                    (false, Agent::Claude) => run_dictation(&s, &pty, &mut live, on_server, rx),
                     (false, Agent::Agy) => run_agy_dictation(&s, &pty, &mut live, rx),
                     (false, Agent::Codex) => Err("Codex has no dictation, only calls".into()),
                 })
@@ -274,6 +312,11 @@ fn wake(s: &Session, task_id: &str, task: &str, tab: Option<&str>) -> Result<Str
     }
 }
 
+/// Whether a project lives on a server.
+fn server_of(s: &Session, project: &str) -> bool {
+    s.host.projects_tasks().0.iter().any(|p| p.id == project && p.server.is_some())
+}
+
 /// The phone's microphone, while a session is up.
 pub(super) fn audio(s: &Session, data: &str) {
     if s.voice.lock().unwrap().is_none() {
@@ -283,6 +326,9 @@ pub(super) fn audio(s: &Session, data: &str) {
     let pcm: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
     HEARD.fetch_add(pcm.len() as u64, Ordering::Relaxed);
     PEAK.fetch_max(pcm.iter().map(|v| v.unsigned_abs() as u64).max().unwrap_or(0), Ordering::Relaxed);
+    if let Some(mic) = SERVER_MIC.lock().unwrap().as_ref() {
+        return ServerVoice::hear(mic, data);
+    }
     #[cfg(target_os = "macos")]
     crate::voice_audio::feed(&pcm);
     #[cfg(not(target_os = "macos"))]
@@ -380,19 +426,21 @@ fn empty_box(s: &Session, pty: &str, live: &mut Live) -> Result<(), String> {
     Ok(())
 }
 
-fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -> Result<(), String> {
+fn run_dictation(s: &Session, pty: &str, live: &mut Live, on_server: bool, rx: mpsc::Receiver<Stop>) -> Result<(), String> {
     let first = live.look(s);
     let Some(before) = first.input else { return Err("Claude Code is not at its prompt".into()) };
     if first.in_call {
         return Err("Claude Code is on a call".into());
     }
-    if !crate::voice_audio::hold_mode_on() {
+    // On a server the key is held over there, with its own settings read.
+    let server = if on_server { Some(OnServer::open(pty, "dictate")?) } else { None };
+    if server.is_none() && !crate::voice_audio::hold_mode_on() {
         // Idempotent: turns voice on in hold mode, or says it already is.
         s.host.pty_input(pty, b"/voice hold\r")?;
         std::thread::sleep(Duration::from_millis(1200));
     }
     #[cfg(target_os = "macos")]
-    let _defaults = crate::voice_audio::Defaults::take()?;
+    let _defaults = if server.is_none() { Some(crate::voice_audio::Defaults::take()?) } else { None };
     send(s, ServerMsg::VoiceState { state: "live".into(), message: None });
     let mut shown = String::new();
     let mut last_look = Instant::now();
@@ -402,7 +450,9 @@ fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Sto
             Err(RecvTimeoutError::Disconnected) => break Stop::Cancel,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        s.host.pty_input(pty, b" ")?;
+        if server.is_none() {
+            s.host.pty_input(pty, b" ")?;
+        }
         if last_look.elapsed() >= Duration::from_millis(200) {
             last_look = Instant::now();
             if let Some(now) = live.look(s).input {
@@ -414,6 +464,11 @@ fn run_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Sto
             }
         }
     };
+    // The server lets go of its key, after the last words.
+    match (server, &stop) {
+        (Some(v), Stop::Keep) => v.finish(),
+        (v, _) => drop(v),
+    }
     // Released: Claude Code finishes transcribing (a second or two), then
     // the box holds the words.
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -530,6 +585,64 @@ fn run_agy_dictation(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver
     empty_box(s, pty, live)?;
     if matches!(stop, Stop::Keep) {
         send(s, ServerMsg::VoiceText { text, done: true });
+    }
+    Ok(())
+}
+
+/// A call with Claude Code on a server: its voice comes back over the
+/// server's link instead of from a tap of its process.
+fn run_server_call(s: &Session, pty: &str, live: &mut Live, rx: mpsc::Receiver<Stop>) -> Result<(), String> {
+    let first = live.look(s);
+    if first.input.is_none() {
+        return Err("Claude Code is not at its prompt".into());
+    }
+    // Before the command: Claude Code opens the microphone as it starts.
+    let server = OnServer::open(pty, "call")?;
+    if !first.in_call {
+        empty_box(s, pty, live)?;
+        s.host.pty_input(pty, b"/voice call\r")?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !live.look(s).in_call {
+            if rx.try_recv().is_ok() {
+                // Hung up while it connected: it may still come up.
+                return hang_up(s, pty, live);
+            }
+            if Instant::now() > deadline {
+                return Err("Claude Code did not start the call".into());
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    send(s, ServerMsg::VoiceState { state: "live".into(), message: None });
+    let mut last_look = Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(40)) {
+            Ok(_) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        for data in server.0.as_ref().map(|v| v.take()).unwrap_or_default() {
+            if let Some(b) = termic_remote::unb64(&data) {
+                SAID.fetch_add(b.len() as u64 / 2, Ordering::Relaxed);
+                SAID_PEAK.fetch_max(b.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() as u64).max().unwrap_or(0), Ordering::Relaxed);
+            }
+            send(s, ServerMsg::VoiceAudio { data });
+        }
+        if last_look.elapsed() >= Duration::from_secs(1) {
+            last_look = Instant::now();
+            if !live.look(s).in_call {
+                return Ok(());
+            }
+        }
+    }
+    hang_up(s, pty, live)
+}
+
+/// End Claude Code's call and wait until it is over.
+fn hang_up(s: &Session, pty: &str, live: &mut Live) -> Result<(), String> {
+    s.host.pty_input(pty, live.agent.hang_up())?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while live.look(s).in_call && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
 }

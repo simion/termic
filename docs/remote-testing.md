@@ -176,3 +176,25 @@ reason. `cargo test` overwrites the e2e binary, so `npm run e2e:build`
 again before wdio. The phone's Maestro flows (`termic-mobile/app/.maestro`)
 need a pairing link passed with `-e LINK=...`; never commit one, and never
 put one in a screenshot or a recording.
+
+## Voice on a server, end to end
+
+Needs a Linux box with Claude Code signed in, and a phone or an emulator.
+Run a second termic-server beside the box's own: copy a build that carries
+the microphone (`TERMIC_VOICE_PLUGIN`, termic-server/README.md) and give the
+test desktop's `servers.json` a `command` of
+`env TERMIC_SERVER_HOME=<dir> <dir>/termic-server bridge`. Then, in a Claude
+task there: dictate and tap stop, dictate and tap Send while Claude works
+(queued, never an interrupt), hold the mic, call and hang up, and cut the
+phone's network mid-dictation (the words heard stay in the box).
+
+- **Android emulator**: start it with `-allow-host-audio`, make BlackHole
+  the Mac's default input and play speech into it (`sox q.wav -t coreaudio
+  "BlackHole 2ch"`). Its audio driver sometimes delivers only silence until
+  the emulator restarts: `[voice] ended ... peak 2` here, and `ranchu:
+  inserting ... of silence` in logcat. That is the emulator, not the app.
+- `adb shell uiautomator dump` fails while the level meter moves: tap by
+  position.
+- **A box with no sound card** (a VPS) is a case of its own, since Claude
+  Code then records through `arecord`: a container without `/dev/snd` is
+  one.

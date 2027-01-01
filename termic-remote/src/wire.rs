@@ -87,6 +87,10 @@ pub mod caps {
     /// `pty_open` PTYs belong to the host and outlive a connection; open
     /// one again by its `pid` to attach (with `seen` to skip what you have).
     pub const PTY_KEEP: &str = "pty_keep";
+    /// termic-server to a desktop: `voice_start` with a `pty_open` pid as
+    /// its `task` gives that Claude Code the phone's microphone, and on a
+    /// call sends its voice back (termic-server voice.rs). Linux only.
+    pub const PTY_VOICE: &str = "pty_voice";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

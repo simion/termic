@@ -7,6 +7,7 @@ mod session;
 mod state;
 mod util;
 mod verbs;
+mod voice;
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -122,6 +123,7 @@ fn run_daemon() -> i32 {
         Ok(s) => s,
         Err(e) => return fail(format!("could not read state.json: {e}")),
     };
+    voice::install(&dir);
     let quiet = std::env::var("TERMIC_SERVER_QUIET_MS").ok().and_then(|v| v.parse().ok()).map(Duration::from_millis).unwrap_or(Duration::from_secs(2));
     let d = daemon::Daemon::new(dir.clone(), st, quiet);
     util::log(&format!("daemon {} started (pid {}), socket {}", crate::util::version(), std::process::id(), sock.display()));

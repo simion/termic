@@ -114,6 +114,18 @@ back attaches again with `seen`. A `quit` (a restart onto a new build)
 notes the ones it ends, and the desktop's reattach is answered
 `restarted`, so it starts them again.
 
+## Voice
+
+Dictating to Claude Code and calling it from a phone work on a Linux box
+with no microphone or speaker: the daemon gives each `claude` it starts a
+sound device of its own (`~/.termic-server/voice`). The box needs the ALSA
+library (`sudo apt install libasound2t64`, `libasound2` on older ones), and
+for dictating on a box with no sound card at all, `alsa-utils`. The phone
+says so when one is missing. How it works: `docs/remote.md`, "Voice".
+
+A build of your own has it when `TERMIC_VOICE_PLUGIN` names the compiled
+`voice/termic_pcm.c`; `scripts/build-termic-server.mjs` does that.
+
 ## Work state
 
 The desktop's vocabulary, from PTY activity and the screen:

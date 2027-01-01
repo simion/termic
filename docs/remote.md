@@ -1015,7 +1015,9 @@ speech recognizer on the Mac or the phone, no Whisper.** Voice only drives
 the agent's own voice mode. An agent without dictation (Codex) gets no
 dictation from Termic; that is a decision, not a gap to fill.
 
-macOS only for now; the capability `voice` is advertised to a driving
+An agent on a server hears through the server itself (below, "On a
+server"); the computer the phone is paired with is macOS only for now: the
+capability `voice` is advertised to a driving
 phone only by a Mac, and the phone shows its mic and call button only
 then, on a Claude task; on an Antigravity task with `voice_agy` too, and
 on a Codex task with `voice_codex` (the call button only: Codex has no
@@ -1139,6 +1141,33 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   voice comes back on a call (voiced samples, not silence) and that the
   call is hung up. Route the Mac's output to BlackHole first if nobody
   should hear the answer.
+- **On a server** (Claude Code on Linux only). The box has no sound, so
+  termic-server makes some (`termic-server/src/voice.rs`). Claude Code opens
+  the default ALSA device; an agent's PTY is started with `ALSA_CONFIG_PATH`
+  naming `~/.termic-server/voice/asound.conf`, whose default device is a
+  plugin of ours (`termic-server/voice/termic_pcm.c`, a 7 KB `.so` carried in
+  the server build): two FIFOs, paced by the clock, that never block. No
+  root, nothing outside `~/.termic-server`, and only `claude` gets the
+  variable, so a shell keeps the box's real sound. The box needs
+  `libasound.so.2`, and for dictating with no sound card at all (a VPS)
+  `arecord` from alsa-utils: with no card in `/proc/asound/cards` Claude Code
+  records through that instead of opening the device itself, while a call
+  opens it either way. What is missing, the phone is told to install. The Mac
+  drives Claude's commands and reads its screen over the PTY as for its own
+  agents, with the capability `pty_voice`: `voice_start` with the PTY's id as
+  the task, `voice_audio` both ways, `voice_stop`. Two things happen on the
+  box instead: the held key is typed there (a network stall of 100 ms would
+  read as letting go), and a dictation's key is released only once the
+  microphone's queue was heard (`voice_state ended`), so its last words are
+  not cut. On a call a microphone more than 0.4 s behind skips ahead to the
+  newest 0.1 s, or one hiccup would delay every answer after it. An agent
+  started by an older termic-server has no such device until it is started
+  again; updating the server restarts them anyway. Termic Remote Voice and
+  the system-audio permission are not involved.
+  Two traps: ALSA's own `type file` plugin over `null` does not work (it
+  keeps no time, and its `infile` is silence once playback and capture are
+  separate devices), and a plugin that only wakes pollers after `start` is
+  never written to, since a player polls for room first.
 - **Reading Claude Code's screen**: Claude Code repaints only the cells
   that change, so a replay of the retained output tail (`screen_of`)
   shows little more than the level meter once the last full frame has

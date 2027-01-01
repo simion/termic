@@ -24,6 +24,7 @@ use crate::daemon::Daemon;
 use crate::pty::{self, Pty, TapMsg};
 use crate::util;
 use crate::verbs;
+use crate::voice::{self, Voice};
 
 /// Clients ping every 20 s; this much silence means the other end is gone.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
@@ -53,6 +54,8 @@ struct Session {
     /// The daemon's `pty_open` PTYs this connection watches: id -> (PTY,
     /// tap). Dropped with the connection; the PTYs keep running.
     taps: Mutex<std::collections::HashMap<String, (Arc<pty::Pty>, u64)>>,
+    /// Its voice session (voice.rs), ended with the connection.
+    voice: Mutex<Option<Voice>>,
 }
 
 /// One connection on the daemon's unix socket (what `bridge` copies an ssh
@@ -86,7 +89,11 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
         name: d.name.clone(),
         version: crate::util::version(),
         kind: HostKind::Server,
-        caps: [caps::CALL, caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::RESIZE, caps::PTY, caps::PTY_KEEP].map(String::from).to_vec(),
+        caps: [caps::CALL, caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::RESIZE, caps::PTY, caps::PTY_KEEP]
+            .into_iter()
+            .chain(voice::available().then_some(caps::PTY_VOICE))
+            .map(String::from)
+            .collect(),
         grant: Some("drive".into()),
         needs: Some(termic_remote::compat::REQUIRES_DESKTOP.into()),
         // A server is reached by its configured address, not discovered.
@@ -105,6 +112,7 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
         calls: AtomicUsize::new(0),
         done: AtomicBool::new(false),
         taps: Mutex::new(Default::default()),
+        voice: Mutex::new(None),
     });
     let writer_thread = {
         let s = s.clone();
@@ -120,6 +128,7 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
     }
     s.done.store(true, Ordering::SeqCst);
     close_term(&s);
+    s.voice.lock().unwrap().take();
     // Stop watching; the PTYs are the daemon's and keep running.
     for (_, (p, tap)) in s.taps.lock().unwrap().drain() {
         p.unsubscribe(tap);
@@ -286,7 +295,45 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                 send(&s, msg);
             });
         }
+        ClientMsg::VoiceStart { task, mode, .. } => voice_start(s, &task, &mode),
+        ClientMsg::VoiceAudio { data } => {
+            if let (Some(v), Some(b)) = (s.voice.lock().unwrap().as_ref(), termic_remote::unb64(&data)) {
+                v.hear(&b.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>());
+            }
+        }
+        ClientMsg::VoiceStop { action } => {
+            let v = s.voice.lock().unwrap().take();
+            if let (Some(v), "keep") = (v, action.as_str()) {
+                v.finish();
+            }
+        }
         _ => {}
+    }
+}
+
+/// `voice_start` from a desktop: `task` is a `pty_open` pid. "dictate"
+/// holds Claude Code's key here; on a "call" the desktop types the command
+/// and gets Claude's voice as `voice_audio`.
+fn voice_start(s: &Arc<Session>, pid: &str, mode: &str) {
+    // Its own last one first: two at once would be refused as busy.
+    s.voice.lock().unwrap().take();
+    let state = |s: &Session, st: &str, message: Option<String>| send(s, ServerMsg::VoiceState { state: st.into(), message });
+    let Some(pty) = s.d.ptys.lock().unwrap().get(pid).cloned() else {
+        return state(s, "error", Some("that agent is not running on the server".into()));
+    };
+    let (say, live) = (s.clone(), s.clone());
+    let started = Voice::start(
+        pty,
+        mode == "dictate",
+        move |pcm| {
+            let bytes: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+            send(&say, ServerMsg::VoiceAudio { data: termic_remote::b64(&bytes) });
+        },
+        move |st| state(&live, st, None),
+    );
+    match started {
+        Ok(v) => *s.voice.lock().unwrap() = Some(v),
+        Err(e) => state(s, "error", Some(e)),
     }
 }
 
@@ -354,6 +401,7 @@ fn pty_open(s: &Arc<Session>, pid: String, cwd: &str, argv: Vec<String>, env: Ve
             if s.d.ptys.lock().unwrap().len() >= MAX_PTYS {
                 return exit(format!("too many terminals running on this server ({MAX_PTYS})"));
             }
+            let voice_env = voice::env_for(&argv);
             let wrapped: Vec<String> = if argv.is_empty() {
                 vec!["/bin/sh".into(), "-c".into(), "exec \"${SHELL:-/bin/sh}\" -l".into()]
             } else {
@@ -364,6 +412,9 @@ fn pty_open(s: &Arc<Session>, pid: String, cwd: &str, argv: Vec<String>, env: Ve
                 if !env.iter().any(|(e, _)| e == k) {
                     env.push((k.into(), v.into()));
                 }
+            }
+            if let Some(v) = voice_env.filter(|v| !env.iter().any(|(k, _)| *k == v.0)) {
+                env.push(v);
             }
             // Output after a quiet spell wakes the state monitor, which reads
             // a desktop-started agent (`<task>:agent`) as it does its own.

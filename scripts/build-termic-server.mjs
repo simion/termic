@@ -47,13 +47,30 @@ for (const f of sources) h.update(f).update("\0").update(readFileSync(path.join(
 const version = `${appVersion}+${h.digest("hex").slice(0, 12)}`;
 writeFileSync(path.join(out, "termic-server-version.txt"), version + "\n");
 console.log(`termic-server ${version}`);
+
+// The microphone plugin a Linux build carries (termic-server/voice,
+// docs/remote.md "Voice"): a glibc .so, since that is what Claude Code and the
+// system's ALSA are, linked against a stub so no ALSA is needed to build it.
+function voicePlugin(target) {
+  const arch = target.split("-")[0];
+  const src = path.join(root, "termic-server", "voice");
+  const dir = path.join(root, "src-tauri", "target", "voice-plugin", arch);
+  mkdirSync(dir, { recursive: true });
+  const cc = ["cc", "-target", `${arch}-linux-gnu.2.17`, "-shared", "-fPIC"];
+  const stub = path.join(dir, "libasound.so");
+  const so = path.join(dir, "termic_pcm.so");
+  execFileSync("zig", [...cc, "-Wl,-soname,libasound.so.2", path.join(src, "asound_stub.c"), "-o", stub], { stdio: "inherit" });
+  execFileSync("zig", [...cc, "-O2", "-s", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden", path.join(src, "termic_pcm.c"), stub, "-o", so], { stdio: "inherit" });
+  return so;
+}
+
 for (const target of targets) {
   console.log(`→ termic-server for ${target}`);
   const darwin = target.endsWith("-apple-darwin");
   execFileSync(
     "cargo",
     [darwin ? "build" : "zigbuild", "--release", "--manifest-path", path.join(root, "src-tauri", "Cargo.toml"), "-p", "termic-server", "--target", target],
-    { stdio: "inherit", env: { ...process.env, TERMIC_SERVER_VERSION: version } },
+    { stdio: "inherit", env: { ...process.env, TERMIC_SERVER_VERSION: version, TERMIC_VOICE_PLUGIN: darwin ? "" : voicePlugin(target) } },
   );
   const built = path.join(root, "src-tauri", "target", target, "release", "termic-server");
   const dest = path.join(out, `termic-server-${target}`);
