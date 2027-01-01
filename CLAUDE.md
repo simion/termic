@@ -160,6 +160,18 @@ Cross-doc references: link by **path**, and never cite a README roadmap item by 
 
 Add a `## [version] - ` section to the TOP of `CHANGELOG.md` (Keep a Changelog format: summary lead line + `### Features`/`### Bug fixes` bullets) before running `make release`. `CHANGELOG.md` is the source of truth; `changelog.json` is derived from it by `scripts/changelog.mjs` (do not hand-edit it). For a small change riding along with the last release, `make release-patch` folds it into a patch (bump the top heading in place + append a bullet, no new entry). Full flow: the **`release` skill** (`.claude/skills/release/SKILL.md`). Mock update UI: `VITE_MOCK_UPDATE=available|patch|whatsnew npm run tauri:dev`.
 
+## Upgrading the Termic you run in
+
+When the user asks you to upgrade Termic ("upgrade termic here"), do it, even from an agent inside that same Termic:
+
+```sh
+"$TERMIC_CLI" update          # download and verify, nothing is interrupted
+"$TERMIC_CLI" restart --yes   # install, restart, wait until it is back
+"$TERMIC_CLI" list            # every task's agent is there again
+```
+
+**Agents keep their session only through this restart** (or the app's own Update button). Quitting Termic, killing it, `brew upgrade` or replacing the `.app` by hand stops every agent. Sandboxed agents, ones in containers and all of them on Windows stop and resume even here; `restart` reports how many as `stopped_agents` with `--json`. A phone connected to this computer drops for a moment. Only when the user asked for it: never restart their Termic for your own reasons. How it works: [docs/updates.md](docs/updates.md).
+
 ## Commits
 
 **Every commit that relates to a GitHub issue must name it in the message.** Put `(#N)` in the subject or a `Refs #N` / `Closes #N` line in the body, so `git log` and the issue thread stay linked without anyone having to reconstruct it later. If the work came from an issue, an investigation of one, or a follow-up to one, that counts. Only use `Closes`/`Fixes` when the change genuinely finishes the issue: a partial fix gets `Refs`, and the maintainer closes it.
