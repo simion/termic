@@ -203,7 +203,7 @@ function Gone({ message, onClose }: { message: string; onClose: () => void }) {
  *  owns it; when that computer takes it back, this draws at its size,
  *  scaled to fit the pane. A terminal cannot be two sizes at once (one
  *  program draws for one width), so the other window scales instead. */
-function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string; taskId: string; tabId: string | null; agent: string }) {
+export function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string; taskId: string; tabId: string | null; agent: string }) {
   const { t } = useTranslation("remote");
   const host = useRef<HTMLDivElement>(null);
   const [closed, setClosed] = useState<string | null>(null);
@@ -253,14 +253,18 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
     // back. Not while opening: the first screen arrives at the other size a
     // moment before this pane's claim lands, and would flash the overlay.
     let opening = true;
+    // A claim is on its way: shown and focused meanwhile. Hiding it before
+    // the answer would drop the focus, and typing would go nowhere.
+    let asking: ReturnType<typeof setTimeout> | undefined;
+    const answered = () => { clearTimeout(asking); asking = undefined; };
     const draw = () => {
       const d = own();
       const el = term.element;
       if (!el) return;
       const mine = !!d && d.cols === term.cols && d.rows === term.rows;
-      if (mine) opening = false;
+      if (mine) { opening = false; answered(); }
       box.dataset.owner = String(mine);
-      const away = !mine && !opening;
+      const away = !mine && !opening && !asking;
       el.style.display = away ? "none" : "";
       setElsewhere(away);
     };
@@ -276,6 +280,9 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
         setElsewhere(false);
       }
       if (d.cols === term.cols && d.rows === term.rows) return;
+      // Never answered (an older computer, a lost link): the overlay is back.
+      answered();
+      asking = setTimeout(() => { asking = undefined; draw(); }, 1500);
       void remoteTermSize(machineId, d.cols, d.rows).catch(() => {});
     };
     const sized = (cols: number, rows: number) => {
@@ -371,6 +378,7 @@ function RemoteTerminal({ machineId, taskId, tabId, agent }: { machineId: string
     return () => {
       alive = false;
       clearTimeout(timer);
+      answered();
       ro.disconnect();
       continueHere.current = null;
       unclaim();
