@@ -365,6 +365,13 @@ pub fn question(lines: &[String]) -> Option<Question> {
     let mut text = false;
     // A dialog drawn with a bar down its left side (Grok's ┃) ends with it.
     let bar = lines[start].trim_start().chars().next().filter(|c| matches!(c, '┃' | '│' | '║'));
+    // Claude sets a warning and two blank rows between the command's dashed
+    // frame and its question: with a frame still above, inside the same
+    // dialog, a gap does not end it.
+    let frame_above = |from: usize| {
+        lines[..from].iter().rev().take(24).take_while(|l| !is_solid_rule(l) && !unbox(l).starts_with('⏺')).any(|l| is_dashed_rule(l))
+    };
+    let mut framed = false;
     while top > 0 {
         let l = &lines[top - 1];
         // "── Colour ───": a rule with a caption (Devin).
@@ -382,7 +389,7 @@ pub fn question(lines: &[String]) -> Option<Question> {
         let boxed = l.trim_start().starts_with(|c| BOX.contains(&c));
         if unbox(l).is_empty() && !boxed {
             blanks += 1;
-            if blanks >= 2 && text {
+            if blanks >= 2 && text && !frame_above(top - 1) {
                 break;
             }
         } else {
@@ -390,8 +397,10 @@ pub fn question(lines: &[String]) -> Option<Question> {
             text = true;
         }
         top -= 1;
+        framed |= is_dashed_rule(l);
         // Devin asks right under the call it is about: "⏺ Running command".
-        if start - top > 24 || unbox(l).starts_with('⏺') {
+        // A framed command may be long: up to its frame's top.
+        if start - top > if framed { 80 } else { 24 } || unbox(l).starts_with('⏺') {
             break;
         }
     }
@@ -453,16 +462,22 @@ pub fn question(lines: &[String]) -> Option<Question> {
     // dashed rules (Claude's command and edit prompts) means exactly that
     // frame: the command that will run, nothing around it.
     let dashed: Vec<usize> = lines[top..start].iter().enumerate().filter(|(_, l)| is_dashed_rule(l)).map(|(i, _)| i).collect();
-    let body_lines: Vec<&String> = match (dashed.first(), dashed.last()) {
-        (Some(&a), Some(&b)) if b > a => region[a + 1..b].iter().filter(|l| !l.is_empty()).collect(),
+    // Inside it only Claude's own gutter ("│ ") goes: a wrapped command's row
+    // may start with a pipe or a redirect, which is part of the command.
+    let ungutter = |l: &String| {
+        let t = l.trim();
+        t.strip_prefix('│').map_or(t, |r| r.strip_suffix('│').unwrap_or(r)).trim().to_string()
+    };
+    let body_lines: Vec<String> = match (dashed.first(), dashed.last()) {
+        (Some(&a), Some(&b)) if b > a => lines[top + a + 1..top + b].iter().map(ungutter).filter(|l| !l.is_empty()).collect(),
         _ => region
             .iter()
             .enumerate()
             .filter(|(i, l)| !title_idx.is_some_and(|t| (title_from.unwrap_or(t)..=t).contains(i)) && !l.is_empty() && !is_rule(l) && (title_idx.is_some() || **l != title))
-            .map(|(_, l)| l)
+            .map(|(_, l)| l.clone())
             .collect(),
     };
-    let body = body_lines.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n");
+    let body = body_lines.join("\n");
     let all = region.join("\n").to_lowercase();
     let kind = if all.contains("trust the") || all.contains("trust this") {
         "menu"
@@ -992,6 +1007,23 @@ Enter to select \u{b7} Tab/Arrow keys to navigate \u{b7} Esc to cancel",
         assert_eq!(q.body, "head -1 src/math.js");
         assert_eq!(q.title, "Do you want to proceed?");
         assert_eq!(q.options.len(), 3);
+    }
+
+    /// Claude's prompt for a command it cannot vouch for (2.1.358, asked even
+    /// with permissions bypassed; retyped, synthetic): a gutter inside the
+    /// frame, a warning with a countdown, then two blank rows.
+    #[test]
+    fn a_warning_and_a_gap_under_the_frame_keep_the_command() {
+        let dash = "\u{254c}".repeat(40);
+        let solid = "\u{2500}".repeat(40);
+        let screen = |left: &str| lines(&format!(
+            "\u{23fa} Running ls\u{2026}\n\n{solid}\n Bash command\n Run shell command\n\n{dash}\n \u{2502} ls src\n \u{2502}  | head -3\n \u{2502}  > out.txt\n{dash}\n\n \u{2502} Claude Code can't be sure it read this command the way the shell will.\n \u{26a0} Claude Code will automatically block this request in {left}\n\n\n Do you want to proceed?\n \u{276f} 1. Yes\n   2. No\n\n esc to cancel"
+        ));
+        let q = question(&screen("1:57")).expect("a question");
+        assert_eq!(q.kind, "command");
+        assert_eq!(q.title, "Do you want to proceed?");
+        assert_eq!(q.body, "ls src\n| head -3\n> out.txt");
+        assert_eq!(q.id, question(&screen("0:12")).unwrap().id, "the countdown is not a new question");
     }
 
     #[test]

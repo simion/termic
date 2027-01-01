@@ -147,7 +147,10 @@ with a confirm footer; anything else is not one, and clients fall back to
 and Antigravity (agy 1.5) draw: their command approvals and folder-trust
 prompts. The title is the dialog's question line (not a `Reason: ...?`
 field, and a question ending mid-line counts), and an option's trailing
-key hint (`(y)`, `(esc)`) is not part of its label. A question on screen
+key hint (`(y)`, `(esc)`) is not part of its label. Two blank rows end a dialog,
+except under a dashed frame: Claude puts a warning and that gap between a
+command it cannot vouch for and its question, and asks it even with
+permissions bypassed. A question on screen
 also makes the row
 `waiting`, even when the state detector says idle (Claude at its folder
 trust prompt). Each option carries the keys
