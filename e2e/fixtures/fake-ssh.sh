@@ -2,7 +2,7 @@
 # The e2e suite's stand-in for ssh (debug builds run it as TERMIC_SSH_BIN,
 # set by wdio.conf.ts). One reserved host, termic-e2e-local, runs the
 # command on this machine under a scratch HOME, so a real termic-server
-# serves remote.e2e.ts's server cases with no box. Every other host goes
+# serves remote.e2e.ts's server cases with no box. Every host but these goes
 # to the real ssh unchanged, so the real-box cases still reach their box.
 #
 # The app always calls `ssh [options] -- <dest> [command]` (remote_client.rs
@@ -13,6 +13,12 @@ for a in "$@"; do
   if [ "$prev" = "--" ]; then dest="$a"; break; fi
   prev="$a"
 done
+# The host that does not exist, in ssh's own words: a macOS runner's DNS took
+# over 30s to say so, past the case's wait.
+if [ "$dest" = "nobody@no-such-host.invalid" ]; then
+  echo "ssh: Could not resolve hostname no-such-host.invalid: nodename nor servname provided, or not known" >&2
+  exit 255
+fi
 if [ "$dest" != "termic-e2e-local" ]; then
   exec ssh "$@"
 fi

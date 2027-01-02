@@ -3034,6 +3034,20 @@ fn save_task_restored(w: &Task) -> Result<()> {
     note_synced(w)
 }
 
+/// Save a task copied from a server unless one with its id is here by now.
+/// A new task is recorded on its box before it is saved here, so a resync in
+/// between lists it with no record of it; that copy, built from the little
+/// the box holds, replaced the full one saved meanwhile (`onto_disk` takes a
+/// task that was never read whole): its agent's flags, YOLO and sandbox.
+fn save_task_if_new(w: &Task) -> Result<()> {
+    let _guard = task_rmw_lock().lock();
+    if load_task_in(&w.profile, &w.id).is_some() {
+        return Ok(());
+    }
+    write_task(w)?;
+    note_synced(w)
+}
+
 /// `disk` with the fields `w` changed since it was read or last saved. A `w`
 /// built in memory was never read, and is taken whole.
 fn onto_disk(w: &Task, disk: &Task) -> Result<Task> {
@@ -34091,6 +34105,30 @@ mod tests {
             back.archived_at = None;
             crate::save_task_restored(&back).unwrap();
             assert!(!load().archived);
+        });
+    }
+
+    #[test]
+    fn a_servers_copy_of_a_task_never_replaces_the_one_saved_here() {
+        with_scratch_data_dir(|data| {
+            crate::profiles::save_registry(data, &two_profile_registry()).unwrap();
+            // The resync looked, found nothing and built this from the box's list.
+            let from_box = a_task("t1", ProfileId::Root);
+            // The desktop's own save lands first, then an agent switch.
+            let mut mine = a_task("t1", ProfileId::Root);
+            mine.cli = "claude".into();
+            mine.yolo = true;
+            mine.agent_args = vec!["--model".into(), "haiku".into()];
+            crate::save_task(&mine).unwrap();
+
+            crate::save_task_if_new(&from_box).unwrap();
+            let now = crate::load_task_in(&ProfileId::Root, "t1").unwrap();
+            assert_eq!((now.cli.as_str(), now.yolo), ("claude", true));
+            assert_eq!(now.agent_args, ["--model", "haiku"]);
+
+            // One another desktop made is still taken.
+            crate::save_task_if_new(&a_task("t2", ProfileId::Root)).unwrap();
+            assert!(crate::load_task_in(&ProfileId::Root, "t2").is_some());
         });
     }
 

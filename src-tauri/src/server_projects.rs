@@ -235,7 +235,12 @@ fn sync(server: &str) -> Result<bool, String> {
     }
     for t in &changed_tasks {
         // Live on the box is live here, archived before or not.
-        if t.archived { crate::save_task(t) } else { crate::save_task_restored(t) }.map_err(|e| e.to_string())?;
+        let known = tasks.iter().any(|k| k.id == t.id);
+        match (known, t.archived) {
+            (false, _) => crate::save_task_if_new(t),
+            (true, true) => crate::save_task(t),
+            (true, false) => crate::save_task_restored(t),
+        }.map_err(|e| e.to_string())?;
     }
     synced().lock().unwrap().insert(server.to_string());
     // The agents' hooks on the box (once a run), from a folder exec may use.

@@ -1205,7 +1205,9 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
       JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "done on the box" }] } }),
     ].join("\n") + "\n");
     const r = await cliRpc({ cmd: "result", task: id });
-    expect(r.ok).toBe(true);
+    // The refusal itself: failed 2 runs of 3 on one macOS runner, cause not
+    // known, and "expected true" did not say which of its errors it was.
+    expect(r.error ?? null).toBeNull();
     expect(r.data.text).toBe("done on the box");
     expect(r.data.transcript).toBe(path.join(dir, "s.jsonl"));
     await browser.execute((t) => window.__termic!.invoke("task_archive", { id: t }), id);
