@@ -77,7 +77,7 @@ const STALE_AFTER_MS = 15 * 60_000;
  *  which was the reason `useAgentAccounts` was lifted in the first place -
  *  they are now the same chip, so the shared owner moved down here with them.
  */
-export function FooterAgentChip({ taskId, agentId, cwd, docker, visible, hideClass }: {
+export function FooterAgentChip({ taskId, agentId, cwd, docker, visible, hideClass, server }: {
   taskId: string;
   agentId: string;
   cwd?: string;
@@ -87,6 +87,9 @@ export function FooterAgentChip({ taskId, agentId, cwd, docker, visible, hideCla
    *  narrow to hold it, from `footerChipMode`. Undefined for the agent whose
    *  tab is on screen, which is never hidden at any width. */
   hideClass: string | undefined;
+  /** The server the task runs on, if it does: its credentials and plan are
+   *  that computer's, never this one's. */
+  server: string | null;
 }) {
   // The account THIS agent's process is running as, which is the running one
   // and not the configured one: a switch applies on the next spawn, so between
@@ -104,7 +107,7 @@ export function FooterAgentChip({ taskId, agentId, cwd, docker, visible, hideCla
     // their first credential set, and the numbers disappear mid-session.
     return tab && "liveAccount" in tab ? (tab.liveAccount ?? null) : undefined;
   });
-  const accounts = useAgentAccounts(taskId, agentId, docker, liveAccount, visible);
+  const accounts = useAgentAccounts(taskId, agentId, docker, liveAccount, visible, server);
   return (
     <AgentChip
       taskId={taskId}
@@ -148,7 +151,8 @@ export function AgentChip({ taskId, agentId, cwd, docker, accounts, visible, cla
   className?: string;
 }) {
   const { t } = useTranslation("task");
-  const { account: liveAccount, view: accountsView, refresh: refreshAccounts } = accounts;
+  const { account, view: accountsView, refresh: refreshAccounts, server, keyOf } = accounts;
+  const liveAccount = keyOf(account);
   // Per-agent opt-outs from Settings > Agents. Hiding usage also stops the
   // pull transports asking, so a hidden number costs no app-server spawns.
   const hideUsage = usePrefs(s => s.agentFooterHidden[agentId]?.usage === true);
@@ -169,7 +173,9 @@ export function AgentChip({ taskId, agentId, cwd, docker, accounts, visible, cla
   const words = shortWindowWords(base);
   // The pull transports: codex spawns `app-server`, devin POSTs its Connect
   // API. claude needs no ask at all: it pushes through the status line.
-  const askUsage = hideUsage ? null
+  // Both ask THIS computer's login, which a server's task is not on.
+  const pulls = base === "codex" || base === "devin" || base === "copilot" || base === "omp";
+  const askUsage = hideUsage || server ? null
     : base === "codex" ? ipc.agentUsageCodex
     : base === "devin" ? ipc.agentUsageDevin
     : base === "copilot" ? ipc.agentUsageCopilot
@@ -191,13 +197,13 @@ export function AgentChip({ taskId, agentId, cwd, docker, accounts, visible, cla
     // Asked while there is nothing to show (it may be the reason), and again
     // whenever the panel is open: a script that already reports is still a
     // custom one, and the panel is where its owner finds the prompt again.
-    if (base !== "claude" || !visible || !cwd || (known && !detailOpen)) { setOwner(null); return; }
+    if (base !== "claude" || server || !visible || !cwd || (known && !detailOpen)) { setOwner(null); return; }
     let cancelled = false;
     ipc.usageStatusLineOwner(agentId, cwd)
       .then(o => { if (!cancelled) setOwner(o); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [agentId, base, cwd, visible, known, detailOpen]);
+  }, [agentId, base, cwd, server, visible, known, detailOpen]);
 
   // The pull transports only. claude arrives on its own through the terminal,
   // and asking it as well would spend a request to learn what it already told
@@ -266,7 +272,7 @@ export function AgentChip({ taskId, agentId, cwd, docker, accounts, visible, cla
   // Usage also counts when Rust says the agent reports it, so a clone whose
   // base is missing from the table is not silently dropped.
   const sources = footerSources(base);
-  const wantUsage = !hideUsage && (sources.usage !== null || !!accountsView?.reportsUsage);
+  const wantUsage = !hideUsage && !(server && pulls) && (sources.usage !== null || !!accountsView?.reportsUsage);
   const wantContext = !hideContext && sources.context !== null;
   const hasAccounts = pillVisible(accountsView);
   // An agent that CAN report usage and has not yet says so, rather than
@@ -861,7 +867,7 @@ function AccountRow({ agentId, view, refresh, onNavigate, uncapped }: {
         // otherwise sit over the page it just opened. And carry the AGENT, so
         // Settings lands on the right card with the control focused.
         onNavigate();
-        useApp.getState().openSettings("agents", undefined, `${agentId}:accounts`);
+        useApp.getState().openSettings("agents", undefined, `${agentId}:${view?.server ? "credentials" : "accounts"}`);
       }}
       className="w-full border-t border-[var(--color-border-soft)] px-3 py-2 text-left text-[12px] text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"
     >

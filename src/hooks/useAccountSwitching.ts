@@ -18,6 +18,8 @@ import { accountLabel, pillLabel, pillText } from "@/lib/accountPill";
 import { switchCandidate, switchedNotice, switchedAndResumedNotice } from "@/lib/autoSwitch";
 import { restartAgentForAccount, primaryAgentTab, openSignInTab } from "@/lib/accountRestart";
 import type { AgentAccounts } from "@/hooks/useAgentAccounts";
+import { serverAgent, setDefaultAccount, setTaskAccount, useServerSignIn } from "@/lib/serverCredentials";
+import { useApp } from "@/store/app";
 
 export interface AccountSwitching {
   /** The account to move to, or null. Already filtered for "not the one that
@@ -50,14 +52,14 @@ export function useAccountSwitching(
   accounts: AgentAccounts,
   visible: boolean,
 ): AccountSwitching {
-  const { view, current, account, refresh } = accounts;
+  const { view, current, account, refresh, server, keyOf } = accounts;
   const [notice, setNotice] = useState<string | null>(null);
 
   const label = pillLabel(view, current);
   // The reading that decides: the RUNNING account's, not the configured one.
   // One entry, selected by key, so this is Object.is-stable against every
   // report that is not its own.
-  const usage = useAgentUsage(s => s.byAgent[usageKey(agentId, account)]);
+  const usage = useAgentUsage(s => s.byAgent[usageKey(agentId, keyOf(account))]);
   // Every account's last reading, so the rotation can skip one it already
   // knows is spent instead of walking the user onto a second wall.
   //
@@ -69,7 +71,7 @@ export function useAccountSwitching(
   const names = view?.accounts.map(a => a.name) ?? [];
   const seen = useAgentUsage(useShallow(s => {
     const out: Record<string, UsageEntry | undefined> = {};
-    for (const n of names) out[n] = s.byAgent[usageKey(agentId, n)];
+    for (const n of names) out[n] = s.byAgent[usageKey(agentId, keyOf(n))];
     return out;
   }));
   const raw = switchCandidate({ view, current: account, usage, seen, now: Date.now() });
@@ -81,7 +83,15 @@ export function useAccountSwitching(
 
   const pick = useCallback(async (name: string) => {
     try {
-      await ipc.taskSetAccount(taskId, agentId, name);
+      const signedIn = !!view?.accounts.find(a => a.name === name)?.signedIn;
+      // On a server the login happens in a window of its own, before the task
+      // moves: nothing there should start on a credential with no login.
+      const agent = server && !signedIn ? serverAgent(agentId, useApp.getState().agents) : null;
+      if (server && agent) {
+        useServerSignIn.getState().open({ server, agent, name, label: accountLabel(view, name) });
+        return;
+      }
+      await setTaskAccount(taskId, agentId, name);
       refresh();
       // A switch only writes a setting, so the agent in front of the user is
       // still on the OLD account until it restarts. Offer the restart rather
@@ -102,7 +112,7 @@ export function useAccountSwitching(
       // again. The tab this opens is on the new account (the write above is
       // what decides that), so its login lands in the new store.
       const shown = accountLabel(view, name);
-      if (!view?.accounts.find(a => a.name === name)?.signedIn) {
+      if (!signedIn) {
         const opened = openSignInTab(taskId, agentId, shown);
         setNotice(opened
           ? `${shown} has no login yet. Opened a tab on it: run this agent's own login there, then pick ${shown} again to move this task over. The conversation beside it is untouched.`
@@ -135,7 +145,7 @@ export function useAccountSwitching(
       }
       if (res.confirmed) restartAgentForAccount(taskId, agentId);
     } catch { /* the task may have been archived */ }
-  }, [agentId, refresh, taskId, view]);
+  }, [agentId, refresh, server, taskId, view]);
 
   // The automatic half.
   //
@@ -152,7 +162,7 @@ export function useAccountSwitching(
     autoDoneRef.current = mark;
     void (async () => {
       try {
-        await ipc.taskSetAccount(taskId, agentId, candidate);
+        await setTaskAccount(taskId, agentId, candidate);
         refresh();
         // NO confirm here, by design: the point of the automatic switch is
         // that it works while nobody is watching, and a dialog waiting for a
@@ -178,8 +188,8 @@ export function useAccountSwitching(
   // No local refresh: the command broadcasts accounts-changed, which every
   // footer (this one included) already listens for.
   const makeDefault = useCallback(async (name: string) => {
-    try { await ipc.accountSetDefault(agentId, name); } catch { /* removed under us */ }
-  }, [agentId]);
+    try { await setDefaultAccount(taskId, agentId, name); } catch { /* removed under us */ }
+  }, [agentId, taskId]);
 
   // Something to say only when the user could act on it: an offer while the
   // automatic switch is off, or a report that it already acted.

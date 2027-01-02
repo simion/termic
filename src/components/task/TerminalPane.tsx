@@ -43,6 +43,7 @@ import { lastAgentLine } from "@/lib/resumeTail";
 import { parseUsageBody } from "@/lib/agentUsage";
 import { parseContextBody } from "@/lib/agentContext";
 import { FooterAgentChip } from "./AgentChip";
+import { serverAccountKey, serverTaskAccount, taskServer } from "@/lib/serverCredentials";
 import { TerminalContextMenu } from "./TerminalContextMenu";
 import { footerChipMode, moreMarkerClass } from "./footerChipMode";
 import { activeFooterAgent, footerAgentIds, footerAgentKey } from "@/lib/footerAgents";
@@ -3013,12 +3014,26 @@ const captureArmedRef = useRef(false);
         if (cancelled) { ipc.ptyKill(ptyId).catch(() => {}); return; }
         ptyRef.current = ptyId;
         if (isShell) setShellPty(tab.id, ptyId);
-        spawnAccountRef.current = spawn.account ?? null;
+        // A server's credentials are its own, and only it knows which one it
+        // started this on: filed under that server from the first reading,
+        // and under the right name as soon as it says.
+        const onServer = taskServer(task.id);
+        const account = onServer ? serverAccountKey(onServer, null) : spawn.account ?? null;
+        spawnAccountRef.current = account;
+        if (onServer && isAgent) {
+          void serverTaskAccount(onServer, task.id).then(a => {
+            if (ptyRef.current !== ptyId || tab.cli !== task.cli) return;
+            const key = serverAccountKey(onServer, a.running);
+            if (key === account) return;
+            spawnAccountRef.current = key;
+            patchTab(task.id, tab.id, { liveAccount: key });
+          }).catch(() => {});
+        }
         // firstOutputAt starts null: this PTY has not painted yet.
         firstOutputPatchedRef.current = false;
         patchTab(task.id, tab.id, {
           ptyId, lastOutputAt: Date.now(), firstOutputAt: null,
-          liveAccount: spawn.account ?? null,
+          liveAccount: account,
         });
         // Per-PTY debug logger — active only when localStorage.ptyDebug === "1".
         // Writes to termic-pty-<task>-<cli>-<ptyId>.log in OS temp dir.
@@ -4277,6 +4292,8 @@ export function FooterBar({ task, sandboxWarning }: {
   // a boolean too, so only this task's footer re-renders when Activity opens.
   const activityOpen = useUI(s => s.cageActivity?.taskId === task.id);
 
+  const server = useApp(s => s.projects.find(p => p.id === task.project_id)?.server ?? null);
+
   // Every agent this task RUNS, not just the one it was created with (GH
   // #277). A task holding a claude tab and a codex tab used to show one chip
   // bound to `task.cli`, so the other agent's plan usage was nowhere at all.
@@ -4491,6 +4508,7 @@ export function FooterBar({ task, sandboxWarning }: {
               // Undefined for the active agent, which is what pins its chip
               // on screen at every width.
               hideClass={footerChipMode(agentIds, activeAgent, id).hideClass}
+              server={server}
             />
           ))}
           {/* "There are more agents than fit." No count: the breakpoints are

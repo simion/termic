@@ -13,6 +13,7 @@ import { useUI } from "@/store/ui";
 import { PHONE_PAIRED_EVENT, startRemote, useRemote } from "@/lib/remote";
 import { ConnectPhoneDialog } from "./ConnectPhoneDialog";
 import { AddServerDialog } from "./AddServerDialog";
+import { ServerSignInDialog } from "./ServerSignInDialog";
 import { ServerPhoneDialog } from "./ServerPhoneDialog";
 import { NewRemoteTaskDialog } from "./NewRemoteTaskDialog";
 
@@ -39,6 +40,7 @@ export function RemoteGlobal() {
       <ConnectPhoneDialog />
       <ServerPhoneDialog />
       <AddServerDialog />
+      <ServerSignInDialog />
       <NewRemoteTaskDialog />
     </>
   );

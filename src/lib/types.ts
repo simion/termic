@@ -2385,6 +2385,9 @@ export interface AgentAccountsView {
    *  account, and the footer needs it to say so instead of falling back to
    *  whatever is merely configured. */
   adoptedAccount: string | null;
+  /** The server that keeps these (lib/serverCredentials.ts); absent for this
+   *  computer's own. */
+  server?: string;
 }
 
 // ───────────────────────── config sync ─────────────────────────

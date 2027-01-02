@@ -45,7 +45,7 @@ mod broker;
 mod proc_ctl;
 #[cfg(unix)]
 mod pty_handoff;
-mod fs_link;
+pub(crate) use termic_remote::fs_link;
 #[cfg(windows)]
 mod hook_pipe;
 mod repo_config;
@@ -1346,6 +1346,18 @@ async fn customizations_set_enabled(window: tauri::Window, enabled: bool) -> Res
         .await.map_err(|e| e.to_string())?
 }
 
+use termic_remote::accounts;
+#[cfg(target_os = "macos")]
+#[cfg(test)]
+pub(crate) use termic_remote::accounts::claude_cred;
+#[cfg(test)]
+pub(crate) use termic_remote::accounts::{
+    build_account_farm, farm_planted, is_planted_link, merge_claude_mcp, merge_mcp_oauth, remove_copied_mcp_oauth,
+    remove_synced_mcp, reshare_entries, unshare_entries, ACCOUNT_FARM_MARKER,
+};
+pub(crate) use termic_remote::atomic::{rename_replace, write_atomic, write_atomic_private};
+use termic_remote::fs_link::copy_dir_all;
+
 // ─────────────── agent accounts: where a login lives (GH #278) ───────────────
 //
 // The switcher's whole storage rule. Two realms, because Docker never reads
@@ -1363,15 +1375,7 @@ pub enum LoginRealm {
     Docker,
 }
 
-/// Filesystem-safe form of an account name.
-///
-/// The name IS the key, so it becomes a path segment; slugified for the same
-/// reason a profile slug is. Frozen once created, because for claude the store
-/// path is hashed into the Keychain service name and a rename would silently
-/// log that account out.
-pub(crate) fn account_slug(name: &str) -> String {
-    profiles::slugify(name, &std::collections::HashSet::new())
-}
+pub(crate) use termic_remote::accounts::account_slug;
 
 /// Where an account's login lives, or `None` for "the agent's ordinary login".
 ///
@@ -1421,51 +1425,6 @@ pub fn task_login_store(task: &Task, agent_id: &str) -> Option<PathBuf> {
     login_store_dir(agent_id, Some(&account), LoginRealm::Host)
 }
 
-/// Marker written once a store has been wired up, so the spawn path can skip
-/// the work without stat-ing every entry on every launch.
-const ACCOUNT_FARM_MARKER: &str = ".termic-shared-v1";
-
-/// Wire an account's store to share everything but the credential (GH #278).
-///
-/// See `agent_dirs::shared_config_entries` for WHY. This is the mechanical
-/// half: for each shared entry that exists in the primary dir and is absent
-/// from the store, drop a symlink.
-///
-/// Rules that matter:
-///
-/// - **Never replaces anything.** An entry the account already has is left
-///   exactly as it is, so a store somebody has already signed into or edited
-///   is never clobbered by a later repair pass.
-/// - **Skips what the primary does not have.** Linking a path that does not
-///   exist yet would create a dangling link that the agent then writes
-///   through to nowhere.
-/// - **Idempotent**, and marked, so the spawn path can call it on every launch
-///   to repair stores created before this existed.
-///
-/// Returns the number of links made, which is what the tests assert on.
-fn build_account_farm(primary: &Path, store: &Path, entries: &[&str]) -> std::io::Result<usize> {
-    fs::create_dir_all(store)?;
-    let mut made = 0;
-    for name in entries {
-        let src = primary.join(name);
-        let dst = store.join(name);
-        // `symlink_metadata`, not `exists`: a link we made on an earlier pass
-        // whose target has since gone would report false for `exists` and be
-        // linked again, which fails.
-        if dst.symlink_metadata().is_ok() {
-            continue;
-        }
-        if !src.exists() {
-            continue;
-        }
-        if fs_link::symlink_any(&src, &dst).is_ok() {
-            made += 1;
-        }
-    }
-    let _ = fs::write(store.join(ACCOUNT_FARM_MARKER), b"");
-    Ok(made)
-}
-
 /// Make sure this account's store shares the agent's config, creating it if
 /// needed. HOST realm only.
 ///
@@ -1478,426 +1437,17 @@ fn ensure_account_store(agent_id: &str, account: &str, realm: LoginRealm, agents
         return;
     }
     let Some(store) = login_store_dir(agent_id, Some(account), realm) else { return };
-    let base = docker::base_agent_id(agents, agent_id);
-    let items = agent_dirs::share_items(base);
-    if items.is_empty() {
-        return;
-    }
-    let choices = agents.iter().find(|a| a.id == agent_id).and_then(|a| a.account_share.get(account));
-    let shared = |key: &str| items.iter().find(|i| i.key == key).is_some_and(|i| agent_dirs::item_shared(i, choices));
     let home = PathBuf::from(home_dir());
     let Some(primary) = agent_dirs::instance_config_dir(agents, agent_id, &home) else { return };
-    // A store that IS the primary dir would link every entry to itself. That
-    // is the adopted account, which relocates nothing and never gets here,
-    // but the guard is cheap and the failure would be spectacular.
-    if primary == store {
-        return;
-    }
-    // Not marker-gated: MCP servers live in a file the account owns, so they
-    // are a copy and have to be refreshed on every spawn to stay the same.
-    if base == "claude" {
-        // The primary's own CLAUDE_CONFIG_DIR (a clone), or None for claude's
-        // default, which is what names its Keychain item.
-        let primary_env = agent_dirs::resolve_agent(agents, agent_id)
-            .and_then(|a| a.env.get("CLAUDE_CONFIG_DIR").cloned())
-            .map(|raw| agent_dirs::expand_home(&raw, &home))
-            .filter(|p| !p.as_os_str().is_empty());
-        if shared("mcp") {
-            let _ = fs::remove_file(store.join(CLAUDE_MCP_OWN));
-            sync_claude_mcp(&primary, &store);
-            sync_claude_mcp_oauth(&primary, primary_env.as_deref(), &store);
-        } else if !store.join(CLAUDE_MCP_OWN).exists() {
-            unshare_claude_mcp(&primary, primary_env.as_deref(), &store);
-        }
-    }
-    let (on, off): (Vec<&str>, Vec<&str>) = {
-        let on = items.iter().filter(|i| shared(i.key)).flat_map(|i| i.entries.iter().copied()).collect();
-        let off = items.iter().filter(|i| !shared(i.key)).flat_map(|i| i.entries.iter().copied()).collect();
-        (on, off)
-    };
-    unshare_entries(&primary, &store, &off);
-    // Every spawn: an entry the primary gains later (a first skill) is
-    // linked then. It never replaces what the account has.
-    if let Err(e) = build_account_farm(&primary, &store, &on) {
-        dlog(&format!("[accounts] could not wire {agent_id}/{account}: {e}"));
-    }
-}
-
-/// Marks an account whose MCP servers and sign-ins are its own: the copies
-/// termic made while they were shared have been taken out once.
-const CLAUDE_MCP_OWN: &str = ".termic-mcp-own";
-/// Entries termic COPIED into an account (an item it keeps its own of), so
-/// they are not taken as evidence of a sign-in (`farm_planted`).
-const ACCOUNT_COPIED: &str = ".termic-copied.json";
-/// An account's own copy of an entry, set aside while it is shared again.
-const OWN_SUFFIX: &str = ".termic-own";
-
-fn copied_list(store: &Path) -> Vec<String> {
-    fs::read(store.join(ACCOUNT_COPIED)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-fn set_copied_list(store: &Path, list: &[String]) {
-    if list.is_empty() {
-        let _ = fs::remove_file(store.join(ACCOUNT_COPIED));
-    } else if let Ok(b) = serde_json::to_vec(list) {
-        let _ = write_atomic(&store.join(ACCOUNT_COPIED), &b);
-    }
-}
-
-/// A link termic planted (a symlink; on Windows also a hard-linked file).
-fn is_planted_link(p: &Path) -> bool {
-    let link = p.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false);
-    #[cfg(windows)]
-    {
-        return link || (p.is_file() && file_is_hardlinked(p));
-    }
-    #[cfg(not(windows))]
-    link
-}
-
-/// Give an account its own copy of each entry: the shared link goes, and the
-/// account's earlier own copy comes back, or else the primary's is copied
-/// (a clone that diverges from here). Idempotent: an entry the account
-/// already owns is left alone.
-fn unshare_entries(primary: &Path, store: &Path, names: &[&str]) {
-    let mut copied = copied_list(store);
-    let before = copied.len();
-    for name in names {
-        let dst = store.join(name);
-        if dst.symlink_metadata().is_ok() && !is_planted_link(&dst) {
-            continue;
-        }
-        if is_planted_link(&dst) && fs::remove_file(&dst).is_err() && fs::remove_dir(&dst).is_err() {
-            continue;
-        }
-        let own = store.join(format!("{name}{OWN_SUFFIX}"));
-        let src = primary.join(name);
-        let r = if own.symlink_metadata().is_ok() {
-            fs::rename(&own, &dst)
-        } else if src.is_dir() {
-            copy_dir_all(&src, &dst).map(|_| copied.push(name.to_string()))
-        } else if src.is_file() {
-            fs::copy(&src, &dst).map(|_| copied.push(name.to_string()))
-        } else {
-            Ok(())
-        };
-        if let Err(e) = r {
-            dlog(&format!("[accounts] could not give {} its own {name}: {e}", store.display()));
-        }
-    }
-    if copied.len() != before {
-        set_copied_list(store, &copied);
-    }
-}
-
-/// Share entries again: the account's own copy is set aside (never deleted)
-/// and the link to the primary takes its place. Only on the user's say-so
-/// (`account_set_share`), never on a spawn.
-fn reshare_entries(primary: &Path, store: &Path, names: &[&str]) {
-    let mut copied = copied_list(store);
-    for name in names {
-        let dst = store.join(name);
-        if dst.symlink_metadata().is_err() || is_planted_link(&dst) || !primary.join(name).exists() {
-            continue;
-        }
-        let mut own = store.join(format!("{name}{OWN_SUFFIX}"));
-        if own.symlink_metadata().is_ok() {
-            own = store.join(format!("{name}{OWN_SUFFIX}-{}", chrono::Utc::now().timestamp()));
-        }
-        if let Err(e) = fs::rename(&dst, &own) {
-            dlog(&format!("[accounts] could not set aside {}: {e}", dst.display()));
-        }
-        copied.retain(|c| c != name);
-    }
-    set_copied_list(store, &copied);
-    let _ = build_account_farm(primary, store, names);
-}
-
-/// MCP made the account's own (once): the servers termic copied in while it
-/// was shared go (termic's own `termic` server stays), and so do the MCP
-/// sign-ins it copied, the ones still identical to the primary's. What the
-/// account added or signed in to itself is left alone.
-fn unshare_claude_mcp(primary: &Path, primary_env: Option<&Path>, store: &Path) {
-    let dst = store.join(".claude.json");
-    let read = |p: &Path| fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    if let (Some(mut to), Some(synced)) = (read(&dst), read(&store.join(CLAUDE_MCP_SYNCED))) {
-        if remove_synced_mcp(&mut to, &synced) {
-            let Ok(doc) = serde_json::to_vec_pretty(&to) else { return };
-            if let Err(e) = write_atomic(&dst, &doc) {
-                dlog(&format!("[accounts] could not separate MCP servers in {}: {e}", store.display()));
-                return;
-            }
-        }
-    }
-    let _ = fs::remove_file(store.join(CLAUDE_MCP_SYNCED));
-    if let (Some(from), Some(mut to)) = (claude_cred::read(primary, primary_env), claude_cred::read(store, Some(store))) {
-        if remove_copied_mcp_oauth(&from, &mut to) > 0 {
-            if let Err(e) = claude_cred::write(store, Some(store), &to) {
-                dlog(&format!("[accounts] could not separate MCP sign-ins in {}: {e}", store.display()));
-                return;
-            }
-        }
-    }
-    let _ = fs::write(store.join(CLAUDE_MCP_OWN), b"");
-}
-
-/// Takes out the servers `synced` lists ("" = user scope, else a project
-/// path), all but termic's own. Returns whether anything changed.
-fn remove_synced_mcp(to: &mut serde_json::Value, synced: &serde_json::Value) -> bool {
-    let Some(scopes) = synced.as_object() else { return false };
-    let mut changed = false;
-    for (scope, names) in scopes {
-        let servers = if scope.is_empty() {
-            to.get_mut("mcpServers")
-        } else {
-            to.get_mut("projects").and_then(|p| p.get_mut(scope)).and_then(|p| p.get_mut("mcpServers"))
-        };
-        let Some(servers) = servers.and_then(|s| s.as_object_mut()) else { continue };
-        for n in names.as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
-            if n != "termic" && servers.remove(n).is_some() {
-                changed = true;
-            }
-        }
-    }
-    changed
-}
-
-/// Takes out the account's `mcpOAuth` entries that are the primary's,
-/// unchanged: the ones `merge_mcp_oauth` copied. Returns how many.
-fn remove_copied_mcp_oauth(from: &serde_json::Value, to: &mut serde_json::Value) -> usize {
-    let Some(src) = from.get("mcpOAuth").and_then(|v| v.as_object()) else { return 0 };
-    let Some(dst) = to.get_mut("mcpOAuth").and_then(|v| v.as_object_mut()) else { return 0 };
-    let copies: Vec<String> = dst.iter().filter(|(k, v)| src.get(*k) == Some(*v)).map(|(k, _)| k.clone()).collect();
-    for k in &copies {
-        dst.remove(k);
-    }
-    copies.len()
-}
-
-/// Which MCP server names the last sync copied into an account, per scope
-/// ("" = user scope, else a project path), so a server REMOVED from the
-/// primary is removed from the account too, while one the user added on the
-/// account itself is left alone.
-const CLAUDE_MCP_SYNCED: &str = ".termic-mcp-synced.json";
-
-/// claude's MCP config, the part the symlink farm cannot reach.
-///
-/// User-scope servers (`mcpServers`) and project-local ones
-/// (`projects[path].mcpServers`, plus the `.mcp.json` approvals) live in
-/// `.claude.json`, which an account must NOT share: it also holds the account
-/// identity. So the MCP keys are COPIED from the primary's file into the
-/// account's own, primary winning, on every spawn. Codex needs none of this:
-/// its servers are in `config.toml`, which the farm shares.
-///
-/// Only into a `.claude.json` claude has already created: writing one into a
-/// fresh store would make it read as signed in (`farm_planted`). The first
-/// session on a new account (the sign-in tab) therefore runs without them.
-fn sync_claude_mcp(primary: &Path, store: &Path) {
-    // claude's default dir keeps the file at HOME root (`~/.claude.json`); a
-    // relocated one (CLAUDE_CONFIG_DIR) keeps it inside.
-    let src = [primary.join(".claude.json"), primary.parent().map(|p| p.join(".claude.json")).unwrap_or_default()]
-        .into_iter()
-        .find(|p| p.is_file());
-    let dst = store.join(".claude.json");
-    let (Some(src), true) = (src, dst.is_file()) else { return };
-    let read = |p: &Path| fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    let (Some(from), Some(mut to)) = (read(&src), read(&dst)) else { return };
-    let mut synced = read(&store.join(CLAUDE_MCP_SYNCED)).unwrap_or_else(|| serde_json::json!({}));
-    if !merge_claude_mcp(&from, &mut to, &mut synced) {
-        return;
-    }
-    let (Ok(doc), Ok(marks)) = (serde_json::to_vec_pretty(&to), serde_json::to_vec(&synced)) else { return };
-    if let Err(e) = write_atomic(&dst, &doc).and_then(|_| write_atomic(&store.join(CLAUDE_MCP_SYNCED), &marks)) {
-        dlog(&format!("[accounts] could not sync MCP servers into {}: {e}", store.display()));
-    }
-}
-
-/// claude's MCP OAuth sign-ins, copied from the primary login into an account.
-///
-/// The ONE place termic handles a credential, and deliberately narrow (see
-/// docs/agent-accounts.md "MCP sign-ins"). claude keeps them in the same blob
-/// as the login (`mcpOAuth` beside `claudeAiOauth`), so syncing the server
-/// list alone left every OAuth server on a second account asking to sign in
-/// again. Only `mcpOAuth` entries move, never `claudeAiOauth`; only entries the
-/// account LACKS, so a sign-in that already works is never replaced; and only
-/// into an account that is signed in, so no credential is ever created.
-///
-/// A copied entry shares its refresh token with the primary's. A server that
-/// rotates refresh tokens can make one copy stale, which puts that account
-/// back to "sign in once": the state it was in without this.
-fn sync_claude_mcp_oauth(primary: &Path, primary_env: Option<&Path>, store: &Path) {
-    let Some(from) = claude_cred::read(primary, primary_env) else { return };
-    let Some(mut to) = claude_cred::read(store, Some(store)) else { return };
-    if merge_mcp_oauth(&from, &mut to) == 0 {
-        return;
-    }
-    if let Err(e) = claude_cred::write(store, Some(store), &to) {
-        dlog(&format!("[accounts] could not copy MCP sign-ins into {}: {e}", store.display()));
-    }
-}
-
-/// Adds the primary's `mcpOAuth` entries the account lacks. Returns how many.
-fn merge_mcp_oauth(from: &serde_json::Value, to: &mut serde_json::Value) -> usize {
-    let Some(src) = from.get("mcpOAuth").and_then(|v| v.as_object()) else { return 0 };
-    let Some(to) = to.as_object_mut() else { return 0 };
-    let dst = to.entry("mcpOAuth").or_insert_with(|| serde_json::json!({}));
-    let Some(dst) = dst.as_object_mut() else { return 0 };
-    let mut added = 0;
-    for (k, v) in src {
-        if !dst.contains_key(k) {
-            dst.insert(k.clone(), v.clone());
-            added += 1;
-        }
-    }
-    added
-}
-
-/// Where claude keeps its credential blob: the Keychain on macOS, under a
-/// service named from the CLAUDE_CONFIG_DIR it ran with, and
-/// `<config dir>/.credentials.json` everywhere else.
-mod claude_cred {
-    use std::path::Path;
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn read(dir: &Path, _env: Option<&Path>) -> Option<serde_json::Value> {
-        serde_json::from_slice(&std::fs::read(dir.join(".credentials.json")).ok()?).ok()
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn write(dir: &Path, _env: Option<&Path>, v: &serde_json::Value) -> Result<(), String> {
-        let bytes = serde_json::to_vec(v).map_err(|e| e.to_string())?;
-        crate::write_atomic_private(&dir.join(".credentials.json"), &bytes).map_err(|e| e.to_string())
-    }
-
-    /// claude's own naming: no suffix for its default dir, else the first 8
-    /// hex of sha256 over the CLAUDE_CONFIG_DIR string it was given.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn service(env: Option<&Path>) -> String {
-        use sha2::{Digest, Sha256};
-        match env {
-            None => "Claude Code-credentials".into(),
-            Some(d) => {
-                let h = Sha256::digest(d.to_string_lossy().as_bytes());
-                let hex: String = h.iter().map(|b| format!("{b:02x}")).collect();
-                format!("Claude Code-credentials-{}", &hex[..8])
-            }
-        }
-    }
-
-    // Through /usr/bin/security, as claude itself does: the item's ACL trusts
-    // that binary, so there is no Keychain prompt. termic's own binary would
-    // get one on every account.
-    #[cfg(target_os = "macos")]
-    pub fn read(_dir: &Path, env: Option<&Path>) -> Option<serde_json::Value> {
-        let out = std::process::Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", &service(env), "-w"])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let raw = String::from_utf8(out.stdout).ok()?;
-        let raw = raw.trim();
-        serde_json::from_str(raw).ok().or_else(|| {
-            // Non-printable data comes back hex-encoded.
-            let bytes: Option<Vec<u8>> = (0..raw.len()).step_by(2)
-                .map(|i| raw.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()))
-                .collect();
-            serde_json::from_slice(&bytes?).ok()
-        })
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn write(_dir: &Path, env: Option<&Path>, v: &serde_json::Value) -> Result<(), String> {
-        let svc = service(env);
-        // The item's account attribute, so -U updates it rather than adding a
-        // second item beside it.
-        let attrs = std::process::Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", &svc])
-            .output()
-            .map_err(|e| e.to_string())?;
-        let attrs = String::from_utf8_lossy(&attrs.stdout);
-        let acct = attrs.lines()
-            .find_map(|l| l.trim().strip_prefix("\"acct\"<blob>=\"")?.strip_suffix('"').map(String::from))
-            .ok_or("no Keychain item to update")?;
-        let hex: String = serde_json::to_vec(v).map_err(|e| e.to_string())?
-            .iter().map(|b| format!("{b:02x}")).collect();
-        // On argv, as claude does once a blob outgrows `security -i`'s line
-        // limit (a real one with three MCP sign-ins is ~5 KB of hex). It adds
-        // no exposure: macOS shows a process's args only to the same user
-        // and root, and the same user can already read this item, unprompted,
-        // with this same binary.
-        let st = std::process::Command::new("/usr/bin/security")
-            .args(["add-generic-password", "-U", "-a", &acct, "-s", &svc, "-X", &hex])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .map_err(|e| e.to_string())?;
-        if st.success() { Ok(()) } else { Err(format!("security exited {st}")) }
-    }
-}
-
-/// The pure half of `sync_claude_mcp`. Returns whether `to` changed.
-fn merge_claude_mcp(from: &serde_json::Value, to: &mut serde_json::Value, synced: &mut serde_json::Value) -> bool {
-    use serde_json::{Map, Value};
-    // One `mcpServers` map: primary's entries win, ones we copied last time
-    // and the primary has since dropped go, the account's own stay.
-    fn merge_servers(from: Option<&Value>, to: &mut Map<String, Value>, prev: &[String]) -> Vec<String> {
-        let from = from.and_then(Value::as_object);
-        let target = to.entry("mcpServers").or_insert_with(|| Value::Object(Map::new()));
-        let Some(target) = target.as_object_mut() else { return Vec::new() };
-        for name in prev {
-            if from.map_or(true, |f| !f.contains_key(name)) {
-                target.remove(name);
-            }
-        }
-        let Some(from) = from else { return Vec::new() };
-        for (k, v) in from {
-            target.insert(k.clone(), v.clone());
-        }
-        from.keys().cloned().collect()
-    }
-    let before = to.clone();
-    let prev = |scope: &str, synced: &Value| -> Vec<String> {
-        synced.get(scope).and_then(Value::as_array).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
-    };
-    let Some(to_obj) = to.as_object_mut() else { return false };
-    let mut marks = Map::new();
-    let names = merge_servers(from.get("mcpServers"), to_obj, &prev("", synced));
-    marks.insert(String::new(), names.into());
-    let empty = Map::new();
-    let from_projects = from.get("projects").and_then(Value::as_object).unwrap_or(&empty);
-    // Every project either side has servers for, so a project-local server
-    // removed from the primary is removed here too.
-    let mut paths: Vec<String> = from_projects.keys().cloned().collect();
-    if let Some(m) = synced.as_object() {
-        paths.extend(m.keys().filter(|k| !k.is_empty() && !from_projects.contains_key(*k)).cloned());
-    }
-    for path in paths {
-        let fp = from_projects.get(&path);
-        let has_any = fp.and_then(|p| p.get("mcpServers")).and_then(Value::as_object).is_some_and(|m| !m.is_empty());
-        let had = !prev(&path, synced).is_empty();
-        let approvals = ["enabledMcpjsonServers", "disabledMcpjsonServers", "disabledMcpServers", "enableAllProjectMcpServers"];
-        let has_approvals = fp.is_some_and(|p| approvals.iter().any(|k| p.get(k).is_some()));
-        // Do not create a project entry for every repo the primary ever opened.
-        if !has_any && !had && !has_approvals {
-            continue;
-        }
-        let projects = to_obj.entry("projects").or_insert_with(|| Value::Object(Map::new()));
-        let Some(projects) = projects.as_object_mut() else { continue };
-        let tp = projects.entry(path.clone()).or_insert_with(|| Value::Object(Map::new()));
-        let Some(tp) = tp.as_object_mut() else { continue };
-        let names = merge_servers(fp.and_then(|p| p.get("mcpServers")), tp, &prev(&path, synced));
-        for k in approvals {
-            if let Some(v) = fp.and_then(|p| p.get(k)) {
-                tp.insert(k.to_string(), v.clone());
-            }
-        }
-        if !names.is_empty() {
-            marks.insert(path, names.into());
-        }
-    }
-    *synced = Value::Object(marks);
-    *to != before
+    let choices = agents.iter().find(|a| a.id == agent_id).and_then(|a| a.account_share.get(account));
+    // The primary's own CLAUDE_CONFIG_DIR (a clone), or None for claude's
+    // default, which is what names its Keychain item.
+    let primary_env = agent_dirs::resolve_agent(agents, agent_id)
+        .and_then(|a| a.env.get("CLAUDE_CONFIG_DIR").cloned())
+        .map(|raw| agent_dirs::expand_home(&raw, &home))
+        .filter(|p| !p.as_os_str().is_empty());
+    accounts::set_log(dlog);
+    accounts::wire_store(docker::base_agent_id(agents, agent_id), &home, &primary, primary_env.as_deref(), &store, choices);
 }
 
 /// The environment that points an agent at the chosen account's login.
@@ -1951,7 +1501,7 @@ fn account_login_env(
 }
 
 /// The `.gemini` dir an agy spawn will read, in either realm: the account's
-/// store when one relocates (its `GEMINI_CLI_HOME` is the PARENT on the host;
+/// store when one relocates (its HOME is the PARENT on the host;
 /// in Docker the store is mounted AS `/root/.gemini`), else the primary.
 fn agy_config_dir(task: Option<&Task>, agent_id: &str, agents: &[Agent], realm: LoginRealm) -> Option<PathBuf> {
     match (relocating_account(task, agent_id, agents), realm) {
@@ -2191,144 +1741,6 @@ fn project_tasks_root(default_path: &str, p: &Project) -> Result<PathBuf, String
     let root = project_tasks_root_with(default_path, p);
     check_tasks_root(&root, Path::new(&p.root_path))?;
     Ok(root)
-}
-
-/// Crash-safe replacement of a file: write a sibling temp file, sync it, then
-/// atomically `rename()` it over the destination, so a reader never sees a
-/// partial file. The parent dir is deliberately not fsynced: a hard power cut
-/// can lose the last write, but the file always reads as an intact version.
-pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_atomic_mode(dest, bytes, false)
-}
-
-/// `write_atomic` for a secret: owner-only (0600 on unix) whatever the old
-/// file's mode, and a brand-new file never takes the umask's world-readable
-/// default. Fails instead of writing when the mode cannot be set.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) fn write_atomic_private(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_atomic_mode(dest, bytes, true)
-}
-
-fn write_atomic_mode(dest: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
-    // Resolve symlinks: rename would replace the link itself with a regular
-    // file; we must write through to its target. canonicalize fails on a
-    // DANGLING link (dotfiles target not created yet), so follow links by
-    // hand in that case rather than clobbering the link.
-    let resolved = dunce::canonicalize(dest).unwrap_or_else(|_| {
-        let mut cur = dest.to_path_buf();
-        for _ in 0..8 {
-            match fs::read_link(&cur) {
-                Ok(t) if t.is_absolute() => cur = t,
-                Ok(t) => cur = cur.parent().unwrap_or_else(|| Path::new(".")).join(t),
-                Err(_) => break,
-            }
-        }
-        cur
-    });
-    let dest = resolved.as_path();
-    let dir = dest.parent().unwrap_or_else(|| Path::new("."));
-    let stem = dest.file_name().and_then(|n| n.to_str()).unwrap_or("out");
-    // unguessable, and created with `create_new` (O_EXCL, which also refuses
-    // a symlink at the name). The dir is often one an agent can write: a
-    // `{pid}.{seq}` name opened with `File::create` let it plant a link there
-    // ahead of a save and have termic, outside the cage, write the buffer
-    // through it, and the rename then swapped the link in over the file.
-    let tmp = dir.join(format!(".{stem}.tmp.{}", Uuid::new_v4().simple()));
-    let write = || -> std::io::Result<()> {
-        let mut opts = fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        // A secret's temp file is BORN owner-only. Creating it with the umask
-        // default and tightening after left a moment where another user could
-        // open it, and an fd opened then keeps reading after the chmod.
-        #[cfg(unix)]
-        if private {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp)?;
-        // and set explicitly too: `mode` is filtered through the umask.
-        #[cfg(unix)]
-        if private {
-            use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
-        // A fresh temp inode gets default perms; carry the old mode so a
-        // tightened (e.g. chmod 600) file stays tightened. Log, don't fail:
-        // some mounts (FUSE/SMB) reject chmod but the write itself is fine.
-        if let Some(meta) = fs::metadata(dest).ok().filter(|_| !private) {
-            if let Err(e) = f.set_permissions(meta.permissions()) {
-                eprintln!("[write_atomic] could not carry mode onto {}: {e}", dest.display());
-            }
-        }
-        f.write_all(bytes)?;
-        // Bytes must be durable before the rename is visible.
-        f.sync_data()?;
-        drop(f);
-        rename_replace(&tmp, dest)
-    };
-    let res = write();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res
-}
-
-/// `fs::rename`, except that on Windows the swap is one step for readers.
-///
-/// std's Windows rename is `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, which
-/// leaves a moment where the destination name does not exist: a concurrent
-/// `read_to_string` gets NotFound, so a settings load racing a save read "no
-/// file" (GH #195; the concurrent-reader test below caught it on CI). A
-/// POSIX-semantics rename replaces the name in place, like unix rename(2).
-/// FAT, some network shares and pre-1809 Windows refuse it; those fall back
-/// to std's rename, which still replaces, just not in one step.
-#[cfg(windows)]
-pub(crate) fn rename_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{
-        FileRenameInfoEx, SetFileInformationByHandle, DELETE, FILE_RENAME_INFO,
-    };
-    // Win32_System_WindowsProgramming, which this crate does not enable.
-    const REPLACE_IF_EXISTS: u32 = 0x1;
-    const POSIX_SEMANTICS: u32 = 0x2;
-    let posix = || -> std::io::Result<()> {
-        let file = fs::OpenOptions::new().access_mode(DELETE).open(from)?;
-        // With no RootDirectory the new name must be fully qualified.
-        let full = std::path::absolute(to)?;
-        let text = full.as_os_str().to_string_lossy();
-        let verbatim = if text.starts_with(r"\\?\") {
-            text.into_owned()
-        } else if let Some(unc) = text.strip_prefix(r"\\") {
-            format!(r"\\?\UNC\{unc}")
-        } else {
-            format!(r"\\?\{text}")
-        };
-        let name: Vec<u16> = std::ffi::OsStr::new(&verbatim).encode_wide().collect();
-        let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
-        let size = offset + (name.len() + 1) * 2;
-        // u64 cells: FILE_RENAME_INFO holds a HANDLE, so it is 8-aligned.
-        let mut buf = vec![0u64; size.div_ceil(8)];
-        let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-        unsafe {
-            (*info).Anonymous.Flags = REPLACE_IF_EXISTS | POSIX_SEMANTICS;
-            (*info).RootDirectory = std::ptr::null_mut();
-            (*info).FileNameLength = (name.len() * 2) as u32;
-            std::ptr::copy_nonoverlapping(
-                name.as_ptr(),
-                (&raw mut (*info).FileName).cast::<u16>(),
-                name.len(),
-            );
-            if SetFileInformationByHandle(file.as_raw_handle() as _, FileRenameInfoEx, info.cast(), size as u32) == 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        Ok(())
-    };
-    posix().or_else(|_| fs::rename(from, to))
-}
-#[cfg(not(windows))]
-pub(crate) fn rename_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::rename(from, to)
 }
 
 // ───────────────────────────── projects IO ─────────────────────────────
@@ -3181,32 +2593,6 @@ fn migration_timestamp() -> Option<u64> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs())
-}
-
-/// Recursively copy a directory tree, preserving symlinks (worktrees can hold
-/// symlinked node_modules etc.). Used for the pre-migration backup and the
-/// cross-volume (EXDEV) fallback when `fs::rename` can't move the worktree
-/// root in one syscall.
-fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let ty = entry.file_type()?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if ty.is_symlink() {
-            let target = fs::read_link(&from)?;
-            #[cfg(unix)]
-            fs_link::symlink_any(&target, &to)?;
-            #[cfg(not(unix))]
-            { let _ = target; let _ = fs::copy(&from, &to)?; }
-        } else if ty.is_dir() {
-            copy_dir_all(&from, &to)?;
-        } else {
-            fs::copy(&from, &to)?;
-        }
-    }
-    Ok(())
 }
 
 /// Symlink `<repo>/<name>` into `<wt>/<name>` as an ABSOLUTE link, unless the
@@ -5744,6 +5130,7 @@ fn server_pty_spawn(server: &str, args: &SpawnArgs) -> Result<SpawnResult, Strin
     let mut env: Vec<(String, String)> = args.env.iter()
         .filter(|(k, _)| k.as_str() != SHARE_HISTORY_ENV)
         .map(|(k, v)| (k.clone(), v.clone())).collect();
+    server_projects::home_to_tilde(&mut env);
     for (k, v) in task_spawn_env(args) {
         env.retain(|(e, _)| *e != k);
         env.push((k, v));
@@ -7124,87 +6511,13 @@ fn account_signed_in(agent_id: &str, account: &str, realm: LoginRealm, agents: &
             .unwrap_or(false);
     }
     let Some(dir) = login_store_dir(agent_id, Some(account), realm) else { return false };
-    std::fs::read_dir(&dir)
-        .map(|d| d.flatten().any(|e| !farm_planted(&e)))
-        .unwrap_or(false)
-}
-
-/// Did TERMIC put this here? Then it is not evidence of a login.
-///
-/// "The store has something in it" meant "the agent signed in here" for
-/// exactly as long as a new store was empty. Building the farm as part of
-/// CREATING the account (which is the right behaviour: a bare directory is a
-/// BLANK agent) ended that, and nothing failed loudly: every account reported
-/// signed in from the moment it was named, so the rule that stops a switch
-/// onto an account with no credential was dead, and an automatic switch would
-/// restart a task onto a login screen.
-///
-/// The split is exact rather than heuristic. Everything the farm plants is a
-/// link, plus one marker file; what an agent writes when it logs in is a
-/// real file it owns. A shared entry the agent writes THROUGH stays a link
-/// here, which is correct: settings.json changing is not a login.
-///
-/// Windows: without Developer Mode, `fs_link` plants shared FILES as hard
-/// links (`symlink_file` fails there), which `is_symlink` cannot see - so a
-/// furnished-but-never-signed-in store read as signed in. A hard link
-/// carries more than one link in the file's link count; a file the agent
-/// wrote fresh has exactly one.
-fn farm_planted(entry: &std::fs::DirEntry) -> bool {
-    let name = entry.file_name();
-    if [ACCOUNT_FARM_MARKER, CLAUDE_MCP_SYNCED, CLAUDE_MCP_OWN, ACCOUNT_COPIED].iter().any(|m| name == std::ffi::OsStr::new(m))
-        || name.to_string_lossy().contains(OWN_SUFFIX)
-        || entry.path().parent().is_some_and(|d| copied_list(d).iter().any(|c| std::ffi::OsStr::new(c) == name))
-    {
-        return true;
+    let base = docker::base_agent_id(agents, agent_id);
+    match realm {
+        LoginRealm::Host => accounts::signed_in(base, &accounts::config_in_store(base, &dir)),
+        // Mounted AS the agent's config dir, so the store is it; and written
+        // by the Linux agent, whatever this computer is.
+        LoginRealm::Docker => accounts::signed_in(base, &dir),
     }
-    #[cfg(windows)]
-    {
-        if entry.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
-            return true;
-        }
-        return file_is_hardlinked(&entry.path());
-    }
-    #[cfg(not(windows))]
-    entry.file_type().map(|t| t.is_symlink()).unwrap_or(false)
-}
-
-/// Does `path` carry more than one hard link? The Windows half of
-/// `farm_planted`.
-#[cfg(windows)]
-fn file_is_hardlinked(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_NORMAL,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-    };
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    // SAFETY: a read-attributes open of a path from a live directory
-    // listing; INVALID_HANDLE_VALUE maps to the error path and the handle
-    // is closed on every exit.
-    let opened = unsafe {
-        let h = CreateFileW(
-            wide.as_ptr(),
-            FILE_READ_ATTRIBUTES,
-            (FILE_SHARE_READ | FILE_SHARE_WRITE) as u32,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            std::ptr::null_mut() as _,
-        );
-        if h.is_null() || h == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        let ok = GetFileInformationByHandle(h, &mut info);
-        CloseHandle(h);
-        ok != 0 && info.nNumberOfLinks > 1
-    };
-    opened
 }
 
 #[tauri::command]
@@ -7265,20 +6578,12 @@ fn accounts_view_for(agent_id: &str, agents: &[Agent], realm: LoginRealm) -> Age
 /// its `.claude.json`): the main login's own file, or the account store's.
 fn claude_identity(agent_id: &str, account: &str, agents: &[Agent]) -> (Option<String>, Option<String>) {
     let adopted = agents.iter().find(|a| a.id == agent_id).and_then(|a| a.adopted_account.as_deref()) == Some(account);
-    let files: Vec<PathBuf> = if adopted {
-        let home = PathBuf::from(home_dir());
-        let Some(dir) = agent_dirs::instance_config_dir(agents, agent_id, &home) else { return (None, None) };
-        // claude's default dir keeps the file at HOME root; a relocated one inside.
-        vec![dir.join(".claude.json"), dir.parent().map(|p| p.join(".claude.json")).unwrap_or_default()]
+    let config = if adopted {
+        agent_dirs::instance_config_dir(agents, agent_id, &PathBuf::from(home_dir()))
     } else {
-        login_store_dir(agent_id, Some(account), LoginRealm::Host).map(|d| vec![d.join(".claude.json")]).unwrap_or_default()
+        login_store_dir(agent_id, Some(account), LoginRealm::Host)
     };
-    let Some(acct) = files.iter().filter(|f| f.is_file()).find_map(|f| {
-        let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(f).ok()?).ok()?;
-        v.get("oauthAccount").cloned()
-    }) else { return (None, None) };
-    let s = |k: &str| acct.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
-    (s("emailAddress"), s("planDisplayName"))
+    config.map(|c| accounts::claude_identity(&c, adopted)).unwrap_or_default()
 }
 
 /// Tell every window an agent's account list or default changed (GH #278).
@@ -7452,7 +6757,7 @@ fn account_set_share(window: tauri::Window, agent_id: String, name: String, item
             agent_dirs::instance_config_dir(&settings.agents, &agent_id, &home),
         ) {
             if store != primary {
-                reshare_entries(&primary, &store, it.entries);
+                accounts::reshare_entries(&primary, &accounts::config_in_store(&base, &store), it.entries);
             }
         }
     }
@@ -7537,7 +6842,7 @@ pub(crate) fn task_account_op(task: &Task, op: &termic_proto::AccountOp) -> Resu
     let mut switched = false;
     match op {
         AccountOp::Show => {}
-        AccountOp::Use { name } => {
+        AccountOp::Use { name, .. } => {
             let Some(a) = view.accounts.iter().find(|a| a.name == *name || a.label.eq_ignore_ascii_case(name)) else {
                 return Err(format!("{agent} has no account called {name:?}"));
             };
@@ -7563,6 +6868,7 @@ pub(crate) fn task_account_op(task: &Task, op: &termic_proto::AccountOp) -> Resu
         task_id: task.id.clone(),
         current: account_for_spawn(fresh.as_ref(), &agent, &agents),
         accounts: view.accounts.into_iter().map(|a| termic_proto::AccountRow { name: a.name, label: a.label, signed_in: a.signed_in, is_default: a.is_default }).collect(),
+        running: None,
         auto_switch: view.auto_switch,
         can_auto: view.reports_usage,
         restarted: false,
@@ -35869,34 +35175,23 @@ mod tests {
     }
 
     #[test]
-    fn a_gemini_account_is_given_the_parent_not_the_config_dir() {
-        // The shape trap, end to end: pointing GEMINI_CLI_HOME at the config
-        // dir would nest the login one level too deep, silently.
+    fn an_agy_account_gets_a_home_of_its_own_and_file_storage() {
+        // agy reads none of gemini's variables (measured on 1.6.3 and 1.6.7):
+        // HOME moves it, and without file storage a Mac still finds the one
+        // Keychain item, i.e. two "accounts" quietly sharing one login.
         with_scratch_data_dir(|_| {
             let agents = vec![agent_with("agy", &["Work"], Some("Work"))];
             let env = crate::account_login_env(None, "agy", &agents, LoginRealm::Host);
-            let home = env.iter().find(|(k, _)| k == "GEMINI_CLI_HOME").expect("no GEMINI_CLI_HOME");
-            assert!(home.1.replace('\\', "/").ends_with("logins/agy/work"), "{}", home.1);
-            // ...and the SHAPE says the agent writes one level down, which is
-            // the whole reason the variable gets the parent.
-            assert!(matches!(
-                crate::agent_dirs::login_store("agy"),
-                Some(crate::agent_dirs::LoginStore::ParentDir { child: ".gemini", .. }),
-            ));
-            // The COMPANION rides along, and without it the variable moves
-            // settings.json while the OAuth token stays in a fixed keyring
-            // slot, i.e. two "accounts" quietly sharing one login.
-            assert_eq!(
-                env.iter().find(|(k, _)| k == "GEMINI_FORCE_FILE_STORAGE").map(|(_, v)| v.as_str()),
-                Some("true"),
-            );
+            let get = |k: &str| env.iter().find(|(e, _)| e == k).map(|(_, v)| v.replace('\\', "/"));
+            assert!(get("HOME").expect("no HOME").ends_with("logins/agy/work"));
+            assert_eq!(get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").as_deref(), Some("1"));
         });
     }
 
     #[test]
     fn agy_trust_lands_in_the_settings_the_spawn_will_read() {
         // Same parent-vs-config-dir trap as above: an account's trust goes one
-        // level under GEMINI_CLI_HOME on the host, but straight into the store
+        // level under its HOME on the host, but straight into the store
         // in Docker, where the store is mounted AS /root/.gemini.
         with_scratch_data_dir(|data| {
             let agents = vec![agent_with("agy", &["Work"], Some("Work"))];

@@ -23,6 +23,8 @@
 //!
 //! Nothing here knows about tasks or PTYs; the app and the server do.
 
+pub mod accounts;
+pub mod atomic;
 pub mod compat;
 pub mod conn;
 #[cfg(feature = "direct")]
@@ -35,6 +37,7 @@ pub mod push;
 pub mod relay;
 pub mod pty;
 pub mod framed;
+pub mod fs_link;
 pub mod noise;
 pub mod outbox;
 mod pb;
@@ -72,6 +75,24 @@ pub trait FrameRead: Send {
 /// 256 KiB of PTY output (base64 and JSON make it ~350 KiB); a reply can
 /// carry `diff --full`. Anything larger is refused before it is buffered.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+
+/// 32 random hex: an unguessable file name.
+pub(crate) fn rand_hex() -> String {
+    use ring::rand::SecureRandom as _;
+    let mut b = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut b).expect("the system's random source");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A console program with no console window of its own (Windows).
+#[cfg(windows)]
+pub(crate) fn hidden_command(program: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut c = std::process::Command::new(program);
+    c.creation_flags(CREATE_NO_WINDOW);
+    c
+}
 
 pub fn b64(bytes: &[u8]) -> String {
     use base64::Engine as _;

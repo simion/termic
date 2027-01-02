@@ -1141,6 +1141,12 @@ pub enum Command {
         #[serde(flatten)]
         kit: Kit,
     },
+    /// The credentials kept on a termic-server: several logins per agent,
+    /// signed in on that box and nowhere else. termic-server only. Replies
+    /// `ReplyData::Credentials`, the list after the change.
+    Credentials {
+        op: CredentialOp,
+    },
     /// This machine, the machines paired with it, and the unpaired ones in
     /// sight on the LAN (v22, docs/peers.md).
     PeerList,
@@ -1527,6 +1533,7 @@ pub enum ReplyData {
     Restart(RestartData),
     Caffeinate(CaffeinateData),
     Phones(PhonesData),
+    Credentials(CredentialsData),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1727,9 +1734,103 @@ pub struct PlanData {
 pub enum AccountOp {
     Show,
     /// Move the task's agent to this account, restarting it if it runs.
-    Use { name: String },
+    Use {
+        name: String,
+        /// Only write it down; the asker restarts the agent itself (a desktop
+        /// and its termic-server's tasks). An empty name then goes back to
+        /// the agent's default.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stage: bool,
+    },
     /// The automatic switch, for the task's agent (every task of it).
     Auto { on: bool },
+}
+
+/// What `credentials` does. `name` is the one a set was made with (`main`:
+/// the login the agent already had there), whatever it is shown as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum CredentialOp {
+    List,
+    /// Make an empty set. Signing in to it is `sign_in`.
+    Add { agent: String, name: String },
+    /// Take it off the list. Tasks on it go back to the default.
+    Remove { agent: String, name: String },
+    /// What to show it as. Empty: its name.
+    Label { agent: String, name: String, label: String },
+    Default { agent: String, name: String },
+    /// Share one item with the main login, or keep the set's own.
+    Share { agent: String, name: String, item: String, shared: bool },
+    /// Run the agent's own login on the box. Its link and code are in the
+    /// reply's `sign_ins` a moment later (ask with `list`).
+    SignIn { agent: String, name: String },
+    /// Give the running login the code its page showed.
+    SignInCode { agent: String, name: String, code: String },
+    SignInEnd { agent: String, name: String },
+}
+
+/// A login kept on a termic-server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Credential {
+    pub name: String,
+    pub label: String,
+    /// The login the agent had there before any other was added.
+    pub main: bool,
+    pub signed_in: bool,
+    pub is_default: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub share: Vec<CredentialShare>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CredentialShare {
+    pub key: String,
+    pub shared: bool,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AgentCredentials {
+    pub agent: String,
+    pub installed: bool,
+    pub credentials: Vec<Credential>,
+}
+
+/// A login running on a termic-server, or one that just ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SignIn {
+    pub agent: String,
+    pub name: String,
+    pub running: bool,
+    /// Ended, and signed in.
+    pub done: bool,
+    /// The page to sign in on, once the agent printed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// To type on that page (codex).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The page shows a code to give back (`sign_in_code`).
+    pub takes_code: bool,
+    /// What a failed one last said.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub output: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CredentialsData {
+    pub agents: Vec<AgentCredentials>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sign_ins: Vec<SignIn>,
 }
 
 /// One of an agent's accounts.
@@ -1752,6 +1853,10 @@ pub struct AccountData {
     pub accounts: Vec<AccountRow>,
     /// The account the task uses (its own pick, else the agent's default).
     pub current: Option<String>,
+    /// The one its running agent was started on, where that is known (a
+    /// termic-server). Differs from `current` until the agent restarts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running: Option<String>,
     pub auto_switch: bool,
     /// Can the agent switch on its own at all (it reports plan usage)?
     pub can_auto: bool,

@@ -53,6 +53,9 @@ pub mod caps {
     /// The `account` call (CLI protocol v34): a task's agent accounts, move
     /// the task to another, and the automatic switch.
     pub const ACCOUNTS: &str = "accounts";
+    /// The `credentials` call, on a termic-server: the logins kept there, and
+    /// signing in to one from afar.
+    pub const CREDENTIALS: &str = "credentials";
     /// Task rows carry their agent's plan usage (`usage`).
     pub const USAGE: &str = "usage";
     /// `voice_start`: talk to a task's Claude through Claude Code's own

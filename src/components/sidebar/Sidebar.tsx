@@ -2253,8 +2253,7 @@ export function Sidebar({ compact: compactProp }: { compact?: boolean } = {}) {
                     <Copy />
                     {t("copyPath")}
                   </ContextMenuItem>
-                  {/* A server project's tasks run on the box, on its logins. */}
-                  {!p.server && <CredentialsMenuItems projectId={p.id} />}
+                  <CredentialsMenuItems projectId={p.id} />
                   <ContextMenuSeparator />
                   <ContextMenuItem destructive onSelect={async () => {
                     const ui = useUI.getState();

@@ -51,7 +51,7 @@ mod imp {
         } else {
             std::env::current_dir()?.join(target)
         };
-        let out = crate::proc_ctl::command("cmd")
+        let out = crate::hidden_command("cmd")
             .arg("/C")
             .arg("mklink")
             .arg("/J")
@@ -181,4 +181,30 @@ pub fn remove_dir_all_settled(path: &Path) -> io::Result<()> {
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Recursively copy a directory tree, preserving symlinks (worktrees can hold
+/// symlinked node_modules etc.). Used for the pre-migration backup and the
+/// cross-volume (EXDEV) fallback when `std::fs::rename` can't move the worktree
+/// root in one syscall.
+pub fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_symlink() {
+            let target = std::fs::read_link(&from)?;
+            #[cfg(unix)]
+            symlink_any(&target, &to)?;
+            #[cfg(not(unix))]
+            { let _ = target; let _ = std::fs::copy(&from, &to)?; }
+        } else if ty.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }

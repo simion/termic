@@ -8,6 +8,7 @@ publish = false
 workspace = "../src-tauri"
 
 [dependencies]
+dunce = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ring = "0.17"
@@ -36,9 +37,13 @@ e2e = []
 test-phone = ["direct"]
 
 [dev-dependencies]
+tempfile = "3"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 
 [target.'cfg(unix)'.dependencies]
 # ptsname (pty.rs): the slave path agent hooks write to, on the desktop and on a box.
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security"] }

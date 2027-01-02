@@ -645,8 +645,8 @@ Mach deny.
 
 **Cost.** Agents that keep their login in the Keychain lose it in a
 blocked task. claude: one `/login`, stored in its config dir. codex:
-already a file. gemini: expected to fall back to its encrypted file
-store (unverified; `GEMINI_FORCE_FILE_STORAGE=true` forces it). copilot
+already a file. agy: falls back to a file in its config dir
+(`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` forces it). copilot
 and muse: Keychain-backed, fallback not measured. The file login is the
 agent's own token, which it can use anyway; what the block protects is
 everyone else's credentials. claude's `/login` lands in the config dir

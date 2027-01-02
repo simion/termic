@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { KeyRound } from "lucide-react";
 import { emit } from "@tauri-apps/api/event";
 import { ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuLabel } from "@/components/ui/ContextMenu";
-import * as ipc from "@/lib/ipc";
+import { SERVER_AGENTS, accountsView, serverAgent, setTaskAccount, taskServer } from "@/lib/serverCredentials";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import type { AgentAccountsView } from "@/lib/types";
@@ -18,7 +18,7 @@ import type { AgentAccountsView } from "@/lib/types";
 /** Write `name` (null: the agent's default) for `agentId` on every task.
  *  Returns how many took it. Exported for tests. */
 export async function setCredentialsFor(taskIds: string[], agentId: string, name: string | null): Promise<number> {
-  const done = await Promise.allSettled(taskIds.map(id => ipc.taskSetAccount(id, agentId, name)));
+  const done = await Promise.allSettled(taskIds.map(id => setTaskAccount(id, agentId, name)));
   // Every mounted footer re-reads its task's credential on this.
   await emit("termic://agent-accounts-changed").catch(() => {});
   return done.filter(r => r.status === "fulfilled").length;
@@ -37,13 +37,15 @@ export function CredentialsMenuItems({ taskIds: given, projectId }: { taskIds?: 
   const { t } = useTranslation("sidebar");
   const taskIds = given ?? useApp.getState().tasks.filter(w => w.project_id === projectId && !w.archived).map(w => w.id);
   const agents = useApp(s => s.agents);
-  const named = agents.filter(a => (a.accounts?.length ?? 0) > 0);
+  // A server's tasks pick from that server's own.
+  const server = taskIds[0] ? taskServer(taskIds[0]) : null;
+  const named = agents.filter(a => server ? (SERVER_AGENTS as readonly string[]).includes(a.id) && serverAgent(a.id, agents) : (a.accounts?.length ?? 0) > 0);
   const [views, setViews] = useState<AgentAccountsView[]>([]);
   // The menu mounts on open, so this reads the credentials fresh each time.
-  const key = named.map(a => a.id).join(",");
+  const key = `${server ?? ""}:${named.map(a => a.id).join(",")}`;
   useEffect(() => {
     let live = true;
-    void Promise.all(named.map(a => ipc.agentAccounts(a.id, false).catch(() => null)))
+    void Promise.all(named.map(a => accountsView(a.id, false, server).catch(() => null)))
       .then(vs => { if (live) setViews(vs.filter((v): v is AgentAccountsView => !!v && hasChoice(v))); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -51,7 +53,9 @@ export function CredentialsMenuItems({ taskIds: given, projectId }: { taskIds?: 
   if (taskIds.length === 0 || views.length === 0) return null;
 
   const apply = async (v: AgentAccountsView, name: string | null) => {
-    const n = await setCredentialsFor(taskIds, v.agentId, name);
+    // One agent per task on a server: only its own tasks can move.
+    const ids = server ? useApp.getState().tasks.filter(w => taskIds.includes(w.id) && serverAgent(w.cli, agents) === serverAgent(v.agentId, agents)).map(w => w.id) : taskIds;
+    const n = await setCredentialsFor(ids, v.agentId, name);
     const label = name === null
       ? t("credentials.defaultShort")
       : v.accounts.find(a => a.name === name)?.label ?? name;

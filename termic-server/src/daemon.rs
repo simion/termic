@@ -73,6 +73,8 @@ pub struct Daemon {
     pub spawns: crate::spawns::Spawns,
     /// What a desktop left here to start new ones with.
     pub kits: crate::create::Kits,
+    /// The logins kept here, and which one a task uses.
+    pub accounts: crate::accounts::Accounts,
     /// Held while a task is made.
     pub creating: Mutex<()>,
 }
@@ -93,6 +95,7 @@ impl Daemon {
             phones: crate::phones::Phones::load(&dir),
             spawns: crate::spawns::Spawns::load(&dir),
             kits: crate::create::Kits::load(&dir),
+            accounts: crate::accounts::Accounts::load(&dir),
             creating: Mutex::new(()),
             dir,
             id: st.server_id.clone(),
@@ -177,15 +180,25 @@ impl Daemon {
     /// Start `argv` on a PTY of this daemon's, under `claim`: what `pty_open`
     /// does for a desktop, and `start_agent` with none around. Call it with
     /// `opening` held.
-    pub fn spawn_pty(self: &Arc<Self>, claim: &str, cwd: &str, argv: Vec<String>, mut env: Vec<(String, String)>) -> Result<Arc<Pty>, String> {
+    pub fn spawn_pty(self: &Arc<Self>, claim: &str, cwd: &str, argv: Vec<String>, env: Vec<(String, String)>) -> Result<Arc<Pty>, String> {
         if !crate::verbs::exec_allowed(self, Path::new(cwd)) {
             return Err(format!("{cwd} is not inside a project on this server"));
         }
+        self.spawn_own(claim, cwd, argv, env)
+    }
+
+    /// `spawn_pty` for the box's own programs, in any folder: an agent's
+    /// login (accounts.rs).
+    pub fn spawn_own(self: &Arc<Self>, claim: &str, cwd: &str, argv: Vec<String>, mut env: Vec<(String, String)>) -> Result<Arc<Pty>, String> {
         if self.ptys.lock().unwrap().len() >= MAX_PTYS {
             return Err(format!("too many terminals running on this server ({MAX_PTYS})"));
         }
         let agent_of = claim.strip_suffix(":agent").filter(|_| !argv.is_empty());
         let asked = agent_of.map(|t| (t.to_string(), crate::spawns::Spawn { cwd: cwd.into(), argv: argv.clone(), env: env.clone() }));
+        crate::accounts::expand_env(&mut env);
+        if !argv.is_empty() {
+            crate::accounts::start_env(self, claim, &mut env)?;
+        }
         let voice_env = crate::voice::env_for(&argv);
         let wrapped: Vec<String> = if argv.is_empty() {
             vec!["/bin/sh".into(), "-c".into(), "exec \"${SHELL:-/bin/sh}\" -l".into()]
@@ -223,6 +236,11 @@ impl Daemon {
     /// its conversation (or not, `fresh`). The running one when there is one.
     pub fn start_agent(self: &Arc<Self>, t: &TaskRec, fresh: bool) -> Result<Arc<Pty>, String> {
         let _one = self.opening.lock().unwrap();
+        self.start_locked(t, fresh)
+    }
+
+    /// `start_agent` with `opening` held.
+    fn start_locked(self: &Arc<Self>, t: &TaskRec, fresh: bool) -> Result<Arc<Pty>, String> {
         if let Some(p) = self.agent_pty(&t.id) {
             return Ok(p);
         }
@@ -233,6 +251,28 @@ impl Daemon {
         self.poke();
         self.bump();
         Ok(p)
+    }
+
+    /// End a task's agent and start it again, its conversation continued: what
+    /// it runs on changed (accounts.rs). A desktop showing it is told it was
+    /// restarted, and attaches to the new one.
+    pub fn restart_agent(self: &Arc<Self>, t: &TaskRec) -> Result<(), String> {
+        if self.spawns.get(&t.id).is_none() {
+            return Err(format!("{} has to be started once more from a computer before it can move", t.name));
+        }
+        // Held throughout: a desktop coming back for it waits for the new one.
+        let _one = self.opening.lock().unwrap();
+        let old = self.ptys.lock().unwrap().remove(&format!("{}:agent", t.id));
+        if let Some(p) = old {
+            p.close_taps(termic_remote::wire::PTY_RESTARTED);
+            p.kill();
+            // Two of them on one conversation would both write it.
+            let until = Instant::now() + Duration::from_secs(5);
+            while !p.exited() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        self.start_locked(t, false).map(|_| ())
     }
 
     /// Block until an agent just started takes a prompt: its program reads
@@ -587,7 +627,7 @@ impl Daemon {
     /// claims so a desktop coming back starts them again (session.rs).
     pub fn stop_for_restart(&self) {
         self.restarting.store(true, std::sync::atomic::Ordering::SeqCst);
-        let claims: Vec<String> = self.ptys.lock().unwrap().iter().filter(|(_, p)| !p.exited()).map(|(id, _)| id.clone()).collect();
+        let claims: Vec<String> = self.ptys.lock().unwrap().iter().filter(|(c, p)| !p.exited() && !c.starts_with("signin:")).map(|(id, _)| id.clone()).collect();
         {
             let mut st = self.st.lock().unwrap();
             st.restarted_claims = claims;

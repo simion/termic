@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/Button";
 import { SectionTitle } from "./Controls";
 import { PeersSection, ShareToggle } from "./PeersSection";
 import { Card, DeviceRow, Empty } from "./RemoteCard";
+import { ServerCredentials } from "./ServerCredentials";
 import {
   remoteReconnect, serverRemove, serverRename, useRemote,
   type MachineView, type PhoneView,
@@ -162,6 +163,7 @@ function ServerRow({ machine }: { machine: MachineView }) {
           ? <div data-testid={`server-error-${machine.id}`} className="px-1.5 text-[12px] text-[var(--color-warn)]">{machine.error}</div>
           : null}
         <ServerReposDir server={machine.id} />
+        <div className="px-1.5 pt-3 pb-1"><ServerCredentials machine={machine} /></div>
       </>}
       actions={<>
         {machine.state !== "online" && (

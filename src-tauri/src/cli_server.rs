@@ -1229,6 +1229,7 @@ pub(crate) fn dispatch_authenticated(
         // arbitrary commands on this machine through the CLI.
         Command::Exec { .. } => Reply::err(&req.id, ErrorCode::Unsupported, "exec runs on a termic-server, not on the desktop"),
         Command::Kit { .. } => Reply::err(&req.id, ErrorCode::Unsupported, "a desktop leaves its kit on a termic-server; it takes none"),
+        Command::Credentials { .. } => Reply::err(&req.id, ErrorCode::Unsupported, "credentials kept on a termic-server are managed there; this computer's are in Settings, Agents"),
         Command::TaskPut { .. } => Reply::err(&req.id, ErrorCode::Unsupported, "task_put records a task on a termic-server, not on the desktop"),
         Command::ScheduleList { project } => handle_schedule(
             &req.id, host, None, project.as_deref(), None,
@@ -2620,7 +2621,8 @@ fn handle_new_as(req: &Request, host: &dyn CliHost, sink: &mut dyn EventSink, ca
         }
         // --account names a login store by its Settings name; an unknown
         // one would make the first spawn sign in from scratch.
-        Some(meta) if account.as_deref().is_some_and(|n| meta.account_named(n).is_none()) => {
+        // A server keeps its own: asked below.
+        Some(meta) if proj.server.is_none() && account.as_deref().is_some_and(|n| meta.account_named(n).is_none()) => {
             return fail(
                 ErrorCode::NotFound,
                 format!(
@@ -2705,6 +2707,14 @@ fn handle_new_as(req: &Request, host: &dyn CliHost, sink: &mut dyn EventSink, ca
         }
     }
 
+    let account = match (account.as_deref(), proj.server.as_deref()) {
+        (Some(n), Some(server)) => match crate::server_projects::account_named(server, &effective_agent, n) {
+            Ok(n) => Some(n),
+            Err(e) => return fail(ErrorCode::BadRequest, e),
+        },
+        (n, _) => n.and_then(|n| known.and_then(|m| m.account_named(n))).cloned(),
+    };
+
     // Register delivery interest BEFORE the webview learns the id, so a
     // fast report can never race past us.
     let prompt_id = prompt.as_ref().map(|_| uuid::Uuid::new_v4().simple().to_string());
@@ -2740,7 +2750,7 @@ fn handle_new_as(req: &Request, host: &dyn CliHost, sink: &mut dyn EventSink, ca
         "yolo": yolo,
         // Names may hold spaces and mixed case ("Client A"); the store is
         // keyed by the Settings spelling, so send that one.
-        "account": account.as_deref().and_then(|n| known.and_then(|m| m.account_named(n))),
+        "account": account,
         "projectId": proj.id,
         "open": open,
         "prompt": prompt,
@@ -5019,6 +5029,12 @@ fn handle_account(id: &str, host: &dyn CliHost, op: &proto::AccountOp, task: Opt
         Ok(t) => t.clone(),
         Err(e) => return Reply { id: id.into(), ok: false, data: None, error: Some(e) },
     };
+    if let Some(server) = projects.iter().find(|p| p.id == t.project_id).and_then(|p| p.server.as_deref()) {
+        return match crate::server_projects::task_account(server, &t.id, op) {
+            Ok(d) => Reply::ok(id, ReplyData::Account(d)),
+            Err(e) => Reply::err(id, ErrorCode::BadRequest, &e),
+        };
+    }
     let (mut data, switched) = match crate::task_account_op(&t, op) {
         Ok(v) => v,
         Err(e) => return Reply::err(id, ErrorCode::BadRequest, &e),

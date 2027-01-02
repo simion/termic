@@ -43,6 +43,10 @@ pub struct TaskRec {
     pub yolo: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auto_name: bool,
+    /// The credentials it was put on here (accounts.rs). None: the agent's
+    /// default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// The desktops' organisation of it (task_put `org`), opaque here.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub org: serde_json::Value,
@@ -149,6 +153,7 @@ mod tests {
             is_main_checkout: false,
             yolo: true,
             auto_name: true,
+            account: Some("Work".into()),
             org: serde_json::json!({"name": "fix", "pinned": true}),
         });
         st.save(&d).unwrap();

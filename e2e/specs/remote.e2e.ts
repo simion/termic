@@ -1484,6 +1484,107 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
     await browser.execute((t) => window.__termic!.invoke("task_archive", { id: t }), id);
   });
 
+  it("adds credentials on the server, signs in there, and runs a task on them", async () => {
+    // claude on the box, whose login behaves as the real one does where there
+    // is no browser: a link, then a code to paste.
+    const binDir = path.join(box, "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(path.join(box, ".profile"), 'PATH="$HOME/bin:$PATH"\n');
+    writeFileSync(path.join(binDir, "claude"), [
+      "#!/bin/sh",
+      'if [ "$1 $2" = "auth login" ]; then',
+      "  printf 'visit:\\nhttps://claude.example/authorize?a=1\\nPaste code here > '",
+      "  IFS= read -r c",
+      '  [ "$c" = good ] || { echo "Invalid code"; exit 1; }',
+      '  echo "{}" > "$CLAUDE_CONFIG_DIR/.credentials.json"; exit 0',
+      "fi",
+      'printf "runs on [%s]\\r\\n> " "${CLAUDE_CONFIG_DIR##*/}"',
+      "while IFS= read -r l; do printf 'box says: %s\\r\\n> ' \"$l\"; done",
+      "",
+    ].join("\n"));
+    chmodSync(path.join(binDir, "claude"), 0o755);
+    const key = `${serverId}-claude`;
+    const text = (sel: string) => browser.execute((x) => document.querySelector(x)?.textContent ?? "", sel);
+
+    // claude's card has a list per computer, each under its name.
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("agents", undefined, "claude:credentials"));
+    await waitVisible(`[data-testid="server-credentials-${key}"]`, 15_000);
+    await waitVisible(`[data-testid="server-credential-${key}-main"]`, 15_000);
+    expect(await text('[data-testid="agent-credentials-here-claude"]')).toContain("On this");
+    expect(await text(`[data-testid="server-credentials-${key}"]`)).toContain("On Local box");
+    expect(await text(`[data-testid="server-credential-add-${key}"]`)).toContain("Add credentials on Local box");
+    await snap("server-credentials-empty.png");
+
+    await clickPresent(`[data-testid="server-credential-add-${key}"]`);
+    await setInputValue(`[data-testid="server-credential-name-${key}"]`, "Work");
+    await clickPresent(`[data-testid="server-credential-create-${key}"]`);
+    await waitForAttr('[data-testid="server-sign-in"]', "data-phase", "link", 15_000);
+    expect(await text('[role="dialog"]')).toContain("Sign in to Claude on Local box");
+    expect(await browser.execute(() => (document.querySelector('[data-testid="server-sign-in-open"]') as HTMLElement).dataset.url)).toBe("https://claude.example/authorize?a=1");
+    await snap("server-sign-in-link.png");
+    // A wrong code says so, and it can be tried again.
+    await setInputValue('[data-testid="server-sign-in-code"]', "bad");
+    await clickPresent('[data-testid="server-sign-in-submit"]');
+    await waitForAttr('[data-testid="server-sign-in"]', "data-phase", "failed", 15_000);
+    expect(await text('[data-testid="server-sign-in-output"]')).toContain("Invalid code");
+    await snap("server-sign-in-failed.png");
+    await clickPresent('[data-testid="server-sign-in-retry"]');
+    await waitForAttr('[data-testid="server-sign-in"]', "data-phase", "link", 15_000);
+    await setInputValue('[data-testid="server-sign-in-code"]', "good");
+    await clickPresent('[data-testid="server-sign-in-submit"]');
+    await waitForAttr('[data-testid="server-sign-in"]', "data-phase", "done", 15_000);
+    await snap("server-sign-in-done.png");
+    await clickPresent('[data-testid="server-sign-in-close"]');
+    await waitGone('[data-testid="server-sign-in"]');
+    await waitForAttr(`[data-testid="server-credential-${key}-Work"]`, "data-signed-in", "1", 10_000);
+    await snap("server-credentials.png");
+    // The login is on the box alone: this computer's list did not change.
+    expect(existsSync(path.join(box, ".termic-server", "logins", "claude", "work", ".credentials.json"))).toBe(true);
+    expect((await browser.execute(() => window.__termic!.ipc.agentAccounts("claude", false))).accounts.map((a: any) => a.name)).not.toContain("Work");
+    // And on the server's own row, for every agent there.
+    await browser.execute(() => window.__termic!.useApp.getState().openSettings("servers"));
+    await waitVisible(`[data-testid="server-credential-${key}-Work"]`, 15_000);
+    await snap("server-credentials-servers-page.png");
+    await browser.execute(() => window.__termic!.useApp.getState().closeSettings());
+
+    // New task on the server offers the server's, and starts on the pick.
+    const projectId = await browser.execute((sid) => (window.__termic!.useApp.getState().projects.find((p: any) => p.server === sid) as any)?.id as string, serverId);
+    await browser.execute((pid) => window.__termic!.useUI.getState().openNewTask(pid), projectId);
+    await waitVisible('[role="dialog"] [data-testid="new-task-name"]', 20_000);
+    await clickPresent('[data-testid="rail-agent"]');
+    await clickWhenVisible('[role="dialog"] [data-cli="claude"]');
+    await waitVisible('[data-testid="new-task-credential-Work"]', 15_000);
+    await clickPresent('[data-testid="new-task-credential-Work"]');
+    await waitForAttr('[data-testid="new-task-credential-Work"]', "aria-checked", "true");
+    await snap("server-credentials-new-task.png");
+    await clickPresent('[data-testid="rail-task"]');
+    await setInputValue('[data-testid="new-task-name"]', "on-work");
+    await clickPresent('[data-testid="new-task-create"]');
+    const id = await browser.waitUntil(async () => browser.execute(() =>
+      (window.__termic!.useApp.getState().tasks.find((t: any) => t.name === "on-work" && !t.archived) as any)?.id as string | undefined),
+    { timeout: 60_000, timeoutMsg: "on-work never reached the store" }) as string;
+    const boxLogs = async () => String((await call({ cmd: "logs", task: id }))?.data?.data ?? "");
+    await browser.waitUntil(async () => (await boxLogs()).includes("runs on [work]"), { timeout: 30_000, timeoutMsg: "the task did not start on the picked credentials" });
+
+    // Its footer switches between the server's, and the agent comes back on
+    // the other one.
+    await openTask(id);
+    await waitVisible(`[data-task-id="${id}"] [data-testid="usage-chip"]`, 20_000);
+    await clickPresent(`[data-task-id="${id}"] [data-testid="usage-chip"]`);
+    await waitVisible('[data-testid="account-pick-main"]', 10_000);
+    expect(await text('[data-testid="account-heading"]')).toContain("Credentials on Local box");
+    await waitForAttr('[data-testid="account-in-use-Work"]', "data-on", "1");
+    await snap("server-credentials-footer.png");
+    await browser.execute(() => window.__termic!.usePrefs.getState().setConfirmBeforeAccountRestart(false));
+    await clickPresent('[data-testid="account-pick-main"]');
+    await browser.waitUntil(async () => (await boxLogs()).includes("runs on []"), { timeout: 30_000, timeoutMsg: "the agent did not come back on the main login" });
+    expect((await call({ cmd: "account", task: id, op: { op: "show" } })).data).toMatchObject({ current: "main", running: "main" });
+    await browser.execute(() => window.__termic!.usePrefs.getState().setConfirmBeforeAccountRestart(true));
+    await browser.execute((t) => window.__termic!.invoke("task_archive", { id: t }), id);
+    await call({ cmd: "credentials", op: { op: "remove", agent: "claude", name: "Work" } });
+    await browser.execute(() => window.__termic!.useApp.getState().loadAll());
+  });
+
   it("shows a server project's settings without this Mac's sandbox, secrets or code navigation", async () => {
     const pid = await browser.execute((sid) => (window.__termic!.useApp.getState().projects.find((p: any) => p.server === sid) as any)?.id as string, serverId);
     // Opening settings right after the previous case's dialog closed was

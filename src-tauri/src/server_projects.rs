@@ -569,6 +569,16 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_own_folder_goes_to_a_server_as_one_in_its_home() {
+        let home = crate::home_dir();
+        let mut env = vec![("CLAUDE_CONFIG_DIR".to_string(), format!("{home}/.next-claude")), ("A".into(), format!("{home}-old/x")), ("PATH".into(), format!("{home}/bin:/usr/bin")), ("B".into(), "opus".into())];
+        let before = env.clone();
+        home_to_tilde(&mut env);
+        assert_eq!(env[0].1, "~/.next-claude");
+        assert_eq!(env[1..], before[1..]);
+    }
+
+    #[test]
     fn another_servers_and_local_projects_are_left_alone() {
         let mut projects = vec![
             Project { id: "local".into(), name: "app".into(), root_path: "/Users/u/app".into(), ..Default::default() },
@@ -654,6 +664,7 @@ pub(crate) async fn server_kit(server: String, mut agents: Vec<termic_proto::Kit
         for a in &mut agents {
             // The agent's own block, already there, wins on a shared key.
             let mut env = crate::agent_spawn_env(Some(&a.id));
+            home_to_tilde(&mut a.env);
             env.append(&mut a.env);
             a.env = env;
         }
@@ -689,6 +700,63 @@ pub(crate) fn note_server_path(dir: &std::path::Path, server: &str) {
     if !p.iter().any(|(x, _)| *x == d) {
         p.push((d, Some(server.to_string())));
         p.sort_by_key(|(x, _)| std::cmp::Reverse(x.len()));
+    }
+}
+
+/// An agent entry's settings as a server means them: a folder in this
+/// computer's home (`CLAUDE_CONFIG_DIR` of a clone) is the same folder in the
+/// server's, which spells `~/` out (termic-server accounts.rs).
+pub(crate) fn home_to_tilde(env: &mut [(String, String)]) {
+    let home = crate::home_dir();
+    for (_, v) in env.iter_mut().filter(|(_, v)| !v.contains(':')) {
+        if let Some(rest) = v.strip_prefix(home.as_str()).filter(|r| r.is_empty() || r.starts_with('/')) {
+            *v = format!("~{rest}");
+        }
+    }
+}
+
+/// What a server answered an accounts call with, an older one's refusal said
+/// in words.
+fn accounts_reply(server: &str, req: Value) -> Result<termic_proto::ReplyData, String> {
+    let reply: termic_proto::Reply = serde_json::from_value(crate::remote_client::call(server, req, Some(std::time::Duration::from_secs(30)))?).map_err(|e| e.to_string())?;
+    match (reply.data, reply.error) {
+        (Some(d), _) => Ok(d),
+        (_, Some(e)) if e.message.contains("unknown variant") || e.code == termic_proto::ErrorCode::Unsupported => {
+            let name = crate::remote_client::server_name(server);
+            Err(format!("{name} runs an older termic-server without credentials of its own. Restart it from its row in Termic's sidebar to update it."))
+        }
+        (_, Some(e)) => Err(e.message),
+        _ => Err("the server gave an answer this Termic does not understand".into()),
+    }
+}
+
+/// `termic account` on a server's task: the server's own credentials
+/// (docs/agent-accounts.md "On a server"). It restarts the agent itself.
+pub(crate) fn task_account(server: &str, task: &str, op: &termic_proto::AccountOp) -> Result<termic_proto::AccountData, String> {
+    let d = match accounts_reply(server, json!({"cmd": "account", "task": task, "op": op}))? {
+        termic_proto::ReplyData::Account(d) => d,
+        _ => return Err("the server gave an answer this Termic does not understand".into()),
+    };
+    if *op != termic_proto::AccountOp::Show {
+        emit_all("termic://agent-accounts-changed", ());
+    }
+    Ok(d)
+}
+
+/// `--account` for a new task on a server: the server's name for it.
+pub(crate) fn account_named(server: &str, agent: &str, wanted: &str) -> Result<String, String> {
+    let termic_proto::ReplyData::Credentials(d) = accounts_reply(server, json!({"cmd": "credentials", "op": {"op": "list"}}))? else {
+        return Err("the server gave an answer this Termic does not understand".into());
+    };
+    let list = d.agents.into_iter().find(|a| a.agent == agent).map(|a| a.credentials).unwrap_or_default();
+    match list.iter().find(|c| c.name.eq_ignore_ascii_case(wanted)).or_else(|| list.iter().find(|c| c.label.eq_ignore_ascii_case(wanted))) {
+        Some(c) if c.signed_in => Ok(c.name.clone()),
+        Some(c) => Err(format!("{} is not signed in on {} yet", c.label, crate::remote_client::server_name(server))),
+        None => Err(format!(
+            "agent \"{agent}\" has no account \"{wanted}\" on {} (have: {})",
+            crate::remote_client::server_name(server),
+            list.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", ")
+        )),
     }
 }
 

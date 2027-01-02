@@ -38,6 +38,7 @@ struct Inner {
     taps: Vec<(u64, mpsc::Sender<TapMsg>)>,
     closed: Option<String>,
     exited: bool,
+    ok: bool,
     last_output: Option<Instant>,
     last_input: Option<Instant>,
     /// A prompt delivery, or the spawn itself: activity without output,
@@ -114,8 +115,10 @@ impl Pty {
         {
             let p = pty.clone();
             std::thread::spawn(move || {
-                let _ = child.wait();
-                p.inner.lock().unwrap().exited = true;
+                let ok = child.wait().is_ok_and(|s| s.success());
+                let mut g = p.inner.lock().unwrap();
+                (g.exited, g.ok) = (true, ok);
+                drop(g);
                 notify();
             });
         }
@@ -284,6 +287,11 @@ impl Pty {
 
     pub fn bracketed(&self) -> bool {
         self.inner.lock().unwrap().bracketed
+    }
+
+    /// It ended, and said all went well.
+    pub fn exit_ok(&self) -> bool {
+        self.inner.lock().unwrap().ok
     }
 
     pub fn exited(&self) -> bool {

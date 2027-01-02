@@ -23,7 +23,7 @@
 // FIXED service name will report itself signed out when its config dir moves
 // (its settings went with it) while the credential stays shared. "It said
 // signed out" is therefore necessary but not sufficient. That is why copilot
-// and muse are listed with no check rather than a passing one, and why gemini
+// and muse are listed with no check rather than a passing one, and why agy
 // is probed WITH the companion variable that pins it to file storage.
 
 import { execFileSync } from "node:child_process";
@@ -41,11 +41,11 @@ const AGENTS = [
   // under a FIXED service name, so COPILOT_HOME cannot isolate it and termic
   // does not offer it a second account (agent_dirs::login_unsupported_reason).
   { id: "copilot",  env: "COPILOT_HOME",      probe: ["--version"],                        signedOut: null, note: "no second account: its keyring service name is fixed" },
-  // gemini needs its COMPANION variable to isolate for real: without it the
-  // relocation moves settings.json (so it complains about a missing auth
-  // method) while the OAuth token stays in a fixed keyring slot. Probing WITH
+  // agy reads none of gemini's variables: what moves it is HOME, and only with
+  // its file storage, or a Mac still finds the one Keychain item. Probing WITH
   // the companion is the only honest check, since that is how termic spawns it.
-  { id: "gemini",   env: "GEMINI_CLI_HOME",   probe: ["-p", "say OK"],                     signedOut: /auth|sign|login|credential/i, also: { GEMINI_FORCE_FILE_STORAGE: "true" } },
+  // `agy models` needs a sign-in and runs no prompt.
+  { id: "agy",      env: "HOME",              probe: ["models"],                           signedOut: /sign in|not signed in|authentication required/i, also: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } },
   { id: "grok",     env: "GROK_HOME",         probe: ["-p", "say OK"],                     signedOut: /not signed in|grok login/i },
   // opencode PRINTS the store it resolved plus a count, so the count is the
   // signal: "0 credentials" under a relocated root means the login followed.

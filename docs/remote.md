@@ -223,6 +223,11 @@ and, when its agent runs, asks the window to restart it there
 (`account_restart` RPC), which resumes the conversation. An account
 that is not signed in is refused: the phone cannot run a login. `auto`
 is the agent's automatic switch, for every task of it.
+A task on a server uses the SERVER's credentials, never this computer's:
+the same call is passed on to it. Keeping several there and signing in to
+one (`credentials`, capability `credentials`, termic-server only) works
+from a desktop and from a phone connected straight to it:
+[agent-accounts.md](agent-accounts.md) "On a server".
 
 **Usage** (capability `usage`): each task row carries its agent's plan
 usage as the footer shows it, `usage: {session?, weekly?, account?,
@@ -837,12 +842,15 @@ decides whether it works here too. Change this table with it.
 |---|---|---|
 | List, read, send, answer, terminal, stop, start, rename, pin, archive, send pictures | yes | yes |
 | New task: worktree, main checkout, existing branch, base, prompt or a library one, YOLO, creation log | yes | yes |
-| New task: from a pull request, sandboxed, with a chosen account | yes (not for a server's project: no pull request, no sandbox) | no |
+| New task: with chosen credentials | yes | yes, the server's own |
+| Switch a task's credentials | yes | yes |
+| Add credentials and sign in to them | no, on the computer | yes |
+| New task: from a pull request, sandboxed | yes (not for a server's project) | no |
 | Groups: make, join, leave, name | yes | yes |
 | A task named by its agent's own title | yes | yes |
 | Dictate and call | Claude, Codex, Antigravity on a Mac; Claude on a server | Claude |
 | Relay, direct path (WebRTC), notifications | yes | yes |
-| More agents or terminals in a task, run scripts, plans, agents' accounts | yes | not yet |
+| More agents or terminals in a task, run scripts, plans | yes | not yet |
 | Pictures and videos an agent shows | yes (not from a server's agent) | no |
 | `exec`, adding projects, `quit`, other phones | no | no |
 

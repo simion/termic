@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/Tooltip";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { useApp } from "@/store/app";
+import { useMachine } from "@/lib/remote";
 import { accountLabel, pillOrder } from "@/lib/accountPill";
 import { SWITCH_AT_PERCENT } from "@/lib/autoSwitch";
 import type { AgentAccountsView } from "@/lib/types";
@@ -31,6 +32,8 @@ export function AccountSwitcher({ agentId, view, sw, onNavigate }: {
   onNavigate: () => void;
 }) {
   const { t } = useTranslation("task");
+  // Which computer's credentials these are: a server's are its own.
+  const server = useMachine(view.server)?.name;
   const { candidate, offering, auto, notice, label, running, pick, makeDefault, toggleAuto } = sw;
   return (
     <div className="border-t border-[var(--color-border-soft)] p-1.5">
@@ -66,8 +69,8 @@ export function AccountSwitcher({ agentId, view, sw, onNavigate }: {
           </span>
         </button>
       )}
-      <div className="px-2 pb-1.5 pt-1 text-[11px] uppercase tracking-wide opacity-50">
-        {t("accounts.credentials")}
+      <div data-testid="account-heading" className="px-2 pb-1.5 pt-1 text-[11px] uppercase tracking-wide opacity-50">
+        {server ? t("accounts.credentialsOn", { server }) : t("accounts.credentials")}
       </div>
       {pillOrder(view!).map(a => (
         // A row, not a button: it holds two actions, and a button cannot
@@ -85,7 +88,7 @@ export function AccountSwitcher({ agentId, view, sw, onNavigate }: {
             data-testid={`account-pick-${a.name}`}
             onClick={() => { onNavigate(); void pick(a.name); }}
             title={a.signedIn ? undefined
-              : t("accounts.noLoginTitle", { name: a.label ?? a.name })}
+              : server ? t("accounts.noLoginTitleOn", { name: a.label ?? a.name, server }) : t("accounts.noLoginTitle", { name: a.label ?? a.name })}
             className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-[13px]"
           >
             {/* A radio, on the left where the eye starts: which account THIS
@@ -173,7 +176,7 @@ export function AccountSwitcher({ agentId, view, sw, onNavigate }: {
           className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-[var(--color-border-soft)] px-2 pb-1 pt-2 text-left text-[12.5px] text-[var(--color-fg-dim)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]"
         >
           <KeyRound className="h-3.5 w-3.5 shrink-0 opacity-70" />
-          {t("accounts.manage")}
+          {server ? t("accounts.manageOn", { server }) : t("accounts.manage")}
         </button>
       )}
       {/* The opt-in, in the menu the user is already in when they switch by

@@ -37,7 +37,7 @@ impl Kits {
         Kits { path, kit: Mutex::new(kit) }
     }
 
-    fn get(&self) -> Kit {
+    pub fn get(&self) -> Kit {
         self.kit.lock().unwrap().clone()
     }
 
@@ -97,25 +97,31 @@ impl Git for BoxGit<'_> {
     }
 }
 
+/// Which of `programs` a login shell finds here, in order.
+pub fn on_path(programs: &[String]) -> Result<Vec<bool>, Fail> {
+    let mut c = std::process::Command::new("/bin/sh");
+    c.args(["-lc", worktree::WHICH_SH, "sh"]).args(programs);
+    let out = c.stdin(std::process::Stdio::null()).output().map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
+    let mut found: Vec<bool> = String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim() == "1").collect();
+    found.resize(programs.len(), false);
+    Ok(found)
+}
+
 /// The agents the desktop has that are on this box.
 pub fn agents(d: &Arc<Daemon>) -> Result<ReplyData, Fail> {
     let kit = d.kits.get();
     if kit.agents.is_empty() {
         return Err(no_kit());
     }
-    let found = {
-        let mut c = std::process::Command::new("/bin/sh");
-        c.args(["-lc", worktree::WHICH_SH, "sh"]).args(kit.agents.iter().map(|a| a.argv.first().map(String::as_str).unwrap_or_default()));
-        let out = c.stdin(std::process::Stdio::null()).output().map_err(|e| fail(ErrorCode::Internal, e.to_string()))?;
-        String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim() == "1").collect::<Vec<_>>()
-    };
+    let found = on_path(&kit.agents.iter().map(|a| a.argv.first().cloned().unwrap_or_default()).collect::<Vec<_>>())?;
     let agents = kit
         .agents
         .iter()
         .enumerate()
         .map(|(i, a)| {
             let here = found.get(i).copied().unwrap_or(false);
-            AgentEntry { id: a.id.clone(), kind: "agent".into(), enabled: true, installed: Some(here), usable: here, accounts: Vec::new(), default_account: None, account_labels: Default::default() }
+            let (accounts, default_account, account_labels) = crate::accounts::offer(d, &a.id);
+            AgentEntry { id: a.id.clone(), kind: "agent".into(), enabled: true, installed: Some(here), usable: here, accounts, default_account, account_labels }
         })
         .collect();
     Ok(ReplyData::Agents(AgentsData { agents }))
@@ -153,6 +159,8 @@ pub struct Ask {
     pub base: Option<String>,
     pub checkout: Option<String>,
     pub yolo: bool,
+    /// The credentials to run on, by name or label (accounts.rs).
+    pub account: Option<String>,
 }
 
 /// `{KEY}` in `s`, filled in; anything else in braces stays.
@@ -215,6 +223,7 @@ pub fn new(d: &Arc<Daemon>, ask: Ask, say: &mut dyn FnMut(String)) -> Result<Rep
     let set = d.kits.project(&project.id);
     let wanted = ask.agent.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| set.default_agent.clone());
     let agent = kit.agents.iter().find(|a| a.id == wanted && !a.argv.is_empty()).ok_or_else(|| fail(ErrorCode::NotFound, format!("no agent \"{wanted}\" on this server")))?;
+    let account = ask.account.as_deref().filter(|a| !a.is_empty()).map(|a| crate::accounts::pick(d, &agent.id, a)).transpose()?;
     let body = ask.prompt_ref.as_deref().map(|s| prompt_named(&kit, s)).transpose()?.and_then(|p| p.body);
     let prompt = [body, ask.prompt.filter(|p| !p.trim().is_empty())].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
     if prompt.len() > MAX_PROMPT {
@@ -241,6 +250,7 @@ pub fn new(d: &Arc<Daemon>, ask: Ask, say: &mut dyn FnMut(String)) -> Result<Rep
         agent_args: ask.agent_args,
         created: util::rfc3339(util::now_secs()),
         yolo: ask.yolo,
+        account,
         auto_name,
         ..Default::default()
     };

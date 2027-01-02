@@ -19,6 +19,7 @@
 // its prompt through lib/agentDelivery.ts, the same delivery `termic new`
 // uses. What happens when a run ends lives in lib/schedules/watcher.ts.
 
+import { serverTaskAccount, setTaskAccount } from "@/lib/serverCredentials";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
 import { usePromptLibrary } from "@/store/prompts";
@@ -268,6 +269,12 @@ async function fireRunClaimed(
   // The account override first: the spawn reads it (D1, runs inherit it).
   for (const [agent, account] of Object.entries(spec.accounts)) {
     await ipc.taskSetAccount(run.id, agent, account).catch(() => {});
+  }
+  // A server keeps its tasks' own, so the parent's is asked for there.
+  const server = st.projects.find(p => p.id === parent.project_id)?.server;
+  if (server) {
+    await serverTaskAccount(server, parentId)
+      .then(a => a.current ? setTaskAccount(run.id, run.cli, a.current, server) : undefined).catch(() => {});
   }
   // Before anything mounts, so the first spawn composes UNATTENDED_SPAWN_ARGS
   // and a startup menu cannot swallow the prompt.

@@ -168,6 +168,9 @@ export default {
   accounts: {
     switchOffer: "已超过 {{percent}}%。切换到 <b>{{candidate}}</b>",
     credentials: "凭据",
+    credentialsOn: "{{server}} 上的凭据",
+    noLoginTitleOn: "{{name}} 在 {{server}} 上还没有登录。选择它即可在那里登录。",
+    manageOn: "管理 {{server}} 上的凭据",
     noLoginTitle: "{{name}} 尚未登录。选择它会打开一个标签，你可以在其中运行此智能体自身的登录命令。",
     signIn: "登录",
     addAnother: "添加另一个账号...",

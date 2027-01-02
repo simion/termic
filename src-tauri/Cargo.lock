@@ -6572,6 +6572,7 @@ name = "termic-remote"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "dunce",
  "libc",
  "rcgen",
  "ring",
@@ -6581,7 +6582,9 @@ dependencies = [
  "serde_json",
  "snow",
  "str0m",
+ "tempfile",
  "vt100",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

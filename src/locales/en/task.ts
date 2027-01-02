@@ -175,6 +175,9 @@ export default {
   accounts: {
     switchOffer: "Over {{percent}}%. Switch to <b>{{candidate}}</b>",
     credentials: "Credentials",
+    credentialsOn: "Credentials on {{server}}",
+    noLoginTitleOn: "{{name}} has no login on {{server}} yet. Picking it lets you sign in there.",
+    manageOn: "Manage credentials on {{server}}",
     noLoginTitle: "{{name}} has no login yet. Picking it opens a tab where you can run this agent's own login.",
     signIn: "sign in",
     addAnother: "Add another account...",

@@ -20,8 +20,10 @@ import * as ipc from "@/lib/ipc";
 import type { AccountView, AgentAccountsView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, nonce }: {
+export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, nonce, dormant }: {
   agentId: string;
+  /** What to show while no set is named, in place of nothing. */
+  dormant?: React.ReactNode;
   /** Bumped by the card when the OTHER accounts component changed something.
    *  A prop, not a `key`: remounting on every add unmounted this row, which
    *  then rendered nothing until its refetch landed, and that gap is the
@@ -54,7 +56,8 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
 
   // Nothing until the user has named a credential set: the dormant state is
   // the header's "Second account" (`AgentAccountsAction`).
-  if (!view || (view.accounts.length === 0 && !adding)) return null;
+  if (!view) return null;
+  if (view.accounts.length === 0 && !adding) return view.supported ? dormant ?? null : null;
 
   /** Is this the first time? Then the form asks for TWO names. */
   const first = view.accounts.length === 0;
@@ -168,6 +171,7 @@ export function AgentAccountsRow({ agentId, onEmptied, adding, onDoneAdding, non
         const a = view.accounts.find(x => x.name === open);
         return a && (
           <AccountDetails key={a.name} agentId={agentId} a={a} label={a.label ?? a.name} mainName={mainName}
+            onShare={(item, shared) => ipc.accountSetShare(agentId, a.name, item, shared)} onLabel={l => ipc.accountSetLabel(agentId, a.name, l)}
             onClose={() => setOpen(null)} onChanged={refresh} onError={setErr} onRemove={() => remove(a.name)} />
         );
       })()}
@@ -252,9 +256,14 @@ function AccountRow({ agentId, a, open, onToggle, onChanged }: {
 
 /** An account's details, open in place: its name, what it shares with the
  *  main login (extra accounts), and Remove. */
-function AccountDetails({ agentId, a, label, mainName, onClose, onChanged, onError, onRemove }: {
+export function AccountDetails({ agentId, a, label, mainName, removeNote, onShare, onLabel, onClose, onChanged, onError, onRemove }: {
   agentId: string; a: AccountView; label: string; mainName: string;
-  onClose: () => void; onChanged: () => void; onError: (e: string | null) => void; onRemove: () => void;
+  /** A server's list (ServerCredentials) says where the login stays. */
+  removeNote?: string;
+  onShare: (item: string, shared: boolean) => Promise<void>;
+  onLabel: (label: string) => Promise<void>;
+  /** Null: not one that can go (a server's main login). */
+  onClose: () => void; onChanged: () => void; onError: (e: string | null) => void; onRemove: (() => void) | null;
 }) {
   const { t } = useTranslation("settings");
   const [busy, setBusy] = useState<string | null>(null);
@@ -263,14 +272,14 @@ function AccountDetails({ agentId, a, label, mainName, onClose, onChanged, onErr
   const share = a.share ?? [];
   const set = async (key: string, shared: boolean) => {
     setBusy(key);
-    try { await ipc.accountSetShare(agentId, a.name, key, shared); onError(null); onChanged(); }
+    try { await onShare(key, shared); onError(null); onChanged(); }
     catch (e) { onError(String(e)); }
     finally { setBusy(null); }
   };
   const saveLabel = async () => {
     if (saving.current || draft.trim() === label) return;
     saving.current = true;
-    try { await ipc.accountSetLabel(agentId, a.name, draft); onError(null); onChanged(); }
+    try { await onLabel(draft); onError(null); onChanged(); }
     catch (e) { onError(String(e)); setDraft(label); }
     finally { saving.current = false; }
   };
@@ -310,13 +319,13 @@ function AccountDetails({ agentId, a, label, mainName, onClose, onChanged, onErr
         </>
       )}
 
-      <div className="mt-4 flex items-center gap-3">
+      {onRemove && <div className="mt-4 flex items-center gap-3">
         <button type="button" data-testid={`account-remove-${agentId}-${a.name}`} onClick={onRemove}
           className="rounded text-[13px] text-[var(--color-err)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]">
           {t("agents.accounts.removeAria", { name: label })}
         </button>
-        <span className="text-[12px] text-[var(--color-fg-faint)]">{t("agents.accounts.removeNote")}</span>
-      </div>
+        <span className="text-[12px] text-[var(--color-fg-faint)]">{removeNote ?? t("agents.accounts.removeNote")}</span>
+      </div>}
     </div>
   );
 }

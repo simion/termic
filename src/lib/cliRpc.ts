@@ -46,7 +46,6 @@ import {
   taskRename,
   taskSetPinned,
   taskReorder,
-  taskSetAccount,
   taskSetYolo,
   tasksList,
   taskLinkSpawn,
@@ -79,6 +78,7 @@ import { slugify } from "@/lib/utils";
 import { checkoutTaskName, remoteNames } from "@/lib/existingBranch";
 import { padHandler } from "@/lib/scratchCli";
 import { restartAgentForAccount } from "@/lib/accountRestart";
+import { setTaskAccount } from "@/lib/serverCredentials";
 import { scheduleHandler } from "@/lib/scheduleCli";
 import type { CreatedBy, CreateMultiMember, CreateTaskArgs, SandboxMode, Task, TerminalTab } from "@/lib/types";
 import {
@@ -515,7 +515,7 @@ async function newTaskHandler(raw: unknown, progress: Progress): Promise<{ taskI
   // (The import path carried yolo in the create payload itself.)
   if (!importing && p.yolo) await taskSetYolo(task.id, true).catch(() => {});
   // Not swallowed: a task on the wrong account spends the wrong budget.
-  if (p.account) await taskSetAccount(task.id, task.cli, p.account);
+  if (p.account) await setTaskAccount(task.id, task.cli, p.account, useApp.getState().projects.find(x => x.id === task.project_id)?.server ?? null);
   if (typeof p.prompt === "string" && p.prompt) markUnattendedSpawn(task.id);
   // Before loadAll, so the row appears already inside its group rather than
   // popping into it a beat later. Cosmetic, so a failure (the parent was

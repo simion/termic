@@ -95,7 +95,7 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
     let ClientMsg::Hello { name, caps, .. } = hello else { return };
     let name = phone.as_ref().map(|p| p.1.clone()).unwrap_or(name);
     let wants_tasks = caps.iter().any(|c| c == caps::TASKS);
-    let mut offers = vec![caps::CALL, caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::RESIZE];
+    let mut offers = vec![caps::CALL, caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::RESIZE, caps::ACCOUNTS, caps::CREDENTIALS];
     if phone.is_some() {
         offers.extend([caps::NOISE, caps::CHAT, caps::AWAY, caps::RTT, caps::NEW_TASK]);
         offers.extend(voice::available().then_some(caps::VOICE));
@@ -241,7 +241,7 @@ fn phone_may(cmd: &Command) -> bool {
     match cmd {
         C::List { .. } | C::Status { .. } | C::Send { .. } | C::Wait { .. } | C::Archive { .. } | C::Stop { .. } | C::Open { .. }
         | C::New { .. } | C::Agents | C::Prompts { .. } | C::Group { .. } | C::Rename { .. } | C::Pin { .. }
-        | C::Logs { .. } | C::Diff { .. } | C::ProjectList | C::ClipboardImage { .. } => true,
+        | C::Logs { .. } | C::Diff { .. } | C::ProjectList | C::ClipboardImage { .. } | C::Account { .. } | C::Credentials { .. } => true,
 
         // The owner's, at a computer.
         C::Exec { .. } | C::Quit { .. } | C::Kit { .. } | C::TaskPut { .. } | C::ProjectAdd { .. } | C::ProjectRemove { .. } | C::Phone { .. } => false,
@@ -252,7 +252,7 @@ fn phone_may(cmd: &Command) -> bool {
 
         // A phone has these through a desktop, and not here yet.
         C::Tab { .. } | C::TabRename { .. } | C::TabClose { .. } | C::Prop { .. } | C::Notify { .. } | C::Show { .. } | C::Plan { .. }
-        | C::Account { .. } | C::Mark { .. } | C::Move { .. } | C::Run { .. } | C::Apply { .. } | C::LastResult { .. }
+        | C::Mark { .. } | C::Move { .. } | C::Run { .. } | C::Apply { .. } | C::LastResult { .. }
         | C::PadList { .. } | C::PadNew { .. } | C::PadWrite { .. } | C::PadRead { .. } | C::PadRemove { .. } | C::PadClear { .. }
         | C::ScheduleList { .. } | C::ScheduleShow { .. } | C::ScheduleSet { .. } | C::ScheduleRun { .. } | C::ScheduleDelete { .. } => false,
     }
@@ -575,7 +575,8 @@ fn pty_open(s: &Arc<Session>, pid: String, cwd: &str, argv: Vec<String>, env: Ve
     let running = {
         let mut map = s.d.ptys.lock().unwrap();
         // Ended PTYs nobody came back for go now.
-        map.retain(|_, p| !p.exited());
+        // A login's end is read by whoever started it (accounts.rs).
+        map.retain(|c, p| !p.exited() || c.starts_with("signin:"));
         map.get(&pid).cloned()
     };
     let p = match running {

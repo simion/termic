@@ -2660,7 +2660,7 @@ pub fn command_prefix(target: &Target) -> Result<String, String> {
         Target::Server { agent, home, .. } => format!(
             "{}/{}/{}/",
             home.trim_end_matches('/'),
-            state_dir(&base_of(agent))?,
+            server_rel(agent)?,
             SCRIPT_DIR
         ),
     })
@@ -7408,13 +7408,27 @@ pub(crate) fn sync_server(server: &str, cwd: &Path) {
     servers_synced().lock().unwrap().insert(server.to_string());
 }
 
+/// An agent's config dir in a server's home: a clone's own (its
+/// CLAUDE_CONFIG_DIR, which its starts there use too), else the agent's.
+/// codex trusts hooks through `~/.codex` alone.
+fn server_rel(agent: &str) -> Result<String, String> {
+    let base = base_of(agent);
+    let usual = state_dir(&base)?;
+    if base == agent || base == "codex" {
+        return Ok(usual.to_string());
+    }
+    let home = PathBuf::from(crate::home_dir());
+    let own = crate::agent_dirs::instance_config_dir(&crate::load_settings_inner().agents, agent, &home);
+    Ok(own.and_then(|d| d.strip_prefix(&home).ok().map(|r| r.to_string_lossy().replace('\\', "/"))).unwrap_or_else(|| usual.to_string()))
+}
+
 fn sync_one_on_server(
     target: &Target,
     base: &str,
     home: &str,
     sh: &dyn Fn(&str, &[&str], Option<&[u8]>) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    let remote = format!("{}/{}", home.trim_end_matches('/'), state_dir(base)?);
+    let remote = format!("{}/{}", home.trim_end_matches('/'), server_rel(target.agent())?);
     let mut rels: Vec<String> = vec![settings_rel(base).to_string(), SCRIPT_DIR.to_string()];
     // codex's trust entries live in its config.toml; a slot agent's
     // second config is its own file.

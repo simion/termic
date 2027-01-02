@@ -1001,6 +1001,184 @@ fn a_phone_starts_tasks_with_no_computer_connected() {
     wait_path_gone(&path);
 }
 
+/// The box's own credentials (docs/agent-accounts.md, "On a server"), driven
+/// by a phone with no desktop around: a second login signed in to by link and
+/// code, a task started on it, moved back with its conversation, and a
+/// desktop's start landing on the same one.
+#[test]
+fn a_phone_adds_credentials_signs_in_and_moves_a_task() {
+    let e = Env::new("creds");
+    let repo = e.repo();
+    let home = e.root.join("home");
+    // Two agents whose logins behave as the real ones do on a box with no
+    // browser. Found by the login shell, as the real ones are.
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude/CLAUDE.md"), "be brief").unwrap();
+    std::fs::write(home.join(".profile"), "PATH=\"$HOME/bin:$PATH\"\n").unwrap();
+    let write = |name: &str, body: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(bin.join(name), body).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write("claude", r#"#!/bin/sh
+if [ "$1 $2" = "auth login" ]; then
+  printf 'visit:\nhttps://claude.example/authorize?a=1\nPaste code here > '
+  IFS= read -r c
+  if [ "$c" = good ]; then echo '{}' > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"; exit 0; fi
+  echo 'Invalid code'; exit 1
+fi
+printf 'runs on [%s] %s\r\n> ' "${CLAUDE_CONFIG_DIR##*/}" "$*"
+while IFS= read -r l; do printf 'echo: %s\r\n> ' "$l"; done
+"#);
+    write("codex", "#!/bin/sh\nprintf 'Open\\n  https://auth.example/device\\nEnter\\n  AB12-CD34E\\n'\nsleep 1\necho '{}' > \"$CODEX_HOME/auth.json\"\n");
+
+    let (mut a, mut b) = e.bridge();
+    a.ok(json!({"cmd":"project_add","path": repo}));
+    let project = a.ok(json!({"cmd":"project_list"}))["projects"][0]["id"].as_str().unwrap().to_string();
+    a.ok(json!({"cmd":"kit","agents":[{"id":"claude","base":"claude","argv":["claude","--session-id","{UUID}"],"env":[]}],"prompts":[],"projects":[{"id":project,"default_agent":"claude"}]}));
+    let l = read_link(&a.ok(json!({"cmd":"phone","op":{"do":"add","id":PHONE,"name":"Pixel"}})));
+    let mut p = phone(&l).unwrap();
+    let ServerMsg::Welcome { caps, .. } = &p.welcome else { panic!() };
+    assert!(caps.contains(&"accounts".to_string()) && caps.contains(&"credentials".to_string()), "{caps:?}");
+
+    let creds = |c: &mut Client, op: Value| c.ok(json!({"cmd":"credentials","op":op}));
+    let of = |v: &Value, agent: &str| v["agents"].as_array().unwrap().iter().find(|x| x["agent"] == agent).unwrap().clone();
+    // One login each, the one the agent has anyway, and nothing to pick.
+    let v = of(&creds(&mut p, json!({"op":"list"})), "claude");
+    assert_eq!((v["installed"].as_bool(), v["credentials"].as_array().unwrap().len()), (Some(true), 1), "{v}");
+    assert_eq!((v["credentials"][0]["label"].as_str(), v["credentials"][0]["is_default"].as_bool()), (Some("Main login"), Some(true)));
+    assert_eq!(p.ok(json!({"cmd":"agents"}))["agents"][0].get("accounts"), None);
+
+    let v = creds(&mut p, json!({"op":"add","agent":"claude","name":"Work"}));
+    assert_eq!(of(&v, "claude")["credentials"][1]["signed_in"], false, "made, and empty");
+    for (op, why) in [
+        (json!({"op":"add","agent":"claude","name":"work!"}), "already something like"),
+        (json!({"op":"add","agent":"claude","name":"main"}), "already something like"),
+        (json!({"op":"add","agent":"grok","name":"x"}), "cannot hold"),
+        (json!({"op":"remove","agent":"claude","name":"main"}), "main login"),
+        (json!({"op":"default","agent":"claude","name":"nope"}), "no credentials"),
+        (json!({"op":"sign_in_code","agent":"claude","name":"Work","code":"good"}), "has ended"),
+    ] {
+        let r = p.call(json!({"cmd":"credentials","op":op}));
+        assert!(r["error"]["message"].as_str().unwrap_or_default().contains(why), "{op}: {r}");
+    }
+    // Nobody starts on one with no login in it.
+    let new = |name: &str, account: &str| json!({"cmd":"new","name":name,"project":"repo","mode":"main","agent":"claude","account":account});
+    let r = p.call(new("early", "Work"));
+    assert!(r["error"]["message"].as_str().unwrap_or_default().contains("not signed in"), "{r}");
+
+    // Sign in: the link, a wrong code, and the right one.
+    let wait = |p: &mut Client, agent: &str, what: &str, f: &dyn Fn(&Value) -> bool| {
+        let until = Instant::now() + T;
+        loop {
+            let v = creds(p, json!({"op":"list"}));
+            if let Some(s) = v["sign_ins"].as_array().and_then(|l| l.iter().find(|s| s["agent"] == agent && f(s))) {
+                return s.clone();
+            }
+            assert!(Instant::now() < until, "{what}: {v}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    for (code, ok) in [("bad", false), ("good", true)] {
+        creds(&mut p, json!({"op":"sign_in","agent":"claude","name":"Work"}));
+        let s = wait(&mut p, "claude", "the link", &|s| s["url"].is_string());
+        assert_eq!((s["url"].as_str(), s["takes_code"].as_bool(), s["running"].as_bool()), (Some("https://claude.example/authorize?a=1"), Some(true), Some(true)));
+        creds(&mut p, json!({"op":"sign_in_code","agent":"claude","name":"Work","code":code}));
+        let s = wait(&mut p, "claude", "its end", &|s| s["running"] == false);
+        assert_eq!(s["done"].as_bool(), Some(ok), "{s}");
+        assert_eq!(s["output"].as_str().unwrap_or_default().contains("Invalid code"), !ok, "{s}");
+    }
+    let v = creds(&mut p, json!({"op":"sign_in_end","agent":"claude","name":"Work"}));
+    assert!(v["sign_ins"].is_null(), "{v}");
+    assert_eq!(of(&v, "claude")["credentials"][1]["signed_in"], true);
+    let store = e.srv().join("logins/claude/work");
+    assert_eq!(std::fs::read_to_string(store.join("CLAUDE.md")).unwrap(), "be brief", "it shares all but the login");
+    assert!(!home.join(".claude/.credentials.json").exists(), "the main login is not touched");
+    // Codex shows a code to type on its page, and takes none back.
+    creds(&mut p, json!({"op":"add","agent":"codex","name":"Work"}));
+    creds(&mut p, json!({"op":"sign_in","agent":"codex","name":"Work"}));
+    let s = wait(&mut p, "codex", "its code", &|s| s["code"].is_string());
+    assert_eq!((s["code"].as_str(), s["takes_code"].as_bool()), (Some("AB12-CD34E"), Some(false)));
+    wait(&mut p, "codex", "signed in", &|s| s["done"] == true);
+
+    // A task on it, moved to the main login and back; it continues.
+    assert_eq!(p.ok(json!({"cmd":"agents"}))["agents"][0]["accounts"], json!(["main", "Work"]));
+    p.ok(new("t", "work"));
+    p.send(&ClientMsg::TermOpen { task: "t".into(), tab: None });
+    let first = p.term_until("runs on [work]");
+    let sid = first.split("--session-id ").nth(1).unwrap()[..36].to_string();
+    let dir = store.join("projects");
+    assert!(!dir.exists(), "no conversations to share yet");
+    let d = home.join(".claude/projects").join(termic_remote::transcript::claude_project_dir_name(&repo.to_string_lossy()));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join(format!("{sid}.jsonl")), "{}\n").unwrap();
+    let at = |p: &mut Client, op: Value| p.ok(json!({"cmd":"account","task":"t","op":op}));
+    let v = at(&mut p, json!({"op":"show"}));
+    assert_eq!((v["current"].as_str(), v["can_auto"].as_bool()), (Some("Work"), Some(false)));
+    // The main login was never signed in to, so a phone is not sent there.
+    if cfg!(target_os = "linux") {
+        let r = p.call(json!({"cmd":"account","task":"t","op":{"op":"use","name":"main"}}));
+        assert!(r["error"]["message"].as_str().unwrap_or_default().contains("not signed in"), "{r}");
+    }
+    std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+    let v = at(&mut p, json!({"op":"use","name":"main"}));
+    assert_eq!((v["current"].as_str(), v["restarted"].as_bool()), (Some("main"), Some(true)));
+    p.send(&ClientMsg::TermOpen { task: "t".into(), tab: None });
+    p.term_until(&format!("runs on [] --resume {sid}"));
+    let v = at(&mut p, json!({"op":"use","name":"Work"}));
+    assert_eq!(v["restarted"], true);
+    p.send(&ClientMsg::TermOpen { task: "t".into(), tab: None });
+    p.term_until(&format!("runs on [work] --resume {sid}"));
+    assert!(dir.join(d.file_name().unwrap()).is_dir(), "the conversations are shared");
+
+    // A desktop: it only writes the pick down, and its own start of the agent
+    // lands there. Its record of the task does not undo it.
+    let id = p.ok(json!({"cmd":"list"}))["tasks"][0]["id"].as_str().unwrap().to_string();
+    let v = a.ok(json!({"cmd":"account","task":id,"op":{"op":"use","name":"main","stage":true}}));
+    assert_eq!((v["current"].as_str(), v["restarted"].as_bool()), (Some("main"), Some(false)));
+    creds(&mut a, json!({"op":"default","agent":"claude","name":"Work"}));
+    let v = a.ok(json!({"cmd":"account","task":id,"op":{"op":"use","name":"","stage":true}}));
+    assert_eq!(v["current"], "Work", "no pick of its own: the default");
+    a.ok(json!({"cmd":"stop","task":id}));
+    a.ok(json!({"cmd":"task_put","task": id,"name":"t","project": project,"path": repo,"branch":"main","base_branch":"main","agent":"claude","is_main_checkout":true}));
+    a.send(&ClientMsg::PtyOpen { pid: format!("{id}:agent"), cwd: repo.display().to_string(), argv: vec!["claude".into(), "desk".into()], env: vec![], cols: 120, rows: 40, seen: None });
+    let mut acc = String::new();
+    a.wait_for("the desktop's start on Work", |m| match m {
+        ServerMsg::PtyData { data, .. } => { acc.push_str(&String::from_utf8_lossy(&termic_remote::unb64(data).unwrap())); acc.contains("runs on [work] desk").then_some(()) }
+        _ => None,
+    });
+    // An agent entry with a login place of its own keeps it, in this home.
+    a.send(&ClientMsg::PtyKill { pid: format!("{id}:agent") });
+    a.send(&ClientMsg::PtyOpen { pid: format!("{id}:agent"), cwd: repo.display().to_string(), argv: vec!["claude".into(), "clone".into()], env: vec![("CLAUDE_CONFIG_DIR".into(), "~/.next-claude".into())], cols: 120, rows: 40, seen: None });
+    acc.clear();
+    a.wait_for("the clone's own place", |m| match m {
+        ServerMsg::PtyData { data, .. } => { acc.push_str(&String::from_utf8_lossy(&termic_remote::unb64(data).unwrap())); acc.contains("runs on [.next-claude] clone").then_some(()) }
+        _ => None,
+    });
+
+    // A second tab of the same agent is on the task's too; a shell is on none.
+    let mut tab = |id2: &str, kind: &str, want: &str| {
+        a.send(&ClientMsg::PtyOpen { pid: format!("{id}:{id2}"), cwd: repo.display().to_string(), argv: vec!["claude".into(), id2.into()], env: vec![("TERMIC_AGENT".into(), kind.into())], cols: 120, rows: 40, seen: None });
+        let mut acc = String::new();
+        a.wait_for(want, |m| match m {
+            ServerMsg::PtyData { data, .. } => { acc.push_str(&String::from_utf8_lossy(&termic_remote::unb64(data).unwrap())); acc.contains(want).then_some(()) }
+            _ => None,
+        });
+    };
+    tab("tab2", "claude", "runs on [work] tab2");
+    tab("tab3", "", "runs on [] tab3");
+
+    // Gone from the list: its tasks go back to the main login.
+    let v = creds(&mut a, json!({"op":"remove","agent":"claude","name":"Work"}));
+    assert_eq!(of(&v, "claude")["credentials"].as_array().unwrap().len(), 1);
+    assert_eq!(a.ok(json!({"cmd":"account","task":id,"op":{"op":"show"}}))["current"], "main");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(e.srv().join("accounts.json")).unwrap().permissions().mode() & 0o777, 0o600);
+    let _ = b.kill();
+}
+
 /// A phone on the relay is offered a direct path, and the server answers it:
 /// the channel opens and the sealed handshake starts on it.
 #[test]

@@ -95,9 +95,9 @@ Then pick the shape that MATCHES WHAT YOU SAW, not the one that looks closest:
 |---|---|---|
 | `ConfigDir` | the var IS the config dir, and nothing else lives there | claude, codex |
 | `SelfHostingDir` | the login follows it, but the agent's own BINARY or bundled assets are in that tree too | grok |
-| `ParentDir` | the agent APPENDED a name to what you set (`$VAR/.gemini`) | agy / gemini |
+| `ParentDir` | the agent APPENDED a name to what you set (`$VAR/.gemini`) | no agent today |
 | `XdgRoot` | only a generic XDG variable moved it, and other tools read that variable too | opencode |
-| `HomeOnly` | no dedicated variable exists; only `HOME` moved it | pi |
+| `HomeOnly` | no dedicated variable exists; only `HOME` moved it | pi, agy |
 | `TokenVar` | a token variable outranks whatever is stored, so no directory is involved | no agent today; kept because it is the shape such an agent would take |
 
 `None` is a legitimate answer, and it has TWO meanings that the guard forces
@@ -117,15 +117,15 @@ depends on how the keyring item is keyed:
 | Keyring item keyed by | Moving the config dir | Agents |
 |---|---|---|
 | a hash of the store path | isolates | claude, codex |
-| a FIXED service name | does **not** isolate | copilot, gemini |
+| a FIXED service name | does **not** isolate | copilot, agy |
 
 A fixed service name is dangerous precisely because the measurement above
 LOOKS like it passed: the agent picks up the new empty directory, finds no
 settings, and says "please sign in". Sign in, and the token lands back in the
 one shared slot. So the measurement is necessary and not sufficient: if the
 agent uses a keyring at all, find out what names the item before believing a
-signed-out message. gemini is the middle case, isolating only with
-`GEMINI_FORCE_FILE_STORAGE=true`, which is why `login_companion_env` exists and
+signed-out message. agy is the middle case, isolating only with
+`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, which is why `login_companion_env` exists and
 why the probe tests it WITH that flag. A measurement taken under different
 conditions than the spawn is not a measurement of the spawn.
 

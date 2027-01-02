@@ -73,7 +73,7 @@ entirely on how the keyring item is keyed:
 | Keyring item keyed by | Relocating the config dir | Agents |
 |---|---|---|
 | a hash of the store path | isolates | claude, codex |
-| a FIXED service name | does **not** isolate | copilot, gemini |
+| a FIXED service name | does **not** isolate | copilot, agy |
 
 A fixed service name is the dangerous case, because the surface looks right:
 the agent picks up the new directory, finds no settings, and says "please sign
@@ -82,11 +82,17 @@ lands back in the same one shared slot, and both accounts are now the same
 account. `login_unsupported_reason` exists for exactly this: copilot gets NO
 override and says why, rather than an override that appears to work.
 
-gemini is the middle case and the reason `login_companion_env` exists: it
-isolates only with `GEMINI_FORCE_FILE_STORAGE=true`, which pushes it off the
-keyring onto a file inside the relocated directory. termic always spawns it
-with that flag, and the probe always tests it with that flag, because a
-measurement taken under different conditions than the spawn is not a
+agy (Antigravity) is the middle case and the reason `login_companion_env`
+exists. It reads NONE of gemini's variables (measured on 1.6.3 macOS and 1.6.7
+Linux): `GEMINI_CLI_HOME` and `GEMINI_FORCE_FILE_STORAGE` did nothing, so until
+2.6.21 every agy account was quietly the first one. What moves it is `HOME`,
+and `HOME` alone is not enough either, since the keyring item has a fixed
+name: with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` the token is
+`.gemini/antigravity-cli/antigravity-oauth-token` under that home. An account's
+home links to everything else in the real one (`accounts::build_home_farm`), so
+git, ssh and every other tool it runs find their own files. termic always
+spawns it with that flag, and the probe always tests it with that flag, because
+a measurement taken under different conditions than the spawn is not a
 measurement of the spawn.
 
 **No account means the old paths, exactly.** Only a NAMED account adds a
@@ -241,9 +247,9 @@ codex, omp: `PI_CONFIG_DIR` moves the whole `~/.omp` root and the credential
 is a SQLite row in its `agent.db`, no keyring involved — the one caveat is
 that omp's `PI_CODING_AGENT_DIR` outranks it when a user sets both, in which
 case their override wins over a clone's relocation), `SelfHostingDir` (grok: the login follows the var but its binary lives
-in that tree, so Docker can never mount it), `ParentDir` (gemini appends
-`.gemini`), `XdgRoot` (opencode, devin: broader than the agent, which the UI
-says out loud), `HomeOnly` (pi), `TokenVar` (no agent currently, kept because it is the
+in that tree, so Docker can never mount it), `ParentDir` (an agent that
+appends a name to what it was given), `XdgRoot` (opencode, devin: broader than the agent, which the UI
+says out loud), `HomeOnly` (pi, agy), `TokenVar` (no agent currently, kept because it is the
 shape an agent that reads only a token variable would take).
 
 opencode 2 may defeat `XdgRoot` (read from the 2.2.5 source, not measured):
@@ -265,8 +271,8 @@ The layers, and what each can prove:
 
 - **`lib.rs` unit tests** — resolution (task override beats agent default), the
   two realms being different stores, name-keyed sharing, the adopted account
-  relocating nothing, and gemini's parent shape getting the store rather than
-  the config dir.
+  relocating nothing, and agy's account getting a home of its own with file
+  storage.
 - **`accountPill.test.ts` / `autoSwitch.test.ts`** — the pill's rules and the
   switch decision as pure functions, because this repo has no React testing
   library and these are the parts worth pinning. `autoSwitch` is weighted
@@ -382,7 +388,7 @@ against it, because the path-keyed agents stay path-keyed:
 | opencode | `$XDG_DATA_HOME/opencode/auth.json` | yes |
 | devin | `$XDG_DATA_HOME/devin/credentials.toml` | yes |
 | pi | `~/.pi` | yes (via `HOME`) |
-| gemini | keytar `gemini-cli-oauth`, fixed name | only with the companion flag, same as macOS |
+| agy | keyring, fixed name | via `HOME`, only with the companion flag, same as macOS |
 | copilot | libsecret `copilot-cli`, fixed name | no, same as macOS |
 
 Two Linux-specific bugs came out of this and are fixed:
@@ -532,6 +538,49 @@ button was not.
 A tab rather than a restart, because the conversation in the running tab is
 the thing the switcher exists to protect. Sign in beside it, close the tab,
 then pick the account again to move the task over.
+
+## On a server
+
+A termic-server keeps its OWN credentials (`termic-server/src/accounts.rs`) for
+claude, codex and agy. They belong to that box: nothing is copied from a
+desktop, a desktop's list and a server's never mix, and the UI always says
+whose list it is ("On this Mac", "On Blackview", "Add credentials on
+Blackview"). Every desktop and phone that reaches the box sees the one list,
+with the Mac off too.
+
+**One implementation.** Where a login lives, what an account shares, the
+symlink farm, whether it is signed in and how to sign in are
+`termic-remote/src/accounts.rs`, used by the desktop and the server both. A new
+agent is a row there, not a second copy.
+
+- **State:** `~/.termic-server/accounts.json` (0600: names, labels, default,
+  sharing), stores in `~/.termic-server/logins/<agent>/<slug>`. The login the
+  agent already has there is always the first one, `main` ("Main login"); it
+  moves nothing and cannot be removed.
+- **Which one a task uses:** `TaskRec.account`, else the agent's default, else
+  `main`. Applied in `Daemon::spawn_pty`, the one place every start goes
+  through, so a desktop's start, a phone's and a restart agree. Another tab of
+  the same agent in the task follows it; a shell does not. A clone follows its
+  base, unless it names its own login place (`CLAUDE_CONFIG_DIR`), which it
+  keeps.
+- **Signing in** (`credentials` with `sign_in`): the box runs the agent's own
+  login in a PTY (`accounts::sign_in_argv`, never an argv from the asker) and
+  reads the link, or Codex's one-time code, from what it prints. The person
+  opens the link wherever they are; a code the page shows comes back through
+  `sign_in_code` and is typed into that login. The credential is written by the
+  agent on the box. termic reads none, and the code is never logged.
+- **Switching:** `account use`. From a phone or the CLI the server restarts the
+  agent itself, its conversation resumed, and tells an attached desktop. The
+  desktop's footer sends `stage`, which only writes the pick, and restarts its
+  own terminal as it does locally.
+- **No automatic switch there:** a server does not read plan usage. Usage that
+  reaches a desktop from a server's task is filed under that server
+  (`serverAccountKey`), never under this computer's account of the same name,
+  and the agents whose usage is pulled from this computer's login (codex) show
+  none.
+
+An agent entry whose folder is in the Mac's home (`/Users/alice/.next-claude`)
+is sent as `~/.next-claude` and opened in the server's home.
 
 ## Switching a RUNNING agent
 

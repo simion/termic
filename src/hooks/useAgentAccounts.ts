@@ -21,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export const RETRY_MS = [1_000, 3_000, 10_000];
 import * as ipc from "@/lib/ipc";
 import type { AgentAccountsView } from "@/lib/types";
+import { accountNameOf, accountsView, serverAccountKey, serverTaskAccount } from "@/lib/serverCredentials";
 
 export interface AgentAccounts {
   /** The agent's accounts, or null before the first answer arrives. */
@@ -41,6 +42,10 @@ export interface AgentAccounts {
    *  broke exactly that case: naming the first account re-keyed a running
    *  task's chip to the new name, and its usage vanished mid-session. */
   account: string | null;
+  /** The server the task runs on, whose credentials these are; null here. */
+  server: string | null;
+  /** What a named account's usage is filed under (a server's apart). */
+  keyOf: (name: string | null) => string | null;
   refresh: () => void;
 }
 
@@ -53,6 +58,7 @@ export function useAgentAccounts(
    *  The two are NOT the same and must not be merged with `??`. */
   liveAccount: string | null | undefined,
   visible: boolean,
+  server: string | null = null,
 ): AgentAccounts {
   const [view, setView] = useState<AgentAccountsView | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -67,13 +73,14 @@ export function useAgentAccounts(
     if (!visible) return;
     if (retry.current) { clearTimeout(retry.current); retry.current = null; }
     const read = (attempt: number) => {
-      void ipc.agentAccounts(agentId, docker).then(setView).catch(() => {
+      void accountsView(agentId, docker, server).then(setView).catch(() => {
         if (attempt < RETRY_MS.length) retry.current = setTimeout(() => read(attempt + 1), RETRY_MS[attempt]);
       });
     };
     read(0);
-    void ipc.taskAccount(taskId, agentId).then(setCurrent).catch(() => setCurrent(null));
-  }, [agentId, docker, taskId, visible]);
+    const mine = server ? serverTaskAccount(server, taskId).then(a => a.current) : ipc.taskAccount(taskId, agentId);
+    void mine.then(setCurrent).catch(() => setCurrent(null));
+  }, [agentId, docker, server, taskId, visible]);
   useEffect(() => {
     refresh();
     return () => { if (retry.current) clearTimeout(retry.current); };
@@ -95,7 +102,9 @@ export function useAgentAccounts(
     view,
     current,
     // `=== undefined`, never `??`: see `account` above.
-    account: liveAccount === undefined ? configured : liveAccount,
+    account: liveAccount === undefined ? configured : accountNameOf(liveAccount),
+    server,
+    keyOf: useCallback((name: string | null) => server ? serverAccountKey(server, name) : name, [server]),
     refresh,
   };
 }

@@ -68,23 +68,6 @@ pub fn instance_config_dir(
     Some(home.join(state_dirs(base).first()?))
 }
 
-/// `~` and `$HOME` in a user-typed env value. They type these by hand in
-/// Settings, so a literal `~/.next-claude` has to become a real path rather
-/// than a directory called `~` (which is what the file tree in the reporter's
-/// screenshot was already showing).
-pub(crate) fn expand_home(raw: &str, home: &std::path::Path) -> std::path::PathBuf {
-    let t = raw.trim();
-    if t == "~" || t == "$HOME" {
-        return home.to_path_buf();
-    }
-    for prefix in ["~/", "$HOME/"] {
-        if let Some(rest) = t.strip_prefix(prefix) {
-            return home.join(rest);
-        }
-    }
-    std::path::PathBuf::from(t)
-}
-
 /// A clone resolved against what it extends: every field it left EMPTY comes
 /// from the parent, live, at read time.
 ///
@@ -173,459 +156,13 @@ pub fn resolve_agent(agents: &[crate::Agent], id: &str) -> Option<crate::Agent> 
 /// Only agents that genuinely relocate everything are listed. grok has no clean
 /// relocation env (binary, skills and config all share `~/.grok`), and the
 /// others fold their HOME-root dotfiles into the same dir once relocated.
-/// How ONE agent's login can be pointed somewhere else (GH #278).
-///
-/// This is the account switcher's whole per-agent knowledge, and it is
-/// deliberately a table of FACTS rather than a per-agent abstraction: when an
-/// agent moves its credential, the fix is one row here, not a new impl.
-///
-/// Every variant exists because an agent measured that way; there is no
-/// speculative shape. See docs/agent-accounts.md for the
-/// measurements, and `login_store` below for which agent is which.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LoginStore {
-    /// The variable IS the config dir. `CLAUDE_CONFIG_DIR=<store>`.
-    ConfigDir { env: &'static str },
-    /// The variable is a PARENT and the agent appends a fixed name to it.
-    /// `GEMINI_CLI_HOME=<store>` puts the config in `<store>/.gemini`.
-    /// Setting it to the config dir itself nests one level too deep.
-    ParentDir { env: &'static str, child: &'static str },
-    /// A generic XDG root the agent hangs its own directory off, and which
-    /// OTHER tools in the same environment also read. Broader than the agent,
-    /// which is a thing the UI has to admit rather than hide.
-    XdgRoot { env: &'static str, child: &'static str },
-    /// No dedicated variable at all: only a `HOME` override moves the login,
-    /// so the store has to be a home-shaped directory.
-    HomeOnly { child: &'static str },
-    /// The variable moves the LOGIN, but that directory also holds the agent's
-    /// own binary or bundled assets, so it can never be handed to Docker as a
-    /// mount target: mounting an empty dir over it shadows the binary and the
-    /// agent vanishes.
-    ///
-    /// grok is the whole reason this variant exists, and it is worth keeping
-    /// separate from `ConfigDir` rather than adding a flag: the two facts
-    /// ("the login follows this var" and "this dir is safe to relocate
-    /// wholesale") look like one and are not, and conflating them is how the
-    /// Docker mount would silently break.
-    SelfHostingDir { env: &'static str },
-}
-
-/// Where this agent's LOGIN can be relocated to, or `None` when nobody has
-/// measured it.
-///
-/// `None` is honest, not a gap to fill with a guess: an agent whose boundary
-/// is unknown must not get an account switcher that silently shares one login
-/// between "accounts". `every_builtin_agent_has_a_measured_login_store` fails
-/// when a new built-in arrives without a row, so adding an agent forces the
-/// measurement rather than deferring it.
-pub fn login_store(base_id: &str) -> Option<LoginStore> {
-    use LoginStore::*;
-    match base_id {
-        // Measured: relocating the var moves the whole config dir, dotfile
-        // included, and claude's Keychain service is keyed by a hash OF THAT
-        // PATH, which is what lets two accounts be live at once.
-        "claude" => Some(ConfigDir { env: "CLAUDE_CONFIG_DIR" }),
-        "codex" => Some(ConfigDir { env: "CODEX_HOME" }),
-        // Measured on cursor-agent 2026.10.01-e373342, three ways, because a
-        // signed-out machine cannot show a login MOVING and that is exactly
-        // the case §1b warns reads as a pass.
-        //
-        // 1. `CURSOR_CONFIG_DIR=$(mktemp -d) cursor-agent status` wrote
-        //    `cli-config.json` directly INTO that dir, not into a child, which
-        //    is what makes this ConfigDir rather than ParentDir. (`HOME` and
-        //    `XDG_CONFIG_HOME` both produce a child: `$HOME/.cursor`,
-        //    `$XDG_CONFIG_HOME/cursor`.)
-        // 2. The bundled resolver reads
-        //    `process.env.CURSOR_CONFIG_DIR || process.env.XDG_CONFIG_HOME ||
-        //    <home>/.cursor`, so the variable is first, not a fallback.
-        // 3. The credential is a FILE in that dir (`auth.json`), not a keyring
-        //    item: the install greps zero for `find-generic-password`,
-        //    `SecKeychain` and `keytar`. That is the question §1b says the
-        //    directory probe cannot answer on its own, and it is what makes a
-        //    second account actually separate here rather than two settings
-        //    files over one shared token.
-        //
-        // The binary lives elsewhere (`~/.local/share/cursor-agent`), so this
-        // is not the SelfHostingDir trap: Docker mounting a volume over the
-        // config dir cannot shadow the agent's own executable.
-        "cursor" => Some(ConfigDir { env: "CURSOR_CONFIG_DIR" }),
-        // NOT SUPPORTED, and this is a correction rather than an omission.
-        //
-        // copilot keeps its credential in the OS keyring under a FIXED service
-        // name (`copilot-cli`; libsecret on Linux, Keychain on macOS), so
-        // COPILOT_HOME moves the config dir and the plaintext fallback but NOT
-        // the credential. Two "accounts" would share one login, silently,
-        // which is the exact failure this table exists to prevent. Its own
-        // docs point at `/user switch` for multiple logins.
-        //
-        // `COPILOT_GITHUB_TOKEN` would isolate, but taking that route means
-        // termic HOLDING a token, and the one rule this feature is built on is
-        // that termic never handles a secret (docs/agent-accounts.md).
-        //
-        // Also never measured: copilot was not installed when the rest of the
-        // fleet was, and signing in needs a real GitHub account.
-        "copilot" => None,
-        // Measured: GEMINI_CLI_HOME=<tmp> created `<tmp>/.gemini/`. The var is
-        // a PARENT. Pointing it at the config dir would nest.
-        //
-        // The variable alone is NOT enough, and the measurement that said it
-        // was is a trap worth naming: gemini stores its OAuth credential in
-        // the OS keyring under a fixed service (`gemini-cli-oauth`), so
-        // relocating the dir removes `settings.json` and the agent complains
-        // about a missing auth method WHILE THE TOKEN STAYS SHARED. "It said
-        // signed out" is therefore not proof the credential moved.
-        //
-        // `GEMINI_FORCE_FILE_STORAGE` pins it to the file backend, which does
-        // live in the relocated dir. Carried as a COMPANION so the isolation
-        // is real. See `login_companion_env`, and the caveat there: that flag
-        // is in gemini's source but not its docs.
-        "agy" | "antigravity" => Some(ParentDir { env: "GEMINI_CLI_HOME", child: ".gemini" }),
-        // Measured: the login follows GROK_HOME. But the BINARY (`~/.grok/bin`)
-        // and bundled skills live in that same tree, so relocating the auth is
-        // NOT the same as moving the dir, and Docker must keep declining it.
-        "grok" => Some(SelfHostingDir { env: "GROK_HOME" }),
-        // Measured: only XDG_DATA_HOME moved it. Generic, shared with other
-        // tools in the same environment.
-        "opencode" => Some(XdgRoot { env: "XDG_DATA_HOME", child: "opencode" }),
-        // Measured on a live 3000.10.21: `XDG_DATA_HOME=<empty> devin auth
-        // status` prints "Not logged in" and names
-        // `<empty>/devin/credentials.toml` as where it looked. The credential
-        // is a plain file in the data dir, so a relocated root carries it.
-        "devin" => Some(XdgRoot { env: "XDG_DATA_HOME", child: "devin" }),
-        // NOT SUPPORTED until the keychain question is answered.
-        //
-        // Measured that XDG_CONFIG_HOME moves muse's metadata INDEX, and the
-        // agent then reports itself signed out. That is not the same as the
-        // credential moving: the index says `storage: "keychain"`, so the
-        // secret is in the OS store and may well be one item shared by both
-        // "accounts". A probe that only watches for "signed out" cannot tell
-        // those apart, which is precisely how a silent shared login gets
-        // shipped. Resolve the keying, then enable this.
-        "muse" => None,
-        // Measured: no dedicated variable exists; a HOME override does isolate
-        // it (`ready` became `credentials_not_configured`).
-        "pi" => Some(HomeOnly { child: ".pi" }),
-        // Measured on a live 18.6.0: pointing PI_CONFIG_DIR at an empty dir
-        // and running `omp usage` printed "No credentials found", while the
-        // unmodified environment listed two signed-in accounts. The credential
-        // is a plain SQLite row in the agent dir's `agent.db`, not a keyring
-        // item, so a relocated root genuinely carries it — the copilot trap
-        // does not apply.
-        //
-        // PI_CODING_AGENT_DIR (the agent dir INSIDE the root, default
-        // `~/.omp/agent`) also moves the login and OUTRANKS PI_CONFIG_DIR when
-        // both are set (measured: real root + empty agent dir = signed out).
-        // PI_CONFIG_DIR is the one to relocate anyway: it moves the whole
-        // `~/.omp` tree, which is exactly what Docker mounts, so the var and
-        // the mount stay the same path the way claude's are. A user who set
-        // PI_CODING_AGENT_DIR themselves would defeat a clone's isolation;
-        // that is their override winning, and it is spelled out here so the
-        // failure mode is findable.
-        "omp" => Some(ConfigDir { env: "PI_CONFIG_DIR" }),
-        _ => None,
-    }
-}
-
-/// Why an agent deliberately has NO login store, in words a user can read.
-///
-/// The second half of the table above, and it has to exist separately: `None`
-/// from `login_store` would otherwise mean both "nobody has looked at this
-/// yet" and "we looked, and it cannot be isolated", which need opposite
-/// responses. An agent in neither table is the first case and fails a test.
-///
-/// The text is shown in Settings, so it says what is true of the AGENT rather
-/// than what termic did not do.
-pub fn login_unsupported_reason(base_id: &str) -> Option<&'static str> {
-    match base_id {
-        // Measured by research, not by this machine: the keyring service name
-        // is fixed, so the directory variable moves everything EXCEPT the
-        // credential.
-        "copilot" => Some(
-            "GitHub Copilot keeps its login in the OS keyring under one fixed name, so a second \
-             set would share the same credential. Use its own `/user switch` instead.",
-        ),
-        // The index moves; whether the keychain item behind it does is
-        // unresolved, and shipping the optimistic answer would silently share
-        // one login between two "accounts".
-        "muse" => Some(
-            "Muse stores its credential in the OS keychain and termic has not confirmed that a \
-             second set would get its own, so it does not offer one yet.",
-        ),
-        _ => None,
-    }
-}
-
-/// What an ACCOUNT's store shares with the agent's primary config dir
-/// (GH #278).
-///
-/// Relocating a config dir moves EVERYTHING, not just the credential. Measured
-/// on a real `~/.claude`: transcripts (`projects/`), `history.jsonl`,
-/// `settings.json` (permissions, hooks and termic's own status line),
-/// `CLAUDE.md`, plugins. A second account therefore started as a blank agent:
-/// no instructions, no permissions, no usage reporting, and `--resume` unable
-/// to find the conversation the user was in the middle of. That is the exact
-/// thing the switcher exists to protect.
-///
-/// So the store is a SYMLINK FARM. It owns the credential and nothing else;
-/// every entry here points back at the primary dir, so there is ONE copy and
-/// drift is impossible rather than merely unlikely. Claude's settings writer
-/// follows symlinks and writes through, so an in-session `/config` change made
-/// on either account lands in the same file.
-///
-/// Deliberately a LIST of what is shared rather than a list of what is not:
-/// an entry nobody has thought about stays the account's own, which is the
-/// safe direction. Getting it backwards would share a credential.
-/// The directory termic installs its hook scripts into, mirrored from
-/// `agent_hooks::SCRIPT_DIR`. Named here because a shared config that points
-/// at scripts the account cannot see is worse than no sharing at all.
-const SCRIPT_DIR_NAME: &str = "termic-hooks";
-
-pub fn shared_config_entries(base_id: &str) -> &'static [&'static str] {
-    match base_id {
-        // NOT shared, and this is the whole point: `.credentials.json` (the
-        // Linux credential) and `.claude.json` (account identity + per-project
-        // trust). On macOS the credential is in the Keychain under a service
-        // name hashed from THIS directory, which is what makes two live
-        // accounts possible at all.
-        "claude" => &[
-            "settings.json", "CLAUDE.md", "projects", "history.jsonl",
-            "plugins", "commands", "agents", "skills", "shell-snapshots",
-            // termic's OWN hook scripts, and they are not optional: the
-            // shared `settings.json` names them by ABSOLUTE path, so an
-            // account whose directory lacks them gets an agent that fails
-            // every hook on every turn:
-            //
-            //   /root/.claude/termic-hooks/working.sh: not found
-            //
-            // On the host that path resolves anyway (it points into the
-            // primary dir); inside a container it is a container path, so the
-            // directory has to be there. Sharing the settings without the
-            // scripts they name is the half-move that produced this.
-            SCRIPT_DIR_NAME,
-        ],
-        // Same shape for codex: `auth.json` is the credential and stays the
-        // account's own; config, instructions and transcripts are shared.
-        "codex" => &[
-            "config.toml", "AGENTS.md", "sessions", "history.jsonl", "prompts",
-            SCRIPT_DIR_NAME,
-        ],
-        _ => &[],
-    }
-}
-
-/// One thing an extra account shares with the agent's main login (a symlink
-/// to it), or keeps a copy of its own. `shared_config_entries` is the union
-/// of their entries (a test holds them equal); `mcp` has none: claude keeps
-/// MCP servers in `.claude.json` and their sign-ins with the login, so it is
-/// a copy kept in step (lib.rs `sync_claude_mcp`), not a link.
-pub struct ShareItem {
-    pub key: &'static str,
-    pub entries: &'static [&'static str],
-    /// Shared unless the user says otherwise. MCP is not: each account signs
-    /// in to its own servers (2.5.28).
-    pub default_on: bool,
-    /// Always shared. Conversations, because switching a task between
-    /// accounts resumes the same session; termic's hook scripts, because the
-    /// settings name them.
-    pub locked: bool,
-}
-
-pub fn share_items(base_id: &str) -> &'static [ShareItem] {
-    const fn item(key: &'static str, entries: &'static [&'static str], default_on: bool, locked: bool) -> ShareItem {
-        ShareItem { key, entries, default_on, locked }
-    }
-    const CLAUDE: &[ShareItem] = &[
-        item("conversations", &["projects", "history.jsonl", "shell-snapshots"], true, true),
-        item("termic", &[SCRIPT_DIR_NAME], true, true),
-        item("settings", &["settings.json"], true, false),
-        item("instructions", &["CLAUDE.md"], true, false),
-        item("skills", &["skills", "commands", "agents"], true, false),
-        item("plugins", &["plugins"], true, false),
-        item("mcp", &[], false, false),
-    ];
-    const CODEX: &[ShareItem] = &[
-        item("conversations", &["sessions", "history.jsonl"], true, true),
-        item("termic", &[SCRIPT_DIR_NAME], true, true),
-        // codex keeps its MCP servers in config.toml with everything else.
-        item("config", &["config.toml"], true, false),
-        item("instructions", &["AGENTS.md"], true, false),
-        item("skills", &["prompts"], true, false),
-    ];
-    match base_id {
-        "claude" => CLAUDE,
-        "codex" => CODEX,
-        _ => &[],
-    }
-}
-
-/// Is `item` shared for an account, given its saved choices?
-pub fn item_shared(it: &ShareItem, choices: Option<&std::collections::HashMap<String, bool>>) -> bool {
-    it.locked || choices.and_then(|c| c.get(it.key)).copied().unwrap_or(it.default_on)
-}
-
-/// Does this agent tell termic how much of its plan is spent (GH #277)?
-///
-/// The automatic account switch needs a number to act on, so it is offered
-/// only where this is true. Everywhere else the switch is manual, which is the
-/// half that works for all eight built-ins.
-///
-/// FOUR agents, and none is a guess: claude and agy push percentages through
-/// the status line termic installs (agy's carries its per-bucket `quota`,
-/// measured on 1.2.6), codex answers `agent_usage.rs` over JSON-RPC, and devin
-/// answers it over the Connect `GetUserStatus` call its own TUI header reads.
-/// copilot also reports a number (its quota cache) but is NOT here: it has no
-/// login store, so an automatic switch would have nothing to switch to. An agent gets a `true` here
-/// only once one of those paths actually produces numbers for it, because the
-/// cost of being wrong is an "auto-switch" toggle that silently never fires.
-/// See `docs/ideas/usage-footer.md` for why the transports differ.
-///
-/// A clone resolves through `base_agent_id` first, exactly like the login
-/// table, so a second claude entry reports usage for the same reason the
-/// original does.
-pub fn reports_usage(base_id: &str) -> bool {
-    // omp: `omp usage --json` (measured 18.6.0) prints structured per-provider
-    // limits with window ids and usedFraction — a real cold transport, and it
-    // has a login store (PI_CONFIG_DIR), so the switch has somewhere to go.
-    matches!(base_id, "claude" | "codex" | "devin" | "agy" | "omp")
-}
-
-/// Extra variables an agent needs before its login REALLY follows the store.
-///
-/// Empty for almost everything. It exists for the case where relocating the
-/// directory makes an agent SAY it is signed out while the credential stays
-/// shared in an OS keyring, which is a false positive a probe cannot see.
-pub fn login_companion_env(base_id: &str) -> &'static [(&'static str, &'static str)] {
-    match base_id {
-        // gemini keeps its OAuth token in the OS keyring under a fixed service
-        // name, so `GEMINI_CLI_HOME` alone moves `settings.json` (the agent
-        // then complains about a missing auth method) while the TOKEN stays
-        // shared. This pins it to the file backend, which does live in the
-        // relocated directory.
-        //
-        // CAVEAT, and it is why `make login-probe` matters more for this agent
-        // than any other: the flag is in gemini's source but not its
-        // documentation, so it carries no stability promise. If it is ever
-        // removed, gemini silently returns to sharing one login.
-        "agy" | "antigravity" => &[("GEMINI_FORCE_FILE_STORAGE", "true")],
-        _ => &[],
-    }
-}
-
-/// The variable that IS an agent's whole config dir, or `None`.
-///
-/// Derived from [`login_store`] rather than kept as a second table: two
-/// hand-maintained copies is exactly the drift this module exists to prevent.
-///
-/// Only `ConfigDir` qualifies, and that restriction is load-bearing rather
-/// than tidiness. Docker sets this variable to the container path it mounted,
-/// so handing it a `ParentDir` would make gemini write to `<mount>/.gemini`
-/// (one level below the mount, i.e. into the throwaway layer) and an
-/// `XdgRoot` would redirect unrelated tools in the container.
-pub fn config_relocation_env(base_id: &str) -> Option<&'static str> {
-    match login_store(base_id) {
-        Some(LoginStore::ConfigDir { env }) => Some(env),
-        _ => None,
-    }
-}
-
-/// The environment that points `base_id` at `store` for its login.
-///
-/// One place, so a caller never has to know which shape an agent is. Returns
-/// empty for an agent with no measured boundary, which means "this agent
-/// cannot hold a second account" and must be surfaced rather than silently
-/// producing a shared login.
-pub fn login_env(base_id: &str, store: &std::path::Path) -> Vec<(String, String)> {
-    let Some(shape) = login_store(base_id) else { return Vec::new() };
-    let p = store.to_string_lossy().into_owned();
-    let mut out: Vec<(String, String)> = login_companion_env(base_id)
-        .iter()
-        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-        .collect();
-    out.extend(match shape {
-        // The store IS the config dir, or the parent/root the agent hangs its
-        // own directory off. In every directory shape the caller passes the
-        // same store path and this decides what the agent is told.
-        LoginStore::ConfigDir { env } => vec![(env.into(), p)],
-        LoginStore::SelfHostingDir { env } => vec![(env.into(), p)],
-        LoginStore::ParentDir { env, .. } => vec![(env.into(), p)],
-        LoginStore::XdgRoot { env, .. } => vec![(env.into(), p)],
-        // Node reads the home dir from USERPROFILE on Windows, not HOME, so
-        // relocating only HOME there would leave a second account quietly
-        // sharing the first one's login.
-        LoginStore::HomeOnly { .. } => {
-            let mut v = vec![("HOME".to_string(), p.clone())];
-            if cfg!(windows) {
-                v.push(("USERPROFILE".into(), p));
-            }
-            v
-        }
-        // No directory at all. The token is not known here: the caller reads
-        // it from the account's own store, so this only names the variable.
-    });
-    out
-}
-
-pub fn state_dirs(agent_id: &str) -> &'static [&'static str] {
-    match agent_id {
-        // claude and codex relocate their ENTIRE config dir via an env var
-        // (CLAUDE_CONFIG_DIR / CODEX_HOME — see docker.rs's `agent_config`),
-        // which folds HOME-root dotfiles in too (claude's `.claude.json`
-        // sits inside `$CLAUDE_CONFIG_DIR` once relocated) — one dir covers
-        // everything, so there is nothing else to list.
-        "claude" => &[".claude"],
-        "codex" => &[".codex"],
-        "copilot" => &[".copilot"],
-        // The CONFIG dir only, deliberately. Cursor's versioned binary lives
-        // in `.local/share/cursor-agent`, and this table is what Docker mounts
-        // from the host: listing it would shadow the cursor-agent the image
-        // installed, which is the exact failure that makes grok and devin
-        // permanent Docker exceptions. Seatbelt gets the binary tree from the
-        // registry's `sandbox_allowed_paths` instead, which Docker does not
-        // read. One dir here is what lets cursor be a KNOWN_SAFE_AGENT.
-        "cursor" => &[".cursor"],
-        // agy shares the `.gemini` config shape (Gemini-family CLI) plus
-        // its own `.antigravity`.
-        "agy" | "antigravity" => &[".gemini", ".antigravity"],
-        // opencode follows XDG: config in `.config/opencode`, auth +
-        // session DB in `.local/share/opencode`.
-        "opencode" => &[".config/opencode", ".local/share/opencode"],
-        // pi (Earendil): global settings + trust file live under
-        // `~/.pi/agent/`, so the whole `.pi` tree is the config dir. Safe to
-        // mount in Docker ONLY because the image installs pi from npm (the
-        // binary lands in the global prefix, outside HOME) - pi's own
-        // install.sh can put it in `~/.pi/agent/bin`, which would be grok's
-        // situation exactly. See assets/Dockerfile.default.
-        "pi" => &[".pi"],
-        // Muse Code follows XDG: auth + enterprise config in `.config/muse`,
-        // session logs / bundled skills / plugin cache in
-        // `.local/share/muse`. Neither holds the binary (the launcher shim
-        // and its versioned `muse-bin-<version>` sibling live in
-        // `.local/bin`), so unlike grok these are safe to mount over in
-        // Docker — see assets/Dockerfile.default.
-        "muse" => &[".config/muse", ".local/share/muse"],
-        // grok: binary, bundled skills, and config all live under `.grok`
-        // with no clean relocation env. Listed here for Seatbelt (which
-        // allows the real path regardless); `docker::agent_config` still
-        // declines to support it — see findings.md's "outlier" writeup.
-        "grok" => &[".grok"],
-        // Devin (Cognition): config.json + hooks in `.config/devin` (FIRST,
-        // so it is where hooks install and what Docker would call the config
-        // dir), credentials + sessions + the CLI's own versioned binaries in
-        // `.local/share/devin`, user-level plans/extensions in `.devin`, and
-        // telemetry in `.cache/devin`. `.local/share/devin` holding the
-        // binary is exactly grok's collision, so Docker keeps declining it.
-        "devin" => &[".config/devin", ".local/share/devin", ".devin", ".cache/devin"],
-        // omp keeps EVERYTHING under `.omp`: the agent dir (agent.db
-        // credentials, sessions, extensions — where termic's plugin installs,
-        // `agent/extensions/termic.ts`), plus cache/logs/run siblings. The
-        // binary installs to `~/.local/bin/omp`, OUTSIDE this tree, so a
-        // Docker mount over `.omp` does not shadow it (grok's problem does
-        // not apply). Measured 18.6.0; `PI_INSTALL_DIR` could move it but
-        // nothing in termic sets that.
-        "omp" => &[".omp"],
-        _ => &[],
-    }
-}
+// The login tables and the config-dir table are shared with termic-server.
+pub use termic_remote::accounts::{
+    config_relocation_env, expand_home, item_shared, login_env, login_store, login_unsupported_reason, reports_usage,
+    share_items, shared_config_entries, state_dirs, LoginStore,
+};
+#[cfg(test)]
+pub use termic_remote::accounts::SCRIPT_DIR_NAME;
 
 #[cfg(test)]
 mod instance_dir_tests {
@@ -737,7 +274,7 @@ mod instance_dir_tests {
         // Pinned by NAME because the failure is silent on the host (the path
         // resolves into the primary dir anyway) and only shows up inside a
         // container, which is the case least likely to be tried first.
-        for agent in ["claude", "codex"] {
+        for agent in ["claude", "codex", "agy"] {
             let shared = shared_config_entries(agent);
             assert!(
                 shared.contains(&SCRIPT_DIR_NAME),
@@ -748,7 +285,7 @@ mod instance_dir_tests {
 
     #[test]
     fn the_share_items_cover_exactly_the_shared_entries() {
-        for base in ["claude", "codex"] {
+        for base in ["claude", "codex", "agy"] {
             let mut a: Vec<&str> = share_items(base).iter().flat_map(|i| i.entries.iter().copied()).collect();
             let mut b = shared_config_entries(base).to_vec();
             a.sort(); b.sort();
@@ -829,7 +366,7 @@ mod instance_dir_tests {
         // the tree).
         assert_eq!(config_relocation_env("omp"), Some("PI_CONFIG_DIR"));
         // The three that would be WRONG as a plain variable name.
-        assert_eq!(config_relocation_env("agy"), None, "GEMINI_CLI_HOME is a parent, not a config dir");
+        assert_eq!(config_relocation_env("agy"), None, "agy follows HOME, not a config dir variable");
         assert_eq!(config_relocation_env("grok"), None,
             "GROK_HOME moves grok's login, but its binary lives in that tree: mounting over it in \
              Docker shadows the binary and the agent vanishes");
@@ -850,14 +387,11 @@ mod instance_dir_tests {
         assert_eq!(login_env("codex", store), vec![("CODEX_HOME".to_string(), "/data/logins/claude/work".to_string())]);
         // Relocatable for a LOGIN even though Docker cannot mount it.
         assert_eq!(login_env("grok", store), vec![("GROK_HOME".to_string(), "/data/logins/claude/work".to_string())]);
-        // The parent shape still gets the STORE, not the config dir: the agent
-        // is the one that appends. Passing `<store>/.gemini` here would nest.
-        // gemini needs a COMPANION: the variable alone moves settings.json
-        // while the token stays in a fixed keyring slot.
-        assert_eq!(login_env("agy", store), vec![
-            ("GEMINI_FORCE_FILE_STORAGE".to_string(), "true".to_string()),
-            ("GEMINI_CLI_HOME".to_string(), "/data/logins/claude/work".to_string()),
-        ]);
+        // agy follows HOME, and needs the COMPANION: with HOME alone its
+        // token stays in one Keychain item.
+        let agy = login_env("agy", store);
+        assert!(agy.contains(&("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_string(), "1".to_string())));
+        assert!(agy.contains(&("HOME".to_string(), "/data/logins/claude/work".to_string())));
         assert_eq!(login_env("opencode", store), vec![("XDG_DATA_HOME".to_string(), "/data/logins/claude/work".to_string())]);
         // Windows also relocates USERPROFILE, which is where Node reads the
         // home dir there.
@@ -886,7 +420,7 @@ mod instance_dir_tests {
         let home_only: Vec<String> = built_ins().into_iter()
             .filter(|a| matches!(login_store(a), Some(LoginStore::HomeOnly { .. })))
             .collect();
-        assert_eq!(home_only, vec!["pi"]);
+        assert_eq!(home_only, vec!["agy", "pi"]);
     }
 
     #[test]
@@ -929,9 +463,9 @@ mod instance_dir_tests {
         // taught to check it. Cross-file guard, same idea as cspGuard.test.ts.
         let probe = include_str!("../../scripts/login-probe.mjs");
         // The probe keys on the BINARY name; the table keys on the agent id,
-        // and the Gemini-family agents run `gemini`.
+        // and antigravity is agy's other id.
         fn binary_for(id: &str) -> &str { match id {
-            "agy" | "antigravity" => "gemini",
+            "antigravity" => "agy",
             other => other,
         } }
         let missing: Vec<String> = built_ins().into_iter()

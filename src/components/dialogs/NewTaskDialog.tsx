@@ -21,6 +21,8 @@ import { CliIcon, CLI_BRAND_COLOR } from "@/icons/cli";
 import { AgentPills } from "./AgentPills";
 import { defaultCliFirst, visibleCliIds, isTerminalCli, agentDisplayName, tokenizeArgs, cliSupportsResumeById } from "@/lib/agents";
 import { taskCreate, taskCreateMulti, settingsLoad, taskImportableWorktrees, taskImportWorktree, sandboxAvailable, taskOpenRepo, projectGitBranches, projectBranchContext, dockerImageStatus, type DockerImageStatus, projectForgePrs, projectFetchPrBranch, projectGitCheckout} from "@/lib/ipc";
+import { accountsView, setTaskAccount } from "@/lib/serverCredentials";
+import { useMachine } from "@/lib/remote";
 import { launchSetupTab } from "@/lib/runTabs";
 import { seedPromptWhenReady, SETUP_SPAWN_DEADLINE_MS } from "@/lib/seedPrompt";
 import { MAX_PROMPT_CHARS } from "@/lib/deepLink";
@@ -41,7 +43,7 @@ import { ListField } from "@/components/settings/Controls";
 import { memberSandboxUnion, newTaskSandbox, projectYoloDefault, yoloForCreate } from "@/lib/projectSandboxDefault";
 import { LS_LAST_SANDBOX, readLastSandbox } from "@/lib/lastSandbox";
 import { reachOf, withDefaults } from "@/lib/cagedSpawn";
-import { selectionToFields, isTaskCaged, type MemberMode, type ImportableWorktree, type SandboxSelection, type ForgeIssue, type IssueLookup, type IssueScope, type BranchContext, type Settings, type PrPickList, type ForgePr } from "@/lib/types";
+import { type AccountView, selectionToFields, isTaskCaged, type MemberMode, type ImportableWorktree, type SandboxSelection, type ForgeIssue, type IssueLookup, type IssueScope, type BranchContext, type Settings, type PrPickList, type ForgePr } from "@/lib/types";
 import { BRANCH_CHOICES_MAX, branchChoices, checkoutTaskName, isKnownBranch, remoteNames } from "@/lib/existingBranch";
 import { afterRevalidate, cachedForgeList, fetchForgeList } from "@/store/forgeLists";
 import { buildIssuesPrompt, issueBranch, issueRef, issueTaskName } from "@/lib/issuePrompt";
@@ -588,6 +590,24 @@ export function NewTaskDialog() {
   // beside one would never be used: not sent, and its field says why.
   const sessionOverridden = canResumeOverride && !!resumeOverride.trim();
   const resumeSessionArg = () => canResumeSession && !sessionOverridden ? resumeSession.trim() || undefined : undefined;
+  // On a server, which of ITS credentials the agent runs on; the default
+  // unless one is picked. Asked only when the agent pane could show it.
+  const { t: tRemote } = useTranslation("remote");
+  const serverId = project?.server ?? null;
+  const serverName = useMachine(serverId ?? undefined)?.name ?? "";
+  const [serverCreds, setServerCreds] = useState<AccountView[]>([]);
+  const [credential, setCredential] = useState<string | null>(null);
+  useEffect(() => {
+    setServerCreds([]); setCredential(null);
+    if (!serverId || !cli) return;
+    let live = true;
+    void accountsView(cli, false, serverId).then(v => { if (live) setServerCreds(v.accounts); }).catch(() => {});
+    return () => { live = false; };
+  }, [serverId, cli]);
+  // Before the task is listed, so its first start is already on it.
+  const applyCredential = async (taskId: string) => {
+    if (credential && serverId) await setTaskAccount(taskId, cli, credential, serverId);
+  };
   // The launch options under the agent: extra args, a session to resume, and
   // the resume args override (same copy as ResumeOverrideDialog). Agents
   // only, never a terminal.
@@ -1483,6 +1503,7 @@ export function NewTaskDialog() {
         yoloArg,
         agentArgsArg(),
       ));
+      await applyCredential(w.id);
       await applyPlacement(projectId, w.id, place);
       await loadAll();
       setActive(w.id);
@@ -1525,6 +1546,7 @@ export function NewTaskDialog() {
         // checkout. Single-repo takes no member list at all.
         isMulti ? includedMembers.map(m => m.root_path) : undefined,
       ));
+      await applyCredential(w.id);
       await applyPlacement(projectId, w.id, place);
       await loadAll();
       setActive(w.id);
@@ -1656,6 +1678,7 @@ export function NewTaskDialog() {
           yolo: yoloArg,
         }));
       }
+      await applyCredential(taskId);
       await applyPlacement(projectId, taskId, place);
       await loadAll();
       // The real task now exists — MainArea/Sidebar prefer it over the
@@ -2992,6 +3015,24 @@ export function NewTaskDialog() {
             </label>
           </Field>
         )}
+      {serverCreds.length > 1 && (
+        <Field label={tRemote("credentials.taskLabel", { server: serverName })}>
+          <div role="radiogroup" aria-label={tRemote("credentials.taskLabel", { server: serverName })} data-testid="new-task-credentials" className="flex flex-wrap gap-1.5">
+            {serverCreds.map(c => {
+              const on = (credential ?? serverCreds.find(x => x.isDefault)?.name) === c.name;
+              return (
+                <button key={c.name} type="button" role="radio" aria-checked={on} disabled={!c.signedIn} data-testid={`new-task-credential-${c.name}`}
+                  title={c.signedIn ? c.email ?? undefined : tRemote("credentials.notSignedIn")}
+                  onClick={() => setCredential(c.name)}
+                  className={cn("h-8 rounded-md border px-2.5 text-[13px] disabled:opacity-50",
+                    on ? "border-[var(--color-accent)] text-[var(--color-fg)]" : "border-[var(--color-border-soft)] text-[var(--color-fg-dim)] hover:text-[var(--color-fg)]")}>
+                  {c.isDefault ? tRemote("credentials.taskDefault", { name: c.label ?? c.name }) : c.label ?? c.name}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
+      )}
       {canResumeOverride && agentLaunchFields}
         </div>
       </section>

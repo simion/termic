@@ -45,8 +45,7 @@ fn handle(d: &Arc<Daemon>, req: Request, say: &mut dyn FnMut(String)) -> Result<
         Command::New { pr: Some(_), .. } => Err(fail(ErrorCode::Unsupported, "a pull request is reviewed from Termic on a computer")),
         Command::New { sandbox: Some(s), .. } if s != "off" => Err(fail(ErrorCode::Unsupported, "a server has no sandbox")),
         Command::New { from: Some(_), .. } | Command::New { resume: Some(_), .. } => Err(fail(ErrorCode::Unsupported, "a server starts a new conversation; continue one from Termic on a computer")),
-        Command::New { account: Some(_), .. } => Err(fail(ErrorCode::Unsupported, "agents on a server use the account signed in there")),
-        Command::New { name, prompt, prompt_ref, agent, agent_args, mode, base, checkout, yolo, project, .. } => create::new(
+        Command::New { name, prompt, prompt_ref, agent, agent_args, mode, base, checkout, yolo, project, account, .. } => create::new(
             d,
             create::Ask {
                 name,
@@ -59,12 +58,18 @@ fn handle(d: &Arc<Daemon>, req: Request, say: &mut dyn FnMut(String)) -> Result<
                 base,
                 checkout: checkout.filter(|c| !c.trim().is_empty()),
                 yolo,
+                account,
             },
             say,
         ),
         Command::Kit { kit } => {
             d.kits.put(kit)?;
             create::agents(d)
+        }
+        Command::Credentials { op } => crate::accounts::run(d, op),
+        Command::Account { op, task, project, cwd } => {
+            let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
+            crate::accounts::task_account(d, &t, op)
         }
         Command::Prompts { selector } => create::prompts(d, selector.as_deref()),
         Command::Group { task, project, name, color, cwd, join, leave, caller_task: _ } => {
@@ -160,6 +165,7 @@ fn handle(d: &Arc<Daemon>, req: Request, say: &mut dyn FnMut(String)) -> Result<
                 is_main_checkout,
                 yolo: false,
                 auto_name: false,
+                account: None,
                 org: org.unwrap_or(serde_json::Value::Null),
             })
         }
@@ -693,6 +699,7 @@ fn task_put(d: &Arc<Daemon>, mut t: TaskRec) -> Result<ReplyData, Fail> {
             Some(x) => {
                 t.created = x.created.clone();
                 t.yolo = x.yolo;
+                t.account = x.account.clone();
                 t.auto_name = x.auto_name && t.name == x.name;
                 if t.org.is_null() {
                     t.org = x.org.clone();

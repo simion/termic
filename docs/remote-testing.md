@@ -177,6 +177,20 @@ again before wdio. The phone's Maestro flows (`termic-mobile/app/.maestro`)
 need a pairing link passed with `-e LINK=...`; never commit one, and never
 put one in a screenshot or a recording.
 
+## Credentials on a server
+
+In Settings > Agents > Claude, with a server added: "On this Mac" and "On
+<server>" are separate lists. **Add credentials on <server>**, sign in with a
+second account (the link opens here, the code goes back in the window), then:
+
+- New task on the server, Agent: both are offered; start one on the new one and
+  ask the agent who it is signed in as (`/status`).
+- Switch it in the footer: it comes back with its conversation.
+- `ls -la ~/.claude/.credentials.json` on the server: the main login's file is
+  as it was.
+- On a phone connected straight to the server: a task's menu, Credentials,
+  shows the same list, and can add and sign in with this computer off.
+
 ## A phone straight to a server, end to end
 
 With a second termic-server on the box as in the next section, and every

@@ -21,9 +21,13 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { AppDialog } from "@/components/ui/Dialog";
 import { Tip } from "@/components/ui/Tooltip";
-import { Trash2, Plus, Check, AlertTriangle, RotateCcw, Copy, ChevronRight, ChevronDown } from "lucide-react";
+import { Laptop, Trash2, Plus, Check, AlertTriangle, RotateCcw, Copy, ChevronRight, ChevronDown } from "lucide-react";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { AgentAccountsRow, AgentAccountsAction } from "@/components/settings/AgentAccountsRow";
+import { AgentOnServers } from "@/components/settings/ServerCredentials";
+import { serverAgent } from "@/lib/serverCredentials";
+import { useRemote } from "@/lib/remote";
+import { IS_MAC } from "@/lib/platform";
 import { CliIcon, CLI_BRAND_COLOR, resolveIconId, TOOL_ICONS } from "@/icons/cli";
 import { SignalInspector } from "./SignalInspector";
 import { AgentHookSource } from "./AgentHookSource";
@@ -941,6 +945,12 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
   // runtime toggle commands, resume / session args, name args, and the
   // work-done switch — none of the agent machinery runs for them.
   const isTerminal = isTerminalEntry(agent);
+  // What this agent runs as on the servers added here, if any keeps its own
+  // credentials for it. A clone shares its parent's there, so only the
+  // parent's card lists them.
+  const { t: tr } = useTranslation("remote");
+  const anyServer = useRemote(s => s.machines.some(m => m.kind === "server"));
+  const onServers = anyServer && !agent.extends ? serverAgent(agent.id, [agent]) : null;
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -1108,11 +1118,11 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
               a row of its own: almost every install has one login for ever,
               and a full row for that costs space above the fields people came
               to edit. Once a set is named the row below takes over. */}
-          <AgentAccountsAction
+          {!onServers && <AgentAccountsAction
             agentId={agent.id}
             nonce={accountsNonce}
             onStartAdd={() => setAddingAccount(true)}
-          />
+          />}
           {/* One choice for where the agent shows, replacing the old
               Enable switch: Off (the `disabled` flag: out of every CLI
               picker, still editable here and still working for tasks
@@ -1187,13 +1197,29 @@ function AgentCard({ agent, detected, onPatch, onCommitId, onPatchCaps, onRemove
           discovers a second is possible. */}
       <div id={`agent-credentials-${agent.id}`} data-testid={`agent-credentials-${agent.id}`} data-flash={credentialsFlash ? "1" : "0"}
         className={cn("rounded-md transition-shadow", credentialsFlash && "ring-2 ring-[var(--color-accent)]")}>
+        {/* With a server added there is a list per computer, each under its
+            computer's name, so nobody signs in on the wrong one. */}
+        {onServers && (
+          <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-[var(--color-fg)]" data-testid={`agent-credentials-here-${agent.id}`}>
+            <Laptop className="h-3.5 w-3.5 text-[var(--color-fg-dim)]" />{IS_MAC ? tr("credentials.onThis") : tr("credentials.onThisComputer")}
+          </div>
+        )}
         <AgentAccountsRow
           agentId={agent.id}
           nonce={accountsNonce}
           adding={addingAccount}
           onDoneAdding={() => { setAddingAccount(false); setAccountsNonce(n => n + 1); }}
           onEmptied={() => setAccountsNonce(n => n + 1)}
+          dormant={onServers ? (
+            <div className="mb-4 flex flex-wrap items-center gap-2 text-[12.5px] text-[var(--color-fg-faint)]">
+              {tr("credentials.oneLogin", { agent: agent.display_name || agent.id })}
+              <Button variant="ghost" size="sm" data-testid={`agent-credentials-add-here-${agent.id}`} onClick={() => setAddingAccount(true)}>
+                <Plus className="h-3.5 w-3.5" />{IS_MAC ? tr("credentials.addHere") : tr("credentials.addHereComputer")}
+              </Button>
+            </div>
+          ) : undefined}
         />
+        {onServers && <AgentOnServers agent={onServers} />}
       </div>
 
       {/* Said ONCE, at the top, before the reader meets a column of empty

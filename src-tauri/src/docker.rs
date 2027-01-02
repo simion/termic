@@ -990,6 +990,11 @@ pub fn build_spec(
                 if !src.exists() {
                     continue;
                 }
+                // Nor its parent, for the same reason (agy keeps its login
+                // beside a shared file, a folder down).
+                if let Some(p) = Path::new(name).parent().filter(|p| !p.as_os_str().is_empty()) {
+                    let _ = std::fs::create_dir_all(Path::new(&host_cfg).join(p));
+                }
                 mounts.push(Mount::implicit(
                     src.to_string_lossy().into_owned(),
                     format!("{}/{}", cfg.container_dir.trim_end_matches('/'), name),

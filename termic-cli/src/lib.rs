@@ -3198,7 +3198,7 @@ fn execute(cli: &Cli) -> Result<Output, CliError> {
             use proto::AccountOp as Op;
             let op = match cmd {
                 None | Some(AccountCmd::List) => Op::Show,
-                Some(AccountCmd::Use { name }) => Op::Use { name: name.clone() },
+                Some(AccountCmd::Use { name }) => Op::Use { name: name.clone(), stage: false },
                 Some(AccountCmd::Auto { state }) => Op::Auto { on: state == "on" },
             };
             let data = client::request(
