@@ -1005,6 +1005,7 @@ fn dispatch(l: &Link, m: ServerMsg) {
                 pty_event(&local, PtyEvent::Exit(reason.clone()));
             }
         }
+        ServerMsg::PtyKilled { pid } => killed(&l.id, &pid),
         ServerMsg::VoiceState { .. } | ServerMsg::VoiceAudio { .. } => {
             if let Some(tx) = l.voice.lock().unwrap().as_ref() {
                 let _ = tx.send(m);
@@ -1352,6 +1353,11 @@ const KILL_GRACE: Duration = Duration::from_millis(1500);
 /// respawn (the webview does not await it) or a cancelled spawn leaves the
 /// other handle, and with it the running process, alone; a spawn under the
 /// same claim within `KILL_GRACE` of the last kill attaches to it.
+///
+/// The pane hears of the exit once the process is gone (`killed`), as it does
+/// for a local terminal: a restart in place (another account, a resumed
+/// session) starts the agent again on that, and waited for ever without it.
+/// A pane that respawned meanwhile hears nothing.
 pub(crate) fn pty_kill(pid: &str) -> Result<(), String> {
     let Some((machine, remote)) = remote_of(pid) else { return Ok(()) };
     let still_held = |map: &HashMap<String, RemotePty>| map.values().any(|p| p.machine == machine && p.remote == remote);
@@ -1362,18 +1368,42 @@ pub(crate) fn pty_kill(pid: &str) -> Result<(), String> {
             return Ok(());
         }
     }
+    let pid = pid.to_string();
     std::thread::spawn(move || {
         std::thread::sleep(KILL_GRACE);
         if ptys().lock().unwrap().values().any(|p| p.machine == machine && p.remote == remote) {
             return;
         }
+        dying().lock().unwrap().entry((machine.clone(), remote.clone())).or_default().push(pid);
         // Offline: the box's PTY would run on with nobody left who knows it.
         // The next connection sends the kill (reattach_ptys).
         if link(&machine).and_then(|l| l.send(ClientMsg::PtyKill { pid: remote.clone() })).is_err() {
-            pending_kills().lock().unwrap().entry(machine).or_default().insert(remote);
+            pending_kills().lock().unwrap().entry(machine.clone()).or_default().insert(remote.clone());
+            return killed(&machine, &remote);
         }
+        // An older termic-server does not say.
+        std::thread::sleep(KILLED_WAIT);
+        killed(&machine, &remote);
     });
     Ok(())
+}
+
+/// Longer than a box takes to end a process that ignores the hangup.
+const KILLED_WAIT: Duration = Duration::from_secs(5);
+
+/// Terminals here whose process a box was asked to end, by (machine, its id).
+type Dying = HashMap<(String, String), Vec<String>>;
+fn dying() -> &'static Mutex<Dying> {
+    static D: std::sync::OnceLock<Mutex<Dying>> = std::sync::OnceLock::new();
+    D.get_or_init(Default::default)
+}
+
+/// That process is gone: its terminals here have ended.
+fn killed(machine: &str, remote: &str) {
+    let gone = dying().lock().unwrap().remove(&(machine.to_string(), remote.to_string()));
+    for pid in gone.into_iter().flatten() {
+        emit_pty(&pid, PtyEvent::Exit("exited".into()));
+    }
 }
 
 /// Kills that could not reach their box (it was offline), by machine, sent

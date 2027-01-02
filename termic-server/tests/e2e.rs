@@ -281,6 +281,16 @@ fn a_task_runs_end_to_end_through_the_bridge() {
     });
     // A kill reports no exit to its asker (it may reuse the id at once).
     a.send(&ClientMsg::PtyKill { pid: "sh1".into() });
+    // It says when the process is gone, not when it was asked to go: one
+    // started on that must not meet the old one.
+    let bye = repo.join("bye");
+    let slow = format!("trap 'sleep 1; echo bye > {}; exit' HUP; echo up; while :; do sleep 0.1; done", bye.display());
+    a.send(&ClientMsg::PtyOpen { pid: "slow".into(), cwd: repo.display().to_string(), argv: vec!["/bin/sh".into(), "-c".into(), slow], env: vec![], cols: 80, rows: 24, seen: None });
+    a.wait_for("the slow one to be up", |m| matches!(m, ServerMsg::PtyData { pid, data, .. } if pid == "slow" && String::from_utf8_lossy(&termic_remote::unb64(data).unwrap()).contains("up")).then_some(()));
+    a.send(&ClientMsg::PtyKill { pid: "slow".into() });
+    a.wait_for("the slow one to be gone", |m| matches!(m, ServerMsg::PtyKilled { pid } if pid == "slow").then_some(()));
+    assert!(bye.exists(), "said gone while it was still ending");
+    std::fs::remove_file(&bye).unwrap();
     a.send(&ClientMsg::PtyOpen { pid: "sh2".into(), cwd: "/".into(), argv: vec!["ls".into()], env: vec![], cols: 80, rows: 24, seen: None });
     let why = a.wait_for("a refusal outside the project", |m| match m {
         ServerMsg::PtyExit { pid, reason } if pid == "sh2" => Some(reason.clone()),

@@ -692,7 +692,9 @@ than growing a verb per feature:
   has `termic project add --clone <url> <path>` (with `--peer`).
 - `pty_open { pid, cwd, argv, env, cols, rows, seen? }`, `pty_input`,
   `pty_resize`, `pty_kill`, answered by `pty_data { pid, data, at? }` and
-  `pty_exit` (cap `pty`): extra terminals beside the agent's, fenced the
+  `pty_exit` (a kill by `pty_killed`, once the process is gone, which is
+  what lets a pane restart its agent in place; cap `pty`): extra terminals
+  beside the agent's, fenced the
   same way, no argv being the box's login shell, 64 running at once. With
   cap `pty_keep` they belong to the daemon, not the connection: a shell or
   a run script keeps running while the laptop sleeps or the network drops.

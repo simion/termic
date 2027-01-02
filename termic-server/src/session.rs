@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use termic_proto::{Command, ErrorCode, PhoneOp, Reply, ReplyData, Request};
 use termic_remote::conn::{MsgReader, MsgWriter};
@@ -395,14 +395,27 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             if let Some((p, tap)) = s.taps.lock().unwrap().remove(&pid) {
                 p.unsubscribe(tap);
             }
-            if let Some(p) = s.d.ptys.lock().unwrap().remove(&pid) {
-                p.hangup();
-                let p2 = p.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(2));
-                    p2.kill();
-                });
-            }
+            let Some(p) = s.d.ptys.lock().unwrap().remove(&pid) else {
+                return send(s, ServerMsg::PtyKilled { pid });
+            };
+            p.hangup();
+            let s2 = s.clone();
+            std::thread::spawn(move || {
+                let gone = |wait: Duration| {
+                    let until = Instant::now() + wait;
+                    while !p.exited() && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    p.exited()
+                };
+                let ended = gone(Duration::from_secs(2));
+                // Whatever it left running in its group goes too, as before.
+                p.kill();
+                if !ended {
+                    gone(Duration::from_secs(2));
+                }
+                send(&s2, ServerMsg::PtyKilled { pid });
+            });
         }
         ClientMsg::Resync {} => {
             s.out.resync();

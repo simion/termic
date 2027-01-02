@@ -3324,7 +3324,9 @@ const captureArmedRef = useRef(false);
           // with Ctrl+C right after a relaunch exits 0. Reading that as "the id
           // is dead" cleared a good id and opened the picker, and in a main
           // checkout the picker's top row is a sibling task's conversation.
-          if (fastExit && lastSpawnWasResumeRef.current && code !== 0) {
+          // Nor is one that was just ended to start it again (another account).
+          const restarting = useUI.getState().ptyRestartPending(task.id, spawnStartedAtRef.current);
+          if (fastExit && !restarting && lastSpawnWasResumeRef.current && code !== 0) {
             // Rapid exit during a resume attempt = the stored session
             // doesn't resolve anymore (id-CLI: log rotated / deleted;
             // legacy: "no conversation to continue"). Drop the bad

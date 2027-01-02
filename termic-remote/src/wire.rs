@@ -375,6 +375,10 @@ pub enum ServerMsg {
     },
     /// A `pty_open` PTY ended, or never started (`reason` says why).
     PtyExit { pid: String, reason: String },
+    /// The process a `pty_kill` ended is gone: the same `pid` can be opened
+    /// again without two of them running. Not a `pty_exit`, which would end a
+    /// PTY already opened anew under that `pid`.
+    PtyKilled { pid: String },
     Transcript {
         id: String,
         task: String,
@@ -916,6 +920,7 @@ mod tests {
             (ServerMsg::VoiceAudio { data: "AAA=".into() }, json!({"t":"voice_audio","data":"AAA="})),
             (ServerMsg::PtyData { pid: "p1".into(), data: "eA==".into(), at: None }, json!({"t":"pty_data","pid":"p1","data":"eA=="})),
             (ServerMsg::PtyExit { pid: "p1".into(), reason: "exited".into() }, json!({"t":"pty_exit","pid":"p1","reason":"exited"})),
+            (ServerMsg::PtyKilled { pid: "p1".into() }, json!({"t":"pty_killed","pid":"p1"})),
             (ServerMsg::Ack { id: "k1".into(), ok: false, message: Some("stale".into()) }, json!({"t":"ack","id":"k1","ok":false,"message":"stale"})),
             (
                 ServerMsg::Relay { addr: "AAECAwQFBgcICQoLDA0ODw".into(), servers: vec!["wss://relay-eu-central.termic.dev".into()], stun: vec![] },
