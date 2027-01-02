@@ -4,6 +4,18 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.20-beta] - 2027-01-02
+
+Start new tasks from your phone on a server, with no computer on.
+
+### Features
+- A phone connected straight to a server now starts new tasks there: in a worktree, the main folder or an existing branch, with a prompt or one from your library. Your computer leaves your agents, prompts and project settings on the server the next time it connects, so open Termic once after updating.
+- Groups, dictation and calls with Claude Code also work straight to a server. Away from home with Termic Remote Pro, the phone moves from the relay to a direct path to the server.
+- A task started from the phone goes on in the same conversation when you open it on your computer.
+
+### Bug fixes
+- A task on a server shows its change counts even when the repository has no remote.
+
 ## [2.6.19-beta] - 2027-01-01
 
 Your phone connects straight to your server, with your computer off.
