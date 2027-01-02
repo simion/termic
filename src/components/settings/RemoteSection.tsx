@@ -149,6 +149,7 @@ function ServerRow({ machine }: { machine: MachineView }) {
     : machine.state === "connecting" ? t("servers.connecting") : t("servers.offline");
 
   return (
+    <div>
     <DeviceRow
       testId={`server-row-${machine.id}`}
       dataState={{ "data-state": machine.state }}
@@ -163,7 +164,6 @@ function ServerRow({ machine }: { machine: MachineView }) {
           ? <div data-testid={`server-error-${machine.id}`} className="px-1.5 text-[12px] text-[var(--color-warn)]">{machine.error}</div>
           : null}
         <ServerReposDir server={machine.id} />
-        <div className="px-1.5 pt-3 pb-1"><ServerCredentials machine={machine} /></div>
       </>}
       actions={<>
         {machine.state !== "online" && (
@@ -177,6 +177,10 @@ function ServerRow({ machine }: { machine: MachineView }) {
         </Button>
       </>}
     />
+      {/* Under the row, lined up with its text: inside it, the icon and the
+          buttons centred on the whole list. */}
+      <div className="pt-1 pr-2 pb-2 pl-[62px]"><ServerCredentials machine={machine} /></div>
+    </div>
   );
 }
 

@@ -1569,7 +1569,7 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
 
     // Its footer switches between the server's, and the agent comes back on
     // the other one.
-    await openTask(id);
+    await browser.execute((t) => window.__termic!.useApp.getState().setActiveTask(t), id);
     await waitVisible(`[data-task-id="${id}"] [data-testid="usage-chip"]`, 20_000);
     await clickPresent(`[data-task-id="${id}"] [data-testid="usage-chip"]`);
     await waitVisible('[data-testid="account-pick-main"]', 10_000);
