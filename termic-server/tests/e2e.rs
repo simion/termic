@@ -1024,7 +1024,8 @@ fn a_phone_adds_credentials_signs_in_and_moves_a_task() {
     };
     write("claude", r#"#!/bin/sh
 if [ "$1 $2" = "auth login" ]; then
-  printf 'visit:\nhttps://claude.example/authorize?a=1\nPaste code here > '
+  # It fits its text to the terminal, link and all.
+  w=$(stty size | cut -d' ' -f2); echo visit:; echo "https://claude.example/authorize?a=1&state=$(printf '%0200d' 7)" | fold -w "$w"; printf 'Paste code here > '
   IFS= read -r c
   if [ "$c" = good ]; then echo '{}' > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"; exit 0; fi
   echo 'Invalid code'; exit 1
@@ -1084,11 +1085,12 @@ while IFS= read -r l; do printf 'echo: %s\r\n> ' "$l"; done
     for (code, ok) in [("bad", false), ("good", true)] {
         creds(&mut p, json!({"op":"sign_in","agent":"claude","name":"Work"}));
         let s = wait(&mut p, "claude", "the link", &|s| s["url"].is_string());
-        assert_eq!((s["url"].as_str(), s["takes_code"].as_bool(), s["running"].as_bool()), (Some("https://claude.example/authorize?a=1"), Some(true), Some(true)));
+        assert_eq!((s["url"].as_str(), s["takes_code"].as_bool(), s["running"].as_bool()), (Some(format!("https://claude.example/authorize?a=1&state={:0200}", 7).as_str()), Some(true), Some(true)));
         creds(&mut p, json!({"op":"sign_in_code","agent":"claude","name":"Work","code":code}));
         let s = wait(&mut p, "claude", "its end", &|s| s["running"] == false);
         assert_eq!(s["done"].as_bool(), Some(ok), "{s}");
         assert_eq!(s["output"].as_str().unwrap_or_default().contains("Invalid code"), !ok, "{s}");
+        assert!(!s.to_string().contains(&format!("> {code}")), "the code is not said back: {s}");
     }
     let v = creds(&mut p, json!({"op":"sign_in_end","agent":"claude","name":"Work"}));
     assert!(v["sign_ins"].is_null(), "{v}");

@@ -58,6 +58,9 @@ pub struct Accounts {
     map: Mutex<BTreeMap<String, Entry>>,
     /// What each task's agent was last started on.
     running: Mutex<HashMap<String, String>>,
+    /// The code given to each sign-in, to leave out of what it says: a
+    /// terminal echoes it.
+    codes: Mutex<HashMap<String, String>>,
 }
 
 fn canon(agent: &str) -> &str {
@@ -72,7 +75,7 @@ impl Accounts {
     pub fn load(dir: &Path) -> Accounts {
         store::set_log(util::log);
         let map = std::fs::read(dir.join("accounts.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Accounts { dir: dir.to_path_buf(), map: Mutex::new(map), running: Mutex::default() }
+        Accounts { dir: dir.to_path_buf(), map: Mutex::new(map), running: Mutex::default(), codes: Mutex::default() }
     }
 
     fn entry(&self, agent: &str) -> Entry {
@@ -388,6 +391,7 @@ pub fn run(d: &Arc<Daemon>, op: CredentialOp) -> Result<ReplyData, Fail> {
             }
             let p = pty_of(d, known(&agent)?, &name).filter(|p| !p.exited()).ok_or_else(|| bad("that sign-in has ended; start it again"))?;
             let send = |b: &[u8]| p.input(b).map_err(|e| fail(ErrorCode::Internal, e));
+            a.codes.lock().unwrap().insert(claim(known(&agent)?, &name), code.to_string());
             send(code.as_bytes())?;
             // On its own, as a person presses it: pasted with the code, an
             // agent takes it for part of the text.
@@ -413,6 +417,7 @@ fn pty_of(d: &Daemon, agent: &str, name: &str) -> Option<Arc<Pty>> {
 
 fn end_sign_in(d: &Daemon, agent: &str, name: &str) {
     let p = d.ptys.lock().unwrap().remove(&claim(agent, name));
+    d.accounts.codes.lock().unwrap().remove(&claim(agent, name));
     if let Some(p) = p {
         p.kill();
         p.close_taps("ended");
@@ -429,9 +434,10 @@ fn sign_in(d: &Arc<Daemon>, agent: &str, name: &str) -> Result<(), Fail> {
     let env = d.accounts.env(agent, name).map_err(|e| fail(ErrorCode::Internal, e))?;
     end_sign_in(d, agent, name);
     let _one = d.opening.lock().unwrap();
-    let p = d.spawn_own(&claim(agent, name), &util::home().to_string_lossy(), argv.iter().map(|s| s.to_string()).collect(), env).map_err(|e| fail(ErrorCode::Internal, e))?;
-    // Wide enough that no agent breaks its link over two lines.
-    let _ = p.resize(50, 2000);
+    // Wide before it starts, so an agent that fits its text to the terminal
+    // does not break its link in two.
+    let argv = ["/bin/sh", "-c", "stty rows 50 cols 2000; exec \"$0\" \"$@\""].iter().chain(argv).map(|s| s.to_string()).collect();
+    d.spawn_own(&claim(agent, name), &util::home().to_string_lossy(), argv, env).map_err(|e| fail(ErrorCode::Internal, e))?;
     util::log(&format!("signing in to {agent} ({name})"));
     Ok(())
 }
@@ -441,7 +447,10 @@ fn sign_ins(d: &Daemon) -> Vec<SignIn> {
     all.into_iter()
         .filter_map(|(c, p)| {
             let (agent, name) = c.strip_prefix("signin:")?.split_once(':')?;
-            let text = plain(&p.tail(crate::pty::RING_BYTES).0);
+            let mut text = plain(&p.tail(crate::pty::RING_BYTES).0);
+            if let Some(code) = d.accounts.codes.lock().unwrap().get(&c) {
+                text = text.replace(code.as_str(), "");
+            }
             let (running, ok) = (!p.exited(), p.exit_ok());
             Some(SignIn {
                 agent: agent.into(),
