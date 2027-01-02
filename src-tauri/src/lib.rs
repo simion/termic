@@ -1347,7 +1347,6 @@ async fn customizations_set_enabled(window: tauri::Window, enabled: bool) -> Res
 }
 
 use termic_remote::accounts;
-#[cfg(target_os = "macos")]
 #[cfg(test)]
 pub(crate) use termic_remote::accounts::claude_cred;
 #[cfg(test)]
