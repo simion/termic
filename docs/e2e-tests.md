@@ -59,6 +59,12 @@ the `e2e` feature: the next run then fails before any spec with "Embedded
 WebDriver server did not become ready", because that binary has no WebDriver
 plugin. Run `e2e:build` again after a `cargo test`.
 
+`remote.e2e.ts` also runs a real termic-server. `buildServer` in
+`wdio.conf.ts` compiles it before the first spec, where no test clock is
+running (a cold build took 2m45s on the macOS runner). Do not compile
+anything inside a `before` hook: mocha times the hook out, and the hook keeps
+running beside its own cleanup.
+
 The e2e binary is built with `VITE_E2E=1`, which exposes `window.__termic`
 (stores + ipc + invoke) so specs can read real app state and drive real IPC.
 That flag is unset in normal `npm run build`, so real release bundles still

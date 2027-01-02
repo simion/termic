@@ -819,8 +819,7 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
   before(async () => {
     await waitForAppShell();
     await requireTermicApi();
-    // The debug target's termic-server, fresh (no-op when it already is).
-    execFileSync("cargo", ["build", "-q", "-p", "termic-server"], { cwd: path.join(repoRoot, "src-tauri"), stdio: "inherit" });
+    // wdio.conf.ts buildServer compiled termic-server before the run.
     try { server("stop"); } catch { /* not running */ }
     rmSync(box, { recursive: true, force: true });
     mkdirSync(path.join(box, ".termic-server"), { recursive: true });
@@ -1691,7 +1690,6 @@ describeUpgrade("A server's termic-server stays current", function () {
   before(async () => {
     await waitForAppShell();
     await requireTermicApi();
-    execFileSync("cargo", ["build", "-q", "-p", "termic-server"], { cwd: path.join(repoRoot, "src-tauri"), stdio: "inherit" });
     try { server("stop"); } catch { /* not running */ }
     rmSync(box, { recursive: true, force: true });
     rmSync(staged, { recursive: true, force: true });

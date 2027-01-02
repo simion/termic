@@ -42,6 +42,19 @@ const artifactsDir = path.join(repoRoot, ".e2e", "artifacts");
 /** The macOS runner's WebKit freeze: see "The macOS CI freeze" in
  *  docs/e2e-tests.md. A spec file that hit it is rerun once in a fresh app. */
 const execFileAsync = promisify(execFile);
+
+/** remote.e2e.ts runs a real termic-server, built here because no test clock
+ *  runs yet. It was compiled in that file's `before` hook: 2m45s on the macOS
+ *  runner against the hook's 2 minutes, and the timed-out hook went on beside
+ *  its own `after`, leaving agent hooks installed that failed
+ *  settings-agents.e2e.ts too. Not for a run of other files (`--spec`,
+ *  TERMIC_E2E_SPECS), nor on Windows, where termic-server does not run. */
+function buildServer() {
+  const at = process.argv.indexOf("--spec");
+  const picked = at !== -1 ? process.argv.slice(at + 1).join(" ") : process.env.TERMIC_E2E_SPECS;
+  if (process.platform === "win32" || (picked && !picked.includes("remote"))) return;
+  execFileSync("cargo", ["build", "-q", "-p", "termic-server"], { cwd: path.join(repoRoot, "src-tauri"), stdio: "inherit" });
+}
 const macCi = process.platform === "darwin" && !!process.env.CI;
 
 /** Whether the page still answers a trivial script within `ms`. */
@@ -172,6 +185,7 @@ export const config: WebdriverIO.Config = {
     rmSync(windowStateFile, { force: true });
   },
   async onPrepare() {
+    buildServer();
     mkdirSync(artifactsDir, { recursive: true });
     // The first file's app, too, starts from the default frame: a frame an
     // earlier run left (200000px wide in the one seen) failed that file.
