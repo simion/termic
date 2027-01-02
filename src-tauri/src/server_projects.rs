@@ -223,13 +223,36 @@ fn data(reply: Value, what: &str) -> Result<Value, String> {
 
 /// Mirror one server. Ok(true) when the store changed.
 fn sync(server: &str) -> Result<bool, String> {
-    let boxed_projects = data(crate::remote_client::call(server, json!({"cmd": "project_list"}), None)?, "project_list")?;
-    let boxed_tasks = data(crate::remote_client::call(server, json!({"cmd": "list"}), None)?, "list")?;
+    let (changed, root) = sync_from(server, |cmd| data(crate::remote_client::call(server, json!({"cmd": cmd}), None)?, cmd))?;
+    synced().lock().unwrap().insert(server.to_string());
+    // The agents' hooks on the box (once a run), from a folder exec may use.
+    if let Some(root) = root {
+        crate::agent_hooks::sync_server(server, std::path::Path::new(&root));
+    }
+    Ok(changed)
+}
+
+/// `sync` with the box's answers from `ask`: whether the store changed, and
+/// one of the box's project folders.
+///
+/// What is here is read BEFORE the box is asked. A new task is recorded on
+/// its box first and saved here after, so one that is here was there when the
+/// box answered. Read after, a task made while the answer was on its way was
+/// here and not in it, looked like one the box had dropped, and was archived.
+pub(crate) fn sync_from(server: &str, ask: impl Fn(&str) -> Result<Value, String>) -> Result<(bool, Option<String>), String> {
+    let tasks = crate::load_tasks_all();
+    let had: std::collections::HashSet<String> = crate::load_projects_all().into_iter().map(|p| p.id).collect();
+    let boxed_projects = ask("project_list")?;
+    let boxed_tasks = ask("list")?;
     let box_projects: Vec<Value> = boxed_projects.get("projects").and_then(Value::as_array).cloned().unwrap_or_default();
     let box_tasks: Vec<Value> = boxed_tasks.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut projects = crate::load_projects_all();
-    let tasks = crate::load_tasks_all();
+    // The list is written whole, so it is the newest one that is changed; a
+    // project added to it meanwhile is not the box's to drop yet.
+    let on_box: std::collections::HashSet<String> = box_projects.iter().map(|p| s(p, "id")).collect();
+    let (added, mut projects): (Vec<Project>, Vec<Project>) = crate::load_projects_all().into_iter()
+        .partition(|p| p.server.as_deref() == Some(server) && !had.contains(&p.id) && !on_box.contains(&p.id));
     let (projects_changed, changed_tasks) = mirror(server, &box_projects, &box_tasks, &mut projects, &tasks);
+    projects.extend(added);
     if projects_changed {
         crate::save_projects(&projects).map_err(|e| e.to_string())?;
     }
@@ -242,12 +265,8 @@ fn sync(server: &str) -> Result<bool, String> {
             (true, false) => crate::save_task_restored(t),
         }.map_err(|e| e.to_string())?;
     }
-    synced().lock().unwrap().insert(server.to_string());
-    // The agents' hooks on the box (once a run), from a folder exec may use.
-    if let Some(root) = box_projects.iter().find_map(|p| p.get("root_path").and_then(Value::as_str).filter(|r| !r.is_empty())) {
-        crate::agent_hooks::sync_server(server, std::path::Path::new(root));
-    }
-    Ok(projects_changed || !changed_tasks.is_empty())
+    let root = box_projects.iter().find_map(|p| p.get("root_path").and_then(Value::as_str).filter(|r| !r.is_empty())).map(str::to_string);
+    Ok((projects_changed || !changed_tasks.is_empty(), root))
 }
 
 /// A server was removed: drop its mirrored projects and their task records

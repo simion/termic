@@ -33438,6 +33438,32 @@ mod tests {
     }
 
     #[test]
+    fn a_server_task_made_while_its_box_answers_is_not_archived() {
+        with_scratch_data_dir(|data| {
+            crate::profiles::save_registry(data, &two_profile_registry()).unwrap();
+            let here = |id: &str| {
+                let mut t = a_task(id, ProfileId::Root);
+                t.project_id = "p1".into();
+                crate::save_task(&t).unwrap();
+            };
+            let projects = || Ok(serde_json::json!({"projects": [{"id": "p1", "name": "bot", "root_path": "/home/u/bot"}]}));
+            let archived = |id: &str| crate::load_task_in(&ProfileId::Root, id).unwrap().archived;
+            crate::server_projects::sync_from("box", |cmd| match cmd { "project_list" => projects(), _ => Ok(serde_json::json!({"tasks": []})) }).unwrap();
+            here("gone");
+            // The box answers, then a new task lands here before that is read.
+            crate::server_projects::sync_from("box", |cmd| match cmd {
+                "project_list" => projects(),
+                _ => { here("new"); Ok(serde_json::json!({"tasks": []})) }
+            }).unwrap();
+            assert!(!archived("new"), "made after the box answered");
+            assert!(archived("gone"), "the box dropped it");
+            // The next answer without it does archive it.
+            crate::server_projects::sync_from("box", |cmd| match cmd { "project_list" => projects(), _ => Ok(serde_json::json!({"tasks": []})) }).unwrap();
+            assert!(archived("new"));
+        });
+    }
+
+    #[test]
     fn two_writers_of_one_task_both_land() {
         // Opening a freed task clears its marker while the agent's spawn is
         // being counted: the later save must not bring the marker back.

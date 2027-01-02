@@ -1205,8 +1205,8 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
       JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "done on the box" }] } }),
     ].join("\n") + "\n");
     const r = await cliRpc({ cmd: "result", task: id });
-    // The refusal itself: failed 2 runs of 3 on one macOS runner, cause not
-    // known, and "expected true" did not say which of its errors it was.
+    // "no task named" here was a resync archiving the task just made
+    // (server_projects.rs `sync_from`).
     expect(r.error ?? null).toBeNull();
     expect(r.data.text).toBe("done on the box");
     expect(r.data.transcript).toBe(path.join(dir, "s.jsonl"));

@@ -209,6 +209,8 @@ jobs:
           TERMIC_E2E_FAIL_CAPTURE: "1"
           TERMIC_E2E_TIMING: "1"
           TERMIC_E2E_SPECS: ${{ inputs.specs }}
+          # A run asked for by hand is often to look at a UI: keep its pictures.
+          TERMIC_E2E_SNAP: ${{ inputs.specs && '.' || '' }}
           REPEAT: ${{ inputs.specs && inputs.repeat || '1' }}
         # Every repeat runs, whatever the ones before it did.
         run: |

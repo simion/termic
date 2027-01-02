@@ -680,14 +680,16 @@ export const STATE_ORDER: Record<string, number> = { waiting: 0, working: 1, don
  *  shape `detectedClis` has locally, so the same visibility rules apply
  *  (visibleCliIds). The registry is the desktop's; the box only answers
  *  `which` for each command (server_which, the TaskHost `which`). Empty
- *  until asked, and for a local project. Cached per project for the run. */
+ *  until asked, and for a local project. The last answer shows at once and
+ *  the box is asked again each time: an agent installed there meanwhile was
+ *  not offered until Termic restarted. */
 const serverClis = new Map<string, Record<string, import("@/lib/types").CliInfo>>();
 export function useServerDetectedClis(projectId: string | undefined, isServer: boolean, agents: import("@/lib/types").Agent[], enabled = true): Record<string, import("@/lib/types").CliInfo> {
   const [map, setMap] = useState<Record<string, import("@/lib/types").CliInfo>>(() => (projectId && serverClis.get(projectId)) || {});
   useEffect(() => {
     if (!projectId || !isServer || !enabled) return;
     const cached = serverClis.get(projectId);
-    if (cached) { setMap(cached); return; }
+    if (cached) setMap(cached);
     const entries = agents.filter(a => a.command);
     let live = true;
     invoke<boolean[]>("server_which", { projectId, programs: entries.map(a => a.command) })
@@ -695,7 +697,8 @@ export function useServerDetectedClis(projectId: string | undefined, isServer: b
         const next: Record<string, import("@/lib/types").CliInfo> = {};
         entries.forEach((a, i) => { next[a.id] = { name: a.id, found: !!found[i], path: "", version: "" }; });
         serverClis.set(projectId, next);
-        if (live) setMap(next);
+        const same = cached && Object.keys(next).length === Object.keys(cached).length && Object.keys(next).every(k => cached[k]?.found === next[k].found);
+        if (live && !same) setMap(next);
       })
       .catch(() => {});
     return () => { live = false; };
