@@ -198,13 +198,15 @@ async function respawn(taskId: string): Promise<void> {
  *  nothing else: termic never handles a credential, it makes a place for the
  *  agent to put one. An empty store reads as "named, not signed in", which is
  *  correct and is also why no e2e-created account is ever a switch candidate
- *  until this runs. The file's CONTENT is irrelevant (`account_signed_in`
- *  looks for any entry at all), so this writes a marker rather than anything
- *  shaped like a credential. */
+ *  until this runs. Only the file's NAME counts: on Linux claude's login is
+ *  its `.credentials.json` and nothing else there is one (`login_files` in
+ *  termic-remote's accounts.rs); elsewhere any entry does. A made-up name
+ *  passed on macOS and left Linux signed out. The CONTENT is a marker, not
+ *  anything shaped like a credential. */
 function signIn(agent: string, name: string): void {
   const dir = join(dataDir, "logins", agent, name.toLowerCase());
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, ".e2e-signed-in"), "not a credential\n");
+  writeFileSync(join(dir, ".credentials.json"), "not a credential\n");
 }
 
 /** Undo every `signIn`, which `clearAccounts` deliberately does NOT do.

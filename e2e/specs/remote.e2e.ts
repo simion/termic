@@ -1569,6 +1569,12 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
 
     // Its footer switches between the server's, and the agent comes back on
     // the other one.
+    // The box's ordinary login has to be signed in for that: on Linux its
+    // file says so, and without it the pick rightly opens the sign-in.
+    mkdirSync(path.join(box, ".claude"), { recursive: true });
+    const mainLogin = path.join(box, ".claude", ".credentials.json");
+    const hadMain = existsSync(mainLogin);
+    if (!hadMain) writeFileSync(mainLogin, "{}");
     await browser.execute((t) => window.__termic!.useApp.getState().setActiveTask(t), id);
     await waitVisible(`[data-task-id="${id}"] [data-testid="usage-chip"]`, 20_000);
     await clickPresent(`[data-task-id="${id}"] [data-testid="usage-chip"]`);
@@ -1583,6 +1589,7 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
     await browser.execute(() => window.__termic!.usePrefs.getState().setConfirmBeforeAccountRestart(true));
     await browser.execute((t) => window.__termic!.invoke("task_archive", { id: t }), id);
     await call({ cmd: "credentials", op: { op: "remove", agent: "claude", name: "Work" } });
+    if (!hadMain) rmSync(mainLogin, { force: true });
     await browser.execute(() => window.__termic!.useApp.getState().loadAll());
   });
 
