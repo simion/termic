@@ -1519,7 +1519,8 @@ describeLocal("A server's tasks in the sidebar (local termic-server)", function 
     await setInputValue(`[data-testid="server-credential-name-${key}"]`, "Work");
     await clickPresent(`[data-testid="server-credential-create-${key}"]`);
     await waitForAttr('[data-testid="server-sign-in"]', "data-phase", "link", 15_000);
-    expect(await text('[role="dialog"]')).toContain("Sign in to Claude on Local box");
+    // Its own dialog: Settings, under it, is one too.
+    expect(await browser.execute(() => document.querySelector('[data-testid="server-sign-in"]')?.closest('[role="dialog"]')?.textContent ?? "")).toContain("Sign in to Claude on Local box");
     expect(await browser.execute(() => (document.querySelector('[data-testid="server-sign-in-open"]') as HTMLElement).dataset.url)).toBe("https://claude.example/authorize?a=1");
     await snap("server-sign-in-link.png");
     // A wrong code says so, and it can be tried again.

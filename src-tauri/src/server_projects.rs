@@ -576,6 +576,12 @@ mod tests {
         home_to_tilde(&mut env);
         assert_eq!(env[0].1, "~/.next-claude");
         assert_eq!(env[1..], before[1..]);
+        #[cfg(windows)]
+        {
+            let mut env = vec![("CLAUDE_CONFIG_DIR".to_string(), format!("{home}\\.next-claude\\a"))];
+            home_to_tilde(&mut env);
+            assert_eq!(env[0].1, "~/.next-claude/a");
+        }
     }
 
     #[test]
@@ -708,9 +714,11 @@ pub(crate) fn note_server_path(dir: &std::path::Path, server: &str) {
 /// server's, which spells `~/` out (termic-server accounts.rs).
 pub(crate) fn home_to_tilde(env: &mut [(String, String)]) {
     let home = crate::home_dir();
-    for (_, v) in env.iter_mut().filter(|(_, v)| !v.contains(':')) {
-        if let Some(rest) = v.strip_prefix(home.as_str()).filter(|r| r.is_empty() || r.starts_with('/')) {
-            *v = format!("~{rest}");
+    for (_, v) in env.iter_mut() {
+        // A list (PATH) stays as it is. A Windows folder's own "C:" is in the
+        // home, so only what follows it is looked at.
+        if let Some(rest) = v.strip_prefix(home.as_str()).filter(|r| (r.is_empty() || r.starts_with(['/', '\\'])) && !r.contains([':', ';'])) {
+            *v = format!("~{}", if cfg!(windows) { rest.replace('\\', "/") } else { rest.to_string() });
         }
     }
 }
