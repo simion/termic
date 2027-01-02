@@ -268,24 +268,21 @@ describe("sidebar run stop", () => {
       { timeout: 15_000, timeoutMsg: "run tab was not created" },
     )) as string;
 
-    // Own the PTY rather than waiting for the tab's own spawn: that one is
-    // rAF-gated in TerminalPane and stalls on an occluded window (see the
-    // note in the first describe). A real PTY under the tab's `ptyId` is the
-    // same state the row reads, and `pty_alive` can then prove the Stop
-    // actually killed something.
-    ptyId = (await browser.execute(async (id) => {
-      const t = window.__termic!;
-      const task = t.useApp.getState().tasks.find((w: any) => w.id === id);
-      const res = await t.ipc.ptySpawn({
-        cwd: task.path, cmd: "sleep", args: ["30"], rows: 24, cols: 80,
-      });
-      return res.id as string;
-    }, taskId)) as string;
-    await browser.execute((id, tab, pty) => {
-      const app = window.__termic!.useApp.getState();
-      app.setTaskCollapsed(id, false);
-      app.patchTab(id, tab, { ptyId: pty });
-    }, taskId, tabId, ptyId);
+    // The tab's OWN process, not one spawned here and patched in: the pane
+    // starts its own a moment later and replaces it, so Stop rightly ended
+    // the pane's while this watched another (seen on a slow runner, 125 ms
+    // apart).
+    ptyId = (await browser.waitUntil(
+      async () =>
+        (await browser.execute(
+          (id, tab) => (window.__termic!.useApp.getState().tabs[id] ?? []).find((t: any) => t.id === tab)?.ptyId,
+          taskId, tabId,
+        )) as string | undefined,
+      { timeout: 15_000, timeoutMsg: "the run never started" },
+    )) as string;
+    await browser.execute((id) => {
+      window.__termic!.useApp.getState().setTaskCollapsed(id, false);
+    }, taskId);
 
     const stop = `[data-testid="sidebar-run-stop-${tabId}"]`;
     await waitVisible(stop);
