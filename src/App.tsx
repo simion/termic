@@ -32,6 +32,7 @@ import { UnifiedBar } from "@/components/UnifiedBar";
 import { WindowResizeEdges } from "@/components/WindowResizeEdges";
 import { MainArea } from "@/components/task/MainArea";
 import { useRemote } from "@/lib/remote";
+import { startServerKit } from "@/lib/serverKit";
 import { RightPanel } from "@/components/task/RightPanel";
 import { RaceBoard } from "@/components/task/RaceBoard";
 // Off the launch path: Settings is an overlay nobody sees at first paint, and
@@ -103,6 +104,7 @@ export function App() {
   useAttentionPanel();
   useSeenWhenWatched();
   useWindowTitle();
+  useEffect(() => startServerKit(), []);
 
   useEffect(() => {
     // Before loadAll(): this marks when the shell is on screen, which is what

@@ -48,6 +48,54 @@ pub fn title_source(agent: &str) -> Option<TitleSource> {
     })
 }
 
+const MAX_CHARS: usize = 60;
+const PROMPT_WORDS: usize = 6;
+
+/// Whether `name` is the placeholder the sidebar hands a new task of `cli`
+/// (Sidebar.tsx defaultTaskName): `claude-1`, `codex-12`. A shell task has
+/// no agent to name it.
+pub fn is_placeholder(name: &str, cli: &str) -> bool {
+    let slug = cli.to_lowercase();
+    if slug.is_empty() || slug == "shell" {
+        return false;
+    }
+    name == slug
+        || name.strip_prefix(&format!("{slug}-")).is_some_and(|n| !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// One line, trimmed of quotes and a closing full stop, at most `MAX_CHARS`.
+pub fn tidy(s: &str) -> Option<String> {
+    let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one = one.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '“' | '”')).trim_end_matches('.').trim();
+    if one.is_empty() {
+        return None;
+    }
+    if one.chars().count() <= MAX_CHARS {
+        return Some(one.to_string());
+    }
+    let cut: String = one.chars().take(MAX_CHARS).collect();
+    // At a word break when there is one.
+    Some(cut.rsplit_once(' ').map_or(cut.clone(), |(head, _)| head.to_string()).trim_end_matches([',', ';', ':']).to_string())
+}
+
+/// A name from a prompt: its first line's first words, capitalised. None
+/// for a slash command or a tag (`/init`, `<command-name>`).
+pub fn from_prompt(prompt: &str) -> Option<String> {
+    let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if line.starts_with('/') || line.starts_with('<') || line.starts_with('[') {
+        return None;
+    }
+    let mut words: Vec<&str> = line.split_whitespace().take(PROMPT_WORDS).collect();
+    // Cut mid-sentence, a name should not end on "of this" or "the".
+    const TRAILING: &[&str] = &["a", "an", "the", "of", "to", "in", "on", "for", "and", "or", "with", "this", "that", "my", "our", "your", "is", "are", "from", "at", "by"];
+    while words.len() > 1 && words.last().is_some_and(|w| TRAILING.contains(&w.to_lowercase().trim_end_matches([',', ';', ':']))) {
+        words.pop();
+    }
+    let s = tidy(words.join(" ").trim_end_matches([',', ';', ':', '?', '!']))?;
+    let mut c = s.chars();
+    Some(c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()))
+}
+
 /// The session's title from a claude transcript: the last `/rename`
 /// (custom-title) over the generated one (ai-title).
 pub fn claude_title(jsonl: &str) -> Option<String> {

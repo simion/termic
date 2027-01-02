@@ -649,6 +649,7 @@
  },
  "server_discover_repos": [],
  "server_install": "",
+ "server_kit": null,
  "server_paste_image": "",
  "server_phone_offer": {
   "link": "",

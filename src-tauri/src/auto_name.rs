@@ -7,60 +7,14 @@
 //! agent that titles its sessions but has not yet gets a provisional name
 //! from the prompt; by the third prompt with still no title, that sticks.
 
-use termic_remote::session_title::{self, TitleSource};
+pub(crate) use termic_remote::session_title::{from_prompt, is_placeholder};
+use termic_remote::session_title::{self, tidy, TitleSource};
 
 use crate::cli_server::CliHost;
 use crate::Task;
 
 /// Prompts after which a provisional (prompt-made) name stays.
 const SETTLE_AFTER_PROMPTS: usize = 3;
-const MAX_CHARS: usize = 60;
-const PROMPT_WORDS: usize = 6;
-
-/// Whether `name` is the placeholder the sidebar hands a new task of `cli`
-/// (Sidebar.tsx defaultTaskName): `claude-1`, `codex-12`. A shell task has
-/// no agent to name it.
-pub(crate) fn is_placeholder(name: &str, cli: &str) -> bool {
-    let slug = cli.to_lowercase();
-    if slug.is_empty() || slug == "shell" {
-        return false;
-    }
-    name == slug
-        || name.strip_prefix(&format!("{slug}-")).is_some_and(|n| !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// One line, trimmed of quotes and a closing full stop, at most `MAX_CHARS`.
-fn tidy(s: &str) -> Option<String> {
-    let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let one = one.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '“' | '”')).trim_end_matches('.').trim();
-    if one.is_empty() {
-        return None;
-    }
-    if one.chars().count() <= MAX_CHARS {
-        return Some(one.to_string());
-    }
-    let cut: String = one.chars().take(MAX_CHARS).collect();
-    // At a word break when there is one.
-    Some(cut.rsplit_once(' ').map_or(cut.clone(), |(head, _)| head.to_string()).trim_end_matches([',', ';', ':']).to_string())
-}
-
-/// A name from a prompt: its first line's first words, capitalised. None
-/// for a slash command or a tag (`/init`, `<command-name>`).
-pub(crate) fn from_prompt(prompt: &str) -> Option<String> {
-    let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
-    if line.starts_with('/') || line.starts_with('<') || line.starts_with('[') {
-        return None;
-    }
-    let mut words: Vec<&str> = line.split_whitespace().take(PROMPT_WORDS).collect();
-    // Cut mid-sentence, a name should not end on "of this" or "the".
-    const TRAILING: &[&str] = &["a", "an", "the", "of", "to", "in", "on", "for", "and", "or", "with", "this", "that", "my", "our", "your", "is", "are", "from", "at", "by"];
-    while words.len() > 1 && words.last().is_some_and(|w| TRAILING.contains(&w.to_lowercase().trim_end_matches([',', ';', ':']))) {
-        words.pop();
-    }
-    let s = tidy(words.join(" ").trim_end_matches([',', ';', ':', '?', '!']))?;
-    let mut c = s.chars();
-    Some(c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()))
-}
 
 /// The id the agent reported for the task's own tab.
 fn tab_session(t: &Task) -> Option<String> {
@@ -231,7 +185,7 @@ mod tests {
     #[test]
     fn a_long_title_is_cut_at_a_word() {
         let t = tidy(&"word ".repeat(30)).unwrap();
-        assert!(t.chars().count() <= MAX_CHARS && t.ends_with("word"), "{t}");
+        assert!(t.chars().count() <= 60 && t.ends_with("word"), "{t}");
         assert_eq!(tidy("\"Quoted title.\"").as_deref(), Some("Quoted title"));
     }
 

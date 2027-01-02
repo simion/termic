@@ -20,6 +20,9 @@ straight with that server and answers its link (`PhonesData.link`). The
 window's own way is the command `server_phone_offer(server)`, a link as a QR
 code; listing, unpairing and withdrawing go through `remote_call` with `phone`
 ops (`PhoneOp`, some of them termic-server's only).
+`server_kit { server, agents, prompts }` leaves on a server what it needs to
+start tasks by itself (`lib/serverKit.ts`; remote.md, "A phone straight to a
+server"); its project part is added in Rust.
 
 Profile customizations use `customizations_open` and
 `customizations_set_enabled { enabled }`, both async commands with blocking

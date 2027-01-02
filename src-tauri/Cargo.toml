@@ -93,7 +93,7 @@ tauri-plugin-deep-link = "2"
 # Wire types + framing for the CLI control socket (cli_server.rs). The
 # same crate termic-cli links, so server and client cannot drift.
 termic-proto = { path = "../termic-proto" }
-termic-remote = { path = "../termic-remote", features = ["relay"] }
+termic-remote = { path = "../termic-remote", features = ["relay", "direct"] }
 # The phone pairing QR code (peers.rs), drawn as SVG; no image crates.
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # canonicalize() without Windows' `\\?\` verbatim prefix, which cmd.exe (and
@@ -119,7 +119,7 @@ ring = "0.17"
 httparse = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
-# WebRTC for the direct path (direct.rs): sans-IO, its crypto from aws-lc-rs
+# WebRTC for the direct path (termic-remote direct.rs): its crypto from aws-lc-rs
 # like rustls above.
 str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 # Mints the per-spawn CA (name-constrained to the bound hosts) and its leaves
@@ -223,7 +223,7 @@ termic-cli = { path = "../termic-cli" }
 # (cfg(debug_assertions) can't gate deps — Cargo ignores it — so this is a
 # feature, not a profile check.)
 [features]
-e2e = ["dep:tauri-plugin-wdio-webdriver"]
+e2e = ["dep:tauri-plugin-wdio-webdriver", "termic-remote/e2e"]
 
 # Build-time code (proc-macro libraries, build scripts) is not stripped in a
 # release build. Since Rust 1.77 release strips debuginfo by default, and with
@@ -234,4 +234,17 @@ e2e = ["dep:tauri-plugin-wdio-webdriver"]
 # failed twice with the default, passed with stripping off. The shipped
 # binary is unaffected: this override only applies to code run at build time.
 [profile.release.build-override]
+strip = "none"
+
+# termic-server as it ships (scripts/build-termic-server.mjs): four builds of
+# it ride in the app, and one is sent to a box over ssh. The direct path
+# (WebRTC) brought two crypto libraries of which most is never called; whole
+# program optimisation drops it.
+[profile.server]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+[profile.server.build-override]
 strip = "none"

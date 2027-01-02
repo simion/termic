@@ -23,9 +23,17 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # The relay client (relay.rs). The crypto provider and the trust store are the
 # host's: a desktop brings its OS's, termic-server the roots compiled in.
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"], optional = true }
+# WebRTC for the direct path (direct.rs): sans-IO. The crypto is the host's
+# choice too (str0m's feature in its own Cargo.toml).
+str0m = { version = "0.26", default-features = false, optional = true }
 
 [features]
 relay = ["dep:rustls"]
+direct = ["dep:str0m"]
+# Nothing leaves the machine (direct.rs asks no STUN).
+e2e = []
+# A phone for the tests of the crates that answer one.
+test-phone = ["direct"]
 
 [dev-dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

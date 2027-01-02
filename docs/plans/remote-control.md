@@ -59,14 +59,6 @@ Reaching the computer away from home needs the same network or the user's
 own VPN (Tailscale is what the QR dialog suggests). The phone tries every
 address in the pairing link at once and keeps the first that answers.
 
-### 3. New tasks on a server from the phone
-
-A phone connects to a termic-server box directly (docs/remote.md, "A phone
-straight to a server") and drives the tasks that are there. What is left is
-creating one: the desktop's rules for it (agent registry, worktree, setup)
-live in the desktop, so either they are carried to the box or shared as a
-crate.
-
 ## Not decided: a relay
 
 Most people will not set up Tailscale to reach their computer from

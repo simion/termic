@@ -1132,6 +1132,15 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         org: Option<serde_json::Value>,
     },
+    /// What a desktop leaves on a termic-server so a task can be started there
+    /// with no desktop around (a phone connected straight to it): how each
+    /// agent is started, the prompt library, and each project's settings. The
+    /// desktop sends it whenever it changes; the last one sent wins. Answered
+    /// with `Agents`. termic-server only.
+    Kit {
+        #[serde(flatten)]
+        kit: Kit,
+    },
     /// This machine, the machines paired with it, and the unpaired ones in
     /// sight on the LAN (v22, docs/peers.md).
     PeerList,
@@ -1888,6 +1897,59 @@ pub struct AgentsData {
     pub agents: Vec<AgentEntry>,
 }
 
+/// What `Command::Kit` carries.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Kit {
+    pub agents: Vec<KitAgent>,
+    /// With their bodies.
+    pub prompts: Vec<PromptEntry>,
+    pub projects: Vec<KitProject>,
+}
+
+/// How an agent is started on a new task, as the desktop itself would: its
+/// command line and environment with `{UUID}` (a new session), `{WORKSPACE_ID}`,
+/// `{WORKSPACE_NAME}`, `{WORKSPACE_SLUG}`, `{WORKSPACE_PATH}` and `{BRANCH}`
+/// left for the box to fill in.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KitAgent {
+    pub id: String,
+    /// The built-in it is or extends ("claude").
+    pub base: String,
+    pub argv: Vec<String>,
+    /// Names its session after the task, when the person named the task.
+    pub name: Vec<String>,
+    /// Added at the end for a YOLO task.
+    pub yolo: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// The environment can hold the keys an agent signs in with.
+impl std::fmt::Debug for KitAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KitAgent").field("id", &self.id).field("argv", &self.argv).finish_non_exhaustive()
+    }
+}
+
+/// A project's settings a new task there needs.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KitProject {
+    /// The box's own id for it.
+    pub id: String,
+    pub default_agent: String,
+    /// Its pinned base branch; empty for the repo's own.
+    pub base: String,
+    /// Globs copied into a new worktree, and folders linked into it.
+    pub copy: Vec<String>,
+    pub link: Vec<String>,
+    /// Run in a new worktree, beside the agent.
+    pub setup: String,
+    /// Fetch the base first.
+    pub fetch: bool,
+}
+
 /// One registry entry, as the CLI sees it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentEntry {
@@ -2142,6 +2204,11 @@ pub struct TaskGroupInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<String>,
 }
+
+/// The accent keys a group colour may be (src/lib/accents.ts `ACCENTS`).
+/// Checked so a typo is a clear refusal naming the choices rather than a
+/// colour the sidebar silently draws as the neutral fallback.
+pub const GROUP_COLORS: [&str; 8] = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GroupData {
@@ -2517,6 +2584,13 @@ pub struct TaskSummary {
     /// recorded. Additive so callers can see which tab initiated the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawned_by_tab: Option<String>,
+    /// The agent's session, on a task a termic-server started itself: the
+    /// desktop that takes the task over resumes that one. Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// Started in YOLO, likewise. Additive.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub yolo: bool,
     /// v18 (GH #358): the task's collected tab properties (see
     /// `CollectedProp`). Empty when no tab holds any, or when the UI has
     /// not reported the task's tabs.
@@ -3625,6 +3699,8 @@ mod tests {
             spawned_by: Some("api/orchestrate".into()),
             spawned_by_tab: Some("tab-2".into()),
             org: None,
+            session: None,
+            yolo: false,
         };
         for data in [
             ReplyData::Hello(HelloData {

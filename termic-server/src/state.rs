@@ -37,6 +37,12 @@ pub struct TaskRec {
     pub created: String,
     pub archived: bool,
     pub is_main_checkout: bool,
+    /// Started here in YOLO, and still under the name it was given for want
+    /// of one (create.rs).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub yolo: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_name: bool,
     /// The desktops' organisation of it (task_put `org`), opaque here.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub org: serde_json::Value,
@@ -141,6 +147,8 @@ mod tests {
             created: "2026-10-18T12:00:00Z".into(),
             archived: false,
             is_main_checkout: false,
+            yolo: true,
+            auto_name: true,
             org: serde_json::json!({"name": "fix", "pinned": true}),
         });
         st.save(&d).unwrap();

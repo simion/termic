@@ -1560,6 +1560,8 @@ export const resumePickerArgsForCli = (cli: string) =>
 /** Per-agent env block (from Settings → Agents). Merged into the spawn
  *  env in TerminalPane; agent-side values take precedence over the
  *  built-in TERMIC_* / COLORFGBG block so users can override anything. */
+/** As configured, its placeholders not filled in. */
+export const nameArgsForCli  = (cli: string) => findAgent(cli).caps.name_args   ?? [];
 export const envForCli = (cli: string): Record<string, string> => findAgent(cli).env;
 
 /** Which agent ids should appear in the CLI pickers (worktree popover,

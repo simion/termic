@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use termic_proto::{PhoneInfo, PhoneLink, PhoneOp, PhonesData};
 use termic_remote::relay::{self, Relay, RelayHost};
 use termic_remote::wire::{ClientKind, ClientMsg, ServerMsg};
-use termic_remote::{conn, entitlement, ws, FrameRead, FrameWrite};
+use termic_remote::{conn, direct, entitlement, ws, FrameRead, FrameWrite};
 
 use crate::daemon::{Daemon, View};
 use crate::state::TaskRec;
@@ -508,7 +508,7 @@ fn accept_loop(d: Arc<Daemon>, l: TcpListener, stop: Arc<AtomicBool>) {
             let _ = s.set_nodelay(true);
             let Ok(tcp) = s.try_clone() else { return };
             if let Ok((r, w)) = upgrade(s) {
-                client(slot, Box::new(r), Box::new(w), tcp);
+                client(slot, Box::new(r), Box::new(w), Link::Tcp(tcp), plays_relay());
             }
         });
     }
@@ -575,10 +575,48 @@ fn ws_key(head: &[u8]) -> Option<String> {
     key.filter(|_| upgrade)
 }
 
-/// A phone, over the port or the relay: the sealed handshake, then a session.
-fn client(slot: Slot, r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, tcp: TcpStream) {
+/// Test seam: a connection on the port counts as one through the relay.
+fn plays_relay() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("TERMIC_SERVER_PLAY_RELAY").is_some()
+}
+
+/// What carries a phone's connection, to bound a silent one and to cut it.
+enum Link {
+    Tcp(TcpStream),
+    Direct(direct::Writer),
+}
+
+impl Link {
+    fn patience(&self, t: Duration) {
+        if let Link::Tcp(s) = self {
+            let _ = s.set_read_timeout(Some(t));
+        }
+    }
+    fn cut(&self) {
+        match self {
+            Link::Tcp(s) => drop(s.shutdown(std::net::Shutdown::Both)),
+            Link::Direct(w) => w.kill(),
+        }
+    }
+}
+
+/// Answer a relayed phone's offer of a direct path (WebRTC). Once it opens, a
+/// second connection comes in over it, proving itself like any other.
+pub fn direct_path(d: &Arc<Daemon>, offer: &str) -> Result<String, String> {
+    let d = d.clone();
+    direct::answer(offer, util::log, move |r, w| {
+        if let Some(slot) = Slot::take(&d) {
+            util::log("[direct] path open");
+            client(slot, Box::new(r), Box::new(w.clone()), Link::Direct(w), false);
+        }
+    })
+}
+
+/// A phone, over the port, the relay or a direct path: the sealed handshake,
+/// then a session.
+fn client(slot: Slot, r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, link: Link, relayed: bool) {
     let d = slot.0.clone();
-    let _ = tcp.set_read_timeout(Some(HANDSHAKE));
+    link.patience(HANDSHAKE);
     let mut acc = match conn::host_handshake(r, w, &d.id, |id| d.phones.keys_for(id)) {
         Ok(a) => a,
         // Every address is raced, so a phone that got in on another closes
@@ -591,14 +629,11 @@ fn client(slot: Slot, r: Box<dyn FrameRead>, w: Box<dyn FrameWrite>, tcp: TcpStr
         return;
     };
     drop(slot);
-    let _ = tcp.set_read_timeout(Some(session::IDLE_TIMEOUT));
+    link.patience(session::IDLE_TIMEOUT);
     // It may have been the pairing that kept the port open until now, and
     // the first phone is what the box starts after a reboot for.
     let _ = refresh(&d);
-    let kill = move || {
-        let _ = tcp.shutdown(std::net::Shutdown::Both);
-    };
-    session::serve_conn(d, acc.reader, acc.writer, acc.hello, Some((acc.client_id, name)), Arc::new(kill));
+    session::serve_conn(d, acc.reader, acc.writer, acc.hello, Some((acc.client_id, name)), relayed, Arc::new(move || link.cut()));
 }
 
 // ───────────────────────────── the relay ─────────────────────────────
@@ -612,7 +647,7 @@ fn relay_on() -> bool {
 
 /// What tells a phone where this box waits on the relay.
 pub fn relay_message(d: &Daemon) -> Option<ServerMsg> {
-    relay_on().then(|| ServerMsg::Relay { addr: d.phones.relay_addr(), servers: vec![relay::SERVER.into()], stun: Vec::new() })
+    relay_on().then(|| ServerMsg::Relay { addr: d.phones.relay_addr(), servers: vec![relay::SERVER.into()], stun: direct::stun_urls() })
 }
 
 struct BoxHost(Arc<Daemon>);
@@ -635,7 +670,7 @@ impl RelayHost for BoxHost {
     }
     fn serve(&self, r: relay::Reader, w: relay::Writer, tcp: TcpStream) {
         if let Some(slot) = Slot::take(&self.0) {
-            client(slot, Box::new(r), Box::new(w), tcp);
+            client(slot, Box::new(r), Box::new(w), Link::Tcp(tcp), true);
         }
     }
     fn log(&self, line: &str) {

@@ -177,6 +177,20 @@ again before wdio. The phone's Maestro flows (`termic-mobile/app/.maestro`)
 need a pairing link passed with `-e LINK=...`; never commit one, and never
 put one in a screenshot or a recording.
 
+## A phone straight to a server, end to end
+
+With a second termic-server on the box as in the next section, and every
+desktop closed or its server switched off: start a task on the phone (+), in
+a worktree with a prompt, and one in the main folder; answer the trust
+question and see the prompt arrive after it; group two tasks; dictate and
+call; then open the desktop and see the same conversation go on there. Off the
+Wi-Fi with Pro, Settings > This computer > Connection moves from relay to
+direct, and `daemon.log` has `[direct] path open`.
+
+Voice without a phone: `voice_straight_to_a_real_server` in
+`termic-server/tests/e2e.rs` (ignored; its comment has the command) pairs as
+one, dictates with `say` and calls.
+
 ## Voice on a server, end to end
 
 Needs a Linux box with Claude Code signed in, and a phone or an emulator.

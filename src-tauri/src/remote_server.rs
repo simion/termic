@@ -474,7 +474,7 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
             }
             let node = s.node.clone();
             let name = s.client.name.clone();
-            let reply = crate::direct::answer(&sdp, move |r, w| {
+            let reply = crate::direct::answer(&sdp, dlog, move |r, w| {
                 dlog(&format!("[direct] {name}: path open"));
                 serve_conn(Box::new(r), Box::new(w.clone()), Kill::Direct(w), node, Via::Direct);
             });

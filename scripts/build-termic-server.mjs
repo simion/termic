@@ -69,10 +69,10 @@ for (const target of targets) {
   const darwin = target.endsWith("-apple-darwin");
   execFileSync(
     "cargo",
-    [darwin ? "build" : "zigbuild", "--release", "--manifest-path", path.join(root, "src-tauri", "Cargo.toml"), "-p", "termic-server", "--target", target],
+    [darwin ? "build" : "zigbuild", "--profile", "server", "--manifest-path", path.join(root, "src-tauri", "Cargo.toml"), "-p", "termic-server", "--target", target],
     { stdio: "inherit", env: { ...process.env, TERMIC_SERVER_VERSION: version, TERMIC_VOICE_PLUGIN: darwin ? "" : voicePlugin(target) } },
   );
-  const built = path.join(root, "src-tauri", "target", target, "release", "termic-server");
+  const built = path.join(root, "src-tauri", "target", target, "server", "termic-server");
   const dest = path.join(out, `termic-server-${target}`);
   copyFileSync(built, dest);
   chmodSync(dest, 0o755);

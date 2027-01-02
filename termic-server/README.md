@@ -166,11 +166,13 @@ termic-proto requests and replies, the same shapes the desktop answers:
 | `result` | Claude's last message, from its transcript. |
 | `diff` | Counts, commits since the base, the patch with `full`. |
 | `project_add`, `project_list`, `project_remove` | A path on the box; `~/` is expanded. `non_git` adds a plain folder (main-checkout tasks only). Removing a project archives its tasks. |
+| `kit` | What a desktop leaves for new tasks: its agents' command lines, prompts and each project's settings (`kit.json`, 0600). |
+| `new`, `agents`, `prompts` | A task made here, for a phone with no desktop around, from that kit; refused with what to do until there is one. A desktop makes its own (`exec`, then `task_put`). |
+| `group` | Make, join, leave, name or colour a task's group, kept in its `org`. |
 
-`new` and `agents` answer `unsupported`: the desktop creates tasks and
-chooses agents. Anything else answers `unsupported`, "termic-server does
-not support <verb> yet". Prompt-library references, `--from`, `--resume <id>` and
-`--pr` are refused the same way.
+Anything else answers `unsupported`, "termic-server does
+not support <verb> yet". `--from`, `--resume <id>`, `--pr`, a sandbox and an
+account are refused the same way.
 
 Stream messages: `term_open` (backlog, then live output; a client more
 than 1 MiB behind gets the ring again rather than a replay), `term_input`,

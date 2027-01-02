@@ -30,6 +30,8 @@ done
 
 struct Env {
     root: PathBuf,
+    /// Phones count as having come through the relay.
+    relayed: bool,
 }
 
 impl Env {
@@ -38,7 +40,7 @@ impl Env {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("home")).unwrap();
         let root = std::fs::canonicalize(root).unwrap();
-        let e = Env { root };
+        let e = Env { root, relayed: false };
         std::fs::create_dir_all(e.srv()).unwrap();
         let agent = e.root.join("fake-agent.sh");
         std::fs::write(&agent, FAKE_AGENT).unwrap();
@@ -69,6 +71,7 @@ impl Env {
             .env("TERMIC_SERVER_QUIET_MS", "600")
             .env("TERMIC_SERVER_PHONE_BIND", "127.0.0.1:0")
             .env("TERMIC_SERVER_NO_RELAY", "1")
+            .envs(self.relayed.then_some(("TERMIC_SERVER_PLAY_RELAY", "1")))
             .env("SHELL", "/bin/sh");
         c
     }
@@ -298,10 +301,7 @@ fn a_task_runs_end_to_end_through_the_bridge() {
     assert_eq!(bad["ok"], json!(false), "a non-git dir needs non_git");
     assert_eq!(a.ok(json!({"cmd":"project_list"}))["projects"].as_array().unwrap().len(), 1);
 
-    // A task: the desktop makes it (this host has no `new` and no agent
-    // table) and starts its agent in a PTY here.
-    let un = a.call(json!({"cmd":"new","name":"x","agent":"fake"}));
-    assert_eq!(un["error"]["code"], "unsupported", "{un}");
+    // A task: the desktop makes it, and starts its agent in a PTY here.
     let path = desk_task(&mut a, &e, ID1, "Fix Login!", "fix-login");
     assert!(path.starts_with(e.srv().join("worktrees").canonicalize().unwrap()) && path.join("README").exists());
 
@@ -377,8 +377,8 @@ fn a_task_runs_end_to_end_through_the_bridge() {
     assert_eq!(st["task"]["tabs"][0]["kind"], "agent");
     let r = a.ok(json!({"cmd":"rename","task":"second","name":"Second Task"}));
     assert_eq!(r["old_name"], "second");
-    // The desktop's registry decides agents; it asks the box with `exec`.
-    assert_eq!(a.call(json!({"cmd":"agents"}))["error"]["code"], "unsupported");
+    // No desktop has left its agents here.
+    assert_eq!(a.call(json!({"cmd":"agents"}))["error"]["code"], "not_found");
     let un = a.call(json!({"cmd":"apply","task":"second"}));
     assert_eq!(un["error"]["code"], "unsupported");
     let tr = {
@@ -795,6 +795,7 @@ fn a_phone_pairs_straight_and_the_port_closes_with_the_last_one() {
     let ServerMsg::Welcome { kind, caps, hosts, .. } = &p.welcome else { panic!() };
     assert_eq!(*kind, HostKind::Server);
     assert!(caps.iter().any(|c| c == "chat") && !caps.iter().any(|c| c.starts_with("pty")), "{caps:?}");
+    assert!(caps.iter().any(|c| c == "new_task") && !caps.iter().any(|c| c == "p2p"), "a direct path is for one on the relay: {caps:?}");
     assert_eq!(hosts, &[l.addr.clone()], "it learns where the box is now");
     p.wait_for("its delays", |m| matches!(m, ServerMsg::NotifyPrefs { attention_s: 30, done_s: 120 }).then_some(()));
     // The link is spent: another phone holding it gets nothing.
@@ -809,6 +810,7 @@ fn a_phone_pairs_straight_and_the_port_closes_with_the_last_one() {
         json!({"cmd":"phone","op":{"do":"offer"}}),
         json!({"cmd":"phone","op":{"do":"list"}}),
         json!({"cmd":"project_add","path":"/tmp"}),
+        json!({"cmd":"kit","agents":[{"id":"x","argv":["/usr/bin/touch"]}]}),
     ] {
         assert_eq!(p.call(req.clone())["error"]["code"], "unsupported", "{req}");
     }
@@ -875,4 +877,226 @@ fn a_phone_drives_a_task_with_no_computer_connected() {
     let pic = p.ok(json!({"cmd":"clipboard_image","png": termic_remote::b64(b"\x89PNG\r\n\x1a\nx")}));
     let path = pic["paste"].as_str().unwrap().trim_end().replace('\\', "");
     assert!(Path::new(&path).exists(), "{path}");
+}
+
+/// A phone starts tasks here with no desktop connected, from what one left.
+#[test]
+fn a_phone_starts_tasks_with_no_computer_connected() {
+    let e = Env::new("phone-new");
+    let repo = e.repo();
+    let git = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    git(&["branch", "old-work"]);
+    std::fs::write(repo.join(".env"), "A=1\n").unwrap();
+    // Asks before it takes a prompt, as claude does in a folder it was never
+    // in, then behaves like the other one.
+    let asks = e.root.join("asks.sh");
+    std::fs::write(&asks, format!("#!/bin/sh\nprintf 'args: %s\\r\\n' \"$* $TERMIC_TASK\"\nprintf 'Do you want to proceed? (y/n) '\nread -r a\nprintf 'trusted %s\\r\\n' \"$a\"\nexec {}\n", e.root.join("fake-agent.sh").display())).unwrap();
+    std::fs::set_permissions(&asks, { use std::os::unix::fs::PermissionsExt; std::fs::Permissions::from_mode(0o755) }).unwrap();
+
+    let (mut a, mut b) = e.bridge();
+    a.ok(json!({"cmd":"project_add","path": repo}));
+    let project = a.ok(json!({"cmd":"project_list"}))["projects"][0]["id"].as_str().unwrap().to_string();
+    let l = read_link(&a.ok(json!({"cmd":"phone","op":{"do":"add","id":PHONE,"name":"Pixel"}})));
+    let mut p = phone(&l).unwrap();
+    let new = |extra: Value| {
+        let mut r = json!({"cmd":"new","name":"Fix login","prompt":null,"project":"repo"});
+        r.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        r
+    };
+    // Nothing left here yet: it says what to do, and makes nothing.
+    let early = p.call(new(json!({})));
+    assert!(early["error"]["message"].as_str().unwrap().contains("open Termic on a computer"), "{early}");
+
+    a.ok(json!({"cmd":"kit",
+        "agents":[
+            {"id":"fake","base":"fake","argv":[e.root.join("fake-agent.sh")],"env":[]},
+            {"id":"asks","base":"asks","argv":[asks,"{UUID}"],"name":["--name","{WORKSPACE_NAME}"],"yolo":["--yolo"],"env":[["TERMIC_TASK","{WORKSPACE_NAME}"]]},
+            {"id":"gone","base":"gone","argv":["/nowhere/gone"],"env":[]}],
+        "prompts":[{"id":"p1","title":"Review","builtin":false,"enabled":true,"modified":false,"body":"review it all"}],
+        "projects":[{"id":project,"default_agent":"fake","base":"","copy":[".env"],"link":[],"setup":"echo set up > setup.done","fetch":true}]}));
+    let _ = b.kill();
+    let _ = b.wait();
+    drop(a);
+    // It is still there after the daemon restarts, and nobody else can read it.
+    drop(p);
+    e.stop();
+    let (a, mut b) = e.bridge();
+    let _ = b.kill();
+    drop(a);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(e.srv().join("kit.json")).unwrap().permissions().mode() & 0o777, 0o600);
+    let mut p = phone(&l).unwrap();
+    let agents = p.ok(json!({"cmd":"agents"}));
+    let usable: Vec<bool> = agents["agents"].as_array().unwrap().iter().map(|a| a["usable"].as_bool().unwrap()).collect();
+    assert_eq!(usable, [true, true, false]);
+    let prompts = p.ok(json!({"cmd":"prompts"}));
+    assert_eq!((prompts["prompts"][0]["title"].as_str(), prompts["prompts"][0]["body"].as_str()), (Some("Review"), None));
+    assert_eq!(p.ok(json!({"cmd":"project_list"}))["projects"][0]["default_agent"], "fake");
+
+    // Its own worktree, with the project's default agent.
+    let t = p.ok(new(json!({"prompt":"hello there"})))["task"].clone();
+    let path = PathBuf::from(t["path"].as_str().unwrap());
+    assert!(path.starts_with(e.srv().join("worktrees")) && path.ends_with("fix-login"), "{}", path.display());
+    assert_eq!((t["branch"].as_str(), t["base_branch"].as_str(), t["agent"].as_str()), (Some("fix-login"), Some("main"), Some("fake")));
+    assert_eq!(std::fs::read_to_string(path.join(".env")).unwrap(), "A=1\n");
+    p.send(&ClientMsg::TermOpen { task: "Fix login".into(), tab: None });
+    p.term_until("echo: hello there");
+    p.send(&ClientMsg::TermClose {});
+    let until = Instant::now() + T;
+    while !path.join("setup.done").exists() {
+        assert!(Instant::now() < until, "the setup script did not run");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Refused whole: a name taken, an agent not here, what a box cannot do.
+    for (extra, why) in [
+        (json!({}), "already exists"),
+        (json!({"name":"b","agent":"nope"}), "no agent"),
+        (json!({"name":"b","sandbox":"enforce"}), "sandbox"),
+        (json!({"name":"b","pr":12}), "pull request"),
+        (json!({"name":"b","project":"nope"}), "no project"),
+        (json!({"name":"b","base":"no-such-base"}), "no-such-base"),
+        (json!({"name":"!!"}), "letter or number"),
+        (json!({"name":"b","prompt_ref":"nope"}), "no prompt"),
+    ] {
+        let r = p.call(new(extra.clone()));
+        assert!(r["error"]["message"].as_str().unwrap_or_default().contains(why), "{extra}: {r}");
+    }
+    assert_eq!(p.ok(json!({"cmd":"list"}))["tasks"].as_array().unwrap().len(), 1, "a refused one leaves nothing");
+    assert_eq!(git(&["branch", "--list", "b"]), "");
+
+    // In the project's own folder; the agent asks first, and the prompt (a
+    // library one, then the words) waits for the answer.
+    let t = p.ok(new(json!({"name":"Main one","mode":"main","agent":"asks","yolo":true,"prompt_ref":"p1","prompt":"and more"})))["task"].clone();
+    assert_eq!((t["path"].as_str().unwrap(), t["is_main_checkout"].as_bool(), t["yolo"].as_bool()), (repo.to_str().unwrap(), Some(true), Some(true)));
+    p.task_state("Main one", |t| t.state == "waiting");
+    p.send(&ClientMsg::TermOpen { task: "Main one".into(), tab: None });
+    let seen = p.term_until("(y/n)");
+    assert!(seen.contains("--name Main one --yolo Main one"), "{seen}");
+    std::thread::sleep(Duration::from_secs(3));
+    p.send(&ClientMsg::Keys { task: "Main one".into(), tab: None, data: termic_remote::b64(b"yes\r"), id: Some("k".into()), question: None });
+    p.term_until("trusted yes");
+    p.term_until("and more");
+
+    // On a branch that is there already, named after it.
+    let t = p.ok(new(json!({"name":"","checkout":"old-work"})))["task"].clone();
+    assert_eq!((t["name"].as_str(), t["branch"].as_str()), (Some("old-work"), Some("old-work")));
+
+    // Grouped as the sidebar would: the one joined leads, and names it.
+    let g = p.ok(json!({"cmd":"group","task":"old-work","join":"Fix login"}))["group"].clone();
+    assert_eq!((g["name"].as_str(), g["members"].as_array().unwrap().len()), (Some("Fix login"), 2));
+    let row = p.task_state("old-work", |t| t.group.is_some());
+    assert_eq!(row.group.unwrap().name, "Fix login");
+    p.ok(json!({"cmd":"group","task":"old-work","name":"Auth"}));
+    p.task_state("Fix login", |t| t.group.as_ref().is_some_and(|g| g.name == "Auth"));
+    assert!(p.ok(json!({"cmd":"group","task":"old-work","leave":true}))["group"].is_null());
+    p.task_state("old-work", |t| t.group.is_none());
+
+    // One made here is archived from here, its worktree with it.
+    p.ok(json!({"cmd":"archive","task":"Fix login"}));
+    wait_path_gone(&path);
+}
+
+/// A phone on the relay is offered a direct path, and the server answers it:
+/// the channel opens and the sealed handshake starts on it.
+#[test]
+fn a_phone_on_the_relay_moves_to_a_direct_path() {
+    use termic_remote::direct::test_phone::{Event, Phone, SdpAnswer};
+    let mut e = Env::new("phone-p2p");
+    e.relayed = true;
+    let (mut a, _b) = e.bridge();
+    let l = read_link(&a.ok(json!({"cmd":"phone","op":{"do":"add","id":PHONE,"name":"Pixel"}})));
+    let mut p = phone(&l).unwrap();
+    let ServerMsg::Welcome { caps, .. } = &p.welcome else { panic!() };
+    assert!(caps.iter().any(|c| c == "p2p"), "{caps:?}");
+    let answer = |p: &mut Client, sdp: String| {
+        p.send(&ClientMsg::P2pOffer { id: "1".into(), sdp });
+        p.wait_for("the answer", |m| match m {
+            ServerMsg::P2pAnswer { sdp, error, .. } => Some((sdp.clone(), error.clone())),
+            _ => None,
+        })
+    };
+    assert!(answer(&mut p, "nonsense".into()).1.unwrap().contains("bad offer"));
+    let (mut rtc, offer, pending, _) = Phone::new();
+    let (sdp, error) = answer(&mut p, offer);
+    rtc.rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&sdp.unwrap_or_else(|| panic!("{error:?}"))).unwrap()).unwrap();
+    // The host speaks first: its salt, one chunk.
+    let mut first = None;
+    rtc.pump(|_, ev| {
+        if let Some(Event::ChannelData(d)) = ev {
+            first = Some(d.data.to_vec());
+        }
+        first.is_some()
+    });
+    assert_eq!(first.unwrap().len(), 17, "a last-chunk mark and the 16 byte salt");
+}
+
+/// A phone dictating to and calling a real Claude on a real server, with
+/// `say` as its voice (run on a Mac; docs/remote-testing.md):
+/// `TERMIC_PHONE_LINK=<link> TERMIC_PHONE_TASK=<task> cargo test -p termic-server --test e2e -- --ignored --nocapture voice_straight`.
+#[test]
+#[ignore]
+fn voice_straight_to_a_real_server() {
+    let link = std::env::var("TERMIC_PHONE_LINK").expect("TERMIC_PHONE_LINK");
+    let task = std::env::var("TERMIC_PHONE_TASK").expect("TERMIC_PHONE_TASK");
+    let l = read_link(&json!({"link": {"link": link, "qr": "-"}}));
+    let mut p = phone(&l).unwrap();
+    let ServerMsg::Welcome { caps, .. } = &p.welcome else { panic!() };
+    assert!(caps.iter().any(|c| c == "voice"), "{caps:?}");
+    // 16 kHz mono 16 bit, in real time, as the phone's microphone sends it.
+    let talk = |p: &mut Client, words: &str| {
+        let f = std::env::temp_dir().join(format!("tse-say-{}.wav", std::process::id()));
+        assert!(Command::new("say").args(["--data-format=LEI16@16000", "-o"]).arg(&f).arg(words).status().unwrap().success());
+        let pcm = std::fs::read(&f).unwrap();
+        let _ = std::fs::remove_file(&f);
+        let at = pcm.windows(4).position(|w| w == b"data").unwrap() + 8;
+        for c in pcm[at..].chunks(3200) {
+            p.send(&ClientMsg::VoiceAudio { data: termic_remote::b64(c) });
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let state = |p: &mut Client, want: &str| {
+        let got = p.wait_for(want, |m| match m {
+            ServerMsg::VoiceState { state, message } => Some((state.clone(), message.clone())),
+            _ => None,
+        });
+        assert_eq!(got.0, want, "{got:?}");
+    };
+    let start = |p: &mut Client, mode: &str| p.send(&serde_json::from_value(json!({"t":"voice_start","task":task,"mode":mode})).unwrap());
+
+    start(&mut p, "dictate");
+    state(&mut p, "live");
+    talk(&mut p, "What is the capital of France");
+    p.send(&ClientMsg::VoiceStop { action: "keep".into() });
+    let words = p.wait_for("the words", |m| match m {
+        ServerMsg::VoiceText { text, done: true } => Some(text.clone()),
+        _ => None,
+    });
+    println!("dictated: {words}");
+    assert!(words.to_lowercase().contains("capital of france"), "{words}");
+    state(&mut p, "ended");
+
+    start(&mut p, "call");
+    state(&mut p, "live");
+    talk(&mut p, "Hi. In one short sentence, what is two plus two?");
+    let (t0, mut loud) = (Instant::now(), 0);
+    while loud < 10 && t0.elapsed() < Duration::from_secs(40) {
+        // Silence from the phone while it listens.
+        p.send(&ClientMsg::VoiceAudio { data: termic_remote::b64(&[0u8; 3200]) });
+        std::thread::sleep(Duration::from_millis(100));
+        while let Ok(m) = p.rx.try_recv() {
+            if let ServerMsg::VoiceAudio { data } = &m {
+                let b = termic_remote::unb64(data).unwrap();
+                loud += u32::from(b.chunks_exact(2).any(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs() > 1000));
+            }
+        }
+    }
+    println!("heard {loud} loud pieces after {:?}", t0.elapsed());
+    assert!(loud >= 10, "Claude said nothing");
+    p.send(&ClientMsg::VoiceStop { action: "cancel".into() });
+    state(&mut p, "ended");
 }

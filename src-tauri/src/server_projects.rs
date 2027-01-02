@@ -438,6 +438,9 @@ fn mirror(server: &str, box_projects: &[Value], box_tasks: &[Value], projects: &
                 created: s(bt, "created"),
                 is_main_checkout: bt.get("is_main_checkout").and_then(Value::as_bool).unwrap_or(false),
                 profile: profile.clone(),
+                // One started from a phone: its conversation goes on here.
+                yolo: bt.get("yolo").and_then(Value::as_bool).unwrap_or(false),
+                agent_session_ids: bt.get("session").and_then(Value::as_str).map(|x| (s(bt, "agent"), x.to_string())).into_iter().collect(),
                 ..Default::default()
                 };
                 if let Some(org) = newer_box_org(&n.id, bt) {
@@ -490,6 +493,17 @@ mod tests {
         let (_, out) = mirror("box", &[bp("p1", "bot", "/home/u/bot")], &[], &mut projects, &[kept]);
         assert_eq!(out.len(), 1);
         assert!(out[0].archived && out[0].name == "my name" && out[0].pinned);
+    }
+
+    #[test]
+    fn a_task_a_phone_started_there_goes_on_in_its_own_conversation() {
+        let mut t = bt("t1", "bot", "/home/u/bot");
+        t["agent"] = json!("claude");
+        t["session"] = json!("7d3c0a52-0000-4000-8000-000000000001");
+        t["yolo"] = json!(true);
+        let (_, out) = mirror("box", &[bp("p1", "bot", "/home/u/bot")], &[t], &mut vec![], &[]);
+        assert!(out[0].yolo);
+        assert_eq!(out[0].agent_session_ids.get("claude").map(String::as_str), Some("7d3c0a52-0000-4000-8000-000000000001"));
     }
 
     #[test]
@@ -616,8 +630,7 @@ pub(crate) async fn server_which(project_id: String, programs: Vec<String>) -> R
     tauri::async_runtime::spawn_blocking(move || {
         let p = crate::load_projects_all().into_iter().find(|p| p.id == project_id).ok_or("no such project")?;
         let server = p.server.clone().ok_or("not a server project")?;
-        let script = "for p; do command -v \"$p\" >/dev/null 2>&1 && echo 1 || echo 0; done";
-        let mut argv: Vec<&str> = vec!["/bin/sh", "-lc", script, "sh"];
+        let mut argv: Vec<&str> = vec!["/bin/sh", "-lc", termic_remote::worktree::WHICH_SH, "sh"];
         argv.extend(programs.iter().map(String::as_str));
         let (_, out, _) = exec_on(&server, std::path::Path::new(&p.root_path), &argv, &[])?;
         let lines: Vec<bool> = String::from_utf8_lossy(&out).lines().map(|l| l.trim() == "1").collect();
@@ -625,6 +638,41 @@ pub(crate) async fn server_which(project_id: String, programs: Vec<String>) -> R
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Leave on `server` what it needs to start a task with no desktop around
+/// (termic-server create.rs): `agents` and `prompts` as this window has them
+/// (src/lib/serverKit.ts), plus each of its projects' settings.
+#[tauri::command]
+pub(crate) async fn server_kit(server: String, mut agents: Vec<termic_proto::KitAgent>, prompts: Vec<termic_proto::PromptEntry>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        for a in &mut agents {
+            // The agent's own block, already there, wins on a shared key.
+            let mut env = crate::agent_spawn_env(Some(&a.id));
+            env.append(&mut a.env);
+            a.env = env;
+        }
+        let projects = crate::load_projects_all().iter().filter(|p| p.server.as_deref() == Some(server.as_str())).map(kit_project).collect();
+        let mut req = serde_json::to_value(termic_proto::Kit { agents, prompts, projects }).map_err(|e| e.to_string())?;
+        req["cmd"] = json!("kit");
+        data(crate::remote_client::call(&server, req, Some(std::time::Duration::from_secs(30)))?, "agents").map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn kit_project(p: &Project) -> termic_proto::KitProject {
+    let yaml = crate::repo_config_for(p);
+    let set = crate::load_settings_in(&p.profile);
+    termic_proto::KitProject {
+        id: p.id.clone(),
+        default_agent: p.default_cli.clone(),
+        base: p.base_branch.clone(),
+        copy: crate::effective_files_to_copy_from(&yaml, p),
+        link: set.worktree_symlink_paths,
+        setup: if p.setup_script.trim().is_empty() { yaml.scripts.setup } else { p.setup_script.clone() },
+        fetch: set.fetch_before_create != Some(false),
+    }
 }
 
 /// A folder on `server` this desktop made before any task there names it

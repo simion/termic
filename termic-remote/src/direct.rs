@@ -3,7 +3,7 @@
 //! (`ClientMsg::P2pOffer`), this side answers, and once ICE punches through
 //! both NATs the phone opens a second connection over the data channel. That
 //! connection is served exactly like one from the LAN or the relay
-//! (`remote_server::serve_conn`): the sealed handshake runs end to end over
+//! (the desktop's `remote_server::serve_conn`, termic-server's `phones.rs`): the sealed handshake runs end to end over
 //! it, so the data channel is only a pipe, and the trust model is the relay's.
 //!
 //! One thread per path runs str0m on one UDP socket (a host candidate and,
@@ -25,9 +25,10 @@ use std::time::{Duration, Instant};
 use str0m::change::SdpOffer;
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
-use termic_remote::{FrameRead, FrameWrite, MAX_FRAME};
+use crate::{FrameRead, FrameWrite, MAX_FRAME};
 
-use crate::dlog;
+/// Where the host writes its log.
+pub type Log = fn(&str);
 
 /// termic-backend's STUN (`src/stun.rs`), UDP. Its own name, DNS only (grey
 /// cloud): the relay's name is proxied by Cloudflare, which carries no UDP.
@@ -42,14 +43,17 @@ fn stun_addr() -> Option<SocketAddr> {
 
 /// The largest piece of a frame in one data channel message, header
 /// included. Well under the 64 KiB browsers and react-native-webrtc take.
-pub(crate) const CHUNK: usize = 16 * 1024;
+pub const CHUNK: usize = 16 * 1024;
+
+/// Phones ping every 20 s; this much silence means the other end is gone.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 
 /// A path whose data channel has not opened by now never will.
 const OPEN_WITHIN: Duration = Duration::from_secs(20);
 
 /// What phones are told to ask (`ServerMsg::Relay`): none in the e2e build,
 /// which never leaves the machine.
-pub(crate) fn stun_urls() -> Vec<String> {
+pub fn stun_urls() -> Vec<String> {
     if cfg!(feature = "e2e") {
         Vec::new()
     } else {
@@ -58,7 +62,7 @@ pub(crate) fn stun_urls() -> Vec<String> {
 }
 
 /// `frame` as data channel messages: byte 0 is 1 on the last, 0 before it.
-pub(crate) fn chunks(frame: &[u8]) -> Vec<Vec<u8>> {
+pub fn chunks(frame: &[u8]) -> Vec<Vec<u8>> {
     let body = CHUNK - 1;
     let n = frame.len().div_ceil(body).max(1);
     (0..n)
@@ -74,14 +78,14 @@ pub(crate) fn chunks(frame: &[u8]) -> Vec<Vec<u8>> {
 
 /// Puts frames back together from `chunks`.
 #[derive(Default)]
-pub(crate) struct Joiner {
+pub struct Joiner {
     buf: Vec<u8>,
 }
 
 impl Joiner {
     /// The whole frame once `msg` is its last chunk. A frame past
     /// `MAX_FRAME` is an error, as it is over a WebSocket.
-    pub(crate) fn push(&mut self, msg: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    pub fn push(&mut self, msg: &[u8]) -> io::Result<Option<Vec<u8>>> {
         let Some((&last, part)) = msg.split_first() else {
             return Err(io::Error::new(ErrorKind::InvalidData, "empty chunk"));
         };
@@ -111,13 +115,13 @@ impl Kick {
 }
 
 /// Frames from the phone, whole.
-pub(crate) struct Reader {
+pub struct Reader {
     rx: mpsc::Receiver<Vec<u8>>,
 }
 
 impl FrameRead for Reader {
     fn recv(&mut self) -> io::Result<Option<Vec<u8>>> {
-        match self.rx.recv_timeout(crate::remote_server::IDLE_TIMEOUT) {
+        match self.rx.recv_timeout(IDLE_TIMEOUT) {
             Ok(f) => Ok(Some(f)),
             Err(mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(ErrorKind::TimedOut, "idle")),
             Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
@@ -127,14 +131,14 @@ impl FrameRead for Reader {
 
 /// Frames to the phone; also ends the path (`Writer::kill`).
 #[derive(Clone)]
-pub(crate) struct Writer {
+pub struct Writer {
     tx: mpsc::Sender<Cmd>,
     kick: Arc<Kick>,
 }
 
 impl Writer {
     /// End the path: the reader sees the end, the thread stops.
-    pub(crate) fn kill(&self) {
+    pub fn kill(&self) {
         let _ = self.tx.send(Cmd::Close);
         self.kick.kick();
     }
@@ -155,7 +159,7 @@ impl FrameWrite for Writer {
 /// Answer a phone's offer: the SDP to send back. When the data channel
 /// opens, `on_open` runs on a thread of its own with the connection (it
 /// serves it; returning ends nothing, the phone or `Writer::kill` does).
-pub(crate) fn answer(offer: &str, on_open: impl FnOnce(Reader, Writer) + Send + 'static) -> Result<String, String> {
+pub fn answer(offer: &str, dlog: Log, on_open: impl FnOnce(Reader, Writer) + Send + 'static) -> Result<String, String> {
     // Which kinds of address the phone offered: with no srflx it never
     // reached STUN, and a host-only offer from a carrier network cannot work.
     dlog(&format!("[direct] offer: {}", candidate_kinds(offer)));
@@ -184,7 +188,7 @@ pub(crate) fn answer(offer: &str, on_open: impl FnOnce(Reader, Writer) + Send + 
     std::thread::Builder::new()
         .name("termic-direct".into())
         .spawn(move || {
-            if let Err(e) = run(rtc, socket, kick, Box::new(on_open)) {
+            if let Err(e) = run(rtc, socket, kick, dlog, Box::new(on_open)) {
                 dlog(&format!("[direct] ended: {e}"));
             }
         })
@@ -213,10 +217,16 @@ fn local_ip() -> IpAddr {
     route().filter(|ip| !ip.is_unspecified()).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
 }
 
+fn tx_id() -> Option<[u8; 12]> {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 12];
+    ring::rand::SystemRandom::new().fill(&mut b).ok().map(|()| b)
+}
+
 /// This socket's address as STUN sees it, asked from the socket itself so
 /// the NAT mapping is the one the phone aims at. RFC 5389 Binding, IPv4.
 fn stun(socket: &UdpSocket) -> Option<SocketAddr> {
-    let tx: [u8; 12] = crate::peer_crypto::random_bytes();
+    let tx = tx_id()?;
     let mut req = vec![0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42];
     req.extend_from_slice(&tx);
     socket.set_read_timeout(Some(Duration::from_millis(700))).ok()?;
@@ -262,13 +272,13 @@ type OnOpen = Box<dyn FnOnce(Reader, Writer) + Send>;
 
 /// One path, then a polite end: SCTP shutdown and DTLS close_notify, so
 /// the other side sees it at once rather than when ICE times out.
-fn run(mut rtc: Rtc, socket: UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> Result<(), String> {
+fn run(mut rtc: Rtc, socket: UdpSocket, kick: Arc<Kick>, dlog: Log, on_open: OnOpen) -> Result<(), String> {
     // str0m's clock starts on its first Timeout input: until then
     // poll_output says nothing is due, and the loop slept 20 s having sent
     // one packet. Behind a NAT that is fatal, since this side's checks are
     // what open it for the phone's (a phone on 4G: "sent 1, got 0").
     rtc.handle_input(Input::Timeout(Instant::now())).map_err(|e| e.to_string())?;
-    let r = pump(&mut rtc, &socket, kick, on_open);
+    let r = pump(&mut rtc, &socket, kick, dlog, on_open);
     if rtc.close().is_ok() {
         for _ in 0..64 {
             match rtc.poll_output() {
@@ -285,7 +295,7 @@ fn run(mut rtc: Rtc, socket: UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> Res
 
 /// The str0m loop for one path, until the phone goes, ICE gives up, the
 /// connection is killed, or the channel never opens.
-fn pump(rtc: &mut Rtc, socket: &UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> Result<(), String> {
+fn pump(rtc: &mut Rtc, socket: &UdpSocket, kick: Arc<Kick>, dlog: Log, on_open: OnOpen) -> Result<(), String> {
     let local = socket.local_addr().map_err(|e| e.to_string())?;
     let kick_from = kick.sock.local_addr().map_err(|e| e.to_string())?;
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
@@ -386,10 +396,71 @@ fn pump(rtc: &mut Rtc, socket: &UdpSocket, kick: Arc<Kick>, on_open: OnOpen) -> 
     }
 }
 
+/// A phone for tests, here and in termic-server's.
+#[cfg(any(test, feature = "test-phone"))]
+pub mod test_phone {
+    use super::*;
+    pub use str0m::change::SdpAnswer;
+    pub use str0m::Event;
+
+    /// The phone's side, as str0m: offers a data channel and pumps UDP.
+    pub struct Phone {
+        pub rtc: Rtc,
+        pub sock: UdpSocket,
+        local: SocketAddr,
+    }
+
+    impl Phone {
+        #[allow(clippy::new_without_default)]
+        pub fn new() -> (Phone, String, str0m::change::SdpPendingOffer, str0m::channel::ChannelId) {
+            // Where this side binds too: a loopback socket cannot reach it.
+            let sock = UdpSocket::bind(SocketAddr::new(local_ip(), 0)).unwrap();
+            let local = sock.local_addr().unwrap();
+            let mut rtc = config().build(Instant::now());
+            rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
+            let mut api = rtc.sdp_api();
+            let id = api.add_channel("termic".into());
+            let (offer, pending) = api.apply().unwrap();
+            (Phone { rtc, sock, local }, offer.to_sdp_string(), pending, id)
+        }
+
+        /// Run until `done` says so, or fail after 10 s.
+        pub fn pump(&mut self, mut done: impl FnMut(&mut Rtc, Option<Event>) -> bool) {
+            let t0 = Instant::now();
+            let mut buf = vec![0u8; 2048];
+            loop {
+                assert!(t0.elapsed() < Duration::from_secs(10), "timed out");
+                match self.rtc.poll_output().unwrap() {
+                    Output::Transmit(t) => {
+                        self.sock.send_to(&t.contents, t.destination).unwrap();
+                    }
+                    Output::Event(e) => {
+                        if done(&mut self.rtc, Some(e)) {
+                            return;
+                        }
+                    }
+                    Output::Timeout(t) => {
+                        if done(&mut self.rtc, None) {
+                            return;
+                        }
+                        let wait = t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(50));
+                        self.sock.set_read_timeout(Some(wait)).unwrap();
+                        let input = match self.sock.recv_from(&mut buf) {
+                            Ok((n, source)) => Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: self.local, contents: buf[..n].try_into().unwrap() }),
+                            Err(_) => Input::Timeout(Instant::now()),
+                        };
+                        self.rtc.handle_input(input).unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_phone::{Phone, SdpAnswer};
     use super::*;
-    use str0m::change::SdpAnswer;
 
     #[test]
     fn chunks_join_back_into_the_frame() {
@@ -428,7 +499,7 @@ mod tests {
     #[test]
     fn this_side_sends_its_checks_without_waiting_for_the_phone() {
         let (phone, offer, _pending, _) = Phone::new();
-        answer(&offer, |_, _| {}).unwrap();
+        answer(&offer, |_| {}, |_, _| {}).unwrap();
         // The phone never answers: count what arrives in 3 s.
         phone.sock.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let mut buf = [0u8; 2000];
@@ -472,63 +543,11 @@ mod tests {
         assert_eq!(parse_binding(&r[..20], &tx), None, "no address");
     }
 
-    /// The phone's side, as str0m: offers a data channel and pumps UDP.
-    struct Phone {
-        rtc: Rtc,
-        sock: UdpSocket,
-        local: SocketAddr,
-    }
-
-    impl Phone {
-        fn new() -> (Phone, String, str0m::change::SdpPendingOffer, str0m::channel::ChannelId) {
-            // Where this side binds too: a loopback socket cannot reach it.
-            let sock = UdpSocket::bind(SocketAddr::new(local_ip(), 0)).unwrap();
-            let local = sock.local_addr().unwrap();
-            let mut rtc = config().build(Instant::now());
-            rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
-            let mut api = rtc.sdp_api();
-            let id = api.add_channel("termic".into());
-            let (offer, pending) = api.apply().unwrap();
-            (Phone { rtc, sock, local }, offer.to_sdp_string(), pending, id)
-        }
-
-        /// Run until `done` says so, or fail after 10 s.
-        fn pump(&mut self, mut done: impl FnMut(&mut Rtc, Option<Event>) -> bool) {
-            let t0 = Instant::now();
-            let mut buf = vec![0u8; 2048];
-            loop {
-                assert!(t0.elapsed() < Duration::from_secs(10), "timed out");
-                match self.rtc.poll_output().unwrap() {
-                    Output::Transmit(t) => {
-                        self.sock.send_to(&t.contents, t.destination).unwrap();
-                    }
-                    Output::Event(e) => {
-                        if done(&mut self.rtc, Some(e)) {
-                            return;
-                        }
-                    }
-                    Output::Timeout(t) => {
-                        if done(&mut self.rtc, None) {
-                            return;
-                        }
-                        let wait = t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(50));
-                        self.sock.set_read_timeout(Some(wait)).unwrap();
-                        let input = match self.sock.recv_from(&mut buf) {
-                            Ok((n, source)) => Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: self.local, contents: buf[..n].try_into().unwrap() }),
-                            Err(_) => Input::Timeout(Instant::now()),
-                        };
-                        self.rtc.handle_input(input).unwrap();
-                    }
-                }
-            }
-        }
-    }
-
     #[test]
     fn a_phone_reaches_this_side_over_the_data_channel_and_big_frames_survive() {
         let (mut phone, offer, pending, id) = Phone::new();
         // This side: echo every frame back, then end the path on "bye".
-        let sdp = answer(&offer, |mut r, mut w| {
+        let sdp = answer(&offer, |_| {}, |mut r, mut w| {
             while let Ok(Some(f)) = r.recv() {
                 if f == b"bye" {
                     w.kill();
@@ -581,7 +600,7 @@ mod tests {
 
     #[test]
     fn a_bad_offer_is_refused_with_a_reason() {
-        let e = answer("not sdp", |_, _| {}).unwrap_err();
+        let e = answer("not sdp", |_| {}, |_, _| {}).unwrap_err();
         assert!(e.starts_with("bad offer"), "{e}");
     }
 }

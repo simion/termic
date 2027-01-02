@@ -25,6 +25,8 @@
 
 pub mod compat;
 pub mod conn;
+#[cfg(feature = "direct")]
+pub mod direct;
 pub mod entitlement;
 pub mod net;
 pub mod pairing;
@@ -47,7 +49,9 @@ pub mod transcript_grok;
 pub mod transcript_muse;
 pub mod transcript_opencode;
 pub mod transcript_pi;
+pub mod voice;
 pub mod wire;
+pub mod worktree;
 pub mod ws;
 
 use std::io;

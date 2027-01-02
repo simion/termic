@@ -165,15 +165,13 @@ impl Host {
     pub(crate) fn copy_matching_on_box(&self, repo: &Path, wt: &Path, pattern: &str) {
         // The pattern is the project's own setting, globbed by the shell in
         // the repo; each match is copied with its parents.
-        let script = "cd \"$1\" || exit 0; set +f; for f in $3; do [ -e \"$f\" ] || continue; [ -e \"$2/$f\" ] && continue; mkdir -p \"$2/$(dirname \"$f\")\" && cp -a \"$f\" \"$2/$f\"; done";
-        let _ = self.sh(script, &[&repo.to_string_lossy(), &wt.to_string_lossy(), pattern]);
+        let _ = self.sh(termic_remote::worktree::COPY_SH, &[&repo.to_string_lossy(), &wt.to_string_lossy(), pattern]);
     }
 
     /// Link `repo/name` into `wt/name` when the repo has it and the worktree
     /// does not (the agents' config dirs), on a box.
     pub(crate) fn link_on_box(&self, repo: &Path, wt: &Path, name: &str) {
-        let script = "[ -e \"$1/$3\" ] && [ ! -e \"$2/$3\" ] && ln -s \"$1/$3\" \"$2/$3\"; true";
-        let _ = self.sh(script, &[&repo.to_string_lossy(), &wt.to_string_lossy(), name]);
+        let _ = self.sh(termic_remote::worktree::LINK_SH, &[&repo.to_string_lossy(), &wt.to_string_lossy(), name]);
     }
 }
 

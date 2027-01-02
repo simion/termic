@@ -42,7 +42,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{Emitter, Manager};
 use termic_proto as proto;
-use termic_proto::{Command, ErrorCode, Reply, ReplyData, Request, StreamEvent, WaitOutcome};
+use termic_proto::{Command, ErrorCode, Reply, ReplyData, Request, StreamEvent, WaitOutcome, GROUP_COLORS};
 
 use crate::cli_policy::{self, Caller, ForcedNew, SetupCage, SetupRun};
 use crate::{dlog, Project, Task};
@@ -1228,6 +1228,7 @@ pub(crate) fn dispatch_authenticated(
         // termic-server only: an agent or a paired machine never runs
         // arbitrary commands on this machine through the CLI.
         Command::Exec { .. } => Reply::err(&req.id, ErrorCode::Unsupported, "exec runs on a termic-server, not on the desktop"),
+        Command::Kit { .. } => Reply::err(&req.id, ErrorCode::Unsupported, "a desktop leaves its kit on a termic-server; it takes none"),
         Command::TaskPut { .. } => Reply::err(&req.id, ErrorCode::Unsupported, "task_put records a task on a termic-server, not on the desktop"),
         Command::ScheduleList { project } => handle_schedule(
             &req.id, host, None, project.as_deref(), None,
@@ -5841,13 +5842,10 @@ fn summarize(
             .map(|t| qualified(projects, t)),
         spawned_by_tab: task.spawned_by_tab.clone(),
         org: None,
+        session: None,
+        yolo: false,
     }
 }
-
-/// The accent keys a group colour may be (src/lib/accents.ts `ACCENTS`).
-/// Checked here so a typo is a clear refusal naming the choices rather than
-/// a colour the sidebar silently draws as the neutral fallback.
-const GROUP_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 
 /// `task`'s group as callers see it: the label resolved the way the sidebar
 /// resolves it (own name, else the lead task's live name), and, when asked,

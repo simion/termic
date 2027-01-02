@@ -71,7 +71,7 @@ mod server_projects;
 mod task_host;
 // Config sync through a git repo the user owns (docs/ideas/config-sync.md).
 mod config_sync;
-mod direct;
+use termic_remote::{direct, worktree};
 pub mod customizations;
 // Row shapes + OS-agnostic logic (subtree walk, cpu_ratio, label_for,
 // signal_from_name) shared by every `procmon` variant below.
@@ -3886,13 +3886,19 @@ pub(crate) fn git(args: &[&str], cwd: &Path) -> Result<String> {
 /// that has no commits yet: git's own ("not a valid object name: 'HEAD'")
 /// does not say what to do about it (GH #443).
 fn git_branch_new(repo: &Path, branch: &str, base: &str) -> Result<String> {
-    git(&["branch", "--no-track", branch, base], repo).map_err(|e| {
-        if git(&["rev-parse", "--verify", "--quiet", "HEAD"], repo).is_err() {
-            anyhow!("{} has no commits yet, so there is nothing to branch a task from. \
-                     Make a first commit (git commit --allow-empty -m \"Initial commit\"), then try again.",
-                    repo.display())
-        } else { e }
-    })
+    worktree::branch_new(&LocalGit, repo, branch, base).map_err(|e| anyhow!(e))
+}
+
+/// This computer's git, for the worktree code it shares with termic-server
+/// (`git` itself routes a server project's folder to its box).
+struct LocalGit;
+impl worktree::Git for LocalGit {
+    fn git(&self, args: &[&str], cwd: &Path) -> std::result::Result<String, String> {
+        git(args, cwd).map_err(|e| e.to_string())
+    }
+    fn fetch(&self, repo: &Path, remote_ref: &str) -> std::result::Result<(), String> {
+        fetch_ref(repo, remote_ref)
+    }
 }
 
 /// Time-bounded fetch of a single ref. `remote_ref` is like "origin/develop":
@@ -4140,23 +4146,7 @@ fn git_fetch_base(repo: &Path, base_full: &str) {
 /// Falls back to the conventional names when that alias is missing: it is NOT
 /// created by `git init` + `git push`, only by clone or an explicit set-head.
 fn detect_base_branch(repo: &Path, remote: &str) -> Result<String> {
-    if !remote.is_empty() {
-        let head_ref = format!("refs/remotes/{remote}/HEAD");
-        if let Ok(full) = git(&["symbolic-ref", "--quiet", &head_ref], repo) {
-            // "refs/remotes/origin/dev" -> "dev"
-            if let Some(b) = full.trim().strip_prefix(&format!("refs/remotes/{remote}/")) {
-                if !b.is_empty() {
-                    return Ok(b.to_string());
-                }
-            }
-        }
-    }
-    for b in &["main", "master", "develop"] {
-        if git(&["rev-parse", "--verify", b], repo).is_ok() {
-            return Ok((*b).to_string());
-        }
-    }
-    Err(anyhow!("no main/master/develop branch in {}", repo.display()))
+    worktree::base_branch(&LocalGit, repo, remote).map_err(|e| anyhow!(e))
 }
 
 /// The branch checked out in `repo` right now, or `None` when HEAD is detached
@@ -4189,13 +4179,7 @@ fn task_base_branch(proj_base: &str, arg: Option<&str>) -> String {
 /// silently got `bitbucket/main` pinned as its default base at add time, which
 /// is both wrong and invisible.
 fn detect_default_remote(repo: &Path) -> String {
-    let remotes: Vec<String> = git(&["remote"], repo)
-        .map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
-        .unwrap_or_default();
-    if remotes.iter().any(|r| r == "origin") {
-        return "origin".into();
-    }
-    remotes.into_iter().next().unwrap_or_else(|| "origin".into())
+    worktree::default_remote(&LocalGit, repo)
 }
 
 /// Resolve a base ref to one that actually EXISTS in `repo`, so a new worktree
@@ -4227,54 +4211,7 @@ fn resolve_base_ref(repo: &Path, base: &str) -> String {
 /// Callers that have a user-supplied ref use THIS and refuse; callers that
 /// have a stored one keep the tolerant wrapper above.
 fn try_resolve_base_ref(repo: &Path, base: &str) -> Option<String> {
-    let exists = |r: &str| git(&["rev-parse", "--verify", "--quiet", r], repo).is_ok();
-    // `^{commit}` so a ref that exists but does not name a commit (a tree, a
-    // blob, an annotated tag pointing at neither) is rejected here rather than
-    // failing later inside `git branch`.
-    if exists(&format!("{base}^{{commit}}")) {
-        return Some(base.to_string());
-    }
-    // Strip a leading "<remote>/" segment: "origin/main" -> "main",
-    // "origin/feature/x" -> "feature/x" (split on the FIRST slash only).
-    if let Some((_, local)) = base.split_once('/') {
-        if exists(&format!("{local}^{{commit}}")) {
-            return Some(local.to_string());
-        }
-    }
-    // ...and the reverse, which is the case that actually bites people:
-    // a BARE name that exists only as `refs/remotes/<remote>/<name>`.
-    //
-    // `gh pr view <n> --json headRefName` returns a bare branch name, and for
-    // any branch outside `remote.origin.fetch` that name exists only as a
-    // remote-tracking ref. `git checkout <name>` DWIMs it into a tracking
-    // branch; `git rev-parse --verify <name>` does not, so anything built on
-    // rev-parse rejected a name a user reasonably expects to work.
-    //
-    // git's own rule is "exactly one remote has it", so an ambiguous name
-    // stays unresolved rather than picking a remote by luck. The default
-    // remote wins outright when it has the ref, matching `detect_default_remote`.
-    // No "is it unqualified" guard here: a branch NAME routinely contains a
-    // slash (`feature/pr-1`), and git DWIMs those exactly the same way. The
-    // strip-the-remote branch above already covers `origin/main`, and probing
-    // `refs/remotes/origin/origin/main` for it simply finds nothing.
-    {
-        let default = detect_default_remote(repo);
-        let qualified = format!("refs/remotes/{default}/{base}");
-        if exists(&format!("{qualified}^{{commit}}")) {
-            return Some(qualified);
-        }
-        let remotes: Vec<String> = git(&["remote"], repo)
-            .map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
-            .unwrap_or_default();
-        let mut hits = remotes.iter().filter_map(|r| {
-            let q = format!("refs/remotes/{r}/{base}");
-            exists(&format!("{q}^{{commit}}")).then_some(q)
-        });
-        if let (Some(one), None) = (hits.next(), hits.next()) {
-            return Some(one);
-        }
-    }
-    None
+    worktree::resolve_base(&LocalGit, repo, base)
 }
 
 /// Turn the branch a user asked to CHECK OUT (New Task's "Existing branch"
@@ -4303,60 +4240,7 @@ fn checkout_existing_branch(
     fetch: bool,
     progress: &mut dyn FnMut(String),
 ) -> std::result::Result<String, String> {
-    let requested = requested.trim();
-    if requested.is_empty() {
-        return Err("name the branch to check out.".into());
-    }
-    let invalid = || format!("'{requested}' is not a valid branch name.");
-    // The name reaches `git fetch` and `git branch` as an argument, so a
-    // leading dash would be read as an option. Checked before
-    // check-ref-format, which would otherwise take it as one too.
-    if requested.starts_with('-') || git(&["check-ref-format", "--branch", requested], repo).is_err() {
-        return Err(invalid());
-    }
-    let has = |r: &str| git(&["rev-parse", "--verify", "--quiet", r], repo).is_ok();
-    let is_local = |b: &str| has(&format!("refs/heads/{b}"));
-    if is_local(requested) {
-        progress(format!("Using local branch '{requested}'."));
-        return Ok(requested.to_string());
-    }
-    // `origin/alice/fix` names its remote; a bare `alice/fix` means the
-    // default one. Only a CONFIGURED remote counts as a prefix, so a branch
-    // that merely contains a slash is not split.
-    let remotes: Vec<String> = git(&["remote"], repo)
-        .map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
-        .unwrap_or_default();
-    let (remote, name) = match requested.split_once('/') {
-        Some((r, rest)) if !rest.is_empty() && remotes.iter().any(|x| x == r) => {
-            (r.to_string(), rest.to_string())
-        }
-        _ => (detect_default_remote(repo), requested.to_string()),
-    };
-    if name.starts_with('-') {
-        return Err(invalid());
-    }
-    if is_local(&name) {
-        progress(format!("Using local branch '{name}'."));
-        return Ok(name);
-    }
-    let remote_ref = format!("{remote}/{name}");
-    if fetch {
-        progress(format!("Fetching '{remote_ref}'…"));
-        // Not fatal: offline, or a remote that wants credentials, still
-        // leaves whatever this repo fetched last, which may well be enough.
-        if let Err(e) = fetch_ref(repo, &remote_ref) {
-            progress(format!("{e}. Using what this repo already has."));
-        }
-    }
-    let tracking = format!("refs/remotes/{remote_ref}");
-    if has(&format!("{tracking}^{{commit}}")) {
-        git(&["branch", "--track", &name, &tracking], repo).map_err(|e| e.to_string())?;
-        progress(format!("Created local branch '{name}' tracking '{remote_ref}'."));
-        return Ok(name);
-    }
-    Err(format!(
-        "no branch '{requested}' in this repo or on {remote}. Check the name, or push the branch first."
-    ))
+    worktree::checkout_existing(&LocalGit, repo, requested, fetch, progress)
 }
 
 /// Make sure the branch a restored single-repo worktree task goes back on
@@ -5573,13 +5457,21 @@ pub(crate) fn task_spawn_env(args: &SpawnArgs) -> Vec<(String, String)> {
             env.push(("TERMIC_HINT".into(), f.to_string_lossy().into_owned()));
         }
     }
-    env.push(("TERMIC_AGENT".into(), args.agent_id.as_deref().map_or("", docker::hook_agent).into()));
+    if let Some(tab) = agent_tab_id(args) {
+        env.push(("TERMIC_TAB_ID".into(), tab.to_string()));
+    }
+    env.extend(agent_spawn_env(args.agent_id.as_deref()));
+    env
+}
+
+/// The part that is the same for every task: which agent it is, and the
+/// terminal claims. Also left on a server, for the agents it starts itself
+/// (server_projects.rs `server_kit`).
+pub(crate) fn agent_spawn_env(agent: Option<&str>) -> Vec<(String, String)> {
+    let mut env = vec![("TERMIC_AGENT".to_string(), agent.map_or("", docker::hook_agent).to_string())];
     // Each spawn is its own agent, not a child of whatever started Termic.
     for k in ["TERMIC_HOOK_PID", "CODEX_TOOL_CALL_ID"] {
         env.push((k.into(), String::new()));
-    }
-    if let Some(tab) = agent_tab_id(args) {
-        env.push(("TERMIC_TAB_ID".into(), tab.to_string()));
     }
     env.extend(TERMINAL_CLAIMS.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     env
@@ -9359,26 +9251,7 @@ fn under_tasks_root(proj: &Project, path: &Path) -> bool {
 /// load-bearing: a non-empty dir means the registration is live, and
 /// `worktree remove` would delete real files.
 fn worktree_add(repo: &Path, path: &Path, args: &[&str]) -> Result<()> {
-    // The error text includes the echoed command line, so a path that
-    // literally contains "already registered" also trips the heal — the
-    // extra prune/remove/retry on that path is harmless and the real
-    // error still surfaces from the retry.
-    let r = match git(args, repo) {
-        Err(e) if e.to_string().contains("already registered") => {
-            let absent = !path.exists();
-            if !absent && fs::read_dir(path).map(|mut d| d.next().is_some()).unwrap_or(true) {
-                return Err(e); // live non-empty dir — not ours to clear
-            }
-            let _ = git(&["worktree", "prune"], repo);
-            if absent {
-                let p = path.to_string_lossy();
-                let _ = git(&["worktree", "remove", "--force", "--force", &p], repo);
-            }
-            git(args, repo)
-        }
-        r => r,
-    };
-    r.map(|_| ())
+    worktree::add(&LocalGit, repo, path, args).map_err(|e| anyhow!(e))
 }
 
 /// List the git worktrees of a project's repo that aren't yet tracked as
@@ -9778,12 +9651,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
     // runs on the box), or the task records no base and its diff, Send to
     // main and PR have nothing to compare against.
     if base_full.trim().is_empty() && proj.server.is_some() {
-        let remote = detect_default_remote(&repo);
-        let b = detect_base_branch(&repo, &remote).unwrap_or_else(|_| "main".into());
-        let tracked = format!("{remote}/{b}");
-        // A box repo with no remote (a folder `git init`-ed there) has only
-        // the local branch: record what resolves.
-        base_full = if !remote.is_empty() && try_resolve_base_ref(&repo, &tracked).is_some() { tracked } else { b };
+        base_full = worktree::default_base(&LocalGit, &repo);
     }
     // Did the CALLER name this base, or did it come off the project's pin?
     // Only the first is verified strictly: see the resolution below. Trimmed
@@ -9804,12 +9672,7 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
     let host = task_host::Host::for_project(&proj);
     let wt_root = match &proj.server {
         Some(server) => {
-            // The slug plus the project's id: two projects whose names slug
-            // alike ("my.app", "my-app") must not share a folder, where one's
-            // orphan sweep would delete the other's live worktree.
-            let pslug = slugify(&proj.name);
-            let short: String = proj.id.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
-            task_host::server_worktrees_root(server, &repo)?.join(if pslug.is_empty() { proj.id.clone() } else { format!("{pslug}-{short}") })
+            task_host::server_worktrees_root(server, &repo)?.join(worktree::project_folder(&slugify(&proj.name), &proj.id))
         }
         None => project_tasks_root(&globals.default_tasks_path, &proj)?,
     };
@@ -9834,20 +9697,6 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
     let mut partial = (args.created_by.is_some() && !host.is_server())
         .then(|| PartialWorktree { app: app.clone(), profile: proj.profile.clone(), repo: repo.clone(), root: wt_root.clone(), path: wt_path.clone(), armed: true });
 
-    // Reuse existing branch if present, else create new from base. If the
-    // branch is already checked out in another worktree (often the main
-    // checkout), git refuses, and that surfaces as an error below: git
-    // allows a branch in only one worktree at a time.
-    //
-    // `--no-track` is critical: creating a new branch directly from a
-    // remote-tracking base (e.g. "origin/main") would otherwise set
-    // the new branch's upstream to origin/main. Later, when the user
-    // deletes the worktree branch with `git branch -D`, git's tooling
-    // sometimes offers / prompts to also delete the upstream — wiping
-    // a shared remote branch. Decoupling tracking up-front avoids
-    // that footgun. We create the branch in two steps so the
-    // `--no-track` flag applies cleanly (worktree add -b doesn't
-    // surface a `--no-track` of its own).
     // git-crypt detection: if the source repo has `.git/git-crypt/`,
     // a normal worktree-add's checkout will fail because the smudge
     // filter looks for the key under the new per-worktree gitdir
@@ -9868,123 +9717,22 @@ fn task_create_sync(app: AppHandle, mut args: CreateTaskArgs) -> Result<Task, St
         .map(|p| p.join("git-crypt").exists())
         .unwrap_or(false);
 
-    // Checking out an EXISTING branch (New Task's "Existing branch" mode,
-    // `termic new --checkout`): resolve it to a local branch first, fetching
-    // and tracking a remote-only one, so the reuse path below takes it as it
-    // is. It must never reach the new-branch path, which would cut a fresh
-    // branch with that name from the base.
     let checkout = args.checkout_existing;
-    let branch = if checkout {
-        let fetch = fetch_before_create_enabled();
-        // The base only sets what the diff compares against here, but it
-        // still has to be fresh: a colleague who branched from a newer main
-        // than this repo's last fetch would otherwise have main's commits
-        // mixed into their diff. Same fetch the new-branch path does.
-        if fetch {
-            emit_create_progress(&app, &task_id, format!("Fetching '{base_full}'…"));
-            git_fetch_base(&repo, &base_full);
-        }
-        // A typed base that names nothing would quietly compare against HEAD.
-        // Checked BEFORE the branch resolves, so a refusal leaves no branch
-        // behind.
-        if user_supplied_base {
-            if try_resolve_base_ref(&repo, &base_full).is_none() {
-                return Err(format!(
-                    "compare-against ref '{base_full}' does not resolve in {}. \
-                     Fetch it first (git fetch origin {base_full}), or pass a ref that exists.",
-                    repo.display(),
-                ));
-            }
-        }
-        checkout_existing_branch(&repo, &branch, fetch, &mut |line| {
-            emit_create_progress(&app, &task_id, line)
-        })?
-    } else {
-        branch
-    };
-
-    let branch_exists = git(&["rev-parse", "--verify", &branch], &repo).is_ok();
-    let wt_arg = wt_path.to_str().unwrap();
-    let add_args: Vec<&str> = if has_git_crypt {
-        // Skip checkout; we'll run it manually after symlinking the
-        // git-crypt key dir into the per-worktree gitdir below.
-        vec!["worktree", "add", "--no-checkout", wt_arg, &branch]
-    } else {
-        vec!["worktree", "add", wt_arg, &branch]
-    };
-    let add_result = if branch_exists {
-        // A checkout already said which branch it is using and how it got it.
-        if !checkout {
-            emit_create_progress(&app, &task_id, format!("Branch '{branch}' already exists locally, reusing it."));
-        }
-        emit_create_progress(&app, &task_id, format!("Adding worktree at {}…", wt_path.display()));
-        worktree_add(&repo, &wt_path, &add_args)
-    } else {
-        // Refresh the remote-tracking base ref first so the new branch is cut
-        // from the latest remote commit, not a stale local origin/* (GH #79).
-        // Best-effort and time-bounded — see git_fetch_base.
-        if fetch_before_create_enabled() {
-            emit_create_progress(&app, &task_id, format!("Fetching '{base_full}' from origin…"));
-            git_fetch_base(&repo, &base_full);
-        }
-        // Resolve to a ref that exists (local-only repos have no origin/main).
-        //
-        // A base the USER supplied is verified rather than resolved: if it
-        // names nothing, refuse. The fallback to HEAD is correct for a stored
-        // base and catastrophic for this one, because the caller asked for a
-        // specific commit and would get whatever the main checkout happens to
-        // be sitting on, reported as the ref they asked for. An agent then
-        // reviews an unrelated branch and says so confidently.
-        //
-        // AFTER the fetch above, deliberately: a ref that exists only on the
-        // remote is fetchable, and rejecting it before trying would refuse
-        // something that does work.
-        let base_ref = if user_supplied_base {
-            match try_resolve_base_ref(&repo, &base_full) {
-                Some(r) => r,
-                None => return Err(format!(
-                    "base ref '{base_full}' does not resolve in {}. \
-                     Fetch it first (git fetch origin {base_full}), or pass a ref that exists.",
-                    repo.display(),
-                )),
-            }
-        } else {
-            resolve_base_ref(&repo, &base_full)
-        };
-        emit_create_progress(&app, &task_id, format!("Branching '{branch}' from '{base_ref}'…"));
-        let branch_result = match git_branch_new(&repo, &branch, &base_ref) {
-            Ok(_) => Ok(()),
-            Err(e) => Err(e),
-        };
-        match branch_result {
-            Ok(()) => {
-                emit_create_progress(&app, &task_id, format!("Adding worktree at {}…", wt_path.display()));
-                worktree_add(&repo, &wt_path, &add_args)
-            }
-            Err(e) => Err(e),
-        }
-    };
-    dlog(&format!(
-        "[worktree] add {} for '{branch}' in {}: {}",
-        wt_path.display(), repo.display(),
-        match &add_result { Ok(_) => "ok".to_string(), Err(e) => e.to_string() },
-    ));
-    if let Err(e) = add_result {
-        if e.to_string().contains("already used by worktree") {
-            // The branch was the whole point of a checkout, so renaming the
-            // task is no way out: the other worktree has to let go of it.
-            return Err(if checkout {
-                format!(
-                    "branch '{branch}' is already checked out in another worktree, \
-                     and git allows a branch in only one at a time."
-                )
-            } else {
-                format!("branch '{branch}' is already checked out elsewhere. Pick a different task name.")
-            });
-        }
-        return Err(e.to_string());
-    }
-    emit_create_progress(&app, &task_id, "Worktree added.");
+    let branch = worktree::cut(
+        &LocalGit,
+        &worktree::Cut {
+            repo: &repo,
+            path: &wt_path,
+            branch: &branch,
+            base: &base_full,
+            base_named: user_supplied_base,
+            checkout,
+            fetch: fetch_before_create_enabled(),
+            no_checkout: has_git_crypt,
+        },
+        &mut |line| dlog(line),
+        &mut |line| emit_create_progress(&app, &task_id, line),
+    )?;
 
     // git-crypt: bridge the key dir from the common .git into the new
     // worktree's per-worktree gitdir, then run a full checkout so the
@@ -32817,6 +32565,7 @@ pub fn run() {
             remote_client::remote_set_connected,
             remote_client::server_add,
             server_projects::server_which,
+            server_projects::server_kit,
             server_projects::server_discover_repos,
             server_projects::server_repos_dir,
             server_projects::server_set_repos_dir,

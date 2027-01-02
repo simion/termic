@@ -10,6 +10,7 @@ use termic_proto::{
     ProjectRemoveData, RenameData, Reply, ReplyData, Request, SendData, StatusData, TabStatus, TaskStatus, TaskSummary, WaitData, WaitOutcome, WaitResult,
 };
 
+use crate::create;
 use crate::daemon::{self, fail, Daemon, Fail, AGENT_TAB, MAX_PROMPT};
 use crate::state::{Project, TaskRec};
 use crate::util;
@@ -18,9 +19,10 @@ use crate::util;
 const WAIT_CAP: Duration = Duration::from_secs(300);
 const MAX_NAME: usize = 200;
 
-pub fn call(d: &Arc<Daemon>, req: Request) -> Reply {
+/// `say` is told how a `new` is coming along.
+pub fn call(d: &Arc<Daemon>, req: Request, say: &mut dyn FnMut(String)) -> Reply {
     let id = req.id.clone();
-    match handle(d, req) {
+    match handle(d, req, say) {
         Ok(data) => Reply::ok(&id, data),
         Err((code, msg)) => Reply::err(&id, code, msg),
     }
@@ -30,7 +32,7 @@ fn verb_name(c: &Command) -> String {
     serde_json::to_value(c).ok().and_then(|v| v.get("cmd").and_then(|s| s.as_str()).map(str::to_string)).unwrap_or_else(|| "this verb".into())
 }
 
-fn handle(d: &Arc<Daemon>, req: Request) -> Result<ReplyData, Fail> {
+fn handle(d: &Arc<Daemon>, req: Request, say: &mut dyn FnMut(String)) -> Result<ReplyData, Fail> {
     match req.cmd {
         Command::Hello => Ok(ReplyData::Hello(proto::HelloData { app: "termic-server".into(), app_version: util::version(), protocol: proto::PROTOCOL_VERSION })),
         Command::List { project, quiet } => list(d, project.as_deref(), quiet),
@@ -38,9 +40,37 @@ fn handle(d: &Arc<Daemon>, req: Request) -> Result<ReplyData, Fail> {
             let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
             Ok(ReplyData::Status(StatusData { task: status(d, &t) }))
         }
-        // The desktop creates a server task (its worktree over `exec`, then
-        // `task_put`) and starts its agent: this host has no agent table.
-        Command::New { .. } => Err(fail(ErrorCode::Unsupported, "tasks on a server are started by Termic on the desktop")),
+        // For a phone with no desktop around. A desktop makes its own (the
+        // worktree over `exec`, then `task_put`) and starts its agent.
+        Command::New { pr: Some(_), .. } => Err(fail(ErrorCode::Unsupported, "a pull request is reviewed from Termic on a computer")),
+        Command::New { sandbox: Some(s), .. } if s != "off" => Err(fail(ErrorCode::Unsupported, "a server has no sandbox")),
+        Command::New { from: Some(_), .. } | Command::New { resume: Some(_), .. } => Err(fail(ErrorCode::Unsupported, "a server starts a new conversation; continue one from Termic on a computer")),
+        Command::New { account: Some(_), .. } => Err(fail(ErrorCode::Unsupported, "agents on a server use the account signed in there")),
+        Command::New { name, prompt, prompt_ref, agent, agent_args, mode, base, checkout, yolo, project, .. } => create::new(
+            d,
+            create::Ask {
+                name,
+                project: project.unwrap_or_default(),
+                agent,
+                agent_args,
+                prompt,
+                prompt_ref,
+                main: mode.as_deref() == Some("main"),
+                base,
+                checkout: checkout.filter(|c| !c.trim().is_empty()),
+                yolo,
+            },
+            say,
+        ),
+        Command::Kit { kit } => {
+            d.kits.put(kit)?;
+            create::agents(d)
+        }
+        Command::Prompts { selector } => create::prompts(d, selector.as_deref()),
+        Command::Group { task, project, name, color, cwd, join, leave, caller_task: _ } => {
+            let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
+            group(d, &t, name, color, join.as_deref(), leave)
+        }
         Command::Send { task, project, prompt, prompt_ref, resume, fresh, wait, timeout_ms, tab, now, cwd, caller_task: _ } => {
             if prompt_ref.is_some() {
                 return Err(fail(ErrorCode::Unsupported, "termic-server has no prompt library; pass the prompt text"));
@@ -107,9 +137,7 @@ fn handle(d: &Arc<Daemon>, req: Request) -> Result<ReplyData, Fail> {
             let t = resolve(d, task.as_deref(), project.as_deref(), cwd.as_deref())?;
             diff(&t, full)
         }
-        // The desktop's registry decides the agents; it checks one is on
-        // the box with `exec` (server_projects.rs `server_which`).
-        Command::Agents => Err(fail(ErrorCode::Unsupported, "agents on a server are chosen by Termic on the desktop")),
+        Command::Agents => create::agents(d),
         Command::ProjectAdd { path, non_git, clone } => {
             if let Some(url) = clone {
                 clone_into(&path, &url)?;
@@ -118,7 +146,7 @@ fn handle(d: &Arc<Daemon>, req: Request) -> Result<ReplyData, Fail> {
         }
         Command::ProjectList => {
             let st = d.st.lock().unwrap();
-            let projects = st.projects.iter().map(|p| project_info(p, &st.tasks)).collect();
+            let projects = st.projects.iter().map(|p| ProjectInfo { default_agent: d.kits.project(&p.id).default_agent, ..project_info(p, &st.tasks) }).collect();
             Ok(ReplyData::ProjectList(ProjectListData { projects }))
         }
         Command::ProjectRemove { name } => project_remove(d, &name),
@@ -130,6 +158,8 @@ fn handle(d: &Arc<Daemon>, req: Request) -> Result<ReplyData, Fail> {
                 created: util::rfc3339(util::now_secs()),
                 archived: false,
                 is_main_checkout,
+                yolo: false,
+                auto_name: false,
                 org: org.unwrap_or(serde_json::Value::Null),
             })
         }
@@ -165,7 +195,7 @@ fn check_tab(tab: Option<&str>) -> Result<(), Fail> {
 
 // ───────────────────────────── lookup ────────────────────────────────
 
-fn find_project<'a>(projects: &'a [Project], name: &str) -> Option<&'a Project> {
+pub fn find_project<'a>(projects: &'a [Project], name: &str) -> Option<&'a Project> {
     projects.iter().find(|p| p.id == name).or_else(|| projects.iter().find(|p| p.name == name)).or_else(|| projects.iter().find(|p| p.name.eq_ignore_ascii_case(name)))
 }
 
@@ -200,7 +230,7 @@ pub fn resolve(d: &Daemon, task: Option<&str>, project: Option<&str>, cwd: Optio
     Err(fail(ErrorCode::BadRequest, "name a task"))
 }
 
-fn summary(d: &Daemon, t: &TaskRec, with_diff: bool) -> TaskSummary {
+pub fn summary(d: &Daemon, t: &TaskRec, with_diff: bool) -> TaskSummary {
     let project = d.st.lock().unwrap().project_name(&t.project_id);
     let alive = d.agent_pty(&t.id).is_some();
     let diff = if with_diff { daemon::diff_stat(t).map(|s| DiffStat { files_changed: s.files_changed, insertions: s.insertions, deletions: s.deletions, untracked: s.untracked }) } else { None };
@@ -219,6 +249,8 @@ fn summary(d: &Daemon, t: &TaskRec, with_diff: bool) -> TaskSummary {
         open_tabs: Some(u32::from(alive)),
         diff,
         org: (!t.org.is_null()).then(|| t.org.clone()),
+        session: (t.agent == "claude").then(|| d.spawns.get(&t.id)).flatten().and_then(|s| crate::spawns::claude_session(&s).map(str::to_string)),
+        yolo: t.yolo,
         ..Default::default()
     }
 }
@@ -323,11 +355,16 @@ pub fn wait_settled(d: &Daemon, task_id: &str, timeout_ms: Option<u64>) -> WaitR
 
 // ───────────────────────────── the rest ──────────────────────────────
 
-fn rename(d: &Arc<Daemon>, t: &TaskRec, name: &str) -> Result<ReplyData, Fail> {
-    let name = name.trim();
+pub fn check_name(name: &str) -> Result<(), Fail> {
     if name.is_empty() || name.len() > MAX_NAME || name.chars().any(|c| c.is_control()) {
         return Err(fail(ErrorCode::BadRequest, "a task needs a name (at most 200 characters, no control characters)"));
     }
+    Ok(())
+}
+
+pub fn rename(d: &Arc<Daemon>, t: &TaskRec, name: &str) -> Result<ReplyData, Fail> {
+    let name = name.trim();
+    check_name(name)?;
     let renamed = {
         let mut st = d.st.lock().unwrap();
         if st.tasks.iter().any(|x| !x.archived && x.id != t.id && x.project_id == t.project_id && x.name.eq_ignore_ascii_case(name)) {
@@ -335,6 +372,7 @@ fn rename(d: &Arc<Daemon>, t: &TaskRec, name: &str) -> Result<ReplyData, Fail> {
         }
         let x = st.tasks.iter_mut().find(|x| x.id == t.id).ok_or_else(|| fail(ErrorCode::NotFound, "the task is gone"))?;
         x.name = name.to_string();
+        x.auto_name = false;
         // The organisation's name too, or the next desktop sync would put
         // the old one back (last write wins).
         if let Some(o) = x.org.as_object_mut() {
@@ -349,6 +387,63 @@ fn rename(d: &Arc<Daemon>, t: &TaskRec, name: &str) -> Result<ReplyData, Fail> {
     };
     d.bump();
     Ok(ReplyData::Rename(RenameData { task: summary(d, &renamed, false), old_name: t.name.clone() }))
+}
+
+/// A task's group, as the sidebar has them: the id is the task that founded
+/// it, kept by each member in its organisation (`org`).
+fn group(d: &Arc<Daemon>, t: &TaskRec, name: Option<String>, color: Option<String>, join: Option<&str>, leave: bool) -> Result<ReplyData, Fail> {
+    use serde_json::{json, Value};
+    if let Some(c) = color.as_deref().filter(|c| !proto::GROUP_COLORS.contains(c)) {
+        return Err(fail(ErrorCode::BadRequest, format!("unknown colour \"{c}\" (one of {})", proto::GROUP_COLORS.join(", "))));
+    }
+    let in_group = |id: &Value| -> Vec<TaskRec> { d.st.lock().unwrap().tasks.iter().filter(|x| !x.archived && x.project_id == t.project_id && x.org["group"]["id"] == *id).cloned().collect() };
+    // A new one gets a colour no other group here has.
+    let fresh = |id: &str| {
+        let st = d.st.lock().unwrap();
+        let c = proto::GROUP_COLORS.iter().find(|c| !st.tasks.iter().any(|x| !x.archived && x.org["group"]["color"] == **c)).unwrap_or(&"blue");
+        json!({ "id": id, "color": c })
+    };
+    let have = |x: &TaskRec| x.org["group"].is_object().then(|| x.org["group"].clone());
+    if leave {
+        organise(d, t, "group", Value::Null);
+    } else if let Some(j) = join {
+        let to = resolve(d, Some(j), None, None)?;
+        if to.project_id != t.project_id || to.id == t.id {
+            return Err(fail(ErrorCode::BadRequest, "a group is made of tasks of one project"));
+        }
+        let g = have(&to).unwrap_or_else(|| {
+            let g = fresh(&to.id);
+            organise(d, &to, "group", g.clone());
+            g
+        });
+        organise(d, t, "group", g);
+    } else if name.is_some() || color.is_some() {
+        let mut g = have(t).unwrap_or_else(|| fresh(&t.id));
+        if let Some(n) = name {
+            g["name"] = Some(n.trim()).filter(|n| !n.is_empty()).map_or(Value::Null, |n| json!(n));
+        }
+        if let Some(c) = color {
+            g["color"] = json!(c);
+        }
+        for m in in_group(&g["id"]).iter().filter(|m| m.id != t.id).chain([t]) {
+            organise(d, m, "group", g.clone());
+        }
+    }
+    let t = resolve(d, Some(&t.id), None, None)?;
+    let project = d.st.lock().unwrap().project_name(&t.project_id);
+    let group = have(&t).map(|g| {
+        let members = in_group(&g["id"]);
+        let own = g["name"].as_str().filter(|n| !n.is_empty());
+        let lead = members.iter().find(|m| g["id"] == m.id.as_str()).unwrap_or(&t);
+        proto::TaskGroupInfo {
+            id: g["id"].as_str().unwrap_or_default().into(),
+            name: own.unwrap_or(&lead.name).into(),
+            named: own.is_some(),
+            color: g["color"].as_str().map(str::to_string),
+            members: members.iter().map(|m| format!("{project}/{}", m.name)).collect(),
+        }
+    });
+    Ok(ReplyData::Group(proto::GroupData { task: format!("{project}/{}", t.name), group }))
 }
 
 /// Set one of the desktops' ways of filing a task (task_put `org`), newer
@@ -443,7 +538,7 @@ fn project_info(p: &Project, tasks: &[TaskRec]) -> ProjectInfo {
         name: p.name.clone(),
         root_path: p.path.clone(),
         tasks: tasks.iter().filter(|t| !t.archived && t.project_id == p.id).count() as u32,
-        // The desktop's own default applies (its registry starts agents).
+        // Filled in from what a desktop left (`project_list`).
         default_agent: String::new(),
         // A server project is always one repo.
         project_type: "single".into(),
@@ -597,6 +692,8 @@ fn task_put(d: &Arc<Daemon>, mut t: TaskRec) -> Result<ReplyData, Fail> {
         match st.tasks.iter_mut().find(|x| x.id == t.id) {
             Some(x) => {
                 t.created = x.created.clone();
+                t.yolo = x.yolo;
+                t.auto_name = x.auto_name && t.name == x.name;
                 if t.org.is_null() {
                     t.org = x.org.clone();
                 }
@@ -622,7 +719,7 @@ pub(crate) fn exec_allowed(d: &Daemon, dir: &std::path::Path) -> bool {
 
 /// Run a program in a folder for the desktop (its git, its file reads), with
 /// the login shell's PATH, a timeout, and capped output.
-fn exec(d: &Arc<Daemon>, cwd: &str, argv: &[String], env: &[(String, String)], stdin: Option<&str>, timeout_ms: Option<u64>) -> Result<ReplyData, Fail> {
+pub fn exec(d: &Arc<Daemon>, cwd: &str, argv: &[String], env: &[(String, String)], stdin: Option<&str>, timeout_ms: Option<u64>) -> Result<ReplyData, Fail> {
     use std::io::{Read, Write};
     use std::process::{Command as Proc, Stdio};
     if argv.is_empty() {

@@ -78,6 +78,10 @@ pub mod caps {
     /// path (WebRTC, docs/remote.md "Direct path") and move to it. Only on a
     /// connection that came through the relay, so only for Pro phones.
     pub const P2P: &str = "p2p";
+    /// On a termic-server, to a phone: tasks can be started (`new`, `agents`,
+    /// `prompts`) and grouped (`group`). A desktop always could, and says
+    /// nothing.
+    pub const NEW_TASK: &str = "new_task";
     /// The phone may report its measured round trip (`ClientMsg::Rtt`);
     /// an older host would drop the connection on it.
     pub const RTT: &str = "rtt";

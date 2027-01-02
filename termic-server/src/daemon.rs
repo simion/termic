@@ -71,6 +71,10 @@ pub struct Daemon {
     pub phones: crate::phones::Phones,
     /// How each task's agent was last started.
     pub spawns: crate::spawns::Spawns,
+    /// What a desktop left here to start new ones with.
+    pub kits: crate::create::Kits,
+    /// Held while a task is made.
+    pub creating: Mutex<()>,
 }
 
 pub type Fail = (termic_proto::ErrorCode, String);
@@ -88,6 +92,8 @@ impl Daemon {
         Arc::new(Daemon {
             phones: crate::phones::Phones::load(&dir),
             spawns: crate::spawns::Spawns::load(&dir),
+            kits: crate::create::Kits::load(&dir),
+            creating: Mutex::new(()),
             dir,
             id: st.server_id.clone(),
             name: util::hostname(),
@@ -360,6 +366,10 @@ impl Daemon {
             // A task that just stopped working has new changes to show.
             for id in settled {
                 self.refresh_diff(&id);
+                if tasks.iter().any(|t| t.id == id && t.auto_name) {
+                    let d = self.clone();
+                    std::thread::spawn(move || crate::create::take_title(&d, &id));
+                }
             }
             if changed {
                 self.bump();
@@ -457,7 +467,10 @@ impl Daemon {
                     group: t.org.get("group").and_then(|g| {
                         Some(RowGroup {
                             id: g.get("id")?.as_str()?.to_string(),
-                            name: g.get("name").and_then(serde_json::Value::as_str).unwrap_or_default().to_string(),
+                            // Unnamed, it goes by the task that leads it.
+                            name: g.get("name").and_then(serde_json::Value::as_str).filter(|n| !n.is_empty())
+                                .or_else(|| st.tasks.iter().find(|x| Some(x.id.as_str()) == g["id"].as_str()).map(|x| x.name.as_str()))
+                                .unwrap_or_default().to_string(),
                             color: g.get("color").and_then(serde_json::Value::as_str).map(str::to_string),
                             collapsed: false,
                         })
@@ -480,6 +493,15 @@ impl Daemon {
             r.project_order = st.projects.iter().position(|p| p.id == t.project_id).map(|i| i as u32);
             r.chat = Some(matches!(t.agent.as_str(), "claude" | "codex" | "agy" | "antigravity"));
         }
+    }
+
+    /// Whether its screen asks something, a plain `(y/n)` included: the same
+    /// test that makes a task read as waiting.
+    pub fn asking(&self, pty: &Pty) -> bool {
+        let (tail, _) = pty.tail(SCREEN_BYTES);
+        let (rows, cols) = pty.size();
+        let lines = screen::render(&tail, rows, cols);
+        screen::question(&lines).is_some() || detect::shows_question(&lines)
     }
 
     /// The question on the agent's screen right now (for stale-answer checks).

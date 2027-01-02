@@ -34,6 +34,9 @@ const MAX_CALLS: usize = 32;
 /// Keystrokes per message.
 const MAX_KEYS: usize = 64 * 1024;
 
+#[path = "talk.rs"]
+mod talk;
+
 #[derive(Clone)]
 struct Term {
     gen: u64,
@@ -61,8 +64,12 @@ struct Session {
     chat: AtomicU64,
     /// A phone whose app is in the background.
     away: AtomicBool,
+    /// It came through the relay.
+    relayed: bool,
     /// Its voice session (voice.rs), ended with the connection.
     voice: Mutex<Option<Voice>>,
+    /// Ends the one a phone runs (talk.rs).
+    talk: Mutex<Option<mpsc::Sender<termic_remote::voice::Stop>>>,
 }
 
 /// One connection on the daemon's unix socket (what `bridge` copies an ssh
@@ -75,7 +82,7 @@ pub fn serve(d: Arc<Daemon>, stream: UnixStream) {
     let mut reader = MsgReader::plain(Box::new(FramedReader(stream)));
     let writer = MsgWriter::plain(Box::new(FramedWriter(wstream)));
     let Ok(Some(hello @ ClientMsg::Hello { .. })) = reader.recv::<ClientMsg>() else { return };
-    serve_conn(d, reader, writer, hello, None, Arc::new(move || {
+    serve_conn(d, reader, writer, hello, None, false, Arc::new(move || {
         let _ = kill.shutdown(std::net::Shutdown::Both);
     }));
 }
@@ -84,13 +91,16 @@ pub fn serve(d: Arc<Daemon>, stream: UnixStream) {
 /// socket above, or the sealed stream a phone comes in on (phones.rs), which
 /// names the `phone` (id, name) it proved to be. `kill` cuts the transport
 /// when the session ends, so a blocked writer never outlives it.
-pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, hello: ClientMsg, phone: Option<(String, String)>, kill: Arc<dyn Fn() + Send + Sync>) {
+pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, hello: ClientMsg, phone: Option<(String, String)>, relayed: bool, kill: Arc<dyn Fn() + Send + Sync>) {
     let ClientMsg::Hello { name, caps, .. } = hello else { return };
     let name = phone.as_ref().map(|p| p.1.clone()).unwrap_or(name);
     let wants_tasks = caps.iter().any(|c| c == caps::TASKS);
     let mut offers = vec![caps::CALL, caps::TASKS, caps::TERMINAL, caps::KEYS, caps::TRANSCRIPT, caps::RESIZE];
     if phone.is_some() {
-        offers.extend([caps::NOISE, caps::CHAT, caps::AWAY, caps::RTT]);
+        offers.extend([caps::NOISE, caps::CHAT, caps::AWAY, caps::RTT, caps::NEW_TASK]);
+        offers.extend(voice::available().then_some(caps::VOICE));
+        // One that came through the relay may move to a direct path.
+        offers.extend(relayed.then_some(caps::P2P));
     } else {
         offers.extend([caps::PTY, caps::PTY_KEEP]);
         offers.extend(voice::available().then_some(caps::PTY_VOICE));
@@ -145,7 +155,9 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
         phone,
         chat: AtomicU64::new(0),
         away: AtomicBool::new(false),
+        relayed,
         voice: Mutex::new(None),
+        talk: Mutex::new(None),
     });
     let writer_thread = {
         let s = s.clone();
@@ -170,6 +182,7 @@ pub fn serve_conn(d: Arc<Daemon>, mut reader: MsgReader, mut writer: MsgWriter, 
     }
     s.done.store(true, Ordering::SeqCst);
     close_term(&s);
+    s.talk.lock().unwrap().take();
     s.voice.lock().unwrap().take();
     // Stop watching; the PTYs are the daemon's and keep running.
     for (_, (p, tap)) in s.taps.lock().unwrap().drain() {
@@ -215,17 +228,38 @@ fn running(s: &Session, task: &str, tab: Option<&str>) -> Result<(String, String
     Ok((t.id, t.agent, pty))
 }
 
-/// What a phone may ask of this box. It drives the tasks that are here; it
-/// does not run programs, register folders or replace the server.
+/// What a phone may ask of this box. It drives the tasks that are here and
+/// starts new ones; it does not run programs, register folders or replace the
+/// server.
+///
+/// Every command is named, with no `_`: a new one does not compile until
+/// somebody decides here whether a phone connected straight to a server gets
+/// it too, so the two ways in cannot drift apart unnoticed. Keep the table in
+/// docs/remote.md ("A phone straight to a server") in step.
 fn phone_may(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::List { .. } | Command::Status { .. } | Command::Send { .. } | Command::Wait { .. } | Command::Archive { .. } | Command::Stop { .. } | Command::Open { .. }
-            | Command::Rename { .. } | Command::Pin { .. } | Command::Logs { .. } | Command::Diff { .. } | Command::ProjectList | Command::ClipboardImage { .. }
-    )
+    use Command as C;
+    match cmd {
+        C::List { .. } | C::Status { .. } | C::Send { .. } | C::Wait { .. } | C::Archive { .. } | C::Stop { .. } | C::Open { .. }
+        | C::New { .. } | C::Agents | C::Prompts { .. } | C::Group { .. } | C::Rename { .. } | C::Pin { .. }
+        | C::Logs { .. } | C::Diff { .. } | C::ProjectList | C::ClipboardImage { .. } => true,
+
+        // The owner's, at a computer.
+        C::Exec { .. } | C::Quit { .. } | C::Kit { .. } | C::TaskPut { .. } | C::ProjectAdd { .. } | C::ProjectRemove { .. } | C::Phone { .. } => false,
+
+        // Not on a server, or the desktop app's own.
+        C::Hello | C::Raise | C::OpenUrl { .. } | C::PeerList | C::PeerPair { .. } | C::PeerUnpair { .. } | C::PeerRename { .. }
+        | C::PeerConnect { .. } | C::Update { .. } | C::Restart { .. } | C::Caffeinate { .. } | C::ServerPhone { .. } | C::Attach { .. } => false,
+
+        // A phone has these through a desktop, and not here yet.
+        C::Tab { .. } | C::TabRename { .. } | C::TabClose { .. } | C::Prop { .. } | C::Notify { .. } | C::Show { .. } | C::Plan { .. }
+        | C::Account { .. } | C::Mark { .. } | C::Move { .. } | C::Run { .. } | C::Apply { .. } | C::LastResult { .. }
+        | C::PadList { .. } | C::PadNew { .. } | C::PadWrite { .. } | C::PadRead { .. } | C::PadRemove { .. } | C::PadClear { .. }
+        | C::ScheduleList { .. } | C::ScheduleShow { .. } | C::ScheduleSet { .. } | C::ScheduleRun { .. } | C::ScheduleDelete { .. } => false,
+    }
 }
 
 fn run_call(s: &Session, r: Request) -> Reply {
+    let id = r.id.clone();
     if s.phone.is_some() && !phone_may(&r.cmd) {
         return Reply::err(&r.id, ErrorCode::Unsupported, format!("{} cannot do that from a phone yet; use Termic on a computer", s.d.name));
     }
@@ -234,13 +268,18 @@ fn run_call(s: &Session, r: Request) -> Reply {
         *k.covers.lock().unwrap() = ids.clone();
         return Reply::ok(&r.id, ReplyData::Phones(Default::default()));
     }
-    verbs::call(&s.d, r)
+    verbs::call(&s.d, r, &mut |line| {
+        // A computer's decoder may predate the type, and it asks for no `new`.
+        if s.phone.is_some() {
+            send(s, ServerMsg::CallProgress { id: id.clone(), data: format!("{line}\r\n") });
+        }
+    })
 }
 
 fn handle(s: &Arc<Session>, msg: ClientMsg) {
     match msg {
         // A phone has the tasks' agents, not terminals of its own.
-        ClientMsg::PtyOpen { .. } | ClientMsg::PtyInput { .. } | ClientMsg::PtyResize { .. } | ClientMsg::PtyKill { .. } | ClientMsg::VoiceStart { .. } if s.phone.is_some() => {}
+        ClientMsg::PtyOpen { .. } | ClientMsg::PtyInput { .. } | ClientMsg::PtyResize { .. } | ClientMsg::PtyKill { .. } if s.phone.is_some() => {}
         ClientMsg::Away {} => {
             s.away.store(true, Ordering::SeqCst);
             if let Some((_, seq)) = &s.phone {
@@ -384,6 +423,26 @@ fn handle(s: &Arc<Session>, msg: ClientMsg) {
                 };
                 send(&s, msg);
             });
+        }
+        ClientMsg::P2pOffer { id, sdp } => {
+            if !s.relayed {
+                return send(s, ServerMsg::P2pAnswer { id, sdp: None, error: Some("a direct path is set up over the relay".into()) });
+            }
+            let s = s.clone();
+            // It asks STUN, which can take a moment.
+            std::thread::spawn(move || {
+                let (sdp, error) = match phones::direct_path(&s.d, &sdp) {
+                    Ok(sdp) => (Some(sdp), None),
+                    Err(e) => (None, Some(e)),
+                };
+                send(&s, ServerMsg::P2pAnswer { id, sdp, error });
+            });
+        }
+        ClientMsg::VoiceStart { task, mode, .. } if s.phone.is_some() => talk::start(s, task, &mode),
+        ClientMsg::VoiceStop { action } if s.phone.is_some() => {
+            if let Some(tx) = s.talk.lock().unwrap().as_ref() {
+                let _ = tx.send(if action == "keep" { talk::Stop::Keep } else { talk::Stop::Cancel });
+            }
         }
         ClientMsg::VoiceStart { task, mode, .. } => voice_start(s, &task, &mode),
         ClientMsg::VoiceAudio { data } => {

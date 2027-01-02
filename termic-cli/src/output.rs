@@ -1165,6 +1165,8 @@ mod tests {
             spawned_by: None,
             spawned_by_tab: None,
             org: None,
+            session: None,
+            yolo: false,
         }
     }
 

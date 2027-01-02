@@ -41,8 +41,9 @@ To run it on real machines and check it by hand: [remote-testing.md](remote-test
 | Phones and the QR pairing, live-connection registry, `--peer` over the stream | `src-tauri/src/peers.rs` |
 | The desktop as client: links to paired computers and servers, server setup (probe, trust, install) | `src-tauri/src/remote_client.rs` |
 | Encrypted push to away phones, entitlement check, the relay client | `termic-remote/src/{push,entitlement,relay}.rs`, and the desktop's use of them in `src-tauri/src/` under the same names |
-| A phone straight to a server | `termic-server/src/phones.rs`, `spawns.rs`; `ServerPhoneDialog.tsx` |
-| The direct path (WebRTC over the relay's setup) | `src-tauri/src/direct.rs` |
+| A phone straight to a server | `termic-server/src/phones.rs`, `spawns.rs`, `create.rs` (new tasks), `talk.rs` (voice); `ServerPhoneDialog.tsx`; what a desktop leaves there: `src/lib/serverKit.ts`, `server_projects::server_kit` |
+| Used by the desktop and by termic-server alike: cutting a worktree, driving an agent's voice, naming a session | `termic-remote/src/{worktree,voice,session_title}.rs` |
+| The direct path (WebRTC over the relay's setup) | `termic-remote/src/direct.rs` (feature `direct`) |
 | Desktop UI | `src/components/remote/*`, `src/components/settings/RemoteSection.tsx`, `src/lib/remote.ts` |
 | Headless host | `termic-server/` |
 
@@ -110,7 +111,7 @@ One long-lived connection, client to host.
   and welcome carry a version and capabilities (`tasks`, `call`,
   `terminal`, `keys`, `transcript`, `chat`, `chat_tab`, `away` (to phones) from a desktop, and `resize` from a termic-server,
   whose PTYs have no screen of their own so the viewing pane sizes
-  them), and fields added after v1 are
+  them; from a termic-server to a phone also `new_task`), and fields added after v1 are
   optional. A client uses only what the welcome lists.
 
 Three rules keep it cheap:
@@ -625,9 +626,9 @@ agent engine was removed):
   What stays per desktop is how it is viewed: collapsed folders, the
   open task, tabs, splits.
 - **The desktop owns the task engine.** Adding a server, projects and
-  tasks stay desktop actions. A phone may connect to a box with no
-  desktop around ("A phone straight to a server" below), and then drives
-  the tasks that are there.
+  tasks from a computer stay desktop actions. A phone may connect to a box
+  with no desktop around ("A phone straight to a server" below); the tasks
+  it starts are made by the server, from what a desktop left there.
 Opening one shows the server's terminal in the main area (one at a time:
 a connection carries one terminal); its row's state and fade come from
 the server's rows (`data-remote-state`); New task on its project opens
@@ -816,7 +817,8 @@ server's addresses, free. Anywhere else: the relay, which the server dials
 OUT to, so no port is opened on a router. Container bridges (`docker0`,
 `br-<12 hex>`, `veth*`, ...) are left out of the addresses
 (`net::container_interface`): a box with a dozen Docker networks would
-offer a dozen dead ones. There is no direct path (WebRTC) to a server.
+offer a dozen dead ones. A phone on the relay then moves to a direct path
+(WebRTC, "Direct path" below), which a server answers as a desktop does.
 
 **What listens, and when.** A TCP port (the first free from 23620, then
 kept in `phones.json`) on every interface, only while a phone is paired or
@@ -826,10 +828,52 @@ not prove a pair key within 10 s is dropped. `phones.json` is 0600. A
 firewall on the server has to let that port in for the home path; the
 relay needs nothing.
 
-**What a phone may do there** (`phone_may`): list, read, send, answer,
-open the terminal, start, stop, rename, pin, archive, send pictures. Not
-`exec`, projects, `quit`, other phones, or terminals of its own. Not yet:
-new tasks, groups, voice, attachments and videos an agent shows.
+**What a phone may do there**, next to what it does through a computer. The
+two are kept in step on purpose: `phone_may` (`session.rs`) names every
+command with no catch-all, so a new one does not compile until somebody
+decides whether it works here too. Change this table with it.
+
+| | Through a computer | Straight to a server |
+|---|---|---|
+| List, read, send, answer, terminal, stop, start, rename, pin, archive, send pictures | yes | yes |
+| New task: worktree, main checkout, existing branch, base, prompt or a library one, YOLO, creation log | yes | yes |
+| New task: from a pull request, sandboxed, with a chosen account | yes (not for a server's project: no pull request, no sandbox) | no |
+| Groups: make, join, leave, name | yes | yes |
+| A task named by its agent's own title | yes | yes |
+| Dictate and call | Claude, Codex, Antigravity on a Mac; Claude on a server | Claude |
+| Relay, direct path (WebRTC), notifications | yes | yes |
+| More agents or terminals in a task, run scripts, plans, agents' accounts | yes | not yet |
+| Pictures and videos an agent shows | yes (not from a server's agent) | no |
+| `exec`, adding projects, `quit`, other phones | no | no |
+
+A server from before new tasks says nothing of `new_task` in its welcome, and
+the phone then hides + and the groups.
+
+**New tasks with no desktop** (`create.rs`). The server has no agent table and
+gets none. The desktop leaves what its own starts would use, the **kit**
+(`Command::Kit`, kept in `kit.json`, 0600 since an agent's environment can
+hold a key):
+
+- each agent's command line and environment, built by the same
+  `spawnArgsForCli` a tab here uses (`src/lib/serverKit.ts`), with
+  `{UUID}`, `{WORKSPACE_NAME}`, `{WORKSPACE_PATH}`, `{BRANCH}`, ... left
+  for the server to fill in;
+- the prompt library (a phone is sent the titles, never the texts);
+- each project's default agent, base branch, files to copy, folders to link,
+  setup script and whether to fetch first (`server_kit` in Rust).
+
+It is sent when a server connects and whenever any of it changes, by every
+desktop with a project there; the last one sent wins, whichever desktop or
+profile it came from. Until one has been, `new` says to open Termic on a
+computer once.
+
+The worktree is cut by `termic_remote::worktree`, the code the desktop uses
+(it only runs git through a trait: here, or over ssh), into the folder the
+desktop would pick. The setup script runs beside the agent as `<task>:setup`.
+The first prompt is typed once the agent takes one, and if it asks something
+first ("Trust this folder?"), only after a person has answered. A desktop that
+connects later gets the task with its session id and YOLO, so it goes on in
+the same conversation.
 
 **Starting an agent with no desktop.** Only the desktop knows how an agent
 is started, so the server keeps the last start of every `<task>:agent`
@@ -1055,7 +1099,7 @@ from a phone on LTE in one measurement). Where punching fails, the phone
 stays on the relay.
 
 - **Who**: only a phone whose connection came through the relay
-  (`Via::Relay`), so only a Pro phone. Its welcome carries the `p2p` cap and
+  (`Via::Relay`; on a server `Session.relayed`), so only a Pro phone. Its welcome carries the `p2p` cap and
   its `relay` message `stun` (`stun:stun.termic.dev:3478`, termic.dev's
   STUN; a DNS-only name, since the proxied ones cannot carry UDP; none in
   the e2e build). A phone on the LAN is neither offered it nor answered, and a
@@ -1064,7 +1108,7 @@ stays on the relay.
 - **Setup**: the phone sends `{"t":"p2p_offer","id":I,"sdp":S}` over the
   sealed connection (every candidate gathered, no trickle); the desktop
   answers `{"t":"p2p_answer","id":I,"sdp":A}` or `{..."error":E}`
-  (src-tauri/src/direct.rs, str0m). Its one UDP socket offers a host
+  (termic-remote/src/direct.rs, str0m). Its one UDP socket offers a host
   candidate and a server-reflexive one from STUN.
 - **The path**: when the data channel opens, the desktop serves it with
   `remote_server::serve_conn` like any connection (`Via::Direct`): the
@@ -1092,7 +1136,7 @@ stays on the relay.
 
 A phone talks to a task's agent through the agent's OWN voice: the phone
 never recognises speech. Three agents have one, each driven with its own
-keys (`remote_voice.rs` `Agent`, screens read by `screen::voice_of`):
+keys (`termic_remote::voice::Agent`, screens read by `screen::voice_of`):
 
 | Agent | Dictation | Call | Hang up |
 |---|---|---|---|
@@ -1231,7 +1275,9 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   voice comes back on a call (voiced samples, not silence) and that the
   call is hung up. Route the Mac's output to BlackHole first if nobody
   should hear the answer.
-- **On a server** (Claude Code on Linux only). The box has no sound, so
+- **On a server** (Claude Code on Linux only), through the desktop or straight
+  (then the server runs the desktop's own driver, `termic_remote::voice`,
+  itself: `termic-server/src/talk.rs`). The box has no sound, so
   termic-server makes some (`termic-server/src/voice.rs`). Claude Code opens
   the default ALSA device; an agent's PTY is started with `ALSA_CONFIG_PATH`
   naming `~/.termic-server/voice/asound.conf`, whose default device is a
@@ -1298,11 +1344,11 @@ dictation). The desktop footer drives the same three (`VoiceButtons.tsx`).
   Windows' built-in OpenSSH for servers; servers themselves run Linux or
   macOS (`termic-server` is unix only). Details in
   [windows.md](windows.md); compiled for Windows, not yet driven on one.
-- On a server a phone starts no tasks and makes no groups ("A phone
-  straight to a server"). Through the desktop it drives a server's tasks
-  too (state, transcript, terminal, keys; the server's connection carries
-  one terminal at a time, so the phone and the desktop opening different
-  server tasks take turns), not a paired computer's.
+- What a phone connected straight to a server does not have yet is the table
+  in "A phone straight to a server". Through the desktop it drives a
+  server's tasks too (the server's connection carries one terminal at a
+  time, so the phone and the desktop opening different server tasks take
+  turns), not a paired computer's.
 - Push and the relay need an entitlement on a paired phone; without one
   the phone notices changes only while open, and only on a network where
   it reaches the computer directly.
