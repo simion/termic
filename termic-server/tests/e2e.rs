@@ -917,7 +917,7 @@ fn a_phone_starts_tasks_with_no_computer_connected() {
             {"id":"asks","base":"asks","argv":[asks,"{UUID}"],"name":["--name","{WORKSPACE_NAME}"],"yolo":["--yolo"],"env":[["TERMIC_TASK","{WORKSPACE_NAME}"]]},
             {"id":"gone","base":"gone","argv":["/nowhere/gone"],"env":[]}],
         "prompts":[{"id":"p1","title":"Review","builtin":false,"enabled":true,"modified":false,"body":"review it all"}],
-        "projects":[{"id":project,"default_agent":"fake","base":"","copy":[".env"],"link":[],"setup":"echo set up > setup.done","fetch":true}]}));
+        "projects":[{"id":project,"default_agent":"","base":"","copy":[".env"],"link":[],"setup":"echo set up > setup.done","fetch":true}]}));
     let _ = b.kill();
     let _ = b.wait();
     drop(a);

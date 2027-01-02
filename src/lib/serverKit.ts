@@ -50,7 +50,6 @@ export function startServerKit(): () => void {
     // Settings not loaded yet: an empty list would erase the server's.
     if (!agents.length) return;
     const online = useRemote.getState().machines.filter(m => m.kind === "server" && m.state === "online").map(m => m.id);
-    for (const id of sent.keys()) if (!online.includes(id)) sent.delete(id);
     for (const server of online) {
       const mine = projects.filter(p => p.server === server);
       if (!mine.length) continue;
@@ -58,9 +57,11 @@ export function startServerKit(): () => void {
       const now = JSON.stringify([kit, mine]);
       if (sent.get(server) === now) continue;
       sent.set(server, now);
-      // A server from before this refuses it: nothing to do until it is
-      // updated, which reconnects it.
-      invoke("server_kit", { server, ...kit }).catch(e => console.warn("server kit:", e));
+      // A server from before this refuses it; once updated it reconnects.
+      invoke("server_kit", { server, ...kit }).catch(e => {
+        console.warn("server kit:", e);
+        if (sent.get(server) === now) sent.delete(server);
+      });
     }
   };
   const later = () => {
@@ -70,7 +71,13 @@ export function startServerKit(): () => void {
   // Stores that change many times a second: a few identity checks each.
   const stops = [
     useApp.subscribe((s, p) => { if (s.agents !== p.agents || s.projects !== p.projects) later(); }),
-    useRemote.subscribe((s, p) => { if (s.machines !== p.machines) later(); }),
+    useRemote.subscribe((s, p) => {
+      if (s.machines === p.machines) return;
+      // Noted as it drops, not at the next send: a server restarting onto a
+      // new build is back before that.
+      for (const id of sent.keys()) if (!s.machines.some(m => m.id === id && m.state === "online")) sent.delete(id);
+      later();
+    }),
     usePromptLibrary.subscribe((s, p) => { if (s.prompts !== p.prompts) later(); }),
     usePrefs.subscribe(later),
   ];

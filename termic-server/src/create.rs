@@ -41,8 +41,15 @@ impl Kits {
         self.kit.lock().unwrap().clone()
     }
 
+    /// A project added on the box names no agent of its own: the first one
+    /// the desktop lists, as its own pickers start on.
     pub fn project(&self, id: &str) -> KitProject {
-        self.kit.lock().unwrap().projects.iter().find(|p| p.id == id).cloned().unwrap_or_default()
+        let k = self.kit.lock().unwrap();
+        let mut p = k.projects.iter().find(|p| p.id == id).cloned().unwrap_or_default();
+        if p.default_agent.is_empty() {
+            p.default_agent = k.agents.first().map(|a| a.id.clone()).unwrap_or_default();
+        }
+        p
     }
 
     /// 0600, like everything in the data dir: an agent's environment can hold

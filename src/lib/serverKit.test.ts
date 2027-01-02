@@ -59,6 +59,22 @@ describe("server kit", () => {
     stop();
   });
 
+  it("goes again after a restart too quick to be seen settled, and after a refusal", async () => {
+    useRemote.setState({ machines: [box("online")] });
+    invoke.mockRejectedValueOnce("unknown variant `kit`");
+    const stop = startServerKit();
+    await vi.runAllTimersAsync();
+    expect(kits()).toHaveLength(1);
+    useRemote.setState({ machines: [box("online")] });
+    await vi.runAllTimersAsync();
+    expect(kits()).toHaveLength(2);
+    useRemote.setState({ machines: [box("offline")] });
+    useRemote.setState({ machines: [box("online")] });
+    await vi.runAllTimersAsync();
+    expect(kits()).toHaveLength(3);
+    stop();
+  });
+
   it("leaves alone a server it has no project on, and sends nothing before the agents load", () => {
     useRemote.setState({ machines: [{ ...box("online"), id: "other" }] });
     const stop = startServerKit();
