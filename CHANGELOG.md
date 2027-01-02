@@ -4,6 +4,25 @@ All notable changes to Termic, newest first. This file is the human-authored
 source of truth: the in-app Update card and the /changelog page on termic.dev
 are generated from it. See the `release` skill for how entries are added.
 
+## [2.6.21-beta] - 2027-01-02
+
+Servers keep their own agent credentials: add, sign in, pick and switch.
+
+### Features
+- A server now holds several credentials for Claude Code, Codex and Antigravity, as your computer does. Settings > Agents lists them apart: "On this Mac", and one list per server under its own name. "Add credentials on" a server signs in on that server only, through a link you open here. Nothing is copied from your computer.
+- A new task on a server lets you choose which of its credentials to use, and the task's footer moves it to another one with the conversation kept. ([#278](https://github.com/simion/termic/issues/278))
+- A phone connected straight to a server does the same with your computer off: see its credentials, add some, sign in, and switch a task.
+
+### Bug fixes
+- A second set of Antigravity credentials was really the first one. It now signs in on its own: sign in to it once more.
+- A Claude agent with its own folder, such as one that sets `CLAUDE_CONFIG_DIR`, now starts on a server and uses that folder there.
+- A task on a server no longer shows this computer's credentials and plan usage in its footer.
+- A new task on a server no longer loses its flags, YOLO or sandbox settings right after you create it.
+- Restarting a server task's agent in place, such as to resume another session, starts it again instead of leaving a dead terminal.
+- A task just made on a server no longer disappears from the sidebar for a moment.
+- An agent you install on a server shows up in New task without restarting Termic.
+- After a server restarts quickly, it gets your agents and prompts again, so new tasks from the phone work.
+
 ## [2.6.20-beta] - 2027-01-02
 
 Start new tasks from your phone on a server, with no computer on.
